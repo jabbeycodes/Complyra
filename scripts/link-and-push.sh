@@ -14,5 +14,6 @@ npx supabase login --token "$SUPABASE_ACCESS_TOKEN"
 npx supabase link --project-ref "$PROJECT_REF"
 npx supabase db push
 npx supabase functions deploy invite-member
+npx supabase functions deploy candidate-branding
 
 echo "Next: copy the anon key into VITE_SUPABASE_ANON_KEY and run npm run seed:evergreen"

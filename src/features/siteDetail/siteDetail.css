@@ -38,6 +38,11 @@
   gap: 16px 28px;
   align-items: center;
 }
+/* The mobile view is a 760px column on any window, so the window's width must
+   not open the two-column hero inside it: the legend had 180px left. */
+.app-shell.mobile-context .site-hero-dash {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .site-hero .status-mix {
   padding: 0;
@@ -109,7 +114,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  min-width: 76px;
+  min-width: 88px;
   padding: 0;
   color: inherit;
   background: none;
@@ -123,12 +128,26 @@
   box-shadow: 0 0 0 3px var(--color-h-f4efe4);
 }
 
-.site-hero-person span {
+.site-hero-person > span:not(.insight-chip) {
   font-size: 13px;
   max-width: 80px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.site-hero-person {
+  min-height: var(--tap-min);
+}
+
+.site-hero-person .insight-chip {
+  font-size: 11px;
+}
+
+.site-hero-people-summary {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--color-muted);
 }
 
 .site-hero-empty {
@@ -712,4 +731,20 @@
   .drill-toolbar {
     width: 100%;
   }
+}
+
+/* Compliance scores (Agency / DMH / QA) under the hero. */
+.site-scores {
+  padding-bottom: 20px;
+}
+.site-scores .score-card-row {
+  padding: 0 var(--panel-inline);
+}
+
+/* T558: why Shift notes are (or are not) owed is said in plain, full-strength
+   text — it explains the list, so it is not greyed out as fine print. */
+.site-detail-note.due-items-no-shifts {
+  color: var(--color-ink);
+  font-size: 15px;
+  line-height: 1.5;
 }

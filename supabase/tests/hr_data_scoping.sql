@@ -16,7 +16,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(60);
+select plan(62);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -164,11 +164,15 @@ reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4000000-0000-0000-0000-000000000004"}',true);
 set local role authenticated;
 update hr_shifts set title='tampered' where id='e4000000-0000-0000-0000-000000000051';
-update hr_kiosk_tokens set label='tampered' where id='e4000000-0000-0000-0000-000000000101';
+-- D64 ripple (20261218020000): kiosk tokens are timeclock.manage_kiosk_credentials
+-- (HR + administrator by default), so a house manager is refused outright.
+select throws_ok($$update hr_kiosk_tokens set label='tampered' where id='e4000000-0000-0000-0000-000000000101'$$,
+  '42501', null, 'HM-B kiosk token write on Home A is refused');
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4000000-0000-0000-0000-000000000003"}',true);
 set local role authenticated;
-update hr_kiosk_tokens set label='Token B (HM-A)' where id='e4000000-0000-0000-0000-000000000102';
+select throws_ok($$update hr_kiosk_tokens set label='Token B (HM-A)' where id='e4000000-0000-0000-0000-000000000102'$$,
+  '42501', null, 'HM-A kiosk token write on Home B is refused too (no grant), assignment or not');
 select lives_ok($$insert into hr_shifts(agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by)
   values ('a4000000-0000-0000-0000-000000000001','c4000000-0000-0000-0000-000000000002','d4000000-0000-0000-0000-000000000002','Cover B','2026-11-17T07:00:00Z','2026-11-17T15:00:00Z','scheduled','d4000000-0000-0000-0000-000000000003')$$,
   'HM-A can write a Home B shift through an active assignment');
@@ -178,8 +182,8 @@ select is((select title from hr_shifts where id='e4000000-0000-0000-0000-0000000
   'HM-B shift write on Home A did not land');
 select is((select label from hr_kiosk_tokens where id='e4000000-0000-0000-0000-000000000101'), 'Token A',
   'HM-B kiosk token write on Home A did not land');
-select is((select label from hr_kiosk_tokens where id='e4000000-0000-0000-0000-000000000102'), 'Token B (HM-A)',
-  'HM-A kiosk token write on Home B lands through the assignment');
+select is((select label from hr_kiosk_tokens where id='e4000000-0000-0000-0000-000000000102'), 'Token B',
+  'HM-A kiosk token write on Home B did not land');
 reset role;
 
 -- ── Timecard approvals ──

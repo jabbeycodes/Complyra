@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { Clock } from "lucide-react";
 import type { SessionUser } from "../../data/types";
-import type { HrStore } from "../../data/hrStore";
+import {
+  kioskStartLabel,
+  punchStateWindow,
+  selfClockView,
+  type HrStore,
+} from "../../data/hrStore";
 import type { HrPunch } from "../../data/hr";
 import {
   isRemotePunchAvailable,
@@ -70,8 +75,11 @@ export default function MobileTimeClock({
   const load = () => {
     setLoading(true);
     setError("");
+    // T544: real Central-day instants plus the kiosk lookback, so an
+    // evening (or last night's) open clock-in is found and can be closed.
+    const window = punchStateWindow();
     store
-      .listPunches(session.userId, `${stamp}T00:00:00`, `${stamp}T23:59:59`)
+      .listPunches(session.userId, window.from, window.to)
       .then((rows) => {
         setPunches(rows);
         setLoading(false);
@@ -86,8 +94,8 @@ export default function MobileTimeClock({
 
   useEffect(load, [store, session.userId, stamp]);
 
-  const last = punches[punches.length - 1];
-  const clockedIn = last?.kind === "in";
+  const view = selfClockView(punches);
+  const clockedIn = view.clockedIn;
 
   const act = async () => {
     setBusy(true);
@@ -124,9 +132,15 @@ export default function MobileTimeClock({
         {loading
           ? "Loading today's punches…"
           : clockedIn
-            ? `Clocked in since ${formatCentralTime(last.punchedAt)}.`
+            ? `Clocked in since ${view.sinceIso ? kioskStartLabel(view.sinceIso) : "earlier"}.`
             : "You are clocked out."}
       </p>
+      {!loading && view.openFromEarlierDay && (
+        <p className="msh-empty">
+          This clock-in started on an earlier day. Clock out to close it, then
+          ask your manager to correct the time if it is wrong.
+        </p>
+      )}
       {grant === "house_off" ? (
         <p className="msh-empty">{PHONE_CLOCK_OFF_MESSAGE}</p>
       ) : grant === "denied" ? (
@@ -149,11 +163,11 @@ export default function MobileTimeClock({
       <h4 className="msh-pass-title">Today's punches</h4>
       {loading ? (
         <p className="msh-empty">Loading…</p>
-      ) : punches.length === 0 ? (
+      ) : view.punches.length === 0 ? (
         <p className="msh-empty">No punches today. Clock in to start your shift.</p>
       ) : (
         <div className="msh-list">
-          {punches.map((punch) => (
+          {view.punches.map((punch) => (
             <div
               key={punch.id}
               className={
@@ -174,7 +188,11 @@ export default function MobileTimeClock({
                           ? "Back from break"
                           : "Transferred"}
                 </strong>
-                <small>{formatCentralTime(punch.punchedAt)}</small>
+                <small>
+                  {view.openFromEarlierDay
+                    ? kioskStartLabel(punch.punchedAt)
+                    : formatCentralTime(punch.punchedAt)}
+                </small>
               </span>
             </div>
           ))}

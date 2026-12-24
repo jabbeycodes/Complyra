@@ -5,15 +5,52 @@
  * app: no nav, no sidebar, no links out. App.tsx early-returns to this page
  * when the hash matches, before the session-gated shell.
  *
- * Flow: token check -> employee ID (keypad) -> PIN (keypad) -> action
- * (CLOCK IN / CLOCK OUT / BREAK / TRANSFER) -> per-action steps
- * (shift suggestion + EVV pick for clock-in, meal-break attestation for
- * clock-out) -> confirmation (auto-resets after 8s).
+ * Flow: token check -> employee number (keypad) -> last 4 of the SSN
+ * (keypad) -> "is this you?" home with the staff photo -> action
+ * (CLOCK IN / CLOCK OUT / TRANSFER) -> per-action steps
+ * (shift suggestion + EVV pick for clock-in; clock-out records straight
+ * away) -> confirmation (auto-resets after 8s).
  *
- * Every kiosk punch is verified by PIN: verification_method is stamped
- * "kiosk_pin" server-side by the submit_kiosk_punch RPC and the punch is
- * flagged remote=false. There is no photo/webcam capture anywhere in the
- * kiosk path.
+ * T426 / D59: there is no BREAK / END BREAK control. A staffer mid-shift is
+ * on paid time, so the kiosk never starts or ends a break (PunchIntent only
+ * takes in / out / transfer). Break kinds still exist in the data: an old
+ * open break_in shows as "on break since …" until clock-out (which closes
+ * it), and a break punch already sitting in this kiosk's offline queue from
+ * before the change syncs as recorded.
+ *
+ * T277: there are no meal breaks in this operation, so clock-out asks no
+ * break question and the out punch carries no attestation (null, the same
+ * "not asked" value every other punch kind already sends). Historical
+ * punches that carry {"meal_break_taken": ...} are left as recorded.
+ *
+ * T262: the credential is DERIVED from the staff record — employee number
+ * (T261) + the last 4 of the Social Security number. The kiosk sends the
+ * pair to verify_kiosk_credential and learns only yes/no: the expected last
+ * 4 is never sent here, never rendered, never stored on the device, and the
+ * typed digits are cleared the moment the check returns. A correct pair
+ * returns a short-lived clock pass that every punch of this sign-in carries
+ * (the server takes the staff member from the pass). The session — pass
+ * included — clears on Done, after a confirmation, and after 90 seconds
+ * without a touch on any signed-in step.
+ *
+ * Offline: signing in needs the server (nothing on the device can check the
+ * pair). A punch whose submit fails with a NETWORK failure after a successful
+ * sign-in is queued with its original time and its pass (kioskQueue) and
+ * synced later; the server accepts it when its time sits inside that
+ * sign-in's window. A punch the server REFUSES (already clocked in, sign-in
+ * expired, ...) is never queued: the refusal is shown in plain words.
+ *
+ * A2 punch state: on every sign-in the kiosk first runs a sync pass, then
+ * reads the person's SERVER-CONFIRMED punches (kiosk_punch_state, gated by
+ * the token + clock pass) and lays any still-unconfirmed queued punches on
+ * top (kioskReconcile). A server-confirmed clock-in always wins over a stale
+ * local "not clocked in", so the worker is offered Clock Out, never a second
+ * Clock In. A queued punch the server already holds leaves the queue without
+ * being re-sent, and its "saved on this kiosk" note clears on screen.
+ *
+ * verification_method is stamped "kiosk_pin" server-side by the
+ * submit_kiosk_punch RPC and the punch is flagged remote=false. There is no
+ * webcam capture anywhere in the kiosk path.
  *
  * Store access goes through the KioskClient contract (./kioskClient). Tests
  * register a mock with setKioskClient; otherwise the page builds a real
@@ -27,6 +64,7 @@ import {
   getRegisteredKioskClient,
   type KioskClient,
   type KioskIndividual,
+  type KioskNewPunchKind,
   type KioskPunchInput,
   type KioskPunchKind,
   type KioskShiftStatus,
@@ -34,7 +72,8 @@ import {
   type KioskSite,
 } from "./kioskClient";
 import { createKioskClient } from "./kioskStoreAdapter";
-import { enqueuePunch } from "./kioskQueue";
+import { enqueuePunch, listQueued, type QueuedPunch } from "./kioskQueue";
+import { overlayPending, statusFromServer } from "./kioskReconcile";
 import { useKioskSync } from "./useKioskSync";
 import { isSupabaseConfigured } from "../../data";
 import { recordKioskLateClockIn } from "../../data/localApi";
@@ -43,27 +82,24 @@ type Step =
   | "resolving"
   | "invalid"
   | "id"
-  | "pin"
+  | "last4"
   | "home"
   | "today"
   | "action"
   | "clockin"
-  | "attest"
   | "confirm";
 
 interface Session {
   staffId: string;
   displayName: string;
-}
-
-interface MealAttestation {
-  mealBreakTaken: boolean;
-  askedAt: string;
+  photoUrl: string | null;
+  /** Clock pass for this sign-in; dropped with the session. */
+  pass: string;
 }
 
 interface PunchIntent {
-  kind: KioskPunchKind;
-  attestation: MealAttestation | null;
+  /** T426: only in / out / transfer — the kiosk never starts a break. */
+  kind: KioskNewPunchKind;
 }
 
 interface ConfirmInfo {
@@ -71,14 +107,54 @@ interface ConfirmInfo {
   kindLabel: string;
   time: string;
   offline: boolean;
+  /** Queue id of the punch when it was saved on this kiosk. */
+  queueId: string | null;
 }
 
 const CONFIRM_RESET_MS = 8000;
-const PUNCH_KIND_LABELS: Record<KioskPunchKind, string> = {
+/** Any signed-in step returns to the number pad after this long untouched. */
+const SIGNED_IN_IDLE_MS = 90_000;
+const SIGNED_IN_STEPS: readonly Step[] = ["home", "today", "action", "clockin"];
+
+/** Plain kiosk copy for each refusal (T262). One message for both halves. */
+export const KIOSK_CREDENTIAL_MESSAGES = {
+  mismatch: "That employee number and last 4 don’t match our records.",
+  missing:
+    "Your staff record doesn’t have the last 4 of your Social Security number yet. Ask HR to add it, then you can clock in here.",
+  locked: "Too many tries for this employee number. It’s locked for a bit.",
+  offline:
+    "This time clock can’t reach the server, so it can’t check your sign-in. Tell your manager the time you started or stopped so it can be added as a missed punch.",
+} as const;
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const letters = parts.length > 1 ? [parts[0][0], parts[parts.length - 1][0]] : [parts[0]?.[0] ?? "?"];
+  return letters.join("").toUpperCase();
+}
+
+function looksOffline(err: unknown): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    err instanceof TypeError ||
+    /failed to fetch|network|load failed|timed? ?out|aborted/i.test(message)
+  );
+}
+
+/**
+ * Plain words for a punch the server refused. Store errors may carry a
+ * "Could not …:" prefix from the data layer; the kiosk shows only the reason.
+ */
+function punchRefusalMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const reason = raw.replace(/^Could not [^:]+:\s*/i, "").trim();
+  return reason
+    ? `That punch was not recorded. ${reason}`
+    : "That punch was not recorded. Please try again or tell your manager.";
+}
+const PUNCH_KIND_LABELS: Record<KioskNewPunchKind, string> = {
   in: "Clocked in",
   out: "Clocked out",
-  break_in: "Break started",
-  break_out: "Break ended",
   transfer: "Transfer recorded",
 };
 
@@ -95,14 +171,6 @@ function formatCountdown(lockedUntil: string, now: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
-/** Serialize the meal-break attestation for the punch's jsonb column. */
-function serializeAttestation(attestation: MealAttestation): string {
-  return JSON.stringify({
-    meal_break_taken: attestation.mealBreakTaken,
-    asked_at: attestation.askedAt,
-  });
 }
 
 /* ------------------------- numeric keypad ------------------------------ */
@@ -151,9 +219,9 @@ export default function KioskClockPage({ token }: { token: string }) {
   const [site, setSite] = useState<KioskSite | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [employeeId, setEmployeeId] = useState("");
-  const [pin, setPin] = useState("");
-  const [pinBusy, setPinBusy] = useState(false);
+  const [employeeNumber, setEmployeeNumber] = useState("");
+  const [last4, setLast4] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [lockedUntil, setLockedUntil] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -170,7 +238,7 @@ export default function KioskClockPage({ token }: { token: string }) {
   const [punchBusy, setPunchBusy] = useState(false);
   const [confirmInfo, setConfirmInfo] = useState<ConfirmInfo | null>(null);
 
-  const { pendingCount } = useKioskSync(client);
+  const { pendingCount, pending, syncNow, refreshCount } = useKioskSync(client);
 
   /* ---- token resolution + client bootstrap (mount / token change) ---- */
   useEffect(() => {
@@ -215,8 +283,8 @@ export default function KioskClockPage({ token }: { token: string }) {
   }, [lockedUntil]);
 
   const resetToId = useCallback(() => {
-    setEmployeeId("");
-    setPin("");
+    setEmployeeNumber("");
+    setLast4("");
     setLockedUntil(null);
     setSession(null);
     setStatus(null);
@@ -237,23 +305,53 @@ export default function KioskClockPage({ token }: { token: string }) {
     return () => window.clearTimeout(timer);
   }, [step, resetToId]);
 
-  /* ---- kiosk home idle reset ----
-   * The home/today steps hold an identified staff member on a shared device,
-   * so they time out back to the staff picker. Any touch bumps the timer. */
+  /* ---- signed-in idle reset ----
+   * Every signed-in step holds an identified staff member (and their clock
+   * pass) on a shared device, so it times out back to the number pad. Any
+   * touch bumps the timer. */
   const [idleBump, setIdleBump] = useState(0);
   useEffect(() => {
-    if (step !== "home" && step !== "today") return;
-    const timer = window.setTimeout(() => resetToId(), 90_000);
+    if (!SIGNED_IN_STEPS.includes(step)) return;
+    const timer = window.setTimeout(() => resetToId(), SIGNED_IN_IDLE_MS);
     return () => window.clearTimeout(timer);
   }, [step, idleBump, resetToId]);
 
+  /**
+   * A2: the person's status = the SERVER-CONFIRMED state (token + clock pass)
+   * with their still-unconfirmed queued punches laid on top. Falls back to
+   * fetchKioskStatus for clients without the pass-gated read.
+   */
   const loadStatus = useCallback(
-    async (activeClient: KioskClient, staffId: string, siteId: string) => {
-      const next = await activeClient.fetchKioskStatus(staffId, siteId);
+    async (
+      activeClient: KioskClient,
+      who: Pick<Session, "staffId" | "pass">,
+      siteId: string,
+      shiftLabel: string | null,
+    ) => {
+      let base: KioskShiftStatus | null = null;
+      if (activeClient.fetchKioskPunchState) {
+        try {
+          base = statusFromServer(
+            await activeClient.fetchKioskPunchState(token, who.pass),
+            shiftLabel,
+          );
+        } catch {
+          base = null;
+        }
+      }
+      if (!base) {
+        const fallback = await activeClient.fetchKioskStatus(who.staffId, siteId);
+        base = {
+          ...fallback,
+          scheduledShiftLabel: fallback.scheduledShiftLabel ?? shiftLabel,
+        };
+      }
+      const queued: QueuedPunch[] = await listQueued().catch(() => []);
+      const next = overlayPending(base, queued, who.staffId);
       setStatus(next);
       return next;
     },
-    [],
+    [token],
   );
 
   const loadIndividuals = useCallback(
@@ -279,64 +377,82 @@ export default function KioskClockPage({ token }: { token: string }) {
   /* ------------------------------- ID step ------------------------------ */
 
   const handleIdContinue = () => {
-    if (!employeeId.trim()) {
-      setError("Enter your employee ID to continue.");
+    if (!employeeNumber.trim()) {
+      setError("Enter your employee number to continue.");
       return;
     }
     setError(null);
-    setStep("pin");
+    setStep("last4");
   };
 
-  /* ------------------------------ PIN step ------------------------------ */
+  /* ---------------------------- last-4 step ------------------------------ */
 
-  const handlePinSubmit = async () => {
-    if (pinBusy || pin.length < 4 || !site || !client) return;
-    setPinBusy(true);
+  const handleLast4Submit = async () => {
+    if (verifyBusy || last4.length !== 4 || !site || !client) return;
+    setVerifyBusy(true);
     setError(null);
+    const typed = last4;
+    // The typed digits leave the screen state immediately, whatever happens.
+    setLast4("");
     try {
-      const result = await client.verifyKioskPin(token, employeeId.trim(), pin);
+      const result = await client.verifyKioskCredential(token, employeeNumber.trim(), typed);
       if (result.ok) {
-        const nextSession = { staffId: result.staffId, displayName: result.displayName };
+        const nextSession: Session = {
+          staffId: result.staffId,
+          displayName: result.displayName,
+          photoUrl: result.photoUrl,
+          pass: result.pass,
+        };
         setSession(nextSession);
-        setPin("");
         setLockedUntil(null);
         const suggestionPromise = client
           .suggestKioskShift(result.staffId, site.siteId)
           .catch(() => null);
-        const [nextStatus, nextSuggestion] = await Promise.all([
-          loadStatus(client, result.staffId, site.siteId),
+        // A2: reconcile before showing any state — flush/confirm the queue,
+        // then read this person's server-confirmed punches.
+        const [nextSuggestion] = await Promise.all([
           suggestionPromise,
+          syncNow().catch(() => undefined),
         ]);
-        setStatus(nextStatus);
+        await loadStatus(
+          client,
+          nextSession,
+          site.siteId,
+          nextSuggestion?.shiftLabel ?? null,
+        );
         setSuggestion(nextSuggestion);
         void loadIndividuals(client, site.siteId, nextSuggestion);
-        // Post-identity landing: the kiosk home (Time Clock + a read-only
-        // today view). The kiosk token is punch-scoped by design — it has no
-        // role and no app session — so clinical tiles (MAR, ISP, notes) are
-        // NOT offered here; those live in the signed-in mobile shell.
+        // Post-identity landing: the kiosk home with the staff photo (the
+        // "is this you?" check) + Time Clock and a read-only today view. The
+        // kiosk token is punch-scoped by design — it has no role and no app
+        // session — so clinical tiles (MAR, ISP, notes) are NOT offered here.
         setStep("home");
       } else if (result.reason === "locked") {
         setLockedUntil(result.lockedUntil ?? null);
-        setError(
-          result.lockedUntil
-            ? "Too many wrong PINs — this kiosk is locked for a bit."
-            : "Too many wrong PINs — this kiosk is locked. Ask your manager for help.",
-        );
+        setError(KIOSK_CREDENTIAL_MESSAGES.locked);
       } else if (result.reason === "bad_token") {
         setStep("invalid");
+      } else if (result.reason === "credential_missing") {
+        // No fallback: the credential cannot work until HR adds the last 4.
+        setEmployeeNumber("");
+        setStep("id");
+        setError(KIOSK_CREDENTIAL_MESSAGES.missing);
       } else {
         const left = result.attemptsLeft;
         setError(
           typeof left === "number"
-            ? `Incorrect PIN. ${left} ${left === 1 ? "try" : "tries"} left before lockout.`
-            : "Incorrect PIN. Try again.",
+            ? `${KIOSK_CREDENTIAL_MESSAGES.mismatch} ${left} ${left === 1 ? "try" : "tries"} left before this number is locked.`
+            : KIOSK_CREDENTIAL_MESSAGES.mismatch,
         );
-        setPin("");
       }
-    } catch {
-      setError("Something went wrong. Check the connection and try again.");
+    } catch (err) {
+      setError(
+        looksOffline(err)
+          ? KIOSK_CREDENTIAL_MESSAGES.offline
+          : "Something went wrong. Check the connection and try again.",
+      );
     } finally {
-      setPinBusy(false);
+      setVerifyBusy(false);
     }
   };
 
@@ -354,16 +470,7 @@ export default function KioskClockPage({ token }: { token: string }) {
 
   const beginClockOut = () => {
     setError(null);
-    setStep("attest");
-  };
-
-  const beginBreak = () => {
-    if (!status) return;
-    setError(null);
-    void submitPunch({
-      kind: status.onBreak ? "break_out" : "break_in",
-      attestation: null,
-    });
+    void submitPunch({ kind: "out" });
   };
 
   const beginTransfer = () => {
@@ -378,14 +485,7 @@ export default function KioskClockPage({ token }: { token: string }) {
 
   const confirmClockInDetails = () => {
     setError(null);
-    void submitPunch({ kind: transferMode ? "transfer" : "in", attestation: null });
-  };
-
-  const handleAttestation = (mealBreakTaken: boolean) => {
-    void submitPunch({
-      kind: "out",
-      attestation: { mealBreakTaken, askedAt: new Date().toISOString() },
-    });
+    void submitPunch({ kind: transferMode ? "transfer" : "in" });
   };
 
   /* --------------------------- punch submit ----------------------------- */
@@ -397,26 +497,48 @@ export default function KioskClockPage({ token }: { token: string }) {
     const evvKinds: KioskPunchKind[] = ["in", "transfer"];
     const input: KioskPunchInput = {
       staffId: session.staffId,
+      pass: session.pass,
       siteId: site.siteId,
       kind: nextIntent.kind,
       punchedAt,
       serviceType: evvKinds.includes(nextIntent.kind) && serviceType ? serviceType : null,
       individualId: evvKinds.includes(nextIntent.kind) && individualId ? individualId : null,
       // Verification ('kiosk_pin') and remote=false are stamped server-side
-      // by the submit_kiosk_punch RPC — the token authenticates the device.
+      // by the submit_kiosk_punch RPC — the token authenticates the device,
+      // the clock pass the person.
       offline: false,
-      attestation: nextIntent.attestation
-        ? serializeAttestation(nextIntent.attestation)
-        : null,
+      // T277: no break question on any punch — "not asked" is null.
+      attestation: null,
       note: nextIntent.kind === "transfer" ? "Service/individual transfer at kiosk" : null,
     };
     let offline = false;
+    let queueId: string | null = null;
     try {
       await client.submitKioskPunch(token, input);
-    } catch {
+    } catch (err) {
+      if (!looksOffline(err)) {
+        // The server answered and refused (already clocked in, sign-in
+        // expired, ...). Queuing it would show "saved on this kiosk" for a
+        // punch that will never sync — say why instead, and re-read the
+        // state so the buttons match the server.
+        setError(punchRefusalMessage(err));
+        setPunchBusy(false);
+        setStep("action");
+        try {
+          await loadStatus(client, session, site.siteId, suggestion?.shiftLabel ?? null);
+        } catch {
+          // Keep the current state; the refusal is already on screen.
+        }
+        return;
+      }
       try {
-        await enqueuePunch(input, token);
+        queueId = await enqueuePunch(input, token);
         offline = true;
+        // Show it as pending first, then try to deliver it right away: if
+        // the punch did reach the server (only the answer was lost), the
+        // pass confirms it and the note clears on screen.
+        await refreshCount();
+        void syncNow();
       } catch {
         // Queue unavailable too — the punch is still acknowledged on screen;
         // the failed submit is surfaced so staff can tell a manager.
@@ -450,16 +572,34 @@ export default function KioskClockPage({ token }: { token: string }) {
       kindLabel: PUNCH_KIND_LABELS[nextIntent.kind],
       time: formatClockTime(punchedAt),
       offline,
+      queueId,
     });
     setPunchBusy(false);
     setStep("confirm");
     // Refresh status for the next person at this kiosk.
     try {
-      await loadStatus(client, session.staffId, site.siteId);
+      await loadStatus(client, session, site.siteId, suggestion?.shiftLabel ?? null);
     } catch {
       // Non-fatal; the confirmation already went through.
     }
   };
+
+  /* ---- A2: keep the shown state in step with the queue ----
+   * When a sync pass confirms or delivers a queued punch, the pending list
+   * changes: the confirmation note flips from "saved on this kiosk" to
+   * "sent", and a signed-in person's status is re-read — no reload, no
+   * second sign-in. */
+  const confirmStillQueued =
+    confirmInfo?.queueId != null && pending.some((r) => r.id === confirmInfo.queueId);
+  const pendingKey = pending.map((r) => r.id).join(",");
+  useEffect(() => {
+    if (!client || !site || !session || !SIGNED_IN_STEPS.includes(step)) return;
+    void loadStatus(client, session, site.siteId, suggestion?.shiftLabel ?? null).catch(
+      () => undefined,
+    );
+    // Only queue changes trigger this re-read (the session/step are read
+    // as they are at that moment).
+  }, [pendingKey]);
 
   /* -------------------------------- render ------------------------------ */
 
@@ -497,7 +637,7 @@ export default function KioskClockPage({ token }: { token: string }) {
         {step === "id" && (
           <div className="kiosk-panel">
             <label className="kiosk-label" htmlFor="kiosk-employee-id">
-              Employee ID
+              Employee number
             </label>
             <input
               id="kiosk-employee-id"
@@ -505,8 +645,8 @@ export default function KioskClockPage({ token }: { token: string }) {
               type="text"
               inputMode="numeric"
               autoComplete="off"
-              value={employeeId}
-              onChange={(e) => setEmployeeId(e.target.value.replace(/\D/g, ""))}
+              value={employeeNumber}
+              onChange={(e) => setEmployeeNumber(e.target.value.replace(/\D/g, "").slice(0, 12))}
               onKeyDown={(e) => {
                 // IME-safe Enter (modern-web-guidance: ime-safe-enter-submit):
                 // an Enter that confirms an IME composition candidate must not
@@ -520,31 +660,32 @@ export default function KioskClockPage({ token }: { token: string }) {
                 )
                   handleIdContinue();
               }}
-              placeholder="Enter your ID"
+              placeholder="Enter your employee number"
             />
             <Keypad
-              label="Employee ID keypad"
-              onDigit={(d) => setEmployeeId((v) => (v + d).slice(0, 12))}
-              onBackspace={() => setEmployeeId((v) => v.slice(0, -1))}
-              onClear={() => setEmployeeId("")}
+              label="Employee number keypad"
+              onDigit={(d) => setEmployeeNumber((v) => (v + d).slice(0, 12))}
+              onBackspace={() => setEmployeeNumber((v) => v.slice(0, -1))}
+              onClear={() => setEmployeeNumber("")}
             />
             <button
               type="button"
               className="kiosk-btn kiosk-btn-primary"
               onClick={handleIdContinue}
-              disabled={!employeeId.trim()}
+              disabled={!employeeNumber.trim()}
             >
               Continue
             </button>
           </div>
         )}
 
-        {step === "pin" && (
+        {step === "last4" && (
           <div className="kiosk-panel">
-            <p className="kiosk-big">Enter your PIN</p>
-            <div className="kiosk-pin-dots" aria-label={`${pin.length} of up to 6 digits entered`}>
-              {[0, 1, 2, 3, 4, 5].map((i) => (
-                <span key={i} className={i < pin.length ? "on" : ""} />
+            <p className="kiosk-big">Last 4 of your Social Security number</p>
+            <p className="kiosk-muted">Employee number {employeeNumber}</p>
+            <div className="kiosk-pin-dots" aria-label={`${last4.length} of 4 digits entered`}>
+              {[0, 1, 2, 3].map((i) => (
+                <span key={i} className={i < last4.length ? "on" : ""} />
               ))}
             </div>
             {lockedUntil ? (
@@ -564,24 +705,24 @@ export default function KioskClockPage({ token }: { token: string }) {
             ) : (
               <>
                 <Keypad
-                  label="PIN keypad"
-                  onDigit={(d) => setPin((v) => (v + d).slice(0, 6))}
-                  onBackspace={() => setPin((v) => v.slice(0, -1))}
-                  onClear={() => setPin("")}
+                  label="Last 4 keypad"
+                  onDigit={(d) => setLast4((v) => (v + d).slice(0, 4))}
+                  onBackspace={() => setLast4((v) => v.slice(0, -1))}
+                  onClear={() => setLast4("")}
                 />
                 <button
                   type="button"
                   className="kiosk-btn kiosk-btn-primary"
-                  onClick={() => void handlePinSubmit()}
-                  disabled={pin.length < 4 || pinBusy}
+                  onClick={() => void handleLast4Submit()}
+                  disabled={last4.length !== 4 || verifyBusy}
                 >
-                  {pinBusy ? "Checking…" : "Verify PIN"}
+                  {verifyBusy ? "Checking…" : "Sign in"}
                 </button>
                 <button
                   type="button"
                   className="kiosk-btn kiosk-btn-ghost"
                   onClick={() => {
-                    setPin("");
+                    setLast4("");
                     setLockedUntil(null);
                     setError(null);
                     setStep("id");
@@ -596,7 +737,21 @@ export default function KioskClockPage({ token }: { token: string }) {
 
         {step === "home" && session && (
           <div className="kiosk-panel">
-            <p className="kiosk-big">Welcome, {session.displayName}</p>
+            <div className="kiosk-identity" data-testid="kiosk-identity">
+              {session.photoUrl ? (
+                <img
+                  className="kiosk-photo"
+                  src={session.photoUrl}
+                  alt={`Photo of ${session.displayName}`}
+                />
+              ) : (
+                <span className="kiosk-photo kiosk-photo-initials" role="img" aria-label={`No photo on file for ${session.displayName}`}>
+                  {initialsOf(session.displayName)}
+                </span>
+              )}
+              <p className="kiosk-big">Welcome, {session.displayName}</p>
+              <p className="kiosk-muted">Not you? Tap “Done / switch user”.</p>
+            </div>
             <p className="kiosk-muted">
               {siteName} ·{" "}
               {new Intl.DateTimeFormat("en-US", {
@@ -745,14 +900,6 @@ export default function KioskClockPage({ token }: { token: string }) {
               >
                 CLOCK OUT
               </button>
-              <button
-                type="button"
-                className="kiosk-btn kiosk-btn-break"
-                onClick={beginBreak}
-                disabled={!status?.clockedIn || punchBusy}
-              >
-                {status?.onBreak ? "END BREAK" : "BREAK"}
-              </button>
               {status?.clockedIn && (
                 <button
                   type="button"
@@ -874,37 +1021,6 @@ export default function KioskClockPage({ token }: { token: string }) {
           </div>
         )}
 
-        {step === "attest" && (
-          <div className="kiosk-panel">
-            <p className="kiosk-big">Did you take your 30-minute meal break?</p>
-            <div className="kiosk-actions">
-              <button
-                type="button"
-                className="kiosk-btn kiosk-btn-clockin"
-                onClick={() => handleAttestation(true)}
-                disabled={punchBusy}
-              >
-                YES
-              </button>
-              <button
-                type="button"
-                className="kiosk-btn kiosk-btn-clockout"
-                onClick={() => handleAttestation(false)}
-                disabled={punchBusy}
-              >
-                NO
-              </button>
-            </div>
-            <button
-              type="button"
-              className="kiosk-btn kiosk-btn-ghost"
-              onClick={() => setStep("action")}
-            >
-              Back
-            </button>
-          </div>
-        )}
-
         {step === "confirm" && confirmInfo && (
           <div className="kiosk-panel kiosk-confirm">
             <div className="kiosk-check" aria-hidden="true">
@@ -913,11 +1029,16 @@ export default function KioskClockPage({ token }: { token: string }) {
             <p className="kiosk-big">{confirmInfo.kindLabel}</p>
             <p className="kiosk-confirm-name">{confirmInfo.displayName}</p>
             <p className="kiosk-muted">{confirmInfo.time}</p>
-            {confirmInfo.offline && (
-              <p className="kiosk-note">
-                Saved on this kiosk — will sync when the connection returns.
-              </p>
-            )}
+            {confirmInfo.offline &&
+              (confirmStillQueued ? (
+                <p className="kiosk-note">
+                  Saved on this kiosk — will sync when the connection returns.
+                </p>
+              ) : (
+                <p className="kiosk-note" data-testid="kiosk-synced-note">
+                  Sent — it’s on your timecard now.
+                </p>
+              ))}
             <button
               type="button"
               className="kiosk-btn kiosk-btn-primary"

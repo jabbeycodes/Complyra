@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, printableWithin } from "../../data/openFile";
 import { drillExportScopeLabel, drillScheduleYearSummary } from "../../data/drillSchedule";
 import type { EmergencyDrill } from "../../data/monthlyChecks";
 import DrillScheduleGrid from "./DrillScheduleVisual";
@@ -53,11 +53,11 @@ export default function SiteDrillsSchedule({
     setBusy(mode);
     setError("");
     try {
-      const file = await api.downloadDrillSchedule({
+      const file = await printableWithin(() => api.downloadDrillSchedule({
         siteId,
         year,
         month: monthFilter === "all" ? null : monthFilter,
-      });
+      }));
       await openPrintable(file.name, file.blob, mode);
     } catch (err) {
       setError(

@@ -4,6 +4,7 @@ import { chicagoShiftInstants } from "./coverageWeek";
 import {
   checkAssignment,
   overrideNote,
+  shiftNotesForDisplay,
   planBulkRows,
   weekHoursFor,
   weekHoursSummary,
@@ -145,4 +146,37 @@ test("the week summary lists only people with hours, busiest first", () => {
     ["Alex Morgan", 48, "overtime"],
     ["Taylor Reed", 8, "ok"],
   ]);
+});
+
+test("an edit replaces the saved shift exactly once as its duration changes", () => {
+  const overnight = shift("staff", "2026-11-27", "22:00", "06:00");
+  for (const base of [[shift("staff", "2026-11-22", "06:00", "14:00")], fortyHours("staff")]) {
+    const existingHours = base.length * 8;
+    for (const [end, duration] of [["06:00", 8], ["05:00", 7]] as const) {
+      const result = check({
+        ...chicagoShiftInstants("2026-11-27", "22:00", end),
+        staffId: "staff",
+        staffName: "Test staff member",
+        shiftId: overnight.id,
+        agencyShifts: [...base, overnight],
+      });
+      assert.equal(result.weekHours, existingHours + duration);
+      assert.deepEqual(result.blockers, []);
+    }
+  }
+});
+
+test("a Sunday start belongs to the new Sunday-based work week", () => {
+  const saturday = shift("staff", "2026-11-28", "22:00", "06:00");
+  const sunday = shift("staff", "2026-11-29", "06:00", "14:00");
+  assert.equal(weekHoursFor([saturday, sunday], "staff", "2026-11-29"), 8);
+});
+
+test("overtime reasons carry no approval claim, including legacy generated notes", () => {
+  const reason = "Covering the overnight shift";
+  assert.equal(overrideNote(["overtime"], reason), `Overtime reason: ${reason}`);
+  assert.equal(
+    shiftNotesForDisplay(`Overtime approved · Working approved time off: ${reason}`),
+    `Overtime reason · Working approved time off: ${reason}`,
+  );
 });

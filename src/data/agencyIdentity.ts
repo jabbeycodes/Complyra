@@ -13,7 +13,18 @@ export const agencyIdentityFields = [
   { key: "email", column: "email", label: "Email", type: "email" },
   { key: "providerType", column: "provider_type", label: "Provider type", type: "text" },
   { key: "licenseNumber", column: "license_number", label: "DMH or license number", type: "text" },
-  { key: "timezone", column: "timezone", label: "Timezone", type: "text" },
+  { key: "timezone", column: "timezone", label: "Time zone", type: "text" },
+] as const;
+
+/** The US zones, by the names people use. */
+export const AGENCY_TIMEZONES = [
+  { value: "America/New_York", label: "Eastern time" },
+  { value: "America/Chicago", label: "Central time" },
+  { value: "America/Denver", label: "Mountain time" },
+  { value: "America/Phoenix", label: "Arizona time" },
+  { value: "America/Los_Angeles", label: "Pacific time" },
+  { value: "America/Anchorage", label: "Alaska time" },
+  { value: "Pacific/Honolulu", label: "Hawaii time" },
 ] as const;
 
 export function normalizeAgencyIdentity(value: Partial<AgencyIdentity> = {}): AgencyIdentity {

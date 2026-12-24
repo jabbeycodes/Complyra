@@ -122,7 +122,9 @@ function BaseSignatureField({
         // onVerified so the user never loses their place.
         setReauthOpen(true);
       } else {
-        const message = (err as Error).message;
+        const message = typeof err === "string"
+          ? err
+          : (err as Error | null | undefined)?.message ?? "";
         setError(formatSignError?.(message) ?? message);
       }
     } finally {

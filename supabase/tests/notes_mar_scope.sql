@@ -107,6 +107,8 @@ select lives_ok($$insert into med_dose_marks(agency_id,individual_id,medication_
 select is((select marked_by::text from med_dose_marks where medication_id='f1200000-0000-0000-0000-000000000001'),'d1000000-0000-0000-0000-000000000002',
   'MAR recorder is forced to the signed-in user');
 
+-- T616: a correction carries a reason (correct_med_dose_mark sets this for its statement).
+select set_config('complyra.mar_correction_reason','Charted the wrong outcome',true);
 select lives_ok($$update med_dose_marks set status='missed' where medication_id='f1200000-0000-0000-0000-000000000001'$$,
   'DSP can correct a mark');
 select is((select count(*)::int from med_dose_mark_history where medication_id='f1200000-0000-0000-0000-000000000001' and status='given'),1,

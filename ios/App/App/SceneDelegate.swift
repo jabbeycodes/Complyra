@@ -30,12 +30,15 @@ class MainViewController: CAPBridgeViewController {
     }
 }
 
-/// System print dialog for the current page (a web view has no window.print).
+/// System print dialog for the current page (a web view has no window.print),
+/// and (T546) for a generated PDF file, so "Print" opens the print dialog
+/// instead of a dead tap.
 class PagePrinter: CAPPlugin, CAPBridgedPlugin {
     let identifier = "PagePrinter"
     let jsName = "PagePrinter"
     let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "print", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "print", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "printFile", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func print(_ call: CAPPluginCall) {
@@ -45,6 +48,7 @@ class PagePrinter: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let controller = UIPrintInteractionController.shared
+            controller.printingItem = nil
             controller.printFormatter = webView.viewPrintFormatter()
             controller.present(animated: true) { _, _, error in
                 if let error = error {
@@ -52,6 +56,40 @@ class PagePrinter: CAPPlugin, CAPBridgedPlugin {
                 } else {
                     call.resolve()
                 }
+            }
+        }
+    }
+
+    /// T546: print a file the app wrote to its cache (a generated PDF).
+    /// Color output, so a photo on the sheet prints in color. Rejects when
+    /// the dialog cannot open, so the web side falls back to the share sheet.
+    @objc func printFile(_ call: CAPPluginCall) {
+        guard let path = call.getString("url"), let url = URL(string: path) else {
+            call.reject("No file to print")
+            return
+        }
+        DispatchQueue.main.async {
+            guard UIPrintInteractionController.canPrint(url) else {
+                call.reject("This file cannot be printed")
+                return
+            }
+            let info = UIPrintInfo(dictionary: nil)
+            info.outputType = .general
+            info.jobName = call.getString("title") ?? url.lastPathComponent
+            let controller = UIPrintInteractionController.shared
+            controller.printFormatter = nil
+            controller.printPageRenderer = nil
+            controller.printInfo = info
+            controller.printingItem = url
+            let shown = controller.present(animated: true) { _, completed, error in
+                if let error = error {
+                    call.reject(error.localizedDescription)
+                } else {
+                    call.resolve(["completed": completed])
+                }
+            }
+            if !shown {
+                call.reject("The print dialog could not open")
             }
         }
     }

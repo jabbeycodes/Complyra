@@ -2,8 +2,13 @@
  * The MAR monthly grid — a pure projection of the records the daily MAR
  * already writes. No new storage: every cell is read from
  *
- *  - dose marks (Given / Missed / LOA / On hold), one per med × day × time,
- *  - dose exceptions (Refused / Held) recorded against a med on a day,
+ *  - dose marks (Given / Missed / LOA / On hold / Refused / Held / Wasted),
+ *    one per med × day × time (T614: Wasted is an outcome too),
+ *  - dose exceptions (Refused / Held / Wasted) recorded against a med on a day. Since
+ *    T545 a Refused/Held save writes a mark for the slot AND an exception
+ *    (reason, pills); the pair is one event (pairMarksWithExceptions). An
+ *    exception with no mark (older records, the chart's inventory card)
+ *    still fills the earliest unmarked dose that day,
  *  - PRN dose logs (one per PRN administration),
  *  - prescriber orders, for the days a med was on order.
  *
@@ -12,6 +17,7 @@
  * "Not due" vs "No record" for a dose without a mark uses the agency's own
  * dose window (medication.window_after_minutes), never a hard-coded hour.
  */
+import { agencyDayMinutes, doseSlotScheduled, type DoseScheduleStart } from "./doseSchedule";
 import type {
   MedDoseException,
   MedDoseMark,
@@ -20,6 +26,41 @@ import type {
   PrnDoseLog,
 } from "./types";
 
+/**
+ * T545: pair each Refused/Held dose mark with the exception row saved with
+ * it (same medication, day and kind; in order — earliest dose time with
+ * the earliest exception), so one refusal reads once with its reason and
+ * is never counted twice. Exceptions left over had no mark: they are the
+ * older day-level records, shown and filled as before.
+ */
+export function pairMarksWithExceptions(
+  marks: MedDoseMark[],
+  exceptions: MedDoseException[],
+): { byMarkId: Map<string, MedDoseException>; unpaired: MedDoseException[] } {
+  const byMarkId = new Map<string, MedDoseException>();
+  const pool = new Map<string, MedDoseException[]>();
+  for (const exception of [...exceptions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    const key = `${exception.medicationId}|${exception.occurredOn}|${exception.kind}`;
+    const list = pool.get(key) ?? [];
+    list.push(exception);
+    pool.set(key, list);
+  }
+  const paired = new Set<string>();
+  const exceptionMarks = marks
+    .filter(
+      (mark) => mark.status === "refused" || mark.status === "held" || mark.status === "wasted",
+    )
+    .sort((a, b) => a.doseTime.localeCompare(b.doseTime));
+  for (const mark of exceptionMarks) {
+    const list = pool.get(`${mark.medicationId}|${mark.doseDate.slice(0, 10)}|${mark.status}`);
+    const match = list?.shift();
+    if (!match) continue;
+    byMarkId.set(mark.id, match);
+    paired.add(match.id);
+  }
+  return { byMarkId, unpaired: exceptions.filter((exception) => !paired.has(exception.id)) };
+}
+
 export type MarCellStatus =
   | "given"
   | "missed"
@@ -27,6 +68,7 @@ export type MarCellStatus =
   | "on_hold"
   | "refused"
   | "held"
+  | "wasted"
   | "prn"
   /** Before the order started, after it ended, or a day with no PRN dose. */
   | "not_ordered"
@@ -84,6 +126,11 @@ export interface MarMonth {
     given: number;
     missed: number;
     refused: number;
+    /** T614: Held / Wasted / On hold / LOA outcomes are counted, not hidden. */
+    held: number;
+    wasted: number;
+    onHold: number;
+    loa: number;
     noRecord: number;
     prn: number;
   };
@@ -96,6 +143,7 @@ export const MAR_CELL_LABEL: Record<MarCellStatus, string> = {
   on_hold: "On hold",
   refused: "Refused",
   held: "Held",
+  wasted: "Wasted",
   prn: "PRN given",
   not_ordered: "Not on order",
   not_due: "Not due",
@@ -110,6 +158,7 @@ export const MAR_CELL_CODE: Record<MarCellStatus, string> = {
   on_hold: "OH",
   refused: "R",
   held: "H",
+  wasted: "W",
   prn: "P",
   not_ordered: "",
   not_due: "",
@@ -122,12 +171,28 @@ export const MAR_LEGEND: MarCellStatus[] = [
   "prn",
   "refused",
   "held",
+  "wasted",
   "missed",
   "loa",
   "on_hold",
   "no_record",
   "not_due",
 ];
+
+/**
+ * Plain definitions printed under the legend, so "Held" (H) and "On hold"
+ * (OH) never read as the same thing (sim 2026-12-21). Industry usage: a
+ * hold is a clinical decision for one dose; "on hold" is the order itself
+ * paused by the prescriber.
+ */
+export const MAR_CELL_DEFINITION: Partial<Record<MarCellStatus, string>> = {
+  refused: "The person said no to this dose.",
+  held: "Staff or the nurse held back this one dose for a reason (for example, a low pulse).",
+  wasted: "The dose was prepared but lost — dropped, spat out, or spoiled — and not given.",
+  on_hold: "The prescriber has paused this medication; no dose was due.",
+  loa: "The person was away from the home (leave of absence).",
+  missed: "The dose was not given and should have been.",
+};
 
 /** "2026-11" → every ISO date in that month. */
 export function monthDays(month: string): string[] {
@@ -175,16 +240,25 @@ function formatDoseTime(hhmm: string): string {
   return `${hour12}:${String(minutes % 60).padStart(2, "0")} ${hour24 < 12 ? "AM" : "PM"}`;
 }
 
-interface MedInfo {
+interface MedInfo extends DoseScheduleStart {
   medicationId: string;
   name: string;
   strength: string;
   kind: "scheduled" | "prn";
   doseTimes: string[];
   offMar: boolean;
-  /** First day the med is on order (inclusive); null = no known start. */
+  /**
+   * The days the med is on order: one span per non-draft order (start date
+   * to discontinue day, inclusive). A med discontinued and re-added under
+   * the same medication carries both orders, so the re-added order's start
+   * date counts (T490). Bounds: null startsOn = no known start, null
+   * endsOn = open-ended.
+   */
+  spans: OrderSpan[];
+}
+
+interface OrderSpan {
   startsOn: string | null;
-  /** Last day the med is on order (inclusive); null = open-ended. */
   endsOn: string | null;
 }
 
@@ -214,12 +288,43 @@ function inferredStart(view: MedInventoryView, marks: MedDoseMark[]): string | n
   return dates.sort()[0] ?? null;
 }
 
+/**
+ * T490: where a med's span starts when no order is in hand. DSP seats
+ * cannot read medication_orders (RLS keeps them MAR-only), so the grid
+ * receives no orders there. The activated order's start date still reaches
+ * every seat: the activation trigger stamps it on the inventory row as
+ * first_dose_date (private.med_first_due_dose / firstDueDose), the same
+ * value the Day view schedules from. Only when nothing was stamped (meds
+ * set up off-order, or activated before T119) does the earliest delivery /
+ * mark stand in — keying the span to a delivery counted on the activation
+ * day is what hid the first day of a back-dated order on the DSP Month.
+ */
+function unreadOrderStart(view: MedInventoryView, marks: MedDoseMark[]): string | null {
+  if (view.firstDoseDate) return view.firstDoseDate.slice(0, 10);
+  return inferredStart(view, marks);
+}
+
+function agencyDayOf(iso: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso.slice(0, 10) : agencyDayMinutes(parsed).date;
+}
+
 function medInfos(input: BuildMarMonthInput): MedInfo[] {
   const orders = input.orders ?? [];
-  const orderFor = (medicationId: string) =>
+  const ordersFor = (medicationId: string) =>
     orders
       .filter((order) => order.medicationId === medicationId && order.status !== "draft")
-      .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const orderFor = (medicationId: string) => ordersFor(medicationId)[0];
+  const spansFor = (medicationId: string, fallbackStart: string | null): OrderSpan[] => {
+    const list = ordersFor(medicationId);
+    if (list.length === 0) return [{ startsOn: fallbackStart, endsOn: null }];
+    return list.map((order) => ({
+      startsOn: order.startDate?.slice(0, 10) ?? null,
+      endsOn: order.discontinuedAt ? agencyDayOf(order.discontinuedAt) : null,
+    }));
+  };
   const infos = new Map<string, MedInfo>();
   for (const view of input.inventory) {
     const order = orderFor(view.medicationId);
@@ -230,8 +335,9 @@ function medInfos(input: BuildMarMonthInput): MedInfo[] {
       kind: view.kind,
       doseTimes: [...view.doseTimes].sort(),
       offMar: false,
-      startsOn: order?.startDate?.slice(0, 10) ?? inferredStart(view, input.marks),
-      endsOn: order?.discontinuedAt ? order.discontinuedAt.slice(0, 10) : null,
+      spans: spansFor(view.medicationId, order ? null : unreadOrderStart(view, input.marks)),
+      firstDoseDate: view.firstDoseDate ?? null,
+      firstDoseTime: view.firstDoseTime ?? null,
     });
   }
   // Records for a med no longer on the MAR (discontinued) still belong on
@@ -256,8 +362,7 @@ function medInfos(input: BuildMarMonthInput): MedInfo[] {
       kind: isPrn ? "prn" : "scheduled",
       doseTimes: markTimes,
       offMar: true,
-      startsOn: order?.startDate?.slice(0, 10) ?? null,
-      endsOn: order?.discontinuedAt ? order.discontinuedAt.slice(0, 10) : null,
+      spans: spansFor(medicationId, null),
     });
   }
   return [...infos.values()].sort((a, b) => {
@@ -292,16 +397,20 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
   for (const mark of marks) {
     markByKey.set(`${mark.medicationId}|${mark.doseDate}|${mark.doseTime}`, mark);
   }
+  const monthExceptions = input.inventory.flatMap((view) =>
+    (view.doseExceptions ?? []).filter(
+      (exception) =>
+        inMonth(exception.occurredOn) &&
+        (exception.kind === "refused" || exception.kind === "held" || exception.kind === "wasted"),
+    ),
+  );
+  const { byMarkId: markException, unpaired } = pairMarksWithExceptions(marks, monthExceptions);
   const exceptionsByMedDay = new Map<string, MedDoseException[]>();
-  for (const view of input.inventory) {
-    for (const exception of view.doseExceptions ?? []) {
-      if (!inMonth(exception.occurredOn)) continue;
-      if (exception.kind !== "refused" && exception.kind !== "held") continue;
-      const key = `${exception.medicationId}|${exception.occurredOn}`;
-      const list = exceptionsByMedDay.get(key) ?? [];
-      list.push(exception);
-      exceptionsByMedDay.set(key, list);
-    }
+  for (const exception of unpaired) {
+    const key = `${exception.medicationId}|${exception.occurredOn}`;
+    const list = exceptionsByMedDay.get(key) ?? [];
+    list.push(exception);
+    exceptionsByMedDay.set(key, list);
   }
 
   const staff = new Map<string, string>();
@@ -316,7 +425,9 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
   const rows: MarMonthRow[] = [];
   for (const med of medInfos({ ...input, marks, prnLogs })) {
     const onOrder = (date: string) =>
-      (!med.startsOn || date >= med.startsOn) && (!med.endsOn || date <= med.endsOn);
+      med.spans.some(
+        (span) => (!span.startsOn || date >= span.startsOn) && (!span.endsOn || date <= span.endsOn),
+      );
 
     if (med.kind === "prn") {
       const cells = days.map((date) => {
@@ -366,6 +477,7 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
       for (const doseTime of med.doseTimes) {
         if (pending.length === 0) break;
         if (markByKey.has(`${med.medicationId}|${date}|${doseTime}`)) continue;
+        if (!doseSlotScheduled(med, date, doseTime)) continue;
         exceptionFill.set(`${date}|${doseTime}`, pending.shift()!);
       }
     }
@@ -382,13 +494,16 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
           if (mark.status === "given") given += 1;
           const initials = noteStaff(mark.markedByName);
           const late = Boolean(mark.late);
+          const paired = markException.get(mark.id);
           return {
             date,
             status: mark.status,
             code: MAR_CELL_CODE[mark.status],
             detail: `${MAR_CELL_LABEL[mark.status]} at ${timeText} by ${
               mark.markedByName || "staff"
-            }${late ? ` · Late${mark.lateReason ? `: ${mark.lateReason}` : ""}` : ""}`,
+            }${paired ? ` · ${paired.reason}` : ""}${
+              late ? ` · Late${mark.lateReason ? `: ${mark.lateReason}` : ""}` : ""
+            }`,
             initials,
             late,
             prnCount: 0,
@@ -397,7 +512,7 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
         const exception = exceptionFill.get(`${date}|${doseTime}`);
         if (exception) {
           due += 1;
-          const kind: MarCellStatus = exception.kind === "held" ? "held" : "refused";
+          const kind: MarCellStatus = exception.kind;
           return {
             date,
             status: kind,
@@ -409,6 +524,10 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
           };
         }
         if (!onOrder(date)) return blankCell(date, "not_ordered", "Not on order this day");
+        // T119: a slot before the activated order's first dose was never owed.
+        if (!doseSlotScheduled(med, date, doseTime)) {
+          return blankCell(date, "not_ordered", `Before the first scheduled dose · ${timeText}`);
+        }
         const future =
           date > input.todayIso ||
           (date === input.todayIso &&
@@ -451,6 +570,10 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
       given: rows.reduce((sum, row) => sum + (row.kind === "scheduled" ? row.givenCount : 0), 0),
       missed: count("missed"),
       refused: count("refused"),
+      held: count("held"),
+      wasted: count("wasted"),
+      onHold: count("on_hold"),
+      loa: count("loa"),
       noRecord: count("no_record"),
       prn: rows.reduce((sum, row) => sum + (row.kind === "prn" ? row.givenCount : 0), 0),
     },

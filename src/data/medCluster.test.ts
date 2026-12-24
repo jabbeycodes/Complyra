@@ -17,6 +17,10 @@ import {
 } from "./complianceStatus";
 import { medCountdown } from "../features/mobile/medcount";
 
+/** D61: a prescription (script) on file, so activation is not refused for a missing script. */
+const testScript = () => new File(["%PDF-1.4"], "script.pdf", { type: "application/pdf" });
+
+
 const pw: string = DEMO_PASSWORD;
 
 function login(username: string) {
@@ -212,6 +216,7 @@ test("activation requires the first count and records it as the first delivery",
   const ellis = workspace.individuals.find((p) => p.name.includes("Ellis"))!;
 
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: ellis.id,
     medicationName: "Testavir",
     dose: "10 mg",
@@ -308,6 +313,7 @@ test("supply badges: stocked is never Expired, zero stock is Out of stock", asyn
   const workspace = await nurseApi.loadWorkspace(session);
   const person = workspace.individuals.find((p) => p.name.includes("Ellis"))!;
   const draft = await nurseApi.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: person.id,
     medicationName: "Zerocet",
     dose: "5 mg",

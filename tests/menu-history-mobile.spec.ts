@@ -68,7 +68,9 @@ test("history + voided surface fits 390px with no horizontal overflow", async ({
   await menu.getByLabel("Reason for voiding").fill("Recorded against the wrong day");
   await menu.getByRole("button", { name: "Void entry" }).click();
   await menu.getByRole("button", { name: /Voided this week \(1\)/ }).click();
-  await expect(menu).toContainText("Voided by Alex Morgan: Recorded against the wrong day");
+  await expect(menu).toContainText(
+    /Voided [A-Z][a-z]+ \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M by Alex Morgan: Recorded against the wrong day/,
+  );
 
   const overflow = await page.evaluate(() => {
     const el = document.querySelector(".menu-card") as HTMLElement;

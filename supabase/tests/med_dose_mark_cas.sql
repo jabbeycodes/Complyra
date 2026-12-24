@@ -49,14 +49,14 @@ insert into med_dose_marks(id,agency_id,individual_id,medication_id,dose_date,do
 select set_config('cas.base', (select marked_at::text from med_dose_marks where id='f2800000-0000-0000-0000-0000000000a1'), true);
 
 select has_function('public', 'correct_med_dose_mark',
-  ARRAY['uuid','timestamptz','text','boolean','text'],
+  ARRAY['uuid','timestamptz','text','boolean','text','text'],
   'the correction CAS RPC exists with the expected signature');
 
 -- Corrector 1: the house manager corrects from the shared base — wins.
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2800000-0000-0000-0000-000000000001"}',true);
 select lives_ok(
-  $$select public.correct_med_dose_mark('f2800000-0000-0000-0000-0000000000a1', current_setting('cas.base')::timestamptz, 'missed', true, 'Corrected by HM')$$,
+  $$select public.correct_med_dose_mark('f2800000-0000-0000-0000-0000000000a1', current_setting('cas.base')::timestamptz, 'missed', true, 'Corrected by HM', 'Wrong dose charted')$$,
   'corrector 1 (HM) corrects from the shared base');
 
 set local role service_role;
@@ -80,7 +80,7 @@ select set_config('cas.winner', (select marked_at::text from med_dose_marks wher
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2800000-0000-0000-0000-000000000003"}',true);
 select throws_ok(
-  $$select public.correct_med_dose_mark('f2800000-0000-0000-0000-0000000000a1', current_setting('cas.base')::timestamptz, 'given', true, 'Corrected by nurse')$$,
+  $$select public.correct_med_dose_mark('f2800000-0000-0000-0000-0000000000a1', current_setting('cas.base')::timestamptz, 'given', true, 'Corrected by nurse', 'Dose was given')$$,
   'P0001', 'DOSE_MARK_CONFLICT',
   'corrector 2 (nurse) racing on the stale base is refused with DOSE_MARK_CONFLICT');
 
@@ -98,7 +98,7 @@ select is((select count(*)::int from med_dose_mark_history where mark_id='f28000
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2800000-0000-0000-0000-000000000003"}',true);
 select lives_ok(
-  $$select public.correct_med_dose_mark('f2800000-0000-0000-0000-0000000000a1', current_setting('cas.winner')::timestamptz, 'given', true, 'Corrected by nurse after reload')$$,
+  $$select public.correct_med_dose_mark('f2800000-0000-0000-0000-0000000000a1', current_setting('cas.winner')::timestamptz, 'given', true, 'Corrected by nurse after reload', 'Dose was given')$$,
   'corrector 2 corrects deliberately from the fresh base');
 
 set local role service_role;

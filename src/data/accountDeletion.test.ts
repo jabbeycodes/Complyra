@@ -35,6 +35,11 @@ test("a staff member deletes their account: signed out, sign-in gone, records ke
   assert.equal(profile.email, `deleted-${me.userId}@deleted.invalid`);
   assert.equal(profile.fullName, me.fullName, "name stays for signed records");
   assert.equal(seed.memberships.filter((m) => m.userId === me.userId).length, 0);
+  assert.equal(seed.assignments.filter((a) => a.userId === me.userId).length, 0, "assignments are removed");
+  assert.ok(
+    seed.staffAssignmentHistory?.some((h) => h.userId === me.userId && h.reason === "account_deleted"),
+    "removed assignments are archived as account_deleted",
+  );
   assert.ok(seed.audit.some((a) => a.id === "signed-1"), "signed records stay");
   assert.ok(seed.audit.some((a) => a.action === "account.deleted" && a.targetId === me.userId));
   await assert.rejects(() => api.signIn({ agencyCode: code, username: "jordan.lee", password: PASSWORD }));

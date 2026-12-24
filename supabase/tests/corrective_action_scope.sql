@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(21);
+select plan(22);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- Corrective-action site scope (migration 20261031170000, reviewer
@@ -30,7 +30,8 @@ insert into auth.users(id,email) values
  ('d5000000-0000-0000-0000-000000000006','ca-dsp-b@example.invalid'),
  ('d5000000-0000-0000-0000-000000000007','ca-auditor@example.invalid'),
  ('d5000000-0000-0000-0000-000000000008','ca-floater@example.invalid'),
- ('d5000000-0000-0000-0000-000000000009','ca-former@example.invalid');
+ ('d5000000-0000-0000-0000-000000000009','ca-former@example.invalid'),
+ ('d5000000-0000-0000-0000-000000000010','ca-house-floater@example.invalid');
 update profiles set must_change_password=false where id::text like 'd5000000-%';
 update profiles set home_agency_id='a5000000-0000-0000-0000-000000000001'
  where id::text like 'd5000000-%';
@@ -43,7 +44,8 @@ insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000006','dsp','dsp','c5000000-0000-0000-0000-000000000002'),
  ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000007','auditor','auditor',null),
  ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000008','dsp','dsp','c5000000-0000-0000-0000-000000000002'),
- ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000009','dsp','dsp',null);
+ ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000009','dsp','dsp',null),
+ ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000010','dsp','dsp','c5000000-0000-0000-0000-000000000002');
 
 -- This fixture agency's administrator has enabled corrective-action
 -- management for house managers (the post-migration opt-in state).
@@ -56,10 +58,14 @@ update agency_roles
 insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
  ('e5000000-0000-0000-0000-000000000001','a5000000-0000-0000-0000-000000000001','c5000000-0000-0000-0000-000000000001','Home A person','1980-01-01');
 insert into staff_assignments(agency_id,user_id,individual_id,site_id,starts_on,ends_on) values
- -- floater: membership home is B, ACTIVE assignment to the Home A person.
+ -- floater: membership home is B, ACTIVE assignment to ONE Home A person.
  ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000008','e5000000-0000-0000-0000-000000000001',null,'2026-01-01',null),
- -- former: assignment to the Home A person ENDED in 2020.
- ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000009','e5000000-0000-0000-0000-000000000001',null,'2020-01-01','2020-06-01');
+ -- house floater: membership home is B, ACTIVE assignment to the whole of Home A.
+ ('a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000010',null,'c5000000-0000-0000-0000-000000000001','2026-01-01',null);
+-- former: assignment to the Home A person ENDED in 2020. Since D68
+-- (assignments are on/off) an ended assignment lives only in history.
+insert into staff_assignment_history(id,agency_id,user_id,individual_id,site_id,removed_at,reason,legacy_starts_on,legacy_ends_on) values
+ ('f5000000-0000-0000-0000-0000000000a9','a5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000009','e5000000-0000-0000-0000-000000000001',null,'2020-06-02','migrated_ended','2020-01-01','2020-06-01');
 
 -- Fixture actions (service role): one per home + one agency-level.
 insert into corrective_actions(id,agency_id,title,assigned_to_user_id,site_id,created_by_user_id) values
@@ -140,16 +146,22 @@ select is((select title from corrective_actions where id='f5000000-0000-0000-000
 set local role authenticated;
 
 -- Assignee placement at the database boundary (as administrator):
--- ended assignments and wrong-home staff are refused; an ACTIVE
--- assignment through an Individual places the assignee at the home.
+-- ended assignments and wrong-home staff are refused; an ACTIVE HOUSE
+-- assignment places the assignee at the home. D68 retest: a one-person
+-- assignment covers that person only — it does not place the staffer at
+-- the house, so a house's corrective action cannot be assigned to them.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5000000-0000-0000-0000-000000000001"}',true);
 select throws_like($$insert into corrective_actions(agency_id,title,site_id,assigned_to_user_id,created_by_user_id)
   values ('a5000000-0000-0000-0000-000000000001','Former assignee','c5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000009','d5000000-0000-0000-0000-000000000001')$$,
   '%work at that home%',
   'an assignee whose assignment has ENDED is refused');
-select lives_ok($$insert into corrective_actions(agency_id,title,site_id,assigned_to_user_id,created_by_user_id)
+select throws_like($$insert into corrective_actions(agency_id,title,site_id,assigned_to_user_id,created_by_user_id)
   values ('a5000000-0000-0000-0000-000000000001','Floater assignee','c5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000008','d5000000-0000-0000-0000-000000000001')$$,
-  'an assignee with an ACTIVE assignment at the home is accepted');
+  '%work at that home%',
+  'D68 retest: an assignee with only a one-person assignment there is refused (it does not place them at the house)');
+select lives_ok($$insert into corrective_actions(agency_id,title,site_id,assigned_to_user_id,created_by_user_id)
+  values ('a5000000-0000-0000-0000-000000000001','House floater assignee','c5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000010','d5000000-0000-0000-0000-000000000001')$$,
+  'an assignee with an ACTIVE house assignment at the home is accepted');
 select throws_like($$insert into corrective_actions(agency_id,title,site_id,assigned_to_user_id,created_by_user_id)
   values ('a5000000-0000-0000-0000-000000000001','Wrong-home assignee','c5000000-0000-0000-0000-000000000001','d5000000-0000-0000-0000-000000000006','d5000000-0000-0000-0000-000000000001')$$,
   '%work at that home%',

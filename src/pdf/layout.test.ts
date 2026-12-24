@@ -13,6 +13,7 @@ import {
   placeBlock,
   renderTable,
   reserve,
+  wrapText,
 } from "./layout";
 
 test("placeBlock keeps a block on the page when it fits", () => {
@@ -111,4 +112,17 @@ test("renderTable repeats the header on every continuation page", () => {
   // The header label recurs on each page in addition to the row cells.
   assert.ok(headerHits >= rows.length + pages, "header repeats per page");
   assert.ok(y < PAGE_BOTTOM);
+});
+
+test("T706: table text never draws past its column", () => {
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  doc.setFont("helvetica", "normal").setFontSize(10.5);
+  const words = "Two Tums AM To Tea Water AVOID TOMATOES Yogurt Toast, Tapioca, WATER NECTAR LAYER TAVERN".split(" ");
+  const text = Array.from({ length: 400 }, (_, i) => words[(i * i * 7 + i * 3) % words.length]).join(" ");
+  // What the PDF draws: glyph after glyph, with no kerning.
+  const drawn = (line: string) => [...line].reduce((sum, char) => sum + doc.getTextWidth(char), 0);
+  assert.ok(Math.max(...(doc.splitTextToSize(text, 300) as string[]).map(drawn)) > 300, "jsPDF alone overflows");
+  const lines = wrapText(doc, text, 300);
+  assert.ok(Math.max(...lines.map(drawn)) <= 300);
+  assert.equal(lines.join(" "), text, "no word is lost");
 });

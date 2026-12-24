@@ -11,7 +11,8 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "../data/permissions";
-import { PERMISSION_GROUPS, permissionChanges, searchPermissionGroups } from "./roles/permissionGroups";
+import { PERMISSION_GROUPS, defaultEditorPermissions, permissionChanges, searchPermissionGroups } from "./roles/permissionGroups";
+import { canResetStaffPassword } from "../data/passwordRecovery";
 import "./roles/roles.css";
 
 export default function RolesAccessPage({
@@ -31,6 +32,7 @@ export default function RolesAccessPage({
     workspace?.roles.find((row) => row.key === selected) ??
     ROLE_TEMPLATE_BY_KEY[selected];
   const permissions = draft ?? role.permissions;
+  const resetEnabled = canResetStaffPassword(selected);
   const { added, removed } = permissionChanges(role.permissions, permissions);
   const dirty = added.length + removed.length > 0;
   const groups = searchPermissionGroups(query);
@@ -45,7 +47,7 @@ export default function RolesAccessPage({
   function toggle(key: PermissionKey) {
     // Administrator-locked template permissions (canonical:
     // isTemplatePermissionLocked) can never be stripped.
-    if (isTemplatePermissionLocked(selected, key)) return;
+    if (key === "members.reset_password" || isTemplatePermissionLocked(selected, key)) return;
     setDraft({ ...permissions, [key]: !permissions[key] });
   }
 
@@ -69,6 +71,10 @@ export default function RolesAccessPage({
       <PageHeading title="Roles & access" description="What each role can do. A change applies to everyone who holds the role." />
       <div className="role-layout">
         <section className="panel role-list">
+          {(workspace?.roles ?? []).length === 0 && (
+            // T630: never a blank column while the roles load.
+            <Empty loading title="Loading roles…" text="The agency's roles appear here." />
+          )}
           {(workspace?.roles ?? []).map((row) => (
             <button
               key={row.key}
@@ -101,7 +107,7 @@ export default function RolesAccessPage({
               className="button"
               type="button"
               disabled={busy}
-              onClick={() => setDraft(defaultPermissions(selected))}
+              onClick={() => setDraft(defaultEditorPermissions(role.permissions, defaultPermissions(selected)))}
             >
               <RotateCcw size={16} /> Use default access
             </button>
@@ -110,30 +116,43 @@ export default function RolesAccessPage({
             <span>Find a permission</span>
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="For example, time off" />
           </label>
-          {groups.length === 0 && <Empty title="No permissions match" mark="quiet" />}
+          {groups.length === 0 && (
+            // T630: say what was searched and clear it in one tap.
+            <Empty
+              title={`No permissions match \u201c${query.trim()}\u201d`}
+              text="Try one plain word, such as schedule, medication or time off. Every permission is listed when the search is clear."
+              actions={
+                <button type="button" className="button" onClick={() => setQuery("")}>
+                  Clear search
+                </button>
+              }
+            />
+          )}
           {groups.map((group) => {
             const all = PERMISSION_GROUPS.find((g) => g.title === group.title)!.keys;
             return (
               <fieldset className="permission-group" key={group.title}>
                 <legend>
-                  {group.title} <span>{all.filter((k) => permissions[k]).length} of {all.length} on</span>
+                  {group.title} <span>{all.filter((k) => k === "members.reset_password" ? resetEnabled : permissions[k]).length} of {all.length} on</span>
                 </legend>
                 <ul className="permission-list">
                   {group.keys.map((key) => {
+                    const reset = key === "members.reset_password";
                     const locked = isTemplatePermissionLocked(selected, key);
                     return (
                       <li key={key}>
                         <label>
                           <input
                             type="checkbox"
-                            checked={Boolean(permissions[key])}
-                            disabled={locked || busy}
+                            checked={reset ? resetEnabled : Boolean(permissions[key])}
+                            disabled={reset || locked || busy}
                             onChange={() => toggle(key)}
                           />
                           <span>
                             <strong>{PERMISSION_REGISTRY[key].description}</strong>
+                            {reset && <small><Lock size={14} aria-hidden /> Only administrators and HR can reset staff passwords.</small>}
                             {locked && <small><Lock size={14} aria-hidden /> Always on, so the agency keeps an administrator.</small>}
-                            {Boolean(permissions[key]) !== Boolean(role.permissions[key]) && <small>Not saved yet</small>}
+                            {!reset && Boolean(permissions[key]) !== Boolean(role.permissions[key]) && <small>Not saved yet</small>}
                           </span>
                         </label>
                       </li>

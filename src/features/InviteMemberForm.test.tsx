@@ -4,27 +4,15 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InviteCreatedView } from "./InviteMemberForm";
 
-const SENTINEL = "Sentinel!Pass42";
-
-describe("InviteCreatedView (staff creation / pre-binder handover)", () => {
-  it("never renders the temporary password in plain text", () => {
-    const html = renderToStaticMarkup(
-      <InviteCreatedView
-        created={{
-          agencyCode: "NORTHSTAR-MO",
-          username: "avery.cole",
-          fullName: "Avery Cole",
-          role: "dsp",
-          tempPassword: SENTINEL,
-        }}
-      />,
-    );
-    assert.ok(!html.includes(SENTINEL), "password must not be echoed");
-    assert.ok(html.includes("Avery Cole"));
-    assert.ok(html.includes("NORTHSTAR-MO"));
-    assert.ok(html.includes("avery.cole"));
-    assert.ok(html.includes("Temporary password"));
-    assert.ok(html.includes("Show"), "one-time reveal is offered instead");
-    assert.ok(html.includes("Copy"), "copy handover is offered instead");
+describe("employee activation handover", () => {
+  it("offers the activation link and sign-in identifiers", () => {
+    const link = "https://staff.example.invalid/#/employee-activate/" + "a".repeat(64);
+    const html = renderToStaticMarkup(<InviteCreatedView link={link} emailSent={false}
+      emailRequested={false} username="test.employee" agencyCode="EXAMPLE-MO" />);
+    assert.ok(html.includes(link));
+    assert.ok(html.includes("test.employee"));
+    assert.ok(html.includes("EXAMPLE-MO"));
+    assert.ok(html.includes("Copy activation link"));
+    assert.doesNotMatch(html, /temporary password/i);
   });
 });

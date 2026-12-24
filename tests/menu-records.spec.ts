@@ -58,7 +58,7 @@ test("DSP records breakfast, sees it in the week grid, and downloads the week PD
 
   await expect(menu).toContainText("Oatmeal with berries");
   await expect(menu).toContainText("(Most)");
-  await expect(menu).toContainText("Recorded by Alex Morgan");
+  await expect(menu).toContainText(/Recorded [A-Z][a-z]+ \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M by Alex Morgan/);
 
   // Next week is empty and says so; the way back is one click.
   await menu.getByRole("button", { name: "Next week" }).click();

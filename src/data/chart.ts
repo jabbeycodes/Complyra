@@ -1,6 +1,9 @@
+import { ISP_FREQUENCY_LABELS } from "./ispConfiguration";
+import { centralTodayIso } from "./menuRecords";
 import type { ObligationItem, ObligationView } from "./planStack";
+import type { IspProgramView } from "./shiftNotes";
 
-export type ChartFileKind = "renewal" | "discontinue" | "training" | "other";
+export type ChartFileKind = "renewal" | "discontinue" | "training" | "other" | "prescription";
 
 export interface ChartFile {
   id: string;
@@ -51,6 +54,19 @@ export interface Medication {
    * predate the orders layer.
    */
   sourceOrderId?: string | null;
+  /**
+   * D61: the prescription (script) of the order this medication derives
+   * from, kept in step by the database. Caseload staff open it from the
+   * med board and MAR. Null for medications with no script on file.
+   */
+  prescriptionFileId?: string | null;
+  /**
+   * T746: route and directions (the order's schedule as written), copied from
+   * the source order by the database so every seat that passes medications can
+   * read them; DSPs cannot read orders. Null when no order supplied them.
+   */
+  route?: string | null;
+  directions?: string | null;
 }
 
 export interface MedicationDelivery {
@@ -121,6 +137,8 @@ export interface CarePlanView {
   documentVersionId: string | null;
   signedCount: number;
   assignedCount: number;
+  /** T665: when the plan ends (its document's end date), when it has one. */
+  expiresOn?: string | null;
 }
 
 /**
@@ -217,14 +235,30 @@ export interface PcspTaskSummary {
  * Only states what the data holds: tasks are "completed" when their obligation
  * row is checked off; anything else stays active.
  */
-export function pcspTaskSummary(views: ObligationView[]): PcspTaskSummary {
+export function pcspTaskSummary(
+  views: ObligationView[],
+  /** T697: published plan tasks count too; the plan's data tasks live here, not in obligations. */
+  programs: readonly IspProgramView[] = [],
+  today = centralTodayIso(),
+): PcspTaskSummary {
   const pcsp = views.filter((view) => view.item.kind === "pcsp");
-  const tasks = pcsp.map((view) => ({
-    id: view.item.id,
-    title: view.item.title,
-    frequency: view.item.frequency,
-    completed: view.item.mode === "checked",
-  }));
+  const planTasks = programs
+    .filter((program) => program.status === "approved" && (!program.expiresOn || program.expiresOn >= today))
+    .flatMap((program) => program.tasks);
+  const tasks = [
+    ...pcsp.map((view) => ({
+      id: view.item.id,
+      title: view.item.title,
+      frequency: view.item.frequency,
+      completed: view.item.mode === "checked",
+    })),
+    ...planTasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      frequency: task.frequency ? ISP_FREQUENCY_LABELS[task.frequency] : "",
+      completed: false,
+    })),
+  ];
   return {
     active: tasks.filter((task) => !task.completed).length,
     completed: tasks.filter((task) => task.completed).length,
@@ -326,6 +360,15 @@ export function canSignTrainingAsHm(roleKey: string) {
  * hr.view_staff, landed on her own uncleared record instead).
  */
 export function canOverseeTraining(roleKey: string) {
+  return canSignTrainingAsHm(roleKey);
+}
+
+/**
+ * Who reviews a submitted in-home sheet: countersign it, or return it for
+ * correction. Same roles as the countersignature (a reviewer never reviews
+ * their own sheet — enforced where the action happens).
+ */
+export function canReviewTrainingSheet(roleKey: string) {
   return canSignTrainingAsHm(roleKey);
 }
 

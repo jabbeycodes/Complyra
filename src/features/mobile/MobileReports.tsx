@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { everyStaff } from "../../data/staffDeactivation";
+import { EmergencySheetGapsFor } from "../emergencySheet/EmergencySheetGaps";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
-import { openPrintable } from "../../data/openFile";
 import { AppSelect } from "../../components/AppSelect";
 import { centralTodayIso } from "./mar";
-import { monthKeyFrom } from "../../data/monthlyChecks";
+import { monthLabel } from "../../data/marMonth";
+import { printFieldsFor, type PrintChoicesState, type PrintFields } from "../../data/printChoices";
+import { usePrintChoices } from "../reports/usePrintChoices";
 import {
   canAccessReportLibrary,
   reportsForRole,
@@ -13,11 +16,10 @@ import {
 } from "../reports/reportLibrary";
 import {
   listReportRecordOptions,
-  REPORT_RUNNERS,
   type ReportRecordOption,
   type ReportRunContext,
-  type ReportScopeSelection,
 } from "../reports/reportRunners";
+import { useReportRun, type ReportRunMode } from "../reports/useReportRun";
 
 /**
  * Mobile Report Library — the desktop Report Library catalog as a
@@ -38,7 +40,9 @@ export default function MobileReports({
   workspace: WorkspaceView;
 }) {
   const [query, setQuery] = useState("");
-  const [openId, setOpenId] = useState<string | null>(null);
+  // T691/T732: what is chosen in one report carries over to the next, and is
+  // still here after leaving. The report left open is open again too.
+  const { state: choices, chosen, choose, show, clear } = usePrintChoices(session, workspace);
   const entries = useMemo(
     () => reportsForRole(session.roleKey),
     [session.roleKey],
@@ -74,9 +78,20 @@ export default function MobileReports({
   return (
     <div>
       <p className="msh-section-note">
-        Every report in the app, in one place — printed output is the
-        same stamped record each home surface produces.
+        Every report in the app, in one place. Your home, Individual and
+        dates carry over to the next report.
       </p>
+      {chosen && (
+        <div className="msh-print-for">
+          <p>
+            <strong>Print for</strong>
+            <span>{chosenText(choices.shared, workspace)}</span>
+          </p>
+          <button type="button" className="msh-button secondary" onClick={clear}>
+            Clear choices
+          </button>
+        </div>
+      )}
       <label className="msh-search">
         <Search size={18} aria-hidden="true" />
         <input
@@ -95,19 +110,24 @@ export default function MobileReports({
           <h3 className="msh-pass-title">{group.module}</h3>
           <div className="msh-list">
             {group.entries.map((entry) =>
-              openId === entry.id ? (
+              choices.openReport === entry.id ? (
                 <ReportScopeForm
                   key={entry.id}
                   def={entry}
                   ctx={ctx}
-                  onClose={() => setOpenId(null)}
+                  choices={choices}
+                  onChoose={(patch) =>
+                    // "All homes" belongs to the one report that offers it.
+                    choose(patch, patch.siteId === "" ? entry.id : undefined)
+                  }
+                  onClose={() => show({ openReport: "" })}
                 />
               ) : (
                 <button
                   key={entry.id}
                   type="button"
                   className="msh-row"
-                  onClick={() => setOpenId(entry.id)}
+                  onClick={() => show({ openReport: entry.id })}
                 >
                   <span className="msh-row-main">
                     <strong>{entry.title}</strong>
@@ -126,11 +146,20 @@ export default function MobileReports({
   );
 }
 
-function daysAgoIso(days: number): string {
-  const date = new Date(`${centralTodayIso()}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() - days);
-  return date.toISOString().slice(0, 10);
+/** The kept choices in words: home, person, month, dates. */
+function chosenText(fields: PrintFields, workspace: WorkspaceView): string {
+  const parts = [
+    workspace.sites.find((site) => site.id === fields.siteId)?.name,
+    workspace.individuals.find((person) => person.id === fields.individualId)?.name,
+    fields.monthKey && monthLabel(fields.monthKey),
+    fields.from && `from ${shortDay(fields.from)}`,
+    fields.to && `to ${shortDay(fields.to)}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "All homes, in one report";
 }
+
+const shortDay = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 /**
  * One entry's scope form + run buttons — the desktop ReportEntryCard's
@@ -140,45 +169,32 @@ function daysAgoIso(days: number): string {
 function ReportScopeForm({
   def,
   ctx,
+  choices,
+  onChoose,
   onClose,
 }: {
   def: ReportDefinition;
   ctx: ReportRunContext;
+  choices: PrintChoicesState;
+  onChoose: (patch: Partial<PrintFields>) => void;
   onClose: () => void;
 }) {
   const { workspace } = ctx;
   const has = (kind: ReportDefinition["scopes"][number]) => def.scopes.includes(kind);
   const siteOptional = has("agency");
   const sites = workspace.sites;
-  const [siteId, setSiteId] = useState<string>(
-    siteOptional ? "" : (sites[0]?.id ?? ""),
-  );
+  const { siteId, individualId, monthKey, from, to } = printFieldsFor(def, choices, workspace);
   const individuals = useMemo(
     () =>
       workspace.individuals.filter((person) => !siteId || person.siteId === siteId),
     [workspace.individuals, siteId],
   );
-  const [individualId, setIndividualId] = useState<string>("");
   const [recordId, setRecordId] = useState<string>("");
   const [recordOptions, setRecordOptions] = useState<ReportRecordOption[]>([]);
   const [staffUserId, setStaffUserId] = useState<string>("");
-  const [monthKey, setMonthKey] = useState<string>(() => monthKeyFrom(centralTodayIso()));
   const [allMonths, setAllMonths] = useState(false);
   const [year, setYear] = useState<number>(() => Number(centralTodayIso().slice(0, 4)));
-  const [from, setFrom] = useState<string>(() => daysAgoIso(13));
-  const [to, setTo] = useState<string>(() => centralTodayIso());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
-
-  useEffect(() => {
-    if (individualId && !individuals.some((person) => person.id === individualId)) {
-      setIndividualId(individuals[0]?.id ?? "");
-    }
-    if (!individualId && individuals.length > 0) {
-      setIndividualId(individuals[0].id);
-    }
-  }, [individuals, individualId]);
+  const { run: make, busy, error, done, preview } = useReportRun(def, ctx);
 
   const recordDeps = `${siteId}|${individualId}`;
   useEffect(() => {
@@ -206,30 +222,22 @@ function ReportScopeForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [def.id, def.recordKind, recordDeps]);
 
-  const run = async (mode: "download" | "print") => {
-    setBusy(true);
-    setError("");
-    setDone("");
-    try {
-      const scope: ReportScopeSelection = {
-        siteId: siteId || null,
-        individualId: individualId || null,
-        recordId: recordId || null,
-        staffUserId: staffUserId || null,
-        from,
-        to,
-        monthKey: allMonths ? null : monthKey,
-        year,
-      };
-      const file = await REPORT_RUNNERS[def.id](ctx, scope);
-      await openPrintable(file.name, file.blob, mode);
-      setDone(mode === "print" ? "Sent to print." : "Downloaded.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That report could not be built.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  // T726: the opened card starts below the header, with its choices in view.
+  const cardRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    cardRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, []);
+
+  const run = (mode: ReportRunMode) => make(mode, {
+    siteId: siteId || null,
+    individualId: individualId || null,
+    recordId: recordId || null,
+    staffUserId: staffUserId || null,
+    from,
+    to,
+    monthKey: allMonths ? null : monthKey,
+    year,
+  });
 
   const monthOptional = def.id === "hm-checklists" || def.id === "service-logs";
   const recordLabel =
@@ -246,21 +254,28 @@ function ReportScopeForm({
               : "Checklist";
 
   return (
+    <>
     <form
-      className="msh-record-card"
+      ref={cardRef}
+      className="msh-record-card report-scope-card"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy) void run("print");
       }}
     >
-      <strong>{def.title}</strong>
+      <div className="report-scope-head">
+        <strong>{def.title}</strong>
+        <button type="button" className="msh-button secondary" onClick={onClose}>
+          Close
+        </button>
+      </div>
       <p>{def.description}</p>
       {has("site") && (
         <label className="msh-field">
           <span>Home</span>
           <AppSelect
             value={siteId}
-            onChange={(next) => setSiteId(next)}
+            onChange={(next) => onChoose({ siteId: next })}
             options={[
               ...(siteOptional
                 ? [{ value: "", label: "All homes" }]
@@ -278,7 +293,7 @@ function ReportScopeForm({
           <span>Individual</span>
           <AppSelect
             value={individualId}
-            onChange={(next) => setIndividualId(next)}
+            onChange={(next) => onChoose({ individualId: next })}
             options={[
               ...(individuals.length === 0
                 ? [{ value: "", label: "No Individuals in this home" }]
@@ -299,7 +314,7 @@ function ReportScopeForm({
             onChange={(next) => setStaffUserId(next)}
             options={[
               { value: "", label: "Choose a staff member" },
-              ...workspace.staff.map((member) => ({
+              ...everyStaff(workspace).map((member) => ({
                 value: member.id,
                 label: `${member.name} · ${member.role}`,
               })),
@@ -332,7 +347,7 @@ function ReportScopeForm({
             type="month"
             value={monthKey}
             disabled={monthOptional && allMonths}
-            onChange={(event) => setMonthKey(event.target.value)}
+            onChange={(event) => { if (event.target.value) onChoose({ monthKey: event.target.value }); }}
           />
         </label>
       )}
@@ -363,7 +378,7 @@ function ReportScopeForm({
             <input
               type="date"
               value={from}
-              onChange={(event) => setFrom(event.target.value)}
+              onChange={(event) => { if (event.target.value) onChoose({ from: event.target.value }); }}
             />
           </label>
           <label className="msh-field">
@@ -371,33 +386,42 @@ function ReportScopeForm({
             <input
               type="date"
               value={to}
-              onChange={(event) => setTo(event.target.value)}
+              onChange={(event) => { if (event.target.value) onChoose({ to: event.target.value }); }}
             />
           </label>
         </>
       )}
+      {def.id === "emergency-sheet" && <EmergencySheetGapsFor workspace={workspace} individualId={individualId} />}
       {error && (
         <p className="msh-alert" role="alert">
           {error}
         </p>
       )}
-      {done && <p className="msh-status-text">{done}</p>}
-      <div className="msh-form-actions">
-        <button type="button" className="msh-button secondary" onClick={onClose}>
-          Close
+      {done && <p className="msh-status-text" role="status">{done}</p>}
+      <div className="msh-form-actions report-run-actions clear-of-nav">
+        <button
+          type="button"
+          className="msh-button secondary"
+          disabled={busy !== null}
+          onClick={() => void run("preview")}
+        >
+          {busy === "preview" ? "Preparing…" : "Preview"}
         </button>
         <button
           type="button"
           className="msh-button secondary"
-          disabled={busy}
+          disabled={busy !== null}
           onClick={() => void run("download")}
         >
-          Download
+          {busy === "download" ? "Preparing…" : "Download"}
         </button>
-        <button type="submit" className="msh-button primary" disabled={busy}>
-          {busy ? "Building…" : "Print"}
+        <button type="submit" className="msh-button primary" disabled={busy !== null}>
+          {busy === "print" ? "Preparing…" : "Print"}
         </button>
       </div>
     </form>
+    {/* Outside the form, so the preview takes none of the card's styles. */}
+    {preview}
+    </>
   );
 }
