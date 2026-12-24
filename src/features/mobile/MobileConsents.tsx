@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { publicAppOrigin } from "../../mobile/native";
 import { consentSigningLink } from "../../data/consentSigningLink";
 import { useCallback, useEffect, useState } from "react";
@@ -448,7 +449,7 @@ export default function MobileConsents({
                         <small>
                           Recorded by {record.createdBy};{" "}
                           {record.activatedAt
-                            ? `activated ${record.activatedAt.slice(0, 10)} by ${record.activatedBy ?? record.giverName}`
+                            ? `activated ${agencyDay(record.activatedAt)} by ${record.activatedBy ?? record.giverName}`
                             : "Draft"}
                         </small>
                         {record.supersedesId && (
@@ -552,7 +553,7 @@ export default function MobileConsents({
                       <CollapsiblePanel>
                         {packet.audit.map((entry, index) => (
                           <small key={index}>
-                            {entry.event} — {entry.at.slice(0, 10)}
+                            {entry.event} — {agencyDay(entry.at)}
                             {entry.signerName
                               ? ` — ${entry.signerName}; ${entry.authority ?? ""}`
                               : ""}

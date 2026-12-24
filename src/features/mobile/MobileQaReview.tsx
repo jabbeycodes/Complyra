@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
 import QaScoreDonut from "../qa/QaScoreDonut";
@@ -129,7 +130,7 @@ export default function MobileQaReview({
                     </small>
                     {audit.status === "finalized" && audit.signedAt && (
                       <small>
-                        Signed {audit.signedAt.slice(0, 10)} by{" "}
+                        Signed {agencyDay(audit.signedAt)} by{" "}
                         {audit.auditorSignatureName ?? audit.auditorName}
                       </small>
                     )}
@@ -279,7 +280,7 @@ function AuditDetail({
                 <p>
                   Disputed by {item.disputeRaisedByName ?? "staff"}
                   {item.disputeRaisedAt
-                    ? ` · ${item.disputeRaisedAt.slice(0, 10)}`
+                    ? ` · ${agencyDay(item.disputeRaisedAt)}`
                     : ""}
                   : {item.disputeNote}
                 </p>

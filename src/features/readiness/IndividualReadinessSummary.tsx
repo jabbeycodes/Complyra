@@ -5,6 +5,7 @@
  * items listed with their reasons. Status is icon + text, never colour
  * alone. The figures come only from computeIndividualReadiness.
  */
+import { agencyDay } from "../../data/agencyDay";
 import { useState } from "react";
 import { sectionClickHandler } from "../sectionLinks";
 import {
@@ -52,7 +53,7 @@ export function missingLine(item: ReadinessItem): string {
 export function excludedLine(item: ReadinessItem): string {
   const exclusion = item.exclusion!;
   const by = exclusion.recordedByName ? ` · approved by ${exclusion.recordedByName}` : "";
-  const on = exclusion.recordedAt ? ` on ${exclusion.recordedAt.slice(0, 10)}` : "";
+  const on = exclusion.recordedAt ? ` on ${agencyDay(exclusion.recordedAt)}` : "";
   return ` — Reason: ${exclusion.reason}${by}${on}`;
 }
 

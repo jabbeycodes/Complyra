@@ -1,3 +1,4 @@
+import { agencyDay } from "../data/agencyDay";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * individualProfilePdf.ts — issue #81 "Print profile": an agency-branded
@@ -30,7 +31,7 @@ function slug(value: string) {
 }
 
 export function individualProfileFileName(individualName: string, generatedAt: string) {
-  const date = generatedAt.slice(0, 10);
+  const date = agencyDay(generatedAt);
   return `complyrer-profile-${slug(individualName) || "individual"}-${date}.pdf`;
 }
 
