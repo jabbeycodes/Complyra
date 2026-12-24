@@ -16,6 +16,19 @@
  * Entity types and pure logic (validateClockIn/validateClockOut, the punch
  * guards) come from ./hr, owned by the domain workstream.
  */
+import {
+  CARRYOVER_CHANGED_ERROR,
+  CARRYOVER_EMPTY_ERROR,
+  CARRYOVER_KEY,
+  carryoverDoneError,
+  carryoverEarlyError,
+  leaveCarryoverFingerprint,
+  leaveCarryoverLines,
+  leaveCarryoverTotals,
+  type CarryoverBasis,
+  type LeaveCarryoverPreview,
+  type LeaveCarryoverRun,
+} from "./leaveCarryover";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
@@ -718,6 +731,10 @@ export interface HrStore {
    * entry is itself a reversal, is already reversed, or no reason is given.
    */
   reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry>;
+  /** Who carries what into the new leave year. Reads only. */
+  previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview>;
+  /** Posts it: once per year, and only what the fingerprinted preview showed. */
+  runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun>;
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
@@ -3986,6 +4003,27 @@ export class SupabaseHrStore implements HrStore {
     return this.postLedgerEntry(buildLedgerReversal(original, reason));
   }
 
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    const { data, error } = await this.client.rpc("preview_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+    });
+    throwIf(error, "Could not load the carryover list");
+    return data as LeaveCarryoverPreview;
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const { data, error } = await this.client.rpc("run_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+      p_fingerprint: fingerprint,
+    });
+    throwIf(error, "Could not run the carryover");
+    return data as LeaveCarryoverRun;
+  }
+
   /* ----------------------------- Overtime rules --------------------------- */
 
   async getOvertimeRules(): Promise<HrOvertimeRules> {
@@ -5015,6 +5053,8 @@ interface LocalBucket {
   /* HR-PHASE2 */
   policies: HrAccrualPolicy[];
   ledger: HrAccrualLedgerEntry[];
+  /** Leave carryover runs (mirrors private.leave_carryover_runs). */
+  carryoverRuns?: { basis: CarryoverBasis; year: number; run: LeaveCarryoverRun }[];
   overtimeRules: HrOvertimeRules | null;
   /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
   payRates: HrStaffSitePayRate[];
@@ -8152,6 +8192,59 @@ class LocalHrStore implements HrStore {
     const problems = validateLedgerReversal(ledger, original, reason);
     if (problems.length > 0 || !original) throw new Error(problems.join(" "));
     return this.mutate((b) => this.postLedgerEntryLocal(b, buildLedgerReversal(original, reason)));
+  }
+
+  private carryoverView(basis: CarryoverBasis, year: number): LeaveCarryoverPreview {
+    const today = todayStamp();
+    const thisYear = Number(today.slice(0, 4));
+    if (year !== thisYear && !(basis === "calendar_year" && year === thisYear + 1)) {
+      throw new Error("Carryover is only available for this year and next year.");
+    }
+    const asOf = year === thisYear ? today : `${year}-01-01`;
+    const run =
+      this.allAgencyBuckets()
+        .flatMap((bucket) => bucket.carryoverRuns ?? [])
+        .filter((r) => r.basis === basis && r.year === year)
+        .sort((a, b) => b.run.ranAt.localeCompare(a.run.ranAt))[0]?.run ?? null;
+    const closed = basis === "calendar_year" && run !== null;
+    const lines = closed
+      ? []
+      : leaveCarryoverLines({ policies: this.load().policies, ledger: this.mergedLedger(), basis, asOf });
+    return {
+      basis,
+      year,
+      run,
+      lines,
+      canRun: !closed && asOf <= today && lines.length > 0,
+      fingerprint: leaveCarryoverFingerprint(lines),
+    };
+  }
+
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    return this.carryoverView(basis, year);
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const view = this.carryoverView(basis, year);
+    if (year > Number(todayStamp().slice(0, 4))) throw new Error(carryoverEarlyError(year));
+    if (basis === "calendar_year" && view.run) throw new Error(carryoverDoneError(year));
+    if (view.lines.length === 0) throw new Error(CARRYOVER_EMPTY_ERROR);
+    if (view.fingerprint !== fingerprint) throw new Error(CARRYOVER_CHANGED_ERROR);
+    return this.mutate((b) => {
+      for (const line of view.lines) {
+        this.postLedgerEntryLocal(b, {
+          staffId: line.staffId,
+          leaveType: line.leaveType,
+          periodStart: line.startsOn,
+          adjustment: -line.forfeited,
+          note: `carryover ${line.startsOn.slice(0, 4)}`,
+          submissionKey: `${CARRYOVER_KEY}${line.staffId}:${line.leaveType}:${line.startsOn}`,
+        });
+      }
+      const run: LeaveCarryoverRun = { ...leaveCarryoverTotals(view.lines), ranAt: nowIso(), ranBy: "" };
+      b.carryoverRuns = [...(b.carryoverRuns ?? []), { basis, year, run }];
+      return run;
+    });
   }
 
   /* ----------------------------- Overtime rules --------------------------- */
