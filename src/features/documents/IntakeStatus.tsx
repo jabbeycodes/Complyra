@@ -5,8 +5,8 @@
  *   PCSP ready for review · 3 approved items not turned on yet ·
  *   Physician: Dr. Maya Chen · 4 physician orders on file
  *
- * It only reads what already exists (document uploads + their extraction,
- * the standing order list, provider contacts) and links to the Extraction
+ * It reads filed PCSP approvals, AI document uploads and their extraction,
+ * the standing order list and provider contacts, and links to the Extraction
  * review page; it stores nothing of its own. Shown to roles that can
  * upload or review documents.
  */
@@ -19,10 +19,13 @@ import {
   type DocumentUploadSummary,
 } from "./documents";
 import { pickPhysicianContact } from "../../data/physicianOrderLetter";
+import { formatHealthDateTime } from "../../data/appointments";
+import type { PcspAcknowledgmentApproval } from "../../data/types";
 import type { ProviderContact } from "../../data/planStack";
 
 export interface IntakeFacts {
   uploads: DocumentUploadSummary[];
+  pcspApproval?: PcspAcknowledgmentApproval | null;
   /** Approved-but-not-activated items on the latest approved PCSP. */
   itemsWaiting: number;
   activeOrders: number;
@@ -42,6 +45,14 @@ export function intakeChips(facts: IntakeFacts): IntakeChip[] {
   const pcsps = facts.uploads
     .filter((u) => u.documentType === "pcsp")
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const { pcspApproval } = facts;
+  if (pcspApproval) {
+    chips.push({
+      key: "pcsp-acknowledgment",
+      text: `PCSP reviewed · Approved by ${pcspApproval.approvedBy ?? "former staff member"} · ${formatHealthDateTime(pcspApproval.approvedAt)}`,
+      tone: "ok",
+    });
+  }
   const waiting = pcsps.find((u) => u.status === "ready_for_review");
   const working = pcsps.find((u) => u.status === "uploading" || u.status === "extracting");
   const approved = pcsps.find((u) => u.status === "approved");
@@ -50,17 +61,17 @@ export function intakeChips(facts: IntakeFacts): IntakeChip[] {
   } else if (working) {
     chips.push({ key: "working", text: "PCSP extraction running", tone: "action", uploadId: working.uploadId });
   } else if (approved) {
-    chips.push(
-      facts.itemsWaiting > 0
-        ? {
-            key: "activate",
-            text: `${facts.itemsWaiting} approved item${facts.itemsWaiting === 1 ? "" : "s"} not turned on yet`,
-            tone: "action",
-            uploadId: approved.uploadId,
-          }
-        : { key: "approved", text: "PCSP reviewed", tone: "ok", uploadId: approved.uploadId },
-    );
-  } else {
+    if (facts.itemsWaiting > 0) {
+      chips.push({
+        key: "activate",
+        text: `${facts.itemsWaiting} approved item${facts.itemsWaiting === 1 ? "" : "s"} not turned on yet`,
+        tone: "action",
+        uploadId: approved.uploadId,
+      });
+    } else {
+      chips.push({ key: "approved", text: pcspApproval ? "PCSP extraction reviewed" : "PCSP reviewed", tone: "ok", uploadId: approved.uploadId });
+    }
+  } else if (!pcspApproval) {
     chips.push({ key: "none", text: "No PCSP reviewed yet", tone: "missing" });
   }
   chips.push(
@@ -85,7 +96,7 @@ export default function IntakeStatus({
   providerContacts: ProviderContact[];
   onOpenExtraction?: (uploadId: string) => void;
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const docs = useMemo(() => getDocumentsApi(api), [api]);
   const visible = canUploadDocuments(session) || canReviewDocuments(session);
   const canOpenReview = canReviewDocuments(session) && !!onOpenExtraction;
@@ -95,9 +106,10 @@ export default function IntakeStatus({
     if (!visible) return;
     let cancelled = false;
     (async () => {
-      const [uploads, orders] = await Promise.all([
+      const [uploads, orders, pcspApproval] = await Promise.all([
         docs.listUploads({ individualId }).catch(() => [] as DocumentUploadSummary[]),
         api.listPhysicianOrders(individualId).catch(() => []),
+        api.getPcspAcknowledgmentApproval(individualId).catch(() => null),
       ]);
       const approved = uploads
         .filter((u) => u.documentType === "pcsp" && u.status === "approved")
@@ -110,6 +122,7 @@ export default function IntakeStatus({
       if (cancelled) return;
       setFacts({
         uploads,
+        pcspApproval,
         itemsWaiting,
         activeOrders: orders.filter((o) => o.status === "active").length,
         physicianName: pickPhysicianContact(providerContacts)?.name ?? null,
@@ -118,7 +131,7 @@ export default function IntakeStatus({
     return () => {
       cancelled = true;
     };
-  }, [api, docs, individualId, providerContacts, visible]);
+  }, [api, docs, individualId, providerContacts, visible, workspace]);
 
   if (!visible || !facts) return null;
   return (

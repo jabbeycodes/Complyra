@@ -100,6 +100,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -4509,6 +4510,14 @@ export class HostedApi implements ComplyraApi {
       "requirement",
       id,
     );
+  }
+
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const { data, error } = await this.client
+      .rpc("get_pcsp_acknowledgment_approval", { p_individual_id: individualId })
+      .maybeSingle<{ approved_by: string | null; approved_at: string }>();
+    throwIf(error, "Could not load PCSP acknowledgment approval.");
+    return data ? { approvedBy: data.approved_by, approvedAt: data.approved_at } : null;
   }
 
   async completeRequirement(id: string, evidence: string) {
