@@ -1,4 +1,4 @@
-import { test, expect, type Page, openMobileMar } from "./fixtures";
+import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtures";
 
 // Platform-wide bottom navigation + collapsed-by-default sidebar, on the
 // regular (desktop-layout) pages in mobile view. The mobile shell has its
@@ -35,12 +35,8 @@ async function signIn(page: Page, username: string) {
 async function toShellHome(page: Page) {
   // Multi-home users land on the home picker first; single-home users
   // skip straight in.
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Already in the shell home.
   }
   await expect(
     page.getByRole("heading", { name: "Today at Cedar House" }),
@@ -193,11 +189,15 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   await drawerTo(page, "Appointments");
   await expect(nav).toBeVisible();
 
-  // The Weekly checklist's sticky sign-&-submit bar owns the bottom on
-  // that screen — the pill stays away entirely.
+  // T582: the Weekly checklist keeps the pill (hiding it read as leaving
+  // the phone view); its sign-&-submit bar floats above the pill.
   await drawerTo(page, "Weekly checklist");
-  await expect(page.locator(".checklist-sticky-bar")).toBeVisible();
-  await expect(nav).toHaveCount(0);
+  const bar = page.locator(".checklist-sticky-bar");
+  await expect(bar).toBeVisible();
+  await expect(nav).toBeVisible();
+  const barBox = await bar.boundingBox();
+  const navBox = await nav.boundingBox();
+  expect(barBox && navBox && barBox.y + barBox.height <= navBox.y).toBeTruthy();
 
   // Back in the shell (the deep link's "Home" return in the top bar), the
   // shell's own pill is on EVERY screen — the MAR flow and the ISP entry
@@ -317,4 +317,41 @@ test("a link to a page opens that page on the phone, not the home picker", async
     { timeout: 30_000 },
   );
   await expect(page.locator(".mobile-return-bar")).toBeVisible();
+});
+
+// Founder order (2026-12-09): the phone dock carries a Dashboard tab next
+// to Home for the roles that have a Dashboard page (PR #430). It routes
+// to that page, takes the selection, and roles without a Dashboard keep
+// the four-item dock. Every tab stays a 48px+ target.
+test("dock: Dashboard tab beside Home routes to the Dashboard page", async ({ page }) => {
+  await signIn(page, "sarah.mitchell");
+  await toShellHome(page);
+  const nav = page.getByRole("navigation", { name: "Mobile" });
+  const labels = await nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => el.getAttribute("aria-label")),
+  );
+  expect(labels).toEqual(["Home", "Dashboard", "Tasks", "People", "More"]);
+  for (const box of await nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON()),
+  )) {
+    expect(box.width).toBeGreaterThanOrEqual(48);
+    expect(box.height).toBeGreaterThanOrEqual(48);
+  }
+  await nav.getByRole("button", { name: "Dashboard", exact: true }).click();
+  await expect(page).toHaveURL(/#\/dashboard/, { timeout: 30_000 });
+  await expect(page.locator(".breadcrumb strong")).toHaveText("Dashboard");
+  await expect(
+    page
+      .getByRole("navigation", { name: "Mobile" })
+      .getByRole("button", { name: "Dashboard", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+});
+
+test("dock: a role without a Dashboard page keeps four tabs", async ({ page }) => {
+  await signIn(page, "alex.morgan");
+  await toShellHome(page);
+  const nav = page.getByRole("navigation", { name: "Mobile" });
+  await expect(nav.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Dashboard", exact: true })).toHaveCount(0);
+  await expect(nav.locator(".msh-nav-item")).toHaveCount(4);
 });

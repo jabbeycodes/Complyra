@@ -20,6 +20,8 @@ import {
   validateOpenShiftInput,
   type HrOpenShift,
   type HrOpenShiftResponse,
+  type OpenShiftCandidate,
+  type OpenShiftEligibility,
   type OpenShiftInput,
 } from "./openShifts";
 import { createHrStore } from "./hrStore";
@@ -36,6 +38,10 @@ export interface OpenShiftStore {
   respond(openShiftId: string, response: "pick_up" | "decline"): Promise<OpenShiftRespondResult>;
   decideBid(responseId: string, approve: boolean): Promise<"approved" | "denied">;
   cancelOpenShift(openShiftId: string): Promise<void>;
+  /** T650: every open posting the person may know about, with the reason they can't take it. */
+  listEligibility?(): Promise<OpenShiftEligibility[]>;
+  /** T650: who can take a posting (its manager only); null = not known here. */
+  listCandidates?(openShiftId: string): Promise<OpenShiftCandidate[] | null>;
 }
 
 function mapOpenShift(row: Record<string, unknown>): HrOpenShift {
@@ -166,6 +172,32 @@ class SupabaseOpenShiftStore implements OpenShiftStore {
     this.assertWritable();
     const { error } = await this.client.rpc("cancel_open_shift", { p_open_shift_id: openShiftId });
     fail(error);
+  }
+
+  async listEligibility(): Promise<OpenShiftEligibility[]> {
+    const { data, error } = await this.client.rpc("open_shift_eligibility");
+    fail(error);
+    return ((data ?? []) as Record<string, unknown>[])
+      .map((row) => ({
+        shift: mapOpenShift(row.shift as Record<string, unknown>),
+        siteName: row.site_name == null ? null : String(row.site_name),
+        blocker: row.blocker == null ? null : String(row.blocker),
+        wouldBeOvertime: Boolean(row.would_be_overtime),
+        weekHours: Number(row.week_hours ?? 0),
+      }))
+      .filter((row) => row.shift.agencyId === this.agencyId);
+  }
+
+  async listCandidates(openShiftId: string): Promise<OpenShiftCandidate[]> {
+    const { data, error } = await this.client.rpc("open_shift_candidates", { p_open_shift_id: openShiftId });
+    fail(error);
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      staffId: String(row.staff_id),
+      staffName: String(row.staff_name ?? "Staff"),
+      blocker: row.blocker == null ? null : String(row.blocker),
+      wouldBeOvertime: Boolean(row.would_be_overtime),
+      weekHours: Number(row.week_hours ?? 0),
+    }));
   }
 }
 
@@ -419,6 +451,27 @@ export class LocalOpenShiftStore implements OpenShiftStore {
     if (shift.status !== "open") throw new Error("Only open postings can be cancelled.");
     shift.status = "cancelled";
     this.save(bucket);
+  }
+
+  async listEligibility(): Promise<OpenShiftEligibility[]> {
+    const bucket = this.load();
+    return bucket.shifts
+      .filter((shift) => isOpenForResponses(shift, this.now()))
+      .map((shift) => {
+        const result = this.evaluate(bucket, shift, this.actor.userId);
+        return {
+          shift,
+          siteName: null,
+          blocker: result.blocker,
+          wouldBeOvertime: result.wouldBeOvertime,
+          weekHours: result.weekHours,
+        };
+      });
+  }
+
+  /** The demo store does not know the staff directory. */
+  async listCandidates(): Promise<OpenShiftCandidate[] | null> {
+    return null;
   }
 }
 

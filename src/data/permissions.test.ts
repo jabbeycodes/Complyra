@@ -32,7 +32,7 @@ test("HR stays out of care records and auditors stay read-only", () => {
   assert.equal(ROLE_TEMPLATE_BY_KEY.house_manager.permissions["acknowledgments.sign_own"], true);
   assert.equal(
     ROLE_TEMPLATE_BY_KEY.program_manager.permissions["members.reset_password"],
-    true,
+    false,
   );
   assert.equal(ROLE_TEMPLATE_BY_KEY.administrator.permissions["sites.create"], true);
   assert.equal(

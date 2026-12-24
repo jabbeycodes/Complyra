@@ -12,6 +12,7 @@ import {
   shiftNoteTimingProblem,
   waiverServiceNames,
   type IspProgramView,
+  type IspScoringMethod,
   type ShiftNoteView,
 } from "../../data/shiftNotes";
 import {
@@ -21,6 +22,7 @@ import {
 import SignatureAdoption from "../signatures/SignatureAdoption";
 import { AppSelect } from "../../components/AppSelect";
 import { useIspData } from "../isp/useIspData";
+import { ISP_FREQUENCY_LABELS, ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileSiteNotes from "./MobileSiteNotes";
 import { PersonHeader } from "./MobileMar";
@@ -116,6 +118,7 @@ function EntryForm({
   initial,
   onSaved,
   onCancel,
+  methods = [],
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -125,13 +128,12 @@ function EntryForm({
   initial?: ShiftNoteView;
   onSaved: () => void;
   onCancel: () => void;
+  /** Agency scoring methods: a configured task scores on its own scale. */
+  methods?: IspScoringMethod[];
 }) {
-  const levels = useMemo(
-    () =>
-      [...(program.scoringMethod?.levels ?? [])].sort(
-        (a, b) => a.sortOrder - b.sortOrder,
-      ),
-    [program],
+  const allMethods = useMemo(
+    () => (program.scoringMethod ? [program.scoringMethod, ...methods] : methods),
+    [program, methods],
   );
   const shiftOptions = useMemo(() => {
     const base: string[] = [...ISP_SHIFTS];
@@ -359,6 +361,7 @@ function EntryForm({
         )}
         {program.tasks.map((task) => {
           const draft = scores.find((score) => score.taskId === task.id);
+          const levels = levelsForTask(task, program, allMethods);
           return (
             <div key={task.id} className="msh-task">
               <p className="msh-task-title">{task.title}</p>
@@ -537,9 +540,19 @@ export default function MobileIsp({
   );
 
   const levelCaption = (levelId: string): string => {
-    const levels = program?.scoringMethod?.levels ?? [];
+    const levels = [
+      ...(program?.scoringMethod?.levels ?? []),
+      ...(data?.scoringMethods ?? []).flatMap((method) => method.levels),
+    ];
     return levels.find((level) => level.id === levelId)?.caption ?? "Scored";
   };
+  // ISP workflow P1: a published configuration opens entry only after this
+  // person acknowledged the plan and tasks (the database enforces it too).
+  const entryUnlocked = program
+    ? ispEntryUnlocked(program, program.acknowledgements ?? [], session.userId)
+    : false;
+  const [acknowledging, setAcknowledging] = useState(false);
+  const [ackError, setAckError] = useState("");
 
   if (step === "history") {
     return (
@@ -673,7 +686,42 @@ export default function MobileIsp({
           <p className="msh-section-note">
             {planPeriodText(program)} · {planStatus(program, todayIso).text}
           </p>
-          {canEnter && planStatus(program, todayIso).selectable && (
+          {canEnter && planStatus(program, todayIso).selectable && !entryUnlocked && (
+            <div className="msh-ack" role="region" aria-label="Acknowledge the plan">
+              <p className="msh-ack-status">
+                <span aria-hidden="true">●</span> Acknowledge before you enter data
+              </p>
+              <ul className="msh-ack-tasks">
+                {program.tasks.map((task) => (
+                  <li key={task.id}>
+                    {task.title}
+                    {task.frequency ? ` · ${ISP_FREQUENCY_LABELS[task.frequency]}` : ""}
+                  </li>
+                ))}
+              </ul>
+              {ackError && <p className="msh-error" role="alert">{ackError}</p>}
+              <button
+                type="button"
+                className="msh-button primary block"
+                disabled={acknowledging}
+                onClick={async () => {
+                  setAcknowledging(true);
+                  setAckError("");
+                  try {
+                    await api.acknowledgeIspProgram(program.id);
+                    await reload();
+                  } catch (err) {
+                    setAckError((err as Error).message ?? "Could not record the acknowledgement.");
+                  } finally {
+                    setAcknowledging(false);
+                  }
+                }}
+              >
+                {acknowledging ? "Saving…" : "I have read the plan and tasks"}
+              </button>
+            </div>
+          )}
+          {canEnter && planStatus(program, todayIso).selectable && entryUnlocked && (
             <button
               type="button"
               className="msh-button primary block"
@@ -768,6 +816,7 @@ export default function MobileIsp({
           person={person}
           program={program}
           siteName={siteName}
+          methods={data?.scoringMethods ?? []}
           initial={editing ? (selectedNote ?? undefined) : undefined}
           onCancel={() => setStep(editing ? "read" : "entries")}
           onSaved={() => {

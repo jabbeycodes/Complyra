@@ -1,21 +1,29 @@
 /**
  * hrKioskStore.test.ts — unit tests for the kiosk time-clock store surface
  * (src/data/hrStore.ts, Worker 3), reconciled with Worker 1's
- * 20260916140000_hr_kiosk_timeclock migration + hr.ts kiosk types.
+ * 20260916140000_hr_kiosk_timeclock migration + hr.ts kiosk types, and with
+ * T262's derived credential (employee number + SSN last 4, migration
+ * 20261213200000_kiosk_derived_credential).
  *
- * Local impl only (Supabase calls are thin mappers over real tables).
- * No real PII anywhere — the PIN, token, employee id, and names are
- * obviously fictional fixtures.
+ * Local impl only (Supabase calls are thin mappers over the RPCs; the data
+ * layer is covered by supabase/tests/kiosk_derived_credential.sql). No real
+ * PII anywhere — the last 4, token, employee number and names are obviously
+ * fictional fixtures.
  */
-import { describe, test, beforeEach } from "node:test";
+import { describe, test, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildSubmitKioskPunchParams,
   createHrStore,
+  guardKioskPunchState,
+  kioskStateFromPunches,
+  NO_BREAK_PUNCH_MESSAGE,
+  normalizeSsnLast4,
   type HrStore,
   type KioskPunchInput,
 } from "./hrStore";
 import { DEFAULT_PUNCH_RULES } from "./hr";
+import { installSharedHrBucket } from "../testSupport/sharedHrBucket";
 import { todayIso } from "./chart";
 import { zonedWallTimeMs } from "./dueItems";
 
@@ -27,12 +35,13 @@ const SEED = {
   siteName: "Kiosk Test Site",
   staffId: "staff-kiosk-1",
   displayName: "Test Staffer",
-  employeeIdNumber: "E1001",
-  pin: "2468",
+  employeeNumber: 1001,
+  ssnLast4: "2468",
 };
+const NUMBER = String(SEED.employeeNumber);
 
-function makeStore(): HrStore {
-  return createHrStore({ agencyId: AGENCY, userId: MANAGER, kioskTestSeed: SEED });
+function makeStore(roleKey = "hr"): HrStore {
+  return createHrStore({ agencyId: AGENCY, userId: MANAGER, kioskTestSeed: SEED, roleKey });
 }
 
 /** Today at a given hour, as ISO — keeps day-range queries on the same day. */
@@ -45,7 +54,9 @@ function todayStamp(): string {
   return todayIso();
 }
 
-function basePunchInput(over: Partial<KioskPunchInput> = {}): KioskPunchInput {
+type PunchFields = Omit<KioskPunchInput, "pass">;
+
+function basePunchInput(over: Partial<PunchFields> = {}): PunchFields {
   return {
     staffId: SEED.staffId,
     kind: "in",
@@ -55,77 +66,189 @@ function basePunchInput(over: Partial<KioskPunchInput> = {}): KioskPunchInput {
   };
 }
 
-describe("verifyKioskPin (mirrors the verify_kiosk_pin RPC shape)", () => {
+/** Sign in at the kiosk at a given instant (the clock is mocked to it). */
+async function signInAt(store: HrStore, iso: string): Promise<string> {
+  mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
+  try {
+    const r = await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
+    assert.equal(r.ok, true, `sign-in should work: ${JSON.stringify(r)}`);
+    return r.pass as string;
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+/**
+ * A kiosk punch the way the kiosk makes one: sign in (employee number +
+ * last 4), then submit with that sign-in's clock pass — both at the punch's
+ * own time, so the pass window covers it.
+ */
+async function kioskPunch(store: HrStore, input: PunchFields) {
+  const pass = await signInAt(store, input.punchedAt);
+  mock.timers.enable({ apis: ["Date"], now: Date.parse(input.punchedAt) });
+  try {
+    return await store.submitKioskPunch(SEED.rawToken, { ...input, pass });
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+describe("verifyKioskCredential (T262: employee number + SSN last 4)", () => {
   let store: HrStore;
   beforeEach(() => {
     store = makeStore();
   });
 
-  test("correct PIN returns the flat RPC shape (no site fields)", async () => {
-    const r = await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, SEED.pin);
+  test("the right pair returns the flat RPC shape: person, photo slot, clock pass — no site fields, no digits", async () => {
+    const r = await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
     assert.equal(r.ok, true);
-    if (r.ok) {
-      assert.equal(r.staffId, SEED.staffId);
-      assert.equal(r.displayName, SEED.displayName);
-      assert.ok(!("siteId" in r), "RPC shape carries no site fields");
-    }
+    assert.equal(r.staffId, SEED.staffId);
+    assert.equal(r.displayName, SEED.displayName);
+    assert.ok("photoUrl" in r, "the photo slot comes back for the kiosk to show");
+    assert.match(String(r.pass), /^[0-9a-f]{64}$/, "a 32-byte clock pass");
+    assert.ok(r.passExpiresAt);
+    assert.ok(!("siteId" in r), "RPC shape carries no site fields");
+    const { pass: _pass, ...rest } = r;
+    assert.ok(!JSON.stringify(rest).includes(SEED.ssnLast4), "the answer never echoes the last 4");
+  });
+
+  test("a leading zero on the employee number is ignored", async () => {
+    const r = await store.verifyKioskCredential(SEED.rawToken, `0${NUMBER}`, SEED.ssnLast4);
+    assert.equal(r.ok, true);
   });
 
   test("unknown token -> bad_token", async () => {
-    const r = await store.verifyKioskPin("nope", SEED.employeeIdNumber, SEED.pin);
+    const r = await store.verifyKioskCredential("nope", NUMBER, SEED.ssnLast4);
     assert.deepEqual(r, { ok: false, reason: "bad_token" });
   });
 
-  test("unknown employee id -> bad_pin with attemptsLeft null (no lockout)", async () => {
-    const r = await store.verifyKioskPin(SEED.rawToken, "E9999", SEED.pin);
-    assert.equal(r.ok, false);
-    if (!r.ok) {
-      assert.equal(r.reason, "bad_pin");
-      assert.equal(r.attemptsLeft, null);
-    }
-    // The real credential must not have accumulated a failure.
-    const ok = await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, SEED.pin);
-    assert.equal(ok.ok, true);
+  test("a wrong last 4 and an unknown number get the identical refusal", async () => {
+    const wrong = await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+    const unknown = await store.verifyKioskCredential(SEED.rawToken, "9999", "1111");
+    assert.deepEqual(wrong, { ok: false, reason: "bad_credential", attemptsLeft: 4 });
+    assert.deepEqual(unknown, wrong, "no hint which half failed");
   });
 
-  test("wrong PIN counts down, locks on the 5th, unlockCredential clears", async () => {
+  test("lockout: 5 in a row lock the number for 15 minutes, even the right pair is refused, success afterwards clears", async () => {
     for (let i = 1; i <= 4; i++) {
-      const r = await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, "0000");
-      assert.equal(r.ok, false);
-      if (!r.ok) {
-        assert.equal(r.reason, "bad_pin");
-        assert.equal(r.attemptsLeft, 5 - i);
-      }
+      const r = await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+      assert.equal(r.reason, "bad_credential");
+      assert.equal(r.attemptsLeft, 5 - i);
     }
-    const locked = await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, "0000");
-    assert.equal(locked.ok, false);
-    if (!locked.ok) {
-      assert.equal(locked.reason, "locked");
-      assert.equal(locked.attemptsLeft, 0);
-      assert.ok(locked.lockedUntil);
-    }
-    // Correct PIN while locked still fails.
-    const stillLocked = await store.verifyKioskPin(
-      SEED.rawToken,
-      SEED.employeeIdNumber,
-      SEED.pin,
-    );
-    assert.equal(stillLocked.ok, false);
-    if (!stillLocked.ok) assert.equal(stillLocked.reason, "locked");
+    const locked = await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+    assert.equal(locked.reason, "locked");
+    const minutes = (Date.parse(String(locked.lockedUntil)) - Date.now()) / 60_000;
+    assert.ok(minutes > 14 && minutes <= 15, `locked for 15 minutes (got ${minutes})`);
+    const stillLocked = await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
+    assert.equal(stillLocked.reason, "locked");
 
-    const unlocked = await store.unlockCredential(SEED.staffId);
-    assert.equal(unlocked.failedAttempts, 0);
-    assert.equal(unlocked.lockedUntil, null);
-    const r = await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, SEED.pin);
-    assert.equal(r.ok, true);
+    // After the window: the count starts over and the right pair works.
+    mock.timers.enable({ apis: ["Date"], now: Date.now() + 16 * 60_000 });
+    try {
+      const fresh = await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+      assert.equal(fresh.attemptsLeft, 4, "the count restarts after the window");
+      const ok = await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
+      assert.equal(ok.ok, true);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("HR can clear a lockout early", async () => {
+    for (let i = 0; i < 5; i++) await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+    const status = (await store.listClockSignIn()).find((s) => s.staffId === SEED.staffId);
+    assert.ok(status?.lockedUntil, "HR sees the lock");
+    const cleared = await store.unlockClockSignIn(SEED.staffId);
+    assert.equal(cleared.lockedUntil, null);
+    assert.equal((await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4)).ok, true);
   });
 
   test("success clears prior failures", async () => {
-    await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, "0000");
-    await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, SEED.pin);
-    const r = await store.verifyKioskPin(SEED.rawToken, SEED.employeeIdNumber, "0000");
-    assert.equal(r.ok, false);
-    if (!r.ok) assert.equal(r.attemptsLeft, 4);
+    await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+    await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
+    const r = await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+    assert.equal(r.attemptsLeft, 4);
+  });
+
+  test("a staff record with no last 4: the plain HR answer, no fallback, no lockout count", async () => {
+    const missing = createHrStore({
+      agencyId: "agency-kiosk-missing",
+      userId: MANAGER,
+      roleKey: "hr",
+      kioskTestSeed: { ...SEED, ssnLast4: undefined },
+    });
+    const r = await missing.verifyKioskCredential(SEED.rawToken, NUMBER, "1234");
+    assert.deepEqual(r, { ok: false, reason: "credential_missing" });
+    const status = (await missing.listClockSignIn()).find((s) => s.staffId === SEED.staffId);
+    assert.equal(status?.last4Source, null, "HR sees the record is missing its last 4");
+    await missing.setClockSsnLast4(SEED.staffId, "1234");
+    assert.equal((await missing.verifyKioskCredential(SEED.rawToken, NUMBER, "1234")).ok, true,
+      "once HR adds it, the pair works");
+  });
+
+  test("every failed attempt is logged with the number and kiosk, never the last 4", async () => {
+    await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1111");
+    await store.verifyKioskCredential(SEED.rawToken, "9999", "7777");
+    await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
+    const audit = (store as unknown as { listKioskAuditLocal(): Array<Record<string, unknown>> }).listKioskAuditLocal();
+    const failed = audit.filter((a) => a.event === "credential_failed");
+    assert.equal(failed.length, 2);
+    assert.deepEqual(failed.map((a) => a.employeeNumber), [NUMBER, "9999"]);
+    assert.ok(failed.every((a) => a.tokenId && a.siteId === SEED.siteId && a.attemptedAt));
+    const text = JSON.stringify(audit);
+    for (const digits of ["1111", "7777", SEED.ssnLast4]) {
+      assert.ok(!text.includes(digits), `audit never holds ${digits}`);
+    }
+  });
+});
+
+describe("derived means derived: live values retire the old pair", () => {
+  test("an employee-number edit retires the old number at once", async () => {
+    const store = makeStore();
+    assert.equal((await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4)).ok, true);
+    await store.setEmployeeNumber(SEED.staffId, 2002);
+    const old = await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
+    assert.equal(old.reason, "bad_credential");
+    assert.equal((await store.verifyKioskCredential(SEED.rawToken, "2002", SEED.ssnLast4)).ok, true);
+  });
+
+  test("a last-4 correction retires the old last 4 at once", async () => {
+    const store = makeStore();
+    await store.setClockSsnLast4(SEED.staffId, "1357");
+    assert.equal((await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4)).reason, "bad_credential");
+    assert.equal((await store.verifyKioskCredential(SEED.rawToken, NUMBER, "1357")).ok, true);
+  });
+});
+
+describe("clock sign-in admin (HR seat only, digits never returned)", () => {
+  test("HR sees status and adds / corrects / removes; no answer carries the digits", async () => {
+    const store = makeStore("hr");
+    const listed = await store.listClockSignIn();
+    const mine = listed.find((s) => s.staffId === SEED.staffId);
+    assert.equal(mine?.employeeNumber, SEED.employeeNumber);
+    assert.equal(mine?.last4Source, "hr");
+    const added = await store.setClockSsnLast4("staff-2", "1357");
+    assert.equal(added.last4Source, "hr");
+    const removed = await store.clearClockSsnLast4("staff-2");
+    assert.equal(removed.last4Source, null);
+    assert.ok(!JSON.stringify([listed, added, removed]).includes("1357"));
+    assert.ok(!JSON.stringify(listed).includes(SEED.ssnLast4));
+  });
+
+  test("a seat without the HR role cannot read or set a last 4", async () => {
+    for (const role of ["program_manager", "house_manager", "dsp", "auditor"]) {
+      const store = makeStore(role);
+      await assert.rejects(() => store.listClockSignIn(), /Only HR/);
+      await assert.rejects(() => store.setClockSsnLast4(SEED.staffId, "1357"), /Only HR/);
+      await assert.rejects(() => store.clearClockSsnLast4(SEED.staffId), /Only HR/);
+    }
+  });
+
+  test("only 4 real digits are accepted", () => {
+    assert.equal(normalizeSsnLast4(" 12-34 "), "1234");
+    assert.throws(() => normalizeSsnLast4("123"), /last 4 digits/);
+    assert.throws(() => normalizeSsnLast4("12a4"), /last 4 digits/);
+    assert.throws(() => normalizeSsnLast4("0000"), /last 4 digits/);
   });
 });
 
@@ -181,56 +304,6 @@ describe("kiosk token admin", () => {
   });
 });
 
-describe("clock credential admin", () => {
-  let store: HrStore;
-  beforeEach(() => {
-    store = makeStore();
-  });
-
-  test("issue/reset/list never expose pin_hash; PINs verify end to end", async () => {
-    const issued = await store.issueClockCredential("staff-2", "E2002", "1357");
-    assert.equal(issued.staffId, "staff-2");
-    assert.equal(issued.employeeIdNumber, "E2002");
-    assert.ok(!("pinHash" in issued), "bcrypt hash never exposed");
-    assert.ok(issued.pinUpdatedAt);
-    assert.equal(issued.updatedBy, MANAGER);
-
-    const listed = await store.listClockCredentials();
-    assert.ok(listed.some((c) => c.staffId === "staff-2"));
-    assert.ok(listed.every((c) => !("pinHash" in c)));
-
-    // The seeded token + new credential verify end to end.
-    const r = await store.verifyKioskPin(SEED.rawToken, "E2002", "1357");
-    assert.equal(r.ok, true);
-
-    const reset = await store.resetClockPin("staff-2", "8642");
-    assert.ok(!("pinHash" in reset));
-    const oldFails = await store.verifyKioskPin(SEED.rawToken, "E2002", "1357");
-    assert.equal(oldFails.ok, false);
-    const newWorks = await store.verifyKioskPin(SEED.rawToken, "E2002", "8642");
-    assert.equal(newWorks.ok, true);
-    // Plaintext PINs never appear in safe results (the bcrypt hash lives
-    // only on the internal row / DB column).
-    const safeJson = JSON.stringify([issued, reset, ...(await store.listClockCredentials())]);
-    assert.ok(!safeJson.includes("1357") && !safeJson.includes("8642"));
-  });
-
-  test("PIN format validated", async () => {
-    await assert.rejects(
-      () => store.issueClockCredential("staff-3", "E3003", "12"),
-      /4–8 digits/,
-    );
-    await assert.rejects(
-      () => store.issueClockCredential("staff-3", "E3003", "abcd"),
-      /4–8 digits/,
-    );
-    await assert.rejects(
-      () => store.resetClockPin(SEED.staffId, "123456789"),
-      /4–8 digits/,
-    );
-  });
-});
-
 describe("submitKioskPunch", () => {
   let store: HrStore;
   beforeEach(() => {
@@ -240,6 +313,7 @@ describe("submitKioskPunch", () => {
   test("RPC call shape is pinned by buildSubmitKioskPunchParams", () => {
     const params = buildSubmitKioskPunchParams("raw-token", {
       staffId: "staff-1",
+      pass: "pass-1",
       kind: "in",
       punchedAt: "2026-09-16T08:00:00.000Z",
       serviceType: "  Community Networking  ",
@@ -251,7 +325,7 @@ describe("submitKioskPunch", () => {
     });
     assert.deepEqual(params, {
       p_token: "raw-token",
-      p_staff_id: "staff-1",
+      p_pass: "pass-1",
       p_kind: "in",
       p_punched_at: "2026-09-16T08:00:00.000Z",
       p_service_type: "Community Networking",
@@ -262,23 +336,78 @@ describe("submitKioskPunch", () => {
       p_offline: true,
     });
     // No method travels: verification_method is stamped 'kiosk_pin'
-    // server-side; no photo field exists anywhere in the punch path.
+    // server-side; no staff id travels either (the pass names the person).
     assert.ok(!("p_verification_method" in params));
+    assert.ok(!("p_staff_id" in params));
     assert.ok(!("p_photo_data_url" in params));
   });
 
   test("invalid token throws (the RPC raises on a bad token)", async () => {
+    const pass = await signInAt(store, new Date().toISOString());
     await assert.rejects(
-      () => store.submitKioskPunch("bogus-token", basePunchInput()),
+      () => store.submitKioskPunch("bogus-token", { ...basePunchInput({ punchedAt: new Date().toISOString() }), pass }),
       /Invalid kiosk token/,
     );
   });
 
-  test("provenance is stamped: kiosk_pin, remote=false, source=kiosk, token site", async () => {
-    const punch = await store.submitKioskPunch(
-      SEED.rawToken,
-      basePunchInput(),
+  test("a kiosk token alone cannot punch anyone: no pass, or a made-up one, is refused", async () => {
+    await assert.rejects(
+      () => store.submitKioskPunch(SEED.rawToken, { ...basePunchInput({ punchedAt: new Date().toISOString() }), pass: "" }),
+      /not valid. Sign in again/,
     );
+    await assert.rejects(
+      () => store.submitKioskPunch(SEED.rawToken, { ...basePunchInput({ punchedAt: new Date().toISOString() }), pass: "f".repeat(64) }),
+      /not valid. Sign in again/,
+    );
+  });
+
+  test("the pass names the person: a different staffId in the input is ignored", async () => {
+    const at = new Date().toISOString();
+    const pass = await signInAt(store, at);
+    const punch = await store.submitKioskPunch(SEED.rawToken, { ...basePunchInput({ punchedAt: at, staffId: "someone-else" }), pass });
+    assert.equal(punch.staffId, SEED.staffId);
+  });
+
+  test("offline: a queued punch keeps its original time and syncs inside its sign-in window", async () => {
+    const capturedAt = todayAt(8);
+    const pass = await signInAt(store, capturedAt);
+    // The connection comes back 40 minutes later; the punch time stays.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse(capturedAt) + 40 * 60_000 });
+    try {
+      const synced = await store.submitKioskPunch(SEED.rawToken, {
+        ...basePunchInput({ punchedAt: capturedAt, offline: true }),
+        pass,
+      });
+      assert.equal(synced.punchedAt, capturedAt, "the original timestamp is preserved");
+      assert.equal(synced.offline, true);
+      // A time outside the sign-in window is refused, even with the pass.
+      await assert.rejects(
+        () => store.submitKioskPunch(SEED.rawToken, {
+          ...basePunchInput({ kind: "out", punchedAt: new Date(Date.parse(capturedAt) + 39 * 60_000).toISOString(), offline: true }),
+          pass,
+        }),
+        /outside its kiosk sign-in/,
+      );
+    } finally {
+      mock.timers.reset();
+    }
+    // More than 7 days later the queued punch is no longer accepted.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse(capturedAt) + 8 * 86_400_000 });
+    try {
+      await assert.rejects(
+        () => store.submitKioskPunch(SEED.rawToken, {
+          ...basePunchInput({ kind: "out", punchedAt: new Date(Date.parse(capturedAt) + 5 * 60_000).toISOString(), offline: true }),
+          pass,
+        }),
+        /not valid. Sign in again/,
+      );
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("provenance is stamped: kiosk_pin, remote=false, source=kiosk, token site", async () => {
+    const punch = await kioskPunch(store, basePunchInput());
     assert.equal(punch.kind, "in");
     assert.equal(punch.verificationMethod, "kiosk_pin");
     assert.equal(punch.remote, false);
@@ -287,26 +416,19 @@ describe("submitKioskPunch", () => {
     assert.equal(punch.siteId, SEED.siteId);
     assert.ok(
       !Object.keys(punch).some((k) => k.toLowerCase().includes("photo")),
-      "no photo field anywhere",
+      "no photo field on the punch",
     );
   });
 
-  test("in/out with double-clock-in and stray-clock-out guards", async () => {
-    const punch = await store.submitKioskPunch(
-      SEED.rawToken,
-      basePunchInput(),
-    );
+  test("a correct pair clocks in and out, with double-clock-in and stray-clock-out guards", async () => {
+    const punch = await kioskPunch(store, basePunchInput());
     assert.equal(punch.kind, "in");
 
     await assert.rejects(
-      () =>
-        store.submitKioskPunch(
-          SEED.rawToken,
-          { ...basePunchInput(), punchedAt: todayAt(9) },
-        ),
+      () => kioskPunch(store, { ...basePunchInput(), punchedAt: todayAt(9) }),
       /already clocked in/i,
     );
-    const out = await store.submitKioskPunch(SEED.rawToken, {
+    const out = await kioskPunch(store, {
       ...basePunchInput(),
       kind: "out",
       punchedAt: todayAt(12),
@@ -314,7 +436,7 @@ describe("submitKioskPunch", () => {
     assert.equal(out.kind, "out");
     await assert.rejects(
       () =>
-        store.submitKioskPunch(SEED.rawToken, {
+        kioskPunch(store, {
           ...basePunchInput(),
           kind: "out",
           punchedAt: todayAt(13),
@@ -326,7 +448,7 @@ describe("submitKioskPunch", () => {
   test("clock-out with nothing open is rejected", async () => {
     await assert.rejects(
       () =>
-        store.submitKioskPunch(SEED.rawToken, {
+        kioskPunch(store, {
           ...basePunchInput(),
           kind: "out",
           punchedAt: todayAt(12),
@@ -335,27 +457,21 @@ describe("submitKioskPunch", () => {
     );
   });
 
-  test("break/transfer round trip carries EVV fields, never a photo", async () => {
-    await store.submitKioskPunch(SEED.rawToken, {
+  test("D59: break punches are refused; a transfer still carries EVV fields, never a photo", async () => {
+    await kioskPunch(store, {
       ...basePunchInput(),
       punchedAt: todayAt(8),
     });
-    await assert.rejects(
-      () =>
-        store.submitKioskPunch(SEED.rawToken, {
-          ...basePunchInput(),
-          kind: "break_out",
-          punchedAt: todayAt(10),
-        }),
-      /No open break/,
-    );
-    // Proper break round trip.
-    await store.submitKioskPunch(SEED.rawToken, {
-      ...basePunchInput(),
-      kind: "break_in",
-      punchedAt: todayAt(10, 5),
-    });
-    const transfer = await store.submitKioskPunch(SEED.rawToken, {
+    // There are no breaks (D59): the store refuses both break kinds in the
+    // database's words, even while clocked in.
+    for (const kind of ["break_in", "break_out"] as const) {
+      await assert.rejects(
+        () => kioskPunch(store, { ...basePunchInput(), kind, punchedAt: todayAt(10) }),
+        (err: Error) => err.message === NO_BREAK_PUNCH_MESSAGE,
+        `${kind} is refused`,
+      );
+    }
+    const transfer = await kioskPunch(store, {
       ...basePunchInput(),
       kind: "transfer",
       punchedAt: todayAt(12),
@@ -369,36 +485,102 @@ describe("submitKioskPunch", () => {
     assert.equal(transfer.serviceType, "Community Networking");
     assert.ok(
       !Object.keys(transfer).some((k) => k.toLowerCase().includes("photo")),
-      "no photo field anywhere",
+      "no photo field on the punch",
     );
-    await store.submitKioskPunch(SEED.rawToken, {
-      ...basePunchInput(),
-      kind: "break_out",
-      punchedAt: todayAt(13),
-    });
-    await assert.rejects(
-      () =>
-        store.submitKioskPunch(SEED.rawToken, {
-          ...basePunchInput(),
-          kind: "break_out",
-          punchedAt: todayAt(14),
-        }),
-      /No open break/,
-    );
+    const out = await kioskPunch(store, { ...basePunchInput(), kind: "out", punchedAt: todayAt(13) });
+    assert.equal(out.kind, "out");
+    const pass = await signInAt(store, new Date().toISOString());
+    const state = await store.kioskPunchState(SEED.rawToken, pass);
+    assert.deepEqual(state.punches.map((p) => p.kind), ["in", "transfer", "out"], "no break punch was written");
+  });
+
+  test("D59: a historical open break still closes on clock-out", () => {
+    const history = [
+      { kind: "in" as const, punchedAt: "2026-12-10T14:00:00.000Z" },
+      { kind: "break_in" as const, punchedAt: "2026-12-10T18:00:00.000Z" },
+    ];
+    const open = kioskStateFromPunches("s1", history);
+    assert.equal(open.clockedIn, true);
+    assert.equal(open.onBreak, true, "the historical break still reads as open");
+    // The kiosk guard lets the clock-out through over the open break...
+    assert.doesNotThrow(() => guardKioskPunchState(open, "out"));
+    // ...but never a break end, and never a new break.
+    assert.throws(() => guardKioskPunchState(open, "break_out"), { message: NO_BREAK_PUNCH_MESSAGE });
+    assert.throws(() => guardKioskPunchState(open, "break_in"), { message: NO_BREAK_PUNCH_MESSAGE });
+    const closed = kioskStateFromPunches("s1", [
+      ...history,
+      { kind: "out" as const, punchedAt: "2026-12-10T22:00:00.000Z" },
+    ]);
+    assert.equal(closed.clockedIn, false);
+    assert.equal(closed.onBreak, false, "the clock-out closed the historical break");
+    assert.equal(closed.breakSinceIso, null);
   });
 
   test("listOpenPunches surfaces the open session", async () => {
-    await store.submitKioskPunch(SEED.rawToken, basePunchInput());
+    await kioskPunch(store, basePunchInput());
     const open = await store.listOpenPunches(SEED.siteId);
     assert.equal(open.length, 1);
     assert.equal(open[0].staffId, SEED.staffId);
     assert.equal(open[0].kind, "in");
-    await store.submitKioskPunch(SEED.rawToken, {
+    await kioskPunch(store, {
       ...basePunchInput(),
       kind: "out",
       punchedAt: todayAt(17),
     });
     assert.equal((await store.listOpenPunches(SEED.siteId)).length, 0);
+  });
+});
+
+describe("kiosk punch state (A2: server-confirmed state wins)", () => {
+  let store: HrStore;
+  beforeEach(() => {
+    store = makeStore();
+  });
+
+  test("kioskPunchState returns the signed-in person's open clock-in from the store record", async () => {
+    await kioskPunch(store, basePunchInput({ punchedAt: todayAt(8) }));
+    const pass = await signInAt(store, new Date().toISOString());
+    const state = await store.kioskPunchState(SEED.rawToken, pass);
+    assert.equal(state.staffId, SEED.staffId, "the person comes from the pass");
+    assert.equal(state.clockedIn, true);
+    assert.equal(state.sinceIso, todayAt(8));
+    assert.deepEqual(state.punches.map((p) => p.kind), ["in"]);
+  });
+
+  test("kioskPunchState needs the kiosk token and a pass issued on it", async () => {
+    await assert.rejects(() => store.kioskPunchState(SEED.rawToken, "not-a-pass"), /not valid. Sign in again/);
+    const pass = await signInAt(store, new Date().toISOString());
+    await assert.rejects(() => store.kioskPunchState("wrong-token", pass), /Invalid kiosk token/);
+  });
+
+  test("a second clock-in on top of an open one is refused in plain words naming its start", async () => {
+    await kioskPunch(store, basePunchInput({ punchedAt: todayAt(8) }));
+    await assert.rejects(
+      () => kioskPunch(store, basePunchInput({ punchedAt: todayAt(9) })),
+      /^Error: Already clocked in since 8:00\u202fAM — clock out first\.$|^Error: Already clocked in since 8:00 AM — clock out first\.$/,
+    );
+  });
+
+  test("an overnight shift: the clock-out after midnight closes the evening clock-in", async () => {
+    const out = todayAt(6);
+    const inAt = new Date(Date.parse(out) - 8 * 3_600_000).toISOString();
+    await kioskPunch(store, basePunchInput({ punchedAt: inAt }));
+    const closed = await kioskPunch(store, basePunchInput({ kind: "out", punchedAt: out }));
+    assert.equal(closed.kind, "out");
+  });
+
+  test("kioskStateFromPunches compares instants, not text, and keeps the first in of an open run", () => {
+    const state = kioskStateFromPunches("s1", [
+      { kind: "in", punchedAt: "2026-12-13T13:00:00.000Z" },
+      // The server's spelling of a LATER instant sorts before "...Z" as text.
+      { kind: "out", punchedAt: "2026-12-13T14:00:00+00:00" },
+      { kind: "in", punchedAt: "2026-12-13T15:00:00.000Z" },
+      { kind: "in", punchedAt: "2026-12-13T15:30:00.000Z" },
+    ]);
+    assert.equal(state.clockedIn, true);
+    assert.equal(state.sinceIso, "2026-12-13T15:00:00.000Z");
+    const earlier = kioskStateFromPunches("s1", state.punches, "2026-12-13T14:30:00.000Z");
+    assert.equal(earlier.clockedIn, false, "as of a backdated time, the later punches don't count");
   });
 });
 
@@ -409,14 +591,9 @@ describe("hub.remote_punch grants", () => {
   });
 
   test("grant -> has -> list -> revoke -> has (revocation is a soft delete)", async () => {
-    // Materialize the seeded clock credential (PIN verify writes the test
-    // seed) so the grant can carry its employee ID number.
-    const pinOk = await store.verifyKioskPin(
-      SEED.rawToken,
-      SEED.employeeIdNumber,
-      SEED.pin,
-    );
-    assert.equal(pinOk.ok, true);
+    // Materialize the kiosk seed (sign-in writes it).
+    const signedIn = await store.verifyKioskCredential(SEED.rawToken, NUMBER, SEED.ssnLast4);
+    assert.equal(signedIn.ok, true);
 
     assert.equal(await store.hasRemotePunch(SEED.staffId), false);
 
@@ -424,8 +601,10 @@ describe("hub.remote_punch grants", () => {
     assert.equal(grant.staffId, SEED.staffId);
     assert.equal(grant.grantedBy, MANAGER);
     assert.ok(grant.grantedAt);
-    // The seeded staffer has a clock credential: its ID number rides along.
-    assert.equal(grant.employeeIdNumber, SEED.employeeIdNumber);
+    // The ID number on this list still comes from the legacy PIN store
+    // (hr_clock_credentials, untouched by T262 — named in the PR inventory);
+    // the derived credential writes nothing there, so there is none here.
+    assert.equal(grant.employeeIdNumber, null);
 
     assert.equal(await store.hasRemotePunch(SEED.staffId), true);
 
@@ -653,9 +832,22 @@ describe("suggestKioskShift", () => {
 });
 
 describe("settled time stays settled, and nobody decides their own", () => {
+  // The fixtures below punch at 07:00–12:00 agency time on "today". Against
+  // the real clock those punches are still in the future every morning, so a
+  // manager punch is refused ("A punch cannot be in the future.") and the
+  // suite failed on any tree before noon Central. Pin the clock to a fixed
+  // instant late in the agency day — 17:00 CST on 2026-01-14 (23:00Z, the
+  // same calendar day in UTC and Central, no DST) — so every fixture is
+  // settled past time, whatever hour the suite runs. The product's
+  // future-punch rule is unchanged and still applies against this clock.
+  const PINNED_NOW = Date.parse("2026-01-14T23:00:00Z");
   let store: HrStore;
   beforeEach(() => {
+    mock.timers.enable({ apis: ["Date"], now: PINNED_NOW });
     store = makeStore();
+  });
+  afterEach(() => {
+    mock.timers.reset();
   });
 
   const period = () => store.createPayPeriod(todayStamp(), todayStamp());
@@ -676,8 +868,18 @@ describe("settled time stays settled, and nobody decides their own", () => {
     await period();
     const listed = await store.listPayPeriods();
     const before = listed.length;
-    await period();
+    // T457: the next period starts after this one — periods never overlap.
+    const tomorrow = new Date(`${todayStamp()}T12:00:00Z`);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const next = tomorrow.toISOString().slice(0, 10);
+    await store.createPayPeriod(next, next);
     assert.equal(listed.length, before);
+  });
+
+  test("T457: an overlapping pay period is refused, naming the period it overlaps", async () => {
+    await period();
+    await assert.rejects(() => period(), /These dates overlap the pay period .*\(open\)\. Pay periods can't overlap/);
+    assert.equal((await store.listPayPeriods()).length, 1);
   });
 
   test("an approved correction changes the punch", async () => {
@@ -705,19 +907,48 @@ describe("settled time stays settled, and nobody decides their own", () => {
     await store.lockPayPeriod(p.id);
     await assert.rejects(() => store.decidePunchCorrection(c.id, true), /locked/);
     await assert.rejects(() => store.submitTimecard(p.id), /locked/);
-    const reopened = await store.reopenPayPeriod(p.id);
+    // D64 / T443: a reopen needs a reason.
+    await assert.rejects(() => store.reopenPayPeriod(p.id, "  "), /Say why/);
+    const reopened = await store.reopenPayPeriod(p.id, "Late correction");
     assert.equal(reopened.status, "open");
     assert.equal(reopened.lockedAt, null);
+    assert.equal(reopened.reopenReason, "Late correction");
     await store.decidePunchCorrection(c.id, true);
     assert.equal((await readPunch()).punchedAt, todayAt(7));
   });
 
-  test("an approved timecard needs a reason to go back, and an exported one is final", async () => {
-    const p = await period();
-    await store.decideTimecard(p.id, SEED.staffId, "approved");
-    await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested"), /Say why/);
-    await store.markPayPeriodExported(p.id);
-    await assert.rejects(() => store.decideTimecard(p.id, SEED.staffId, "changes_requested", "x"), /sent to payroll/);
+  test("an approved timecard is settled (T111), and an exported one is final", async () => {
+    // The owner and the reviewer share one bucket: T459, the owner works and
+    // submits before anyone decides.
+    const shared = installSharedHrBucket(AGENCY, [MANAGER, SEED.staffId]);
+    try {
+      const reviewer = () => shared.as(MANAGER);
+      const p = await reviewer().createPayPeriod(todayStamp(), todayStamp());
+      await reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "in", punchedAt: todayAt(8), reason: "Shift" });
+      await reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "out", punchedAt: todayAt(12), reason: "Shift" });
+      // The pinned clock does not switch the future-punch rule off.
+      await assert.rejects(
+        () => reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "in", punchedAt: todayAt(18), reason: "Shift" }),
+        /A punch cannot be in the future/,
+      );
+      await assert.rejects(() => reviewer().decideTimecard(p.id, SEED.staffId, "approved"), /hasn't been submitted yet/);
+      await shared.as(SEED.staffId).submitTimecard(p.id);
+      await reviewer().decideTimecard(p.id, SEED.staffId, "approved");
+      await assert.rejects(
+        () => reviewer().decideTimecard(p.id, SEED.staffId, "changes_requested", "With a reason"),
+        /already approved/,
+      );
+      // D64: a period is locked before it is exported (the database refuses open → exported).
+      await assert.rejects(() => reviewer().markPayPeriodExported(p.id), /Lock the pay period/);
+      await reviewer().lockPayPeriod(p.id);
+      await reviewer().markPayPeriodExported(p.id);
+      await assert.rejects(
+        () => reviewer().decideTimecard(p.id, SEED.staffId, "changes_requested", "x"),
+        /sent to payroll/,
+      );
+    } finally {
+      shared.uninstall();
+    }
   });
 
   test("a reviewer cannot decide their own timecard or missed punch", async () => {

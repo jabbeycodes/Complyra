@@ -2,30 +2,40 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./coverage.css";
 import { can } from "../../data/status";
 import { useData } from "../../data/DataProvider";
-import { createHrStore, type HrShiftInput } from "../../data/hrStore";
-import type { HrShift } from "../../data/hr";
+import { createHrStore } from "../../data/hrStore";
+import { hrShiftSpanProblem, type HrShift } from "../../data/hr";
+import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { createOpenShiftStore } from "../../data/openShiftStore";
-import type { HrOpenShift } from "../../data/openShifts";
+import { cancelPostingQuestion, postedNotice, type HrOpenShift } from "../../data/openShifts";
 import { useOperatingRules, useOvertimeLines } from "../employeeHub/useOvertimeLines";
 import { Modal } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import {
   checkAssignment,
   formatHours,
   overrideNote,
   planBulkRows,
+  shiftNotesForDisplay,
+  splitShiftReason,
   weekHoursSummary,
   workWeekStart,
   type ApprovedLeave,
   type CheckShift,
 } from "./scheduleChecks";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
+import { readStaffReadiness, useStaffReadiness } from "../readiness/useStaffReadiness";
+import type { ReadinessApi } from "../../data/staffReadiness";
+import { readinessReasonText } from "../../data/staffReadiness";
+import { publishReadiness, shiftWhen } from "../../data/shiftSafeguards";
+import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
 import {
   shiftBlocksForSite,
   shiftClockFromFacts,
   shiftScheduleProblem,
   shiftScheduleSummary,
 } from "../../data/dueItems";
-import { owedLinesForDay, rowsToCopy, rowsToFill, type PlanShift } from "./coveragePlan";
+import { openBlocksForDay, owedLinesForDay, rowsToCopy, rowsToFill, type PlanShift } from "./coveragePlan";
 import { canEditSiteReview, normalizeSiteFacts, type SiteFacts } from "../../data/siteReview";
 import {
   accountabilityStateLabel,
@@ -33,11 +43,11 @@ import {
 } from "../../data/shiftAccountability";
 import {
   chicagoShiftInstants,
-  chicagoWallClock,
   coverageQueryWindow,
   currentWeekStart,
   dayHeading,
   shiftTouchesDate,
+  shiftTimeOnDate,
   weekDates,
 } from "./coverageWeek";
 
@@ -57,8 +67,14 @@ type Draft = {
   staffId: string;
   start: string;
   end: string;
-  /** The manager's reason when a check needs one (overtime, leave, not cleared). */
   reason: string;
+  originalReason: ReturnType<typeof splitShiftReason>;
+  /**
+   * D72/T586: whether this save puts the shift in front of staff. A new
+   * board row is published on save; a change keeps the shift's status, so
+   * an edited draft stays a draft and is gated at Review and publish.
+   */
+  publishes: boolean;
 };
 
 /** Stand-in while there is no session: the hook skips its fetch. */
@@ -153,6 +169,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const [approvedLeave, setApprovedLeave] = useState<ApprovedLeave[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [hours, setHours] = useState<SiteFacts | null>(null);
+  // T588: the row waiting on "Yes, cancel the shift".
+  const [removing, setRemoving] = useState<HrShift | null>(null);
 
   const canEdit = Boolean(
     session && (canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule")),
@@ -181,7 +199,27 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     draftPerson?.id ?? null,
     draftPerson?.roleKey ?? null,
   );
+  // T586: readiness of the house's DSPs and the person in the draft. A
+  // NOT READY person needs a written reason to be published, and a bulk
+  // fill never puts them on the floor.
+  const readinessSubjects = [
+    ...houseWriters,
+    ...(draftPerson && !houseWriters.some((p) => p.id === draftPerson.id) ? [draftPerson] : []),
+  ]
+    .filter((person) => person.roleKey)
+    .map((person) => ({ userId: person.id, roleKey: person.roleKey as string }));
+  const readiness = useStaffReadiness(canEditSession(session, siteId) ? session : null, readinessSubjects);
+  // T586 fails closed: null = no verdict yet (loading, failed or never
+  // read), which needs the same reason as NOT READY and is never "clear".
+  const notReadyOf = (staffId: string): string[] | null =>
+    publishReadiness(readiness.byStaff, staffId, readinessReasonText);
   const loadTicket = useRef(0);
+  const savingDraft = useRef(false);
+  // T559: the house + week the shown rows were loaded for. Until the picked
+  // house's own rows land, the board shows "Loading" — never the previous
+  // house's shifts, and never the "Nobody is published" banner it has not
+  // verified.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
 
   async function loadWeek(start: string) {
     if (!session || !siteId) return;
@@ -196,23 +234,20 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       readOnly: session.roleKey === "auditor",
       canPostAgencyWide: false,
     });
-    const [rows, openings] = await Promise.all([
-      store.listShifts(range.fromIso, range.toIso, siteId),
-      posted.listOpenShifts(),
-    ]);
-    const dates = weekDates(start);
-    if (ticket !== loadTicket.current) return;
-    setShifts(rows.filter((row) => row.status !== "cancelled"));
     // A week either side covers a Monday work week and overnights.
     const wide = {
       fromIso: coverageQueryWindow(addWeek(start, -1)).fromIso,
       toIso: coverageQueryWindow(addWeek(start, 1)).toIso,
     };
-    const [everyHouse, leave] = await Promise.all([
+    const [rows, openings, everyHouse, leave] = await Promise.all([
+      store.listShifts(range.fromIso, range.toIso, siteId),
+      posted.listOpenShifts(),
       store.listShifts(wide.fromIso, wide.toIso).catch(() => null),
       store.listTimeOffRequests({}).catch(() => null),
     ]);
     if (ticket !== loadTicket.current) return;
+    const dates = weekDates(start);
+    setShifts(rows.filter((row) => row.status !== "cancelled"));
     const siteNameOf = (id: string | null) => workspace?.sites.find((row) => row.id === id)?.name;
     setAgencyShifts(
       everyHouse
@@ -267,6 +302,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           dates.some((date) => shiftTouchesDate(row.startsAt!, row.endsAt!, date)),
       ),
     );
+    setLoadedKey(`${siteId}|${start}`);
   }
 
   useEffect(() => {
@@ -280,10 +316,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   if (!canEdit) return null;
 
+  const weekLoaded = loadedKey === `${siteId}|${weekStart}`;
   const dates = weekDates(weekStart);
   const planShifts: PlanShift[] = [
     ...shifts
-      .filter((row) => row.staffId && dates.some((date) => shiftTouchesDate(row.startsAt, row.endsAt, date)))
+      .filter((row) => dates.some((date) => shiftTouchesDate(row.startsAt, row.endsAt, date)))
       .map((row) => ({
         id: row.id,
         staffId: row.staffId,
@@ -306,10 +343,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     agencyShifts ??
     shifts.map((row) => ({ id: row.id, staffId: row.staffId, startsAt: row.startsAt, endsAt: row.endsAt, siteName: site?.name }));
   const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "Staff";
-  const draftTimes = draft && draft.staffId && draft.staffId !== "__open__"
-    ? chicagoShiftInstants(draft.date, draft.start, draft.end)
-    : null;
-  const draftCheck = draft && draftTimes
+  const draftTimes = draft ? shiftSpanFromForm(draft.date, draft.start, draft.end) : null;
+  const draftSpanProblem = draftTimes ? hrShiftSpanProblem(draftTimes.startsAt, draftTimes.endsAt) : null;
+  const draftCheck = draft && draftTimes && draft.staffId && draft.staffId !== "__open__"
     ? checkAssignment({
         shiftId: draft.shiftId,
         staffId: draft.staffId,
@@ -320,6 +356,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         approvedLeave,
         uncleared: Boolean(clearanceWarning) || unclearedIds.has(draft.staffId),
         lines: overtime,
+        // A NOT READY reason is asked for only when this save publishes.
+        notReady: draft.publishes ? notReadyOf(draft.staffId) : [],
       })
     : null;
   const hoursWeekStart = workWeekStart(weekStart, overtime.weekStartsOn);
@@ -340,33 +378,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           shifts: planShifts.filter((row) => shiftTouchesDate(row.startsAt, row.endsAt, date)),
           writers: houseWriters.map((person) => ({ userId: person.id, name: person.name })),
           graceMinutes: operating.noteGraceMinutes,
-          weekHasSchedule: planShifts.length > 0,
           unclearedStaffIds: unclearedIds,
         })
       : [],
-    shifts: shifts
-      .filter((row) => row.staffId && shiftTouchesDate(row.startsAt, row.endsAt, date))
-      .map((row) => {
-        const person = people.find((choice) => choice.id === row.staffId);
-        const start = chicagoWallClock(row.startsAt);
-        const end = chicagoWallClock(row.endsAt);
-        return {
-          id: row.id,
-          who: person?.name ?? "Staff",
-          when: `${start.hhmm} to ${end.hhmm}`,
-        };
-      }),
-    unassigned: shifts
-      .filter((row) => !row.staffId && shiftTouchesDate(row.startsAt, row.endsAt, date))
-      .map((row) => {
-        const start = chicagoWallClock(row.startsAt);
-        const end = chicagoWallClock(row.endsAt);
-        return {
-          id: row.id,
-          who: "Open shift",
-          when: `${start.hhmm} to ${end.hhmm}`,
-        };
-      }),
+    shifts: shifts.filter((row) => shiftTouchesDate(row.startsAt, row.endsAt, date)),
+    // T650: usual hours still ahead that nobody covers and nobody was offered.
+    uncovered: blocks && date >= today ? openBlocksForDay({ date, blocks, existing: planShifts }) : [],
     openings: openShifts.filter(
       (row) => row.startsAt && row.endsAt && shiftTouchesDate(row.startsAt, row.endsAt, date),
     ),
@@ -377,21 +394,84 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   function openDraft(date: string, shift?: HrShift) {
     const clock = facts ? shiftClockFromFacts(facts) : null;
-    const start = shift ? chicagoWallClock(shift.startsAt).hhmm : clock?.dayStart ?? "06:00";
-    const end = shift ? chicagoWallClock(shift.endsAt).hhmm : clock?.dayEnd ?? "14:00";
+    const span = shift
+      ? shiftFormFromSpan(shift.startsAt, shift.endsAt)
+      : { date, start: clock?.dayStart ?? "06:00", end: clock?.dayEnd ?? "14:00" };
+    const originalReason = splitShiftReason(shift?.notes);
     setDraft({
       shiftId: shift?.id ?? null,
-      date,
+      ...span,
       staffId: shift?.staffId ?? "",
-      start,
-      end,
-      reason: "",
+      reason: originalReason.reason,
+      originalReason,
+      publishes: !shift || shift.status === "published",
     });
     setError("");
   }
 
+  // T650: "Not covered" hours are not offered to anyone until they are posted.
+  function offerOpenHours(date: string, hours: { start: string; end: string }) {
+    setDraft({
+      shiftId: null,
+      date,
+      start: hours.start,
+      end: hours.end,
+      staffId: "__open__",
+      reason: "",
+      originalReason: splitShiftReason(null),
+      publishes: true,
+    });
+    setError("");
+  }
+
+  const openShiftStoreFor = (user: NonNullable<typeof session>) =>
+    createOpenShiftStore({
+      agencyId: user.agencyId,
+      userId: user.userId,
+      fullName: user.fullName,
+      canManageSchedule: can(user, "hub.manage_schedule"),
+      readOnly: user.roleKey === "auditor",
+      canPostAgencyWide: false,
+    });
+
+  /** T650: turn an unassigned schedule row into a posting staff can take. */
+  async function offerRow(shift: HrShift) {
+    if (!session || !siteId || busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const posted = openShiftStoreFor(session);
+      const id = await posted.postOpenShift({
+        siteId,
+        kind: "temporary",
+        audience: "site",
+        title: shift.title || "Coverage",
+        startsAt: shift.startsAt,
+        endsAt: shift.endsAt,
+        pickupMode: "first_come",
+        slots: 1,
+        notes: "Posted from the house dashboard.",
+      });
+      const reached = postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null);
+      // The posting now stands for these hours; the empty row would double it.
+      const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
+      const cleared = await store.updateShift(shift.id, { status: "cancelled" }).then(() => true, () => false);
+      setNotice(cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`);
+      await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
+    } catch (err) {
+      setError((err as Error).message || "Could not post this shift.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveDraft() {
-    if (!session || !siteId || !draft) return;
+    if (!session || !siteId || !draft || busy || savingDraft.current) return;
+    if (!draftTimes || draftSpanProblem) {
+      setError(draftSpanProblem ?? "Choose two different shift times.");
+      return;
+    }
     if (!draft.staffId) {
       setError("Choose who is working, or leave it open for a PRN.");
       return;
@@ -404,22 +484,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       setError("Add the reason before saving: it is kept with the shift.");
       return;
     }
+    savingDraft.current = true;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const times = chicagoShiftInstants(draft.date, draft.start, draft.end);
+      const times = draftTimes;
       if (draft.staffId === "__open__") {
         if (draft.shiftId) throw new Error("Take this person off before posting the shift as open.");
-        const posted = createOpenShiftStore({
-          agencyId: session.agencyId,
-          userId: session.userId,
-          fullName: session.fullName,
-          canManageSchedule: can(session, "hub.manage_schedule"),
-      readOnly: session.roleKey === "auditor",
-          canPostAgencyWide: false,
-        });
-        await posted.postOpenShift({
+        const posted = openShiftStoreFor(session);
+        const id = await posted.postOpenShift({
           siteId,
           kind: "temporary",
           audience: "site",
@@ -430,29 +504,39 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           slots: 1,
           notes: "Posted from the house dashboard.",
         });
-        setNotice("Posted. A PRN takes it from Open Shifts, and then that person owes the note.");
+        setNotice(postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null));
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
-        const input: HrShiftInput = {
-          siteId,
-          staffId: draft.staffId,
-          title: "Coverage",
-          startsAt: times.startsAt,
-          endsAt: times.endsAt,
-          status: "published",
-          notes:
-            draftCheck && draftCheck.needsReason.length > 0
-              ? overrideNote(draftCheck.needsReason.map((row) => row.kind), draft.reason)
-              : null,
-        };
-        if (draft.shiftId) await store.updateShift(draft.shiftId, input);
-        else await store.createShift(input);
+        const reason = draft.reason.trim();
+        const reasonsRequired = draftCheck?.needsReason ?? [];
+        const notes = reason
+          ? reasonsRequired.length > 0
+            ? overrideNote(reasonsRequired.map((row) => row.kind), reason)
+            : draft.originalReason.prefix + reason
+          : null;
+        const assignment = { staffId: draft.staffId, startsAt: times.startsAt, endsAt: times.endsAt };
+        if (draft.shiftId) {
+          await store.updateShift(draft.shiftId, {
+            ...assignment,
+            ...(draft.reason !== draft.originalReason.reason ? { notes } : {}),
+          });
+        } else {
+          await store.createShift({ ...assignment, siteId, title: "Coverage", status: "published", notes });
+        }
+        // D72: a published save tells the person at once. An edited draft
+        // stays a draft, so nobody has been told yet; say so plainly.
+        setNotice(
+          draft.publishes
+            ? `Saved and published: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} was notified just now and will get reminders before it starts.`
+            : `Saved as a draft: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} has not been told yet. Use Review and publish in Team Schedule when it is ready.`,
+        );
       }
-      await loadWeek(weekStart);
       setDraft(null);
+      await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
     } catch (err) {
       setError((err as Error).message || "Could not save the shift.");
     } finally {
+      savingDraft.current = false;
       setBusy(false);
     }
   }
@@ -465,6 +549,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     try {
       const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
       await store.updateShift(shift.id, { status: "cancelled" });
+      setRemoving(null);
+      setNotice(
+        shift.staffId && shift.status === "published"
+          ? `Shift cancelled. ${nameOf(shift.staffId)} was notified.`
+          : "Shift cancelled.",
+      );
       await loadWeek(weekStart);
     } catch (err) {
       setError((err as Error).message || "Could not take this person off the shift.");
@@ -474,20 +564,14 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   }
 
   async function removeOpening(shift: HrOpenShift) {
-    if (!session) return;
+    if (!session || busy) return;
+    if (!(await confirmDialog(cancelPostingQuestion(shift, site?.name ?? "this house", null)))) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const posted = createOpenShiftStore({
-        agencyId: session.agencyId,
-        userId: session.userId,
-        fullName: session.fullName,
-        canManageSchedule: can(session, "hub.manage_schedule"),
-      readOnly: session.roleKey === "auditor",
-        canPostAgencyWide: false,
-      });
-      await posted.cancelOpenShift(shift.id);
+      await openShiftStoreFor(session).cancelOpenShift(shift.id);
+      setNotice("Posting cancelled. These hours are no longer offered to staff.");
       await loadWeek(weekStart);
     } catch (err) {
       setError((err as Error).message || "Could not take down this open shift.");
@@ -498,6 +582,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   async function fillWeek() {
     if (!session || !siteId || !blocks) return;
+    if (readiness.loading) {
+      setError("Still checking each person's readiness. Try again in a moment.");
+      return;
+    }
     if (houseWriters.length === 0) {
       setError("This house has no assigned DSP to put on the usual hours.");
       return;
@@ -520,6 +608,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       unclearedIds,
       lines: overtime,
       nameOf,
+      readinessOf: notReadyOf,
     });
     setBusy(true);
     setError("");
@@ -551,6 +640,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   async function copyLastWeek() {
     if (!session || !siteId) return;
+    if (readiness.loading) {
+      setError("Still checking each person's readiness. Try again in a moment.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -575,6 +668,24 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         setNotice("Last week has no published coverage to copy.");
         return;
       }
+      // T586: last week can carry people from outside this house, whose
+      // readiness the board has not read. Read theirs now; anyone still
+      // without a verdict is left open rather than published unchecked.
+      const unread = people.filter(
+        (person) =>
+          person.roleKey &&
+          !readiness.byStaff.has(person.id) &&
+          rows.some((row) => row.staffId === person.id),
+      );
+      const extra = unread.length
+        ? await readStaffReadiness(
+            store,
+            (api ?? null) as ReadinessApi | null,
+            session,
+            unread.map((person) => ({ userId: person.id, roleKey: person.roleKey as string })),
+          ).catch(() => new Map())
+        : new Map();
+      const copyReadiness = new Map([...readiness.byStaff, ...extra]);
       const plan = planBulkRows({
         rows: rows.flatMap((row) => (row.staffId ? [{ ...row, staffId: row.staffId }] : [])),
         agencyShifts: checkShifts,
@@ -582,6 +693,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         unclearedIds,
         lines: overtime,
         nameOf,
+        readinessOf: (staffId) => publishReadiness(copyReadiness, staffId, readinessReasonText),
       });
       for (const row of plan.keep) {
         await store.createShift({
@@ -661,14 +773,19 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             </div>
           </div>
           <p className="coverage-hours">{shiftScheduleSummary(shiftClockFromFacts(facts))}</p>
-          {live.length === 0 && (
+          {!weekLoaded && !error && (
+            <p className="coverage-loading" role="status">Loading this week&rsquo;s coverage…</p>
+          )}
+          {weekLoaded && live.length === 0 && (
             <p className="coverage-empty">
-              Nobody is published for this week. Assigned DSPs still owe the Shift notes. Fill the usual hours, or leave a shift open for a PRN to take.
+              Nobody is published for this week, so staff have no shifts to see and no one is named on a shift. Fill the usual hours, or leave a shift open for a PRN to take.
             </p>
           )}
           {error && !draft && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="coverage-notice" role="status">{notice}</p>}
 
+          {weekLoaded && (
+          <>
           <section className="coverage-hours-panel" aria-label="Hours this week">
             <h3>
               Hours this week
@@ -716,7 +833,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                   ) : (
                     day.owed.map((line) => (
                       <p
-                        key={line.blockId}
+                        key={`${line.blockId}-${line.carryover}`}
                         className={`coverage-owed${
                           /Not covered|nobody assigned|still open|Open for a PRN/.test(line.text)
                             ? " is-gap"
@@ -730,53 +847,76 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     ))
                   )}
                 </div>
-                {!day.summary && day.shifts.length === 0 && day.unassigned.length === 0 && day.openings.length === 0 && (
+                {!day.summary && day.shifts.length === 0 && day.openings.length === 0 && (
                   <p className="coverage-open-day">Open</p>
                 )}
-                {[...day.shifts, ...day.unassigned].map((shift) => {
-                  const row = shifts.find((item) => item.id === shift.id);
-                  const acc = accountability.get(shift.id);
-                  const override = row?.notes && /approved|override|time off/i.test(row.notes) ? row.notes : null;
+                {day.shifts.map((row) => {
+                  const acc = accountability.get(row.id);
+                  const notes = shiftNotesForDisplay(row.notes);
+                  // Any recorded override label (overtime, not cleared, time off,
+                  // Published while NOT READY) is shown with its reason.
+                  const override =
+                    notes && (splitShiftReason(notes).prefix || /overtime reason|override|time off/i.test(notes))
+                      ? notes
+                      : null;
                   return (
-                    <div key={shift.id} className={`coverage-shift${row?.staffId ? "" : " is-open"}`}>
+                    <div key={row.id} className={`coverage-shift${row.staffId ? "" : " is-open"}`}>
                       <div className="coverage-shift-head">
-                        <strong>{shift.who}</strong>
-                        <span>{shift.when}</span>
+                        <strong>{row.staffId ? nameOf(row.staffId) : "Open, not offered to staff"}</strong>
+                        <span>{shiftTimeOnDate(row.startsAt, row.endsAt, day.date)}</span>
                       </div>
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
+                      <ShiftAckLine shift={row} />
                       {override && <p className="coverage-override">{override}</p>}
-                      {row && (
-                        <span className="coverage-shift-actions">
-                          <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>Change</button>
-                          <button type="button" className="text-button" onClick={() => void removeShift(row)}>Take off</button>
-                        </span>
-                      )}
+                      <span className="coverage-shift-actions">
+                        {!row.staffId && Date.parse(row.startsAt) > Date.now() && (
+                          <button type="button" className="text-button" disabled={busy} onClick={() => void offerRow(row)}>Offer to staff</button>
+                        )}
+                        <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>Change</button>
+                        <button type="button" className="text-button" onClick={() => setRemoving(row)}>Cancel shift</button>
+                      </span>
                     </div>
                   );
                 })}
                 {day.openings.map((opening) => (
                   <div key={opening.id} className="coverage-shift is-open">
                     <div className="coverage-shift-head">
-                      <strong>Open for a PRN</strong>
+                      <strong>Posted, waiting for someone</strong>
                       <span>
                         {opening.startsAt && opening.endsAt
-                          ? `${chicagoWallClock(opening.startsAt).hhmm} to ${chicagoWallClock(opening.endsAt).hhmm}`
+                          ? shiftTimeOnDate(opening.startsAt, opening.endsAt, day.date)
                           : opening.title}
                       </span>
                     </div>
                     <span className="coverage-shift-actions">
-                      <button type="button" className="text-button" onClick={() => void removeOpening(opening)}>Take off</button>
+                      <button type="button" className="text-button" disabled={busy} onClick={() => void removeOpening(opening)}>Cancel posting</button>
                     </span>
                   </div>
                 ))}
+                {day.uncovered.length > 0 && (
+                  <button type="button" className="coverage-add" onClick={() => offerOpenHours(day.date, day.uncovered[0])}>Offer open hours to staff</button>
+                )}
                 <button type="button" className="coverage-add" onClick={() => openDraft(day.date)}>Add someone</button>
               </div>
             ))}
           </div>
+          </>
+          )}
+          {removing && (
+            <ConfirmShiftRemoval
+              description={`${shiftWhen(removing.startsAt, removing.endsAt)} at ${site.name}`}
+              staffName={removing.staffId ? nameOf(removing.staffId) : null}
+              published={removing.status === "published"}
+              busy={busy}
+              onConfirm={() => void removeShift(removing)}
+              onClose={() => setRemoving(null)}
+            />
+          )}
           {draft && (
             <Modal
               title={draft.shiftId ? "Change this shift" : `Add coverage, ${dayHeading(draft.date)}`}
               onClose={() => {
+                if (savingDraft.current) return;
                 setDraft(null);
                 setError("");
               }}
@@ -807,6 +947,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     {clearanceWarning}
                   </p>
                 )}
+                <AssigneeReadinessFlag
+                  staffId={draftPerson?.id ?? null}
+                  roleKey={draftPerson?.roleKey ?? null}
+                  className="coverage-clearance-warning readiness-flag"
+                />
                 <div className="coverage-presets">
                   {(["day", "evening", "overnight"] as const).map((block) => (
                     <button
@@ -834,21 +979,24 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     <input aria-label="Shift ends" type="time" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} />
                   </label>
                 </div>
-                {draftCheck && (
+                {(draftCheck || Boolean(draft.originalReason.reason)) && (
                   <div className="coverage-checks">
-                    <p className="coverage-check-hours">
-                      {nameOf(draft.staffId)}: {formatHours(draftCheck.weekHours)} this week with this shift
-                    </p>
-                    {draftCheck.blockers.map((text) => (
+                    {draftCheck && (
+                      <p className="coverage-check-hours">
+                        {nameOf(draft.staffId)}: {formatHours(draftCheck.weekHours)} this week with this shift
+                      </p>
+                    )}
+                    {draftCheck?.blockers.map((text) => (
                       <p key={text} className="coverage-check is-block" role="alert">{text}</p>
                     ))}
-                    {draftCheck.warnings.map((text) => (
+                    {draftCheck?.warnings.map((text) => (
                       <p key={text} className="coverage-check is-warn">{text}</p>
                     ))}
-                    {draftCheck.needsReason.map((row) => (
+                    {draftCheck?.needsReason.map((row) => (
                       <p key={row.kind} className="coverage-check is-reason">{row.text}</p>
                     ))}
-                    {draftCheck.needsReason.length > 0 && draftCheck.blockers.length === 0 && (
+                    {(Boolean(draft.originalReason.reason) ||
+                      Boolean(draftCheck?.needsReason.length && !draftCheck.blockers.length)) && (
                       <label>
                         Reason (kept with the shift)
                         <textarea
@@ -861,16 +1009,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     )}
                   </div>
                 )}
-                {error && <p className="form-error" role="alert">{error}</p>}
+                {(error || draftSpanProblem) && <p className="form-error" role="alert">{error || draftSpanProblem}</p>}
                 <div className="coverage-draft-actions">
                   <button
                     type="submit"
                     className="button primary"
-                    disabled={busy || Boolean(draftCheck && draftCheck.blockers.length > 0)}
+                    disabled={busy || !draftTimes || Boolean(draftSpanProblem) || Boolean(draftCheck && draftCheck.blockers.length > 0)}
                   >
                     Save coverage
                   </button>
-                  <button type="button" className="button" onClick={() => { setDraft(null); setError(""); }}>Cancel</button>
+                  <button type="button" className="button" disabled={busy} onClick={() => { setDraft(null); setError(""); }}>Cancel</button>
                 </div>
               </form>
             </Modal>
@@ -901,6 +1049,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       )}
     </section>
   );
+}
+
+/** The readiness read runs only for a signed-in viewer with a house picked. */
+function canEditSession(session: unknown, siteId: string | null): boolean {
+  return Boolean(session && siteId);
 }
 
 function addWeek(weekStart: string, direction: number): string {

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { safeFileName, shareFile, type FileBridge } from "./nativeFiles";
+import { printFile, safeFileName, shareFile, type FileBridge } from "./nativeFiles";
 
-function fake(shareError?: Error) {
+function fake(shareError?: Error, printError?: Error) {
   const log: string[] = [];
   const bridge: FileBridge = {
     clear: async () => void log.push("clear"),
@@ -13,6 +13,10 @@ function fake(shareError?: Error) {
     share: async (title, uri) => {
       log.push(`share ${title} ${uri}`);
       if (shareError) throw shareError;
+    },
+    print: async (title, uri) => {
+      log.push(`print ${title} ${uri}`);
+      if (printError) throw printError;
     },
   };
   return { log, bridge };
@@ -38,4 +42,25 @@ test("closing the share sheet is not an error", async () => {
 test("a real share failure is reported", async () => {
   const { bridge } = fake(new Error("No space left"));
   await assert.rejects(shareFile("MAR.pdf", new Blob(["x"]), bridge), /No space left/);
+});
+
+// T546: Print in the phone app opens the system print dialog on the file.
+test("print opens the print dialog on the written file", async () => {
+  const { log, bridge } = fake();
+  assert.equal(await printFile("Profile.pdf", new Blob(["pdf"]), bridge), "print");
+  assert.deepEqual(log, ["clear", "write Profile.pdf pdf", "print Profile.pdf file:///cache/Profile.pdf"]);
+});
+
+test("when the print dialog cannot open, the share sheet opens instead", async () => {
+  const { log, bridge } = fake(undefined, new Error("PagePrinter.printFile() is not implemented on ios"));
+  assert.equal(await printFile("Profile.pdf", new Blob(["pdf"]), bridge), "share");
+  assert.deepEqual(log.slice(-2), [
+    "print Profile.pdf file:///cache/Profile.pdf",
+    "share Profile.pdf file:///cache/Profile.pdf",
+  ]);
+});
+
+test("print fails loudly only when neither dialog can open", async () => {
+  const { bridge } = fake(new Error("No space left"), new Error("cannot print"));
+  await assert.rejects(printFile("Profile.pdf", new Blob(["x"]), bridge), /No space left/);
 });

@@ -369,7 +369,7 @@ test("supply summary counts by status and flags the home", () => {
 test("all-clear summary reads clean", () => {
   const summary = summarizeMedSupply("s1", "Cedar House", [viewWithStatus("ok")]);
   assert.equal(summary.allClear, true);
-  assert.match(summary.summary, /all 1 medication stocked/);
+  assert.match(summary.summary, /the 1 counted medication is stocked/);
 });
 
 test("never-counted meds are not tallied as out of stock (batch 31: forecast counted 9 no-count meds as '9 out')", () => {

@@ -75,7 +75,7 @@ export default function MedInventoryPage() {
     <div data-tour="med-inventory">
       <PageHeading
         title="Supply forecast"
-        description="Projected pills on hand — not a medication administration record."
+        description="Pills on hand from the last count and the doses charted Given — not a medication administration record."
       />
       {error && <p className="form-error">{error}</p>}
       <p className="supply-home">
@@ -142,7 +142,7 @@ export default function MedInventoryPage() {
       {people.map((person) => (
         <section key={person.id} aria-label={person.name} style={{ marginBottom: 24 }}>
           <h2 style={{ fontSize: "1.05rem", marginBottom: 8 }}>{person.name}</h2>
-          <MedInventoryCard individualId={person.id} />
+          <MedInventoryCard individualId={person.id} personName={person.name} />
         </section>
       ))}
     </div>

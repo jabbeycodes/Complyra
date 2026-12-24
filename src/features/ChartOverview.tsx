@@ -16,9 +16,20 @@
  * Contacts are never invented: only stored contacts render, and an empty
  * provider list shows "No providers yet".
  */
+import { plainText } from "../data/plainText";
 import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
-import { Pencil, Plus, Printer } from "lucide-react";
+import { Download, Pencil, Plus, Printer } from "lucide-react";
+
+/** T600: what a Print profile / Download PDF tap did, in plain words. */
+export function printProfileNote(mode: "print" | "download", outcome: "print" | "download"): string {
+  if (mode === "download" || outcome === "download") {
+    return mode === "download"
+      ? "The profile PDF was downloaded. Look in your Downloads folder."
+      : "This browser saves PDFs instead of printing them here, so the profile PDF was downloaded. Print it from your Downloads folder.";
+  }
+  return "The profile opened for printing. If no print window appeared, choose Download PDF.";
+}
 import { Avatar, Empty } from "../components";
 import {
   canEditDiagnoses,
@@ -30,6 +41,7 @@ import {
   chartSectionClickHandler,
   chartSectionId,
 } from "./sectionLinks";
+import type { IspProgramView } from "../data/shiftNotes";
 import type {
   GuardianContact,
   IndividualProfile,
@@ -66,12 +78,17 @@ export interface ChartOverviewProps {
     providerContacts: ProviderContact[];
   }) => Promise<void>;
   onUpdateDiagnosis: (diagnosis: string) => Promise<void>;
-  onPrintProfile: () => Promise<void>;
+  /** Builds the profile PDF and prints or downloads it; resolves with what really happened. */
+  onPrintProfile: (mode?: "print" | "download") => Promise<"print" | "download" | void>;
   run: (action: () => Promise<void>) => Promise<boolean>;
   /** The photo with its add/change control; initials when omitted. */
   photoSlot?: ReactNode;
   /** Intake status line shown under the PCSP summary heading (Intake Phase 2). */
   intakeSlot?: ReactNode;
+  /** The emergency sheet block (T689), under the profile print buttons. */
+  emergencySheetSlot?: ReactNode;
+  /** T697: the Individual's ISP data, for the published plan tasks. */
+  ispPrograms?: readonly IspProgramView[];
 }
 
 const MANAGER_ROLE_KEYS = ["house_manager", "program_manager"];
@@ -201,9 +218,11 @@ export default function ChartOverview({
   run,
   photoSlot,
   intakeSlot,
+  emergencySheetSlot,
+  ispPrograms = [],
 }: ChartOverviewProps) {
   const today = todayIso();
-  const summary = pcspTaskSummary([...stack.required, ...stack.checked]);
+  const summary = pcspTaskSummary([...stack.required, ...stack.checked], ispPrograms);
   const canEditContacts = canEditIndividualContacts(sessionRoleKey);
   const canEditDiagnosis = canEditDiagnoses(sessionRoleKey);
 
@@ -227,7 +246,7 @@ export default function ChartOverview({
     | null
   >(null);
 
-  const legalName = profile.legalName.trim() || person.name;
+  const legalName = plainText(profile.legalName.trim() || person.name);
   const dmhId = profile.dmhId.trim();
 
   const openEditor = (kind: "guardian" | "provider", index: number | null) => {
@@ -310,6 +329,25 @@ export default function ChartOverview({
     }
   };
 
+  const [printing, setPrinting] = useState<"print" | "download" | null>(null);
+  // T600: a Print tap always says what happened, and Download is always
+  // there, so the web never ends in silence (a blocked pop-up or a
+  // browser that cannot print a PDF in a frame used to look dead).
+  const [printNote, setPrintNote] = useState("");
+  const printOrDownload = async (mode: "print" | "download") => {
+    setPrinting(mode);
+    setPrintNote("");
+    try {
+      let outcome: "print" | "download" | void = undefined;
+      const ok = await run(async () => {
+        outcome = await onPrintProfile(mode);
+      });
+      if (ok) setPrintNote(printProfileNote(mode, outcome ?? mode));
+    } finally {
+      setPrinting(null);
+    }
+  };
+
   const saveDiagnosis = async () => {
     let saved = false;
     await run(async () => {
@@ -323,10 +361,31 @@ export default function ChartOverview({
     <section className="chart-widget overview" aria-labelledby="overview-heading">
       <div className="overview-head">
         <h2 id="overview-heading">Overview</h2>
-        <button type="button" className="button" onClick={() => run(() => onPrintProfile())}>
-          <Printer size={16} aria-hidden="true" /> Print profile
-        </button>
+        {/* T546: the tap is acknowledged at once — building the PDF and
+            opening the print dialog can take a moment on a phone. */}
+        <span className="overview-print-actions">
+          <button
+            type="button"
+            className="button"
+            disabled={printing !== null}
+            aria-busy={printing === "print" || undefined}
+            onClick={() => void printOrDownload("print")}
+          >
+            <Printer size={16} aria-hidden="true" /> {printing === "print" ? "Preparing…" : "Print profile"}
+          </button>
+          <button
+            type="button"
+            className="button"
+            disabled={printing !== null}
+            aria-busy={printing === "download" || undefined}
+            onClick={() => void printOrDownload("download")}
+          >
+            <Download size={16} aria-hidden="true" /> {printing === "download" ? "Preparing…" : "Download PDF"}
+          </button>
+        </span>
       </div>
+      {printNote && <p className="overview-print-note" role="status">{printNote}</p>}
+      {emergencySheetSlot}
 
       {/* 1. Identity strip */}
       <div className="overview-identity">
@@ -339,7 +398,7 @@ export default function ChartOverview({
           {profile.goesBy.trim() && profile.goesBy.trim() !== legalName ? (
             <div>
               <dt>Goes by</dt>
-              <dd>{profile.goesBy.trim()}</dd>
+              <dd>{plainText(profile.goesBy.trim())}</dd>
             </div>
           ) : null}
           {dmhId ? (
@@ -363,7 +422,11 @@ export default function ChartOverview({
       <h3 className="overview-subhead">PCSP / trackables summary</h3>
       {intakeSlot}
       {summary.tasks.length === 0 ? (
-        <p className="overview-muted">No PCSP tasks on this chart yet.</p>
+        <p className="overview-muted">
+          {ispPrograms.some((program) => program.status === "draft" && program.tasks.length > 0)
+            ? "PCSP tasks are in a draft. They show here once the ISP data is published."
+            : "No PCSP tasks on this chart yet."}
+        </p>
       ) : (
         <div className="overview-pcsp">
           <p className="overview-pcsp-counts">
@@ -382,7 +445,7 @@ export default function ChartOverview({
       )}
 
       {/* 3. Diagnoses */}
-      <h3 className="overview-subhead">Diagnoses</h3>
+      <h3 className="overview-subhead" id="chart-diagnoses">Diagnoses</h3>
       {editingDiagnosis ? (
         <div className="overview-editor">
           <label className="overview-diagnosis-label">
@@ -423,6 +486,25 @@ export default function ChartOverview({
         </div>
       )}
 
+      {/* 3b. Day-one care needs (T520): captured at intake, edited on the cover page. */}
+      <h3 className="overview-subhead" id="chart-care-needs">Care needs</h3>
+      <dl className="overview-care-needs">
+        {(
+          [
+            ["Mobility", profile.mobility],
+            ["Communication", profile.communication],
+            ["Known risks", profile.risks],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className={value?.trim() ? undefined : "overview-muted"}>
+              {value?.trim() ? value.trim() : "Not recorded"}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
       {/* 4. Medication list */}
       <h3 className="overview-subhead">Medications</h3>
       {stack.medications.length === 0 ? (
@@ -447,7 +529,7 @@ export default function ChartOverview({
       </a>
 
       {/* 5. Contacts */}
-      <h3 className="overview-subhead">Contacts</h3>
+      <h3 className="overview-subhead" id="chart-contacts">Contacts</h3>
 
       <p className="overview-group-label">Agency contacts</p>
       {managers.length === 0 && administrators.length === 0 ? (
@@ -508,7 +590,7 @@ export default function ChartOverview({
       )}
 
       <div className="overview-group-head">
-        <p className="overview-group-label">Providers</p>
+        <p className="overview-group-label" id="chart-providers">Providers</p>
         {canEditContacts && profile.providerContacts.length > 0 ? (
           <button type="button" className="button" onClick={() => openEditor("provider", null)}>
             <Plus size={16} aria-hidden="true" /> Add provider

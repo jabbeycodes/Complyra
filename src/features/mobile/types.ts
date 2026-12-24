@@ -6,11 +6,17 @@ export type WorkspaceIndividual = WorkspaceView["individuals"][number];
 
 /** Deep-link callbacks into the existing desktop surfaces. */
 export interface MobileNav {
-  openPage: (page: string) => void;
+  /** `fromTasks`: opened from My Tasks, so the navigation keeps Tasks marked. */
+  openPage: (page: string, fromTasks?: boolean) => void;
   /** Opens an Individual's chart; `sectionId` deep-links to a chart
    * section (e.g. the medication board) instead of the chart top. */
-  openPersonChart: (name: string, sectionId?: string) => void;
+  openPersonChart: (name: string, sectionId?: string, fromTasks?: boolean) => void;
   openSite: (siteId: string) => void;
+  /** T663: opens one event report (GER) from its notice. */
+  openEventReport?: (reportId: string) => void;
+  /** Opens one requirement's detail (the desktop drawer) — the phone
+   *  Home's Open priorities rows. Optional: hosts without it show no rows. */
+  openRequirement?: (requirementId: string) => void;
   /** Opens the Employee Hub with the My Compliance tab selected. */
   openMyCompliance?: () => void;
   /** Opens the Employee Hub with the named tab selected (e.g.

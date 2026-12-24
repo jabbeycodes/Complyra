@@ -7,7 +7,13 @@
  * every render recomputes it on the fly.
  */
 import { daysBetween, todayIso, type Medication, type MedicationDelivery } from "./chart";
-import { formatPillCount, medCountdown } from "../features/mobile/medcount";
+import {
+  baselineMomentMs,
+  centralWallTimeMs,
+  formatPillCount,
+  medCountdown,
+  newestCountRecord,
+} from "../features/mobile/medcount";
 import { formatCentralTime, formatIsoDay } from "../features/mobile/mar";
 import type { MedDoseMark } from "./types";
 import {
@@ -36,7 +42,7 @@ export interface ProjectInventoryInput {
   today?: string;
   /** PRN doses given since delivery. Dated outside [deliveredOn, today] are ignored. */
   dosesLogged?: Array<{ date: string; pills: number }>;
-  /** Refused / held / wasted dose exceptions in the window: their pills are subtracted. */
+  /** Wasted-pill exceptions in the window: their pills are subtracted (T615: callers pass Wasted only). */
   doseExceptions?: Array<{ date: string; pills: number }>;
   /** Days of doses remaining that trigger a reorder alert. */
   lowThresholdDays?: number;
@@ -58,8 +64,8 @@ export interface InventoryProjection {
  *
  * Scheduled meds drop by dosesPerDay for each full calendar day since the
  * delivery-day count. PRN meds never auto-drop; only logged PRN doses
- * decrement them. Refused / held / wasted dose exceptions subtract pills for
- * any med kind. Status: "out" at zero pills, "critical" at <= 2 days (or
+ * decrement them. Wasted pills subtract for any med kind; refused and held
+ * doses never leave the bottle (T615), so they are not passed in. Status: "out" at zero pills, "critical" at <= 2 days (or
  * <= 2 pills for PRN), "low" at or under the reorder threshold, else "ok".
  */
 export function projectInventory(input: ProjectInventoryInput): InventoryProjection {
@@ -84,9 +90,9 @@ export function projectInventory(input: ProjectInventoryInput): InventoryProject
       if (on >= deliveredOn && on <= today && dose.pills > 0) prnUsed += dose.pills;
     }
   }
-  // Refused / held / wasted dose exceptions subtract pills for scheduled AND
-  // PRN meds — a wasted dose is gone regardless of schedule. Out-of-window
-  // exceptions (before delivery or after today) are ignored.
+  // Wasted pills subtract for scheduled AND PRN meds — a wasted dose is
+  // gone regardless of schedule. Out-of-window exceptions (before delivery
+  // or after today) are ignored.
   let exceptionUsed = 0;
   for (const exception of doseExceptions) {
     const on = exception.date.slice(0, 10);
@@ -139,6 +145,16 @@ export function compareDeliveryRecency(
   return b.id.localeCompare(a.id);
 }
 
+/**
+ * T615: does this dose exception take pills out of the supply? Only Wasted
+ * does — a refused or held dose was never taken, so its pill remains on
+ * hand. One rule for the forecast, the countdown and the server's
+ * expected-count RPC (record_medication_delivery).
+ */
+export function exceptionDeductsPills(kind: DoseExceptionKind): boolean {
+  return kind === "wasted";
+}
+
 export interface ProjectMedInventoryInput {
   med: Medication;
   /** Stored Phase-6 row, if one exists for this medication. */
@@ -147,7 +163,8 @@ export interface ProjectMedInventoryInput {
   deliveries: MedicationDelivery[];
   /** PRN doses logged since delivery (hosted backend reads prn_dose_logs). */
   prnDoses: Array<{ date: string; pills: number }>;
-  /** Refused / held / wasted dose exceptions (subtracted from the forecast). */
+  /** Refused / held / wasted dose exceptions. Only Wasted pills are subtracted
+   * from the forecast (T615); all kinds stay on the view's history list. */
   doseExceptions: MedDoseException[];
   today?: string;
 }
@@ -178,8 +195,11 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     const on = dose.date.slice(0, 10);
     return on >= anchorDate.slice(0, 10) && on <= today;
   });
+  // T615: only Given doses (time-based for scheduled meds), PRN doses and
+  // Wasted pills deduct. A refused or held dose's pill stays in the bottle.
   const inWindowExceptions = input.doseExceptions
     .filter((exception) => {
+      if (!exceptionDeductsPills(exception.kind)) return false;
       const on = exception.occurredOn.slice(0, 10);
       return on >= anchorDate.slice(0, 10) && on <= today;
     })
@@ -202,10 +222,15 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     individualId: med.individualId,
     medicationId: med.id,
     medicationName: med.name,
+    prescriptionFileId: med.prescriptionFileId ?? null,
+    route: med.route ?? null,
+    directions: med.directions ?? null,
     strength: med.strength,
     kind: med.kind,
     dosesPerDay,
     doseTimes: input.inventory?.doseTimes ?? [],
+    firstDoseDate: input.inventory?.firstDoseDate ?? null,
+    firstDoseTime: input.inventory?.firstDoseTime ?? null,
     quantityOnDelivery: deliveryQty,
     deliveredOn: anchorDate.slice(0, 10),
     // The countdown baseline's date: the newest delivery/count row wins;
@@ -361,18 +386,25 @@ export function summarizeMedSupply(
     unknown > 0
       ? ` On-hand counts are unavailable for ${unknown} medication${unknown === 1 ? "" : "s"} — check the chart.`
       : "";
+  // T554: the summary never counts zero of anything ("all 0 medications
+  // stocked" read as if the home had been checked and found fine). Each
+  // sentence names only what is true and non-empty.
+  const meds = (n: number) => `${n} medication${n === 1 ? "" : "s"}`;
+  const uncountedNote =
+    uncounted > 0 ? ` ${meds(uncounted)} not counted yet.` : "";
   const summary = (
-    allClear
-      ? counted.length === 0 && uncounted > 0
-        ? `${siteName}: no medication counts recorded yet (${uncounted} medication${uncounted === 1 ? "" : "s"} not counted).`
-        : `${siteName}: all ${counted.length} medication${counted.length === 1 ? "" : "s"} stocked.` +
-          (uncounted > 0
-            ? ` ${uncounted} medication${uncounted === 1 ? "" : "s"} not counted yet.`
-            : "")
-      : alerts.length === 0
-        ? `${siteName}: ${counted.length} medication${counted.length === 1 ? "" : "s"} stocked.`
-        : `${siteName}: ${alerts.length} of ${counted.length} medication${counted.length === 1 ? "" : "s"} need${alerts.length === 1 ? "s" : ""} reorder` +
-          ` (${counts.out} out, ${counts.critical} critical, ${counts.low} low).`
+    views.length === 0
+      ? `${siteName}: no medications on file for this home.`
+      : alerts.length > 0
+        ? `${siteName}: ${alerts.length} of ${meds(counted.length)} need${alerts.length === 1 ? "s" : ""} reorder` +
+          ` (${counts.out} out, ${counts.critical} critical, ${counts.low} low).` +
+          uncountedNote
+        : counted.length === 0
+          ? uncounted > 0
+            ? `${siteName}: no medication counts recorded yet (${meds(uncounted)} not counted).`
+            : `${siteName}:` // only unavailable figures: the note below says so
+          : `${siteName}: ${counted.length === 1 ? "the 1 counted medication is" : `all ${counted.length} counted medications are`} stocked.` +
+            uncountedNote
   ) + unknownNote;
   return {
     siteId,
@@ -649,6 +681,114 @@ export function scheduledRateOutlook(
   if (state.outOfStock) return null;
   const runsOutOn = addIsoDays(today, state.daysLeft);
   return `At the scheduled rate (${formatPillCount(dosesPerDay)} per day), this supply runs out around ${formatIsoDay(runsOutOn)}.`;
+}
+
+/**
+ * T549: THE one explanation of how the on-hand figure moves, rendered on
+ * every surface that shows it (chart Medication board, Supply forecast
+ * card, Supply forecast page). It must match medCountdown exactly: the
+ * figure falls only when a dose is charted Given (plus logged PRN doses
+ * and wasted-dose exceptions) — it does NOT drop by itself as calendar
+ * days pass. The board used to say "Scheduled meds drop by pills-per-day
+ * each calendar day", which contradicted the forecast card.
+ */
+export const MED_ON_HAND_EXPLANATION =
+  "On hand is the last recorded count minus the doses charted Given on the MAR since then. " +
+  "Logged PRN doses and wasted doses come off too. " +
+  "It does not go down by itself as days pass: a dose that was given but not charted is not taken off. " +
+  "Days left and the run-out date assume the scheduled daily rate from today.";
+
+/** Upper bound on days scanned for uncharted doses (a stale count). */
+const UNCHARTED_SCAN_DAYS = 400;
+
+/**
+ * T549 (frozen on-hand must not mislead): how many scheduled doses since
+ * the last count have NO MAR mark at all — doses the on-hand figure has
+ * not been charged for because nobody charted them. Counted only for
+ * scheduled meds with a real count record (a baseline the countdown burns
+ * from) and a dose schedule; any other med returns 0. A dose is counted
+ * when its scheduled moment (Central) is after the count was recorded,
+ * not after `nowMs`, on or after the first-dose date/time, and has no
+ * mark of any status (Missed / LOA / On hold / Refused are charted and do
+ * not count here). Display only — it never changes the on-hand figure.
+ */
+export function unchartedDosesSinceCount(
+  view: MedInventoryView,
+  marks: readonly MedDoseMark[] | null,
+  today: string,
+  nowMs: number = Date.now(),
+): number {
+  if (view.kind !== "scheduled" || !marks) return 0;
+  const times = [...new Set(view.doseTimes ?? [])].filter((t) => /^\d{2}:\d{2}$/.test(t));
+  if (times.length === 0) return 0;
+  const record = newestCountRecord(view);
+  if (!record) return 0;
+  const baselineMs = baselineMomentMs({
+    countedOn: record.countedOn.slice(0, 10),
+    countedAt: record.countedAt ?? null,
+  });
+  const charted = new Set(
+    marks
+      .filter((mark) => mark.medicationId === view.medicationId)
+      .map((mark) => `${mark.doseDate.slice(0, 10)} ${mark.doseTime}`),
+  );
+  const firstDate = view.firstDoseDate?.slice(0, 10) ?? null;
+  const firstTime = view.firstDoseTime ?? null;
+  let missing = 0;
+  let day = record.countedOn.slice(0, 10);
+  for (let i = 0; i < UNCHARTED_SCAN_DAYS && day <= today; i += 1) {
+    if (!firstDate || day >= firstDate) {
+      for (const time of times) {
+        if (firstDate && day === firstDate && firstTime && time < firstTime) continue;
+        const at = centralWallTimeMs(day, time);
+        if (at <= baselineMs || at > nowMs) continue;
+        if (!charted.has(`${day} ${time}`)) missing += 1;
+      }
+    }
+    day = addIsoDays(day, 1);
+  }
+  return missing;
+}
+
+/**
+ * The plain note shown under the on-hand figure when doses since the
+ * last count are not charted; null when every due dose is charted.
+ */
+export function unchartedDosesNote(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1
+    ? "1 dose since the last count is not charted yet, so on hand has not gone down for it. Chart it on the MAR, or count the bottle."
+    : `${count} doses since the last count are not charted yet, so on hand has not gone down for them. Chart them on the MAR, or count the bottle.`;
+}
+
+/**
+ * T550: the reorder threshold in the SAME unit the status band uses
+ * (medOnHandStatus): days left for scheduled meds, pills left for PRN.
+ * Scheduled meds also name the pill figure that many days equals, so the
+ * status line and the threshold field can never read as two different
+ * rules ("reorder at 7 pills" beside "Reorder when days left reach 7").
+ */
+export function reorderThresholdText(
+  view: Pick<MedInventoryView, "kind" | "dosesPerDay" | "lowThresholdDays">,
+): string {
+  const threshold = Math.max(
+    1,
+    Math.floor(view.lowThresholdDays ?? DEFAULT_MED_LOW_THRESHOLD_DAYS),
+  );
+  if (view.kind === "scheduled" && view.dosesPerDay > 0) {
+    const pills = Math.ceil(threshold * view.dosesPerDay);
+    return `reorder when ${threshold} ${threshold === 1 ? "day is" : "days are"} left (about ${formatPillCount(pills)} ${pills === 1 ? "pill" : "pills"} at ${formatPillCount(view.dosesPerDay)} per day)`;
+  }
+  return `reorder when ${threshold} ${threshold === 1 ? "pill is" : "pills are"} left`;
+}
+
+/** The threshold field's label, in the unit the threshold is measured in. */
+export function reorderThresholdFieldLabel(
+  view: Pick<MedInventoryView, "kind" | "dosesPerDay">,
+): string {
+  return view.kind === "scheduled" && view.dosesPerDay > 0
+    ? "Reorder when days left reach"
+    : "Reorder when pills left reach";
 }
 
 /**

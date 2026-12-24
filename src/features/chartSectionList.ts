@@ -19,12 +19,16 @@ export const CHART_SECTIONS: ChartSectionDef[] = [
   { key: "meds", label: "Medications", selector: "#chart-meds" },
   { key: "behavior", label: "Behavior", selector: ".behavior-widget" },
   { key: "consents", label: "Consents", selector: "#chart-consents" },
+  { key: "family", label: "Family access", selector: "#chart-family-access" },
   { key: "spending", label: "Spending", selector: ".personal-spending" },
   { key: "mar", label: "MAR", selector: ".mar-card" },
   { key: "staff", label: "Staff", selector: 'section[aria-labelledby="staff-heading"]' },
   { key: "notes", label: "Shift notes", selector: "#chart-shift-notes" },
   { key: "menu", label: "Menu", selector: ".menu-card" },
-  { key: "documents", label: "Documents", selector: ".plan-stack" },
+  // T598: Documents is the chart's own region (records + signing links);
+  // the cover page / PCSP stack below it keeps its own jump.
+  { key: "documents", label: "Documents", selector: "#chart-documents" },
+  { key: "stack", label: "Cover page", selector: ".plan-stack" },
 ];
 
 /**

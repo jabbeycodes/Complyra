@@ -150,8 +150,10 @@ select lives_ok($$delete from behavior_entries where id='f2700000-0000-0000-0000
   'A nurse delete of a behavior entry at another home runs but must touch no row');
 select is((select count(*)::int from behavior_entries where id='f2700000-0000-0000-0000-000000000002'),1,
   'A nurse cannot delete a behavior entry at a home they are not assigned to');
-select lives_ok($$delete from health_track_entries where id='f2700000-0000-0000-0000-000000000003'$$,
-  'A nurse delete of a health entry at another home runs but must touch no row');
+-- T493 (20261220120000): hard DELETE is withdrawn from every caller —
+-- removal is a void with a reason (void_health_track_entry).
+select throws_ok($$delete from health_track_entries where id='f2700000-0000-0000-0000-000000000003'$$,
+  '42501', null, 'A nurse cannot hard-delete a health entry (no caller can; removal is a void)');
 select is((select count(*)::int from health_track_entries where id='f2700000-0000-0000-0000-000000000003'),1,
   'A nurse cannot delete a health entry at a home they are not assigned to');
 
