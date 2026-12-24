@@ -260,6 +260,7 @@ function makeStubStore(): HrStore {
   const notFound = (what: string) => Promise.reject(new Error(`${what} not found.`));
   const store: HrStore = {
     listShifts: async () => shifts,
+    hasAnyShift: async () => shifts.length > 0,
     createShift: async (input) => ({ ...input, id: "shift-new", agencyId: "agency-1", createdBy: "user-pat" }),
     updateShift: async (id, patch) => {
       const s = shifts.find((x) => x.id === id);

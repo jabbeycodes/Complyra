@@ -1,3 +1,4 @@
+import { normalizeReminders } from "./appointmentReminders";
 import type { Appointment } from "./appointments";
 import type {
   DelegationForm,
@@ -30,6 +31,7 @@ import type {
   SafetyLine,
 } from "./monthlyChecks";
 import type { SiteReview, SiteReviewLine } from "./siteReview";
+import { normalizeCodeStatus } from "./planStack";
 import { normalizeReadinessExclusions } from "./readinessExclusions";
 
 type Row = Record<string, unknown>;
@@ -260,6 +262,7 @@ export function mapAppointment(row: Row): Appointment {
     completedAt: isoDateTime(row.completed_at),
     visitComments: str(row.visit_comments),
     consultationFileId: strOrNull(row.consultation_file_id),
+    reminders: normalizeReminders(row.reminders),
   };
 }
 
@@ -310,6 +313,8 @@ export function mapMedication(row: Row): Medication {
     lastCountdownOn: isoDate(row.last_countdown_on),
     sourceOrderId: strOrNull(row.source_order_id),
     prescriptionFileId: strOrNull(row.prescription_file_id),
+    route: strOrNull(row.route),
+    directions: strOrNull(row.directions),
   };
 }
 
@@ -553,5 +558,8 @@ export function profileFromRow(
     mobility: typeof stored.mobility === "string" ? stored.mobility : "",
     communication: typeof stored.communication === "string" ? stored.communication : "",
     risks: typeof stored.risks === "string" ? stored.risks : "",
+    // T689: printed on the emergency sheet.
+    codeStatus: normalizeCodeStatus(stored.codeStatus),
+    codeStatusNote: typeof stored.codeStatusNote === "string" ? stored.codeStatusNote : "",
   };
 }

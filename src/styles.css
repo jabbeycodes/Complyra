@@ -473,15 +473,16 @@ button:hover:not(:disabled) {
 .page-shell {
   padding-inline: var(--page-inline-start) var(--page-inline-end);
 }
+/* The bar starts at the very top of the screen and carries the status-bar
+   inset once, as its own padding, so nothing can scroll above it. */
 .topbar {
-  height: 73px;
+  height: calc(73px + env(safe-area-inset-top, 0px));
   background: var(--color-h-f3ead8f2);
   border-bottom: 1px solid var(--color-h-d2c2a8);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0;
-  padding-inline: 0;
+  padding: env(safe-area-inset-top, 0px) 0 0;
   gap: 20px;
 }
 .breadcrumb {
@@ -744,6 +745,9 @@ h1 {
   justify-content: flex-end;
   gap: 10px;
 }
+.confirm-actions .button {
+  min-height: 48px;
+}
 .scope-row {
   display: flex;
   justify-content: space-between;
@@ -942,12 +946,14 @@ h1 {
   height: auto;
 }
 .status-mix-total {
-  font: 700 16px "Manrope Variable", sans-serif;
-  fill: var(--color-h-241e18);
+  font: 800 23px var(--font-display);
+  letter-spacing: var(--tracking-display);
+  fill: var(--color-ink);
 }
 .status-mix-total-label {
-  font: 500 9px "DM Sans Variable", sans-serif;
-  fill: var(--color-h-6b6257);
+  font: 600 9.5px var(--font-body);
+  letter-spacing: normal;
+  fill: var(--color-muted);
 }
 .status-mix-legend {
   list-style: none;
@@ -961,16 +967,11 @@ h1 {
 }
 .status-mix-legend li {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 10px;
+  font-size: 14px;
   color: var(--color-h-4a4036);
-}
-.status-mix-legend i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
 }
 .status-mix-legend strong {
   font-weight: 650;
@@ -1283,26 +1284,26 @@ h1 {
   color: var(--color-h-4a4036);
 }
 .progress-track {
-  height: 5px;
-  background: var(--color-h-f4f3f1);
-  border-radius: 4px;
+  height: 8px;
+  background: var(--meter-track);
+  border-radius: var(--radius-pill);
   overflow: hidden;
 }
 .progress-track > span,
 .progress-track > i {
   height: 100%;
   display: block;
-  background: var(--color-h-5d8353);
-  border-radius: 4px;
+  background: var(--meter-good);
+  border-radius: var(--radius-pill);
 }
 .progress-fill.sand {
-  background: var(--color-h-c4a06a);
+  background: var(--meter-due);
 }
 .progress-fill.done {
-  background: var(--color-h-5d7a52);
+  background: var(--meter-good);
 }
 .progress-fill.clay {
-  background: var(--color-h-8b5e3c);
+  background: var(--meter-missing);
 }
 .category-key {
   padding: 0 var(--panel-inline) 18px;
@@ -1399,15 +1400,14 @@ h1 {
   font-size: 13px;
   color: var(--color-h-d7e2cc);
 }
-.agency-hero-bar {
-  height: 10px;
-  background: var(--color-h-243628);
-  margin: 0;
-}
-.agency-hero-bar span {
+/* The ring's deep Moss would vanish on the Moss panel, so it sits on Paper. */
+.agency-hero-score .status-mix-ring {
   display: block;
-  height: 100%;
-  background: var(--color-h-c4a06a);
+  margin: 0 0 6px auto;
+  padding: 6px;
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--color-sheet);
 }
 .site-score-block {
   padding: 8px 18px 20px;
@@ -1564,6 +1564,17 @@ h1 {
 .right-now-allclear {
   color: var(--color-h-2f4630);
   font-weight: 550;
+}
+/* T632: slow or failed load — the words plus Try again, never an endless
+   "Loading". 48px targets. */
+.right-now-retry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.right-now-retry-actions .button {
+  min-height: 48px;
 }
 .right-now-attention {
   padding: 4px var(--panel-inline) 12px;
@@ -4082,7 +4093,7 @@ td {
     display: inline-flex;
   }
   .topbar {
-    height: 62px;
+    height: calc(62px + env(safe-area-inset-top, 0px));
     gap: 5px;
   }
   .breadcrumb {
@@ -4212,6 +4223,9 @@ td {
   }
   .agency-hero-score {
     text-align: left;
+  }
+  .agency-hero-score .status-mix-ring {
+    margin-left: 0;
   }
   .agency-hero-score strong {
     font-size: 44px;
@@ -5749,6 +5763,30 @@ th {
   background: var(--color-h-faf6ef);
   touch-action: none;
 }
+.ack-count-line {
+  margin: 0;
+  font-weight: 600;
+}
+/* F-541-1: 48px targets on the sheet, its list and the review list. */
+.ack-list :is(.table-title, .text-button),
+.ack-sheet .button,
+.ack-sheet :is(input, select),
+.doc-queue-row .button {
+  min-height: var(--tap-min);
+}
+.extraction-review {
+  display: contents;
+}
+@media (max-width: 860px) {
+  .extraction-review :is(.button, select, input:not([type="checkbox"], [type="radio"])),
+  .candidate-preview .button,
+  .modal-head .icon-button {
+    min-height: var(--tap-min);
+  }
+  .modal-head .icon-button {
+    min-width: var(--tap-min);
+  }
+}
 .ack-sign,
 .ack-manage {
   display: grid;
@@ -5964,21 +6002,18 @@ th {
   color: var(--color-h-8a5340);
   font-weight: 600;
 }
-.med-consent-warning {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 10px 14px;
+.supply-uncharted-note {
+  /* T549: an on-hand figure that has not moved because doses were never
+     charted says so in words beside it (never colour alone). */
+  margin: 6px 0 4px;
+  padding: 8px 12px;
   border: 1px solid var(--color-h-92400e);
-  border-radius: 10px;
+  border-left-width: 4px;
+  border-radius: 8px;
   background: var(--color-h-fef3c7);
   color: var(--color-h-92400e);
   font-weight: 600;
-}
-.med-consent-warning svg {
-  flex: none;
-  margin-top: 2px;
+  line-height: 1.45;
 }
 /* T94 — medication-order allergy warning. Shield icon + plain words, never
    colour alone; Clay on Sand so it reads as a stop, not a status chip. */
@@ -6616,7 +6651,8 @@ th {
   justify-content: flex-end;
 }
 .mar-status-button {
-  min-height: 44px;
+  /* 48px targets (80-year-old test). */
+  min-height: 48px;
 }
 /* Issue #81: Individual chart Overview. Theme tokens only — no new hex. */
 .chart-widget.overview {
@@ -6631,6 +6667,19 @@ th {
 }
 .overview-head h2 {
   margin: 0;
+}
+/* T600: Print profile and Download PDF side by side, with a status line. */
+.overview-print-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.overview-print-actions .button {
+  min-height: var(--tap-min);
+}
+.overview-print-note {
+  margin: 0;
+  color: var(--color-ink-2);
 }
 .overview-subhead {
   font-size: 15px;
@@ -7289,7 +7338,7 @@ body.nav-open {
 }
 @media (max-width: 720px) {
   html {
-    scroll-padding-top: 72px;
+    scroll-padding-top: calc(88px + env(safe-area-inset-top, 0px));
   }
   .sidebar {
     width: min(320px, 88vw);
@@ -7311,11 +7360,11 @@ body.nav-open {
   }
   .topbar {
     position: sticky;
-    top: env(safe-area-inset-top, 0px);
+    top: 0;
     z-index: 30;
     height: auto;
-    min-height: 58px;
-    padding: max(8px, env(safe-area-inset-top)) 0 8px;
+    min-height: calc(58px + env(safe-area-inset-top, 0px));
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px;
     gap: 8px;
   }
   .topbar-actions {
@@ -7331,46 +7380,6 @@ body.nav-open {
   .breadcrumb strong {
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  /* Icon-only search until focused so hamburger + title + bell stay ≥44px. */
-  .global-search {
-    flex: 0 0 auto;
-    width: 44px;
-    min-width: 44px;
-    max-width: 44px;
-    height: 44px;
-    justify-content: center;
-    overflow: hidden;
-    cursor: pointer;
-  }
-  .global-search input {
-    width: 0;
-    min-width: 0;
-    padding: 0;
-    opacity: 0;
-    font-size: 16px;
-  }
-  .global-search:focus-within {
-    position: absolute;
-    top: max(8px, env(safe-area-inset-top));
-    right: 0;
-    left: 0;
-    width: auto;
-    max-width: none;
-    height: 44px;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 0 12px;
-    overflow: visible;
-    background: var(--color-h-f3ead8);
-    border: 1px solid var(--color-h-d2c2a8);
-    border-radius: 10px;
-    z-index: 40;
-  }
-  .global-search:focus-within input {
-    width: 100%;
-    opacity: 1;
-    padding: 8px 0;
   }
   .search-results {
     width: min(360px, calc(100% - 32px));
@@ -7450,6 +7459,9 @@ body.nav-open {
     width: 180px;
     max-width: 180px;
     margin-inline: auto;
+  }
+  .status-mix-mini .status-mix-chart {
+    width: 76px;
   }
   main {
     padding: 16px 0 max(24px, env(safe-area-inset-bottom));
@@ -8351,6 +8363,7 @@ button.qa-row:hover {
 .qa-score-summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 24px;
   padding: 16px;
   background: var(--color-h-f7f5f1);
@@ -8360,6 +8373,13 @@ button.qa-row:hover {
 .qa-score-summary > div {
   display: flex;
   flex-direction: column;
+}
+.qa-score-summary .status-mix {
+  flex: 0 1 340px;
+  padding: 0;
+}
+.qa-score-summary .status-mix strong {
+  font-size: 14px;
 }
 .qa-score-label {
   font-size: 12px;
@@ -8718,6 +8738,9 @@ button.qa-row:hover {
   margin: 0 0 16px;
   font-size: 15px;
   line-height: 1.5;
+}
+.qa-review-badge .status-mix {
+  max-width: 460px;
 }
 .qa-review-badge .qa-badge-caption {
   font-size: 12px;
@@ -9265,8 +9288,50 @@ button.qa-row:hover {
 }
 .report-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 4px;
+}
+.report-card-actions .button,
+.report-card-controls label select,
+.report-card-controls label input:not([type="checkbox"]),
+.print-choices-row select,
+.print-choices-row input {
+  min-height: var(--tap-min);
+}
+/* T691: home, Individual and month, chosen once for every report. */
+.print-choices {
+  padding: 18px var(--panel-inline);
+  margin-bottom: 16px;
+}
+.print-choices > h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.print-choices > p {
+  margin: 4px 0 12px;
+}
+.print-choices-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.print-choices-row label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 600;
+}
+.print-choices-row select,
+.print-choices-row input {
+  width: 100%;
+  min-width: 0;
+  font-size: 1rem;
+}
+.button.print-choices-clear {
+  margin-top: 12px;
+  min-height: var(--tap-min);
 }
 /* THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers.
    Solid high-contrast surfaces only — status is always carried by text. */
@@ -9363,6 +9428,46 @@ button.qa-row:hover {
   font-weight: 400;
   background: var(--surface, #fff);
   color: inherit;
+}
+/* T663: the report a notice opened, and the open row in a home's list. */
+.ger-detail.is-opened {
+  border-left: 4px solid var(--color-h-3f5c3b);
+}
+.ger-detail h3:focus {
+  outline: none;
+}
+.record-row.is-open {
+  background: var(--color-h-f6f8f4);
+  box-shadow: inset 4px 0 0 var(--color-h-3f5c3b);
+}
+.ger-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.ger-overdue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--color-h-8f5237);
+}
+.event-report-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+@media (max-width: 640px) {
+  .event-report-page .ger-fields {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .event-report-page .ger-fields dd {
+    margin-bottom: 10px;
+  }
 }
 .ger-fields {
   display: grid;
@@ -9634,6 +9739,52 @@ button.qa-row:hover {
   margin-left: 0;
   /* Room for the floating bottom navigation: content never sits under it. */
   padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+}
+/* T563: mobile view is a phone column at every window width, the same
+   760px column the phone shell's own screens use. Before this, a desktop
+   page opened from the shell (the People chart above all) spread across
+   the whole window: the full desktop chart, with the bottom nav floating
+   over its fields. The chart's grids are intrinsic (auto-fit), so inside
+   the column they settle into their phone layout on their own. */
+.app-shell.mobile-context .main-shell {
+  max-width: var(--mobile-column);
+  margin-inline: auto;
+}
+/* In the column the topbar keeps its narrow form: the current page only
+   (no parent crumbs for the search box to cover), no shortcut hint. */
+.app-shell.mobile-context .breadcrumb {
+  min-width: 0;
+  overflow: hidden;
+}
+.app-shell.mobile-context .breadcrumb > span,
+.app-shell.mobile-context .breadcrumb > .breadcrumb-link,
+.app-shell.mobile-context .breadcrumb > svg,
+.app-shell.mobile-context .global-search kbd,
+.app-shell.mobile-context .topbar-divider {
+  display: none;
+}
+.app-shell.mobile-context .breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Jumps and keyboard focus land above the floating nav, never under it. */
+html:has(.app-shell.mobile-context) {
+  scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+}
+/* While someone is typing in a field, the floating nav steps aside so it
+   can never sit over the field or the on-screen keyboard's view of it.
+   It comes back as soon as the field loses focus. */
+.app-shell.mobile-context:has(
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="range"], [type="color"]),
+        select,
+        textarea,
+        [contenteditable="true"]
+      ):focus
+  )
+  :is(.msh-bottomnav, .msh-bottomnav-dock, .msh-bottomnav-remnant) {
+  display: none;
 }
 
 /* Empty populations carry words rather than a passing percentage. */
@@ -10044,6 +10195,72 @@ button.qa-row:hover {
 .table-scroll .person-cell strong {
   color: var(--color-ink);
   white-space: nowrap;
+}
+/* T664: account status on the Staff list and in the access panel. */
+.badge.staff-status {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.staff-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.staff-status-filter label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.staff-status-filter select,
+.staff-account .button {
+  min-height: 48px;
+}
+.staff-account p,
+.staff-account ul {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.staff-account ul {
+  padding-left: 20px;
+}
+.staff-account p .staff-status {
+  margin-top: 0;
+}
+.staff-account textarea {
+  width: 100%;
+  min-height: 80px;
+}
+.staff-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 560px) {
+  .filter-bar:has(.staff-status-filter) {
+    flex-wrap: wrap;
+  }
+  .staff-status-filter,
+  .staff-status-filter label,
+  .staff-status-filter select {
+    width: 100%;
+  }
+  .staff-status-filter label {
+    flex-wrap: wrap;
+  }
+  /* Beside the username, so a stacked staff row stays one line shorter. */
+  .person-cell:has(.staff-status) strong {
+    display: block;
+  }
+  .person-cell:has(.staff-status) .cell-sub {
+    display: inline;
+    margin-right: 8px;
+  }
+  .person-cell strong + .cell-sub + .staff-status {
+    margin-top: 0;
+  }
 }
 .staff-access .assign-role {
   grid-template-columns: 1fr 1fr;
@@ -10641,4 +10858,87 @@ button.qa-row:hover {
   color: var(--color-ink-2);
   font-weight: 700;
   font-size: 0.9375rem;
+}
+
+/* T578: in mobile view the topbar's page title wraps onto a second line
+   instead of being cut off ("Weekly chec…"); the title is the one thing
+   the bar tells you, so it is shown whole. */
+.app-shell.mobile-context .breadcrumb strong {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: normal;
+  line-height: 1.2;
+}
+
+/* Mobile remainders (retest of T578): on a phone the topbar row holds the
+   Home pill, the menu, search and the bell, which left the page title about
+   23px at 320px wide, so "Appointments", "Supply forecast", "Checklist
+   assignments" and "Employee Hub" were cut mid-word. A container query on
+   the bar itself (not the viewport — the mobile view also runs in a 760px
+   column on a desktop window) gives the title its own full-width line under
+   the controls whenever the bar is phone-narrow. The title wraps only
+   between words and is never clipped. */
+.app-shell.mobile-context .topbar {
+  container: app-topbar / inline-size;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+@container app-topbar (max-width: 520px) {
+  .app-shell.mobile-context .breadcrumb {
+    display: contents;
+  }
+  .app-shell.mobile-context .topbar-actions {
+    margin-left: auto;
+  }
+  .app-shell.mobile-context .breadcrumb strong {
+    order: 10;
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 0 4px 2px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-ink);
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+    line-height: 1.3;
+  }
+}
+
+/* T583: in the mobile view the sticky page header ran 20px short of each
+   edge (it sat inside the page gutters), so content scrolled visibly past
+   its sides, and at 96% it let headings ghost through its title line. It
+   now spans the column edge to edge and is solid Paper. */
+.app-shell.mobile-context .topbar {
+  margin-inline: calc(-1 * var(--page-inline-start)) calc(-1 * var(--page-inline-end));
+  padding-inline: var(--page-inline-start) var(--page-inline-end);
+  background: var(--color-paper);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* #516 retest badge-overlap FAIL: in mobile view on a desktop-width
+   window the main column is 760px, but the desktop search capsule is
+   sized off the WINDOW (24vw, up to 320px). On a wide window it no longer
+   fit, the action group wrapped to a second row, and the bar's fixed 73px
+   height drew its bottom rule straight through the bell, the "99+" badge
+   and the avatar. In the column the search takes its compact form
+   (chrome.css), the actions never wrap, and the bar grows with its
+   content instead of clipping it. */
+.app-shell.mobile-context .topbar {
+  height: auto;
+}
+@media (min-width: 721px) {
+  .app-shell.mobile-context .topbar {
+    min-height: calc(73px + env(safe-area-inset-top, 0px));
+  }
+  .app-shell.mobile-context .breadcrumb {
+    flex: 1 1 0;
+  }
+  .app-shell.mobile-context .topbar-actions {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
 }

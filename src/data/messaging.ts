@@ -436,3 +436,134 @@ export function siteGroupJoinedBody(name: string): string {
 export function siteGroupLeftBody(name: string): string {
   return `${name} left this house group.`;
 }
+
+/* ------------------------------------------------------------------ */
+/* T594 — conversation and message search                              */
+/* ------------------------------------------------------------------ */
+
+/** Message-body search waits for this many characters. */
+export const MESSAGE_SEARCH_MIN = 2;
+/** At most this many matching messages come back, newest first. */
+export const MESSAGE_SEARCH_LIMIT = 50;
+const MESSAGE_SEARCH_MAX_QUERY = 100;
+const SNIPPET_RADIUS = 60;
+
+/** One message that matched a search, with enough to open it. */
+export interface MessageSearchHit {
+  threadId: string;
+  threadTitle: string;
+  messageId: string;
+  senderName: string;
+  /** A short window of the message around the first match. */
+  snippet: string;
+  createdAt: string;
+}
+
+/** Trimmed, single-spaced, capped search text ("" = no search). */
+export function normalizeSearchQuery(query: string): string {
+  return (query ?? "").replace(/\s+/g, " ").trim().slice(0, MESSAGE_SEARCH_MAX_QUERY);
+}
+
+/**
+ * Conversation filter for the inbox list: the title, the people in it, the
+ * Individual it is about, and the latest message. Case-insensitive; an
+ * empty query keeps every thread.
+ */
+export function filterThreads<T extends MessageThreadView>(threads: T[], query: string): T[] {
+  const q = normalizeSearchQuery(query).toLowerCase();
+  if (!q) return threads;
+  return threads.filter((thread) =>
+    [
+      thread.title,
+      thread.subject,
+      thread.individualName ?? "",
+      thread.lastMessagePreview,
+      thread.lastMessageSenderName,
+      ...thread.participants.map((row) => row.fullName),
+    ].some((field) => (field ?? "").toLowerCase().includes(q)),
+  );
+}
+
+/** The refusal both APIs raise for a conversation that is gone or not yours. */
+export const CONVERSATION_NOT_FOUND = "Conversation not found.";
+
+/**
+ * PR #523 review: only a definite "not found / not yours" answer should
+ * turn a conversation link into the list. A network blip or a server
+ * hiccup keeps the link (and offers Try again) instead of losing it.
+ */
+export function isConversationGone(err: unknown): boolean {
+  return err instanceof Error && err.message === CONVERSATION_NOT_FOUND;
+}
+
+/**
+ * T621 (PR #520 retest): why a conversation matched the search, when the
+ * row does not already show it. A person's name used to match every
+ * conversation they are in ("8 conversations, 0 messages") with nothing on
+ * the rows to say so. Returns null when the visible title, latest message
+ * or "About …" line already explains the match.
+ */
+export function threadMatchReason(thread: MessageThreadView, query: string): string | null {
+  const q = normalizeSearchQuery(query).toLowerCase();
+  if (!q) return null;
+  const has = (field: string | null | undefined) => (field ?? "").toLowerCase().includes(q);
+  if (has(thread.title) || has(thread.lastMessagePreview) || has(thread.lastMessageSenderName)) {
+    return null;
+  }
+  if (has(thread.individualName)) return null;
+  const people = thread.participants.map((row) => row.fullName).filter((name) => has(name));
+  if (people.length > 0) {
+    return `${people.join(", ")} ${people.length > 1 ? "are" : "is"} in this conversation`;
+  }
+  if (has(thread.subject)) return `Subject: ${thread.subject}`;
+  return null;
+}
+
+/** A one-line window of the body around the first match ("…before match after…"). */
+export function searchSnippet(body: string, query: string): string {
+  const flat = (body ?? "").replace(/\s+/g, " ").trim();
+  const q = normalizeSearchQuery(query).toLowerCase();
+  const at = q ? flat.toLowerCase().indexOf(q) : -1;
+  if (at === -1) return messagePreview(flat);
+  const start = Math.max(0, at - SNIPPET_RADIUS);
+  const end = Math.min(flat.length, at + q.length + SNIPPET_RADIUS);
+  return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
+}
+
+/** Escapes LIKE wildcards so a typed % or _ matches itself. */
+export function escapeLikePattern(text: string): string {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/**
+ * Turns matching message rows into search hits, limited to the threads the
+ * viewer can see (their visible inbox), staff messages only (system notes
+ * are not searchable content), newest first.
+ */
+export function messageSearchHits(
+  threads: MessageThreadView[],
+  messages: ReadonlyArray<Pick<MessageRow, "id" | "threadId" | "senderId" | "kind" | "body" | "createdAt">>,
+  query: string,
+  limit = MESSAGE_SEARCH_LIMIT,
+): MessageSearchHit[] {
+  const q = normalizeSearchQuery(query).toLowerCase();
+  if (q.length < MESSAGE_SEARCH_MIN) return [];
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  return messages
+    .filter((row) => row.kind === "user" && byId.has(row.threadId))
+    .filter((row) => row.body.toLowerCase().includes(q))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, limit)
+    .map((row) => {
+      const thread = byId.get(row.threadId)!;
+      const sender = thread.participants.find((person) => person.userId === row.senderId);
+      return {
+        threadId: row.threadId,
+        threadTitle: thread.title,
+        messageId: row.id,
+        senderName: sender?.fullName ?? "Staff member",
+        snippet: searchSnippet(row.body, query),
+        createdAt: row.createdAt,
+      };
+    });
+}

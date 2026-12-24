@@ -255,10 +255,33 @@
 }
 .appointments-layout > .appointments-day { order: 1; }
 .appointments-layout > .appointments-calendar { order: 2; margin-bottom: 0; }
+/* T670: the mobile view is a 760px column on any window, so the window's
+   width must not open the two-column layout inside it. */
 @media (min-width: 1180px) {
-  .appointments-layout { grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); }
-  .appointments-layout > .appointments-calendar { position: sticky; top: 16px; }
-  .appointments-cell { aspect-ratio: auto; min-height: 52px; }
+  .app-shell:not(.mobile-context) .appointments-layout { grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); }
+  .app-shell:not(.mobile-context) .appointments-layout > .appointments-calendar { position: sticky; top: 16px; }
+  .app-shell:not(.mobile-context) .appointments-cell { aspect-ratio: auto; min-height: 52px; }
+}
+/* T670: the phone sizes above, for the mobile view on a wide window. */
+.app-shell.mobile-context .appointments-cell {
+  aspect-ratio: auto;
+  height: 48px;
+  padding: 6px;
+}
+.app-shell.mobile-context :is(.appointments-filters label, .appointments-filter-group) {
+  flex: 1 1 150px;
+}
+.app-shell.mobile-context .appointments-filters .appointments-filter-group {
+  flex-basis: 220px;
+}
+.app-shell.mobile-context .appointment-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-shell.mobile-context .appointments-page :is(.button, .appointments-status-chip, input:not([type="checkbox"]), select) {
+  min-height: 48px;
+}
+.app-shell.mobile-context .appointments-page :is(input, select, textarea) {
+  font-size: 16px;
 }
 .appointments-day-head {
   display: flex;
@@ -289,3 +312,81 @@
 .appointment-card.is-agenda .appointment-who { font-size: 14px; color: var(--color-ink-2); }
 .appointment-card.is-agenda .chart-actions { margin-top: 8px; gap: 6px; }
 .appointment-card.is-agenda .chart-actions .button { min-height: 40px; padding: 8px 12px; font-size: 13px; }
+
+/* T589: saved feedback and the visit address on the list card. */
+.appointment-saved {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip, 10px);
+  background: var(--color-status-good-bg, #e2ead8);
+  color: var(--color-ink, #241e18);
+  font-weight: 600;
+}
+
+.appointment-saved svg {
+  flex: none;
+  color: var(--color-status-good, #2f5a2c);
+}
+
+.appointment-address {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+}
+
+/* ---- Reminders (T652) ---- */
+.appointment-reminders {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+}
+.appointment-reminders legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.appointment-reminder-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.appointment-form .appointment-reminder-option {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  cursor: pointer;
+}
+.appointment-form .appointment-reminder-option input {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--color-h-3f5c3b);
+}
+.appointment-reminder-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- Overlap warning (T687) ---- */
+.appointment-overlap { grid-column: 1 / -1; }
+.appointment-overlap-box {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--color-status-missing-bg);
+  color: var(--color-ink, #241e18);
+}
+.appointment-overlap-box svg { flex: none; margin-top: 2px; color: var(--color-status-missing); }
+.appointment-overlap-box p { margin: 4px 0 0; }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CalendarDays, Download, FilePenLine, Pencil, Printer, Trash2, Upload } from "lucide-react";
 import ConsultationFormPanel from "./ConsultationFormPanel";
+import { AppointmentReminderLine } from "./AppointmentReminders";
 import type { ConsultationForm } from "../../data/consultationForms";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import {
@@ -93,6 +94,7 @@ export function AppointmentActions({
 
   return (
     <>
+      {!removed && !completed && <AppointmentReminderLine reminders={appointment.reminders} />}
       {appointment.visitComments ? <p>{appointment.visitComments}</p> : null}
       <WhoWhen stamp={appointment} />
       {filling && buildPacketFile && !removed ? (
@@ -237,7 +239,7 @@ function CompleteForm({
           rows={3}
         />
       </label>
-      <div className="chart-actions">
+      <div className="chart-actions phone-form-actions">
         <button className="button primary" type="submit" disabled={busy || !file}>
           Upload and complete
         </button>

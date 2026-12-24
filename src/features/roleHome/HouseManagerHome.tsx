@@ -210,11 +210,15 @@ export default function HouseManagerHome({
   // Needs you: unmarked doses past window + missing shift notes today.
   let unmarked = 0;
   let notes = 0;
+  // T558: every home in view had nobody scheduled today.
+  let noShiftsAnywhere = false;
   if (due.state === "ready") {
-    for (const d of due.value.values()) {
+    const values = [...due.value.values()];
+    for (const d of values) {
       unmarked += d.medCount;
       notes += d.shiftNoteCount;
     }
+    noShiftsAnywhere = values.length > 0 && values.every((d) => d.noShiftsScheduled === true);
   }
   const marLines: StatusLine[] = [
     unmarked
@@ -222,7 +226,9 @@ export default function HouseManagerHome({
       : { tone: "good", text: "Every dose past its window has a MAR mark" },
     notes
       ? { tone: "overdue", text: `${notes} shift note${notes === 1 ? "" : "s"} missing` }
-      : { tone: "good", text: "No shift notes missing" },
+      : noShiftsAnywhere
+        ? { tone: "due", text: "No one is scheduled today, so no shift notes are owed" }
+        : { tone: "good", text: "No shift notes missing" },
   ];
 
   const events = ger.state === "ready" ? gerTally(ger.value, siteIdSet, now) : { awaitingReview: 0, followUpOpen: 0 };
@@ -266,7 +272,7 @@ export default function HouseManagerHome({
               title="Staff readiness"
               basis={`Staff whose home is ${houseNoun}, read through the same readiness check as the Staff list (training, certifications and required documents).`}
               state={teamState}
-              donut={{ segments: teamSegments, total: teamTally.total, unit: "staff" }}
+              donut={{ segments: teamSegments, total: teamTally.total }}
               lines={donutLines(teamSegments, teamTally.total)}
               drillLabel="Open Staff"
               onOpen={go("Staff")}
@@ -294,7 +300,7 @@ export default function HouseManagerHome({
               title="Medication counts"
               basis="Each medication's on-hand count projected from its last recorded count, deliveries and MAR doses — the weekly checklist's supply check."
               state={stateOf(supply)}
-              donut={{ segments: supplySegments, total: supplyTally.total, unit: "meds" }}
+              donut={{ segments: supplySegments, total: supplyTally.total }}
               lines={donutLines(supplySegments, supplyTally.total)}
               drillLabel="Open Supply forecast"
               onOpen={go("Supply forecast")}

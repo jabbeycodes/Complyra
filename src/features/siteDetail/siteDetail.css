@@ -38,6 +38,11 @@
   gap: 16px 28px;
   align-items: center;
 }
+/* The mobile view is a 760px column on any window, so the window's width must
+   not open the two-column hero inside it: the legend had 180px left. */
+.app-shell.mobile-context .site-hero-dash {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .site-hero .status-mix {
   padding: 0;
@@ -734,4 +739,12 @@
 }
 .site-scores .score-card-row {
   padding: 0 var(--panel-inline);
+}
+
+/* T558: why Shift notes are (or are not) owed is said in plain, full-strength
+   text — it explains the list, so it is not greyed out as fine print. */
+.site-detail-note.due-items-no-shifts {
+  color: var(--color-ink);
+  font-size: 15px;
+  line-height: 1.5;
 }

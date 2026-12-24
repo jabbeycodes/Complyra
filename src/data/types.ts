@@ -92,6 +92,8 @@ export interface Profile {
   supervisorId?: string | null;
   /** Set when the person deleted their account (Apple 5.1.1(v)). */
   deletedAt?: string | null;
+  /** T664: set while the account is deactivated (sign-in off, records kept). */
+  deactivatedAt?: string | null;
 }
 
 export interface Membership {
@@ -165,6 +167,8 @@ export interface DocumentVersion {
   effectiveOn: string;
   expiresOn: string | null;
   createdBy: string | null;
+  /** T572: upload time of this version (hosted rows carry created_at). */
+  createdAt?: string | null;
 }
 
 export interface RequirementRecord {
@@ -291,6 +295,9 @@ export interface PendingAgency {
   stateCode: string;
   provisionedBy: AgencyProvisionedBy;
   status: AgencyStatus;
+  /** T646: how the reviewer reaches the applicant, when they gave it. */
+  email?: string;
+  phone?: string;
 }
 
 export interface PacketDetail {
@@ -1201,7 +1208,10 @@ export interface HmWeeklyChecklist {
 // ===== LIFEPATH-P6 TYPES (med inventory) =====
 export type MedInventoryStatus = "ok" | "low" | "critical" | "out";
 
-/** Refused / held / wasted dose events that subtract pills from the supply forecast. */
+/**
+ * Refused / held / wasted dose events (reason + pills). T615: only Wasted
+ * pills leave the bottle — refused and held pills stay on hand.
+ */
 export type DoseExceptionKind = "refused" | "held" | "wasted";
 
 export interface MedDoseException {
@@ -1295,6 +1305,9 @@ export interface MedInventory extends MedInventoryRecord {
   medicationName: string;
   /** D61: the medication's prescription (script) on the chart; null when none is on file. */
   prescriptionFileId?: string | null;
+  /** T746: route and directions as ordered; null when no order supplied them. */
+  route?: string | null;
+  directions?: string | null;
   strength: string;
   kind: "scheduled" | "prn";
   dosesPerDay: number;
@@ -1491,10 +1504,19 @@ export interface AloneTimeWindowView extends AloneTimeWindow {
 
 /**
  * Issue #76 — a MAR check-off status for a single scheduled dose. Any of the
- * four statuses "marks" the dose and clears the unmarked-overdue due item; an
+ * statuses "marks" the dose and clears the unmarked-overdue due item; an
  * absent row is the due item. One row per (medication × date × scheduled time).
  */
-export type MedDoseMarkStatus = "given" | "missed" | "loa" | "on_hold";
+export type MedDoseMarkStatus =
+  | "given"
+  | "missed"
+  | "loa"
+  | "on_hold"
+  | "refused"
+  | "held"
+  | "wasted";
+/** T545/T614: dose outcomes that also log a med_dose_exceptions row (reason, pills, refusal streak). */
+export const MAR_EXCEPTION_MARKS = ["refused", "held", "wasted"] as const;
 
 export interface MedDoseMark {
   id: string;
@@ -1513,6 +1535,8 @@ export interface MedDoseMark {
   late?: boolean;
   /** Brief reason recorded with a late mark; null when not late. */
   lateReason?: string | null;
+  /** T616: why the latest correction changed this mark; null for a first mark. */
+  correctionReason?: string | null;
 }
 
 /**

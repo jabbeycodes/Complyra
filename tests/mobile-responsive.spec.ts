@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, openHubSection, type Page } from "./fixtures";
 
 // Phone-width responsive pass for the desktop pages the mobile shell's
 // tiles deep-link into (PR #134's shell opens these in the desktop layout
@@ -117,7 +117,7 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
     ["Open Shifts", "after-employee-hub-open-shifts.png"],
     ["Payroll", "after-hub-payroll.png"],
   ] as const) {
-    await page.getByRole("tab", { name: tab }).click();
+    await openHubSection(page, tab);
     await page.waitForTimeout(500);
     await expectNoOverflow(page, `employee hub / ${tab}`);
     await page.screenshot({ path: shot(name), fullPage: true });

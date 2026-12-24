@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, hubSection, openHubSection, type Page } from "./fixtures";
 // Real clock for the phone-reload cases: the fixtures' fake clock hides the
 // browser's navigation entries, which the app reads to tell a reload from a
 // followed link (same reason as agency-logo-phone.spec.ts).
@@ -194,12 +194,12 @@ realClockTest.describe("phone width, state legs", () => {
     await page.waitForTimeout(1500);
     await page.evaluate(() => { window.location.hash = "#/hub"; });
     await expect(hub(page)).toBeVisible({ timeout: 30_000 });
-    await teamScheduleTab(page).click();
+    await openHubSection(page, "Team Schedule");
     await expect(page).toHaveURL(/#\/hub\/team-schedule$/);
 
     await page.reload();
     await expect(hub(page)).toBeVisible({ timeout: 30_000 });
-    await expect(teamScheduleTab(page)).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+    await expect(hubSection(page)).toHaveText("Team Schedule", { timeout: 30_000 });
     await expect(page.locator(".mobile-return-bar")).toBeVisible();
   });
 

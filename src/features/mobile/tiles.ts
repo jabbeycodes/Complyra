@@ -32,11 +32,16 @@ export type MobileTileId =
   | "myHub"
   | "myTasks"
   | "individuals"
+  | "staff"
   | "appointments"
   | "checklists"
   | "houseCard"
   | "reports"
-  | "qaReview";
+  | "documents"
+  | "binderBoard"
+  | "qaReview"
+  | "pcspReviews"
+  | "signatureSheets";
 
 export interface MobileTile {
   id: MobileTileId;
@@ -156,16 +161,28 @@ const TILE_DEFS: {
     visible: (ctx) => ctx.permissions["individuals.view"] === true,
   },
   {
+    // T718: the Staff page was only in the side menu on a phone. Same page
+    // gate as the desktop; what a person can change there is decided on it.
+    id: "staff",
+    label: "Staff",
+    hint: "Team list and account status",
+    visible: (ctx) => ctx.canPage("Staff"),
+  },
+  {
     id: "appointments",
     label: "Appointments",
     hint: "Visits and follow-ups",
     visible: (ctx) => ctx.canPage("Appointments"),
   },
   {
+    // T551: a PM (who oversees checklists rather than filling one in)
+    // gets the same door — it opens Checklist assignments, the status
+    // board with answered/total and the in-app answers viewer.
     id: "checklists",
     label: "Checklists",
     hint: "Weekly house checklist",
-    visible: (ctx) => ctx.canPage("Weekly checklist"),
+    visible: (ctx) =>
+      ctx.canPage("Weekly checklist") || ctx.canPage("Checklist assignments"),
   },
   {
     // HOUSE CARD: daily recording is phone-first, so the home's petty
@@ -190,6 +207,26 @@ const TILE_DEFS: {
     visible: (ctx) => ctx.canPage("Report Library"),
   },
   {
+    // T692: the agency's document records (PCSPs, orders, versions, with
+    // Preview, Print and Download). My Hub's Documents is a different
+    // thing, the HR policies, so the hint says which this one is.
+    id: "documents",
+    label: "Documents",
+    hint: "PCSPs, orders and records on file",
+    visible: (ctx) => ctx.canPage("Documents"),
+  },
+  {
+    // T692: the staff file board. Same gate as the Employee Hub's Binder
+    // Board tab, which this opens.
+    id: "binderBoard",
+    label: "Binder Board",
+    hint: "Staff files: what is in and missing",
+    visible: (ctx) =>
+      ctx.permissions["hub.access"] === true &&
+      (ctx.permissions["hub.view_team"] === true ||
+        ["hr", "administrator", "auditor"].includes(ctx.roleKey)),
+  },
+  {
     // QA REVIEW (Phase 4b): read-first audits for the picked home. The
     // gate is the desktop page gate itself (pageVisible "QA Review":
     // qa.audit / qa.dispute / qa.schedule / audit.read permissions).
@@ -200,6 +237,20 @@ const TILE_DEFS: {
     hint: "Quarterly audits for this home",
     visible: (ctx) => ctx.canPage("QA Review"),
   },
+  {
+    // F-541-1: the two PCSP pages had no door on a phone. Each follows its
+    // own desktop page gate (documents.review; sign_own / manage / audit).
+    id: "pcspReviews",
+    label: "PCSP reviews",
+    hint: "Check what was read from an uploaded plan",
+    visible: (ctx) => ctx.canPage("Extraction review"),
+  },
+  {
+    id: "signatureSheets",
+    label: "Signature sheets",
+    hint: "Read a PCSP, sign it, see who has signed",
+    visible: (ctx) => ctx.canPage("Acknowledgments"),
+  },
 ];
 
 /** Tiles for this user, in daily-driver order (DSP/HM first). */
@@ -207,4 +258,13 @@ export function mobileTiles(ctx: MobileTileContext): MobileTile[] {
   return TILE_DEFS.filter((tile) => tile.visible(ctx)).map(
     ({ id, label, hint }) => ({ id, label, hint }),
   );
+}
+
+/**
+ * The page the Checklists tile opens: the house manager's own Weekly
+ * checklist when the person can fill one in, otherwise the PM's
+ * Checklist assignments board (T551).
+ */
+export function checklistsTilePage(canPage: (page: string) => boolean): string {
+  return canPage("Weekly checklist") ? "Weekly checklist" : "Checklist assignments";
 }

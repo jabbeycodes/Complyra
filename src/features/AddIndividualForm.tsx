@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, FileText, UserPlus } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { AlertTriangle, FileText, Info, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
 import { assertChartPdf, CHART_DOCUMENT_MAX_LABEL } from "../data/documentLimits";
@@ -20,6 +20,8 @@ import {
 import {
   DUPLICATE_REASON_MIN,
   duplicateReasonText,
+  findLikelyMatches,
+  likelyReasonText,
   emptyAdmissionDetails,
   intakeDuplicateCheckable,
   intakeDuplicateKey,
@@ -35,6 +37,7 @@ import { routeHash } from "../navigation/routes";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
 import { isNoReadableTextError } from "./documents/extractText";
+import { addIndividualNeeds } from "./intake/addIndividualNeeds";
 
 type Mode = "pcsp" | "manual" | "existing";
 
@@ -87,7 +90,9 @@ export default function AddIndividualForm({
   const canExtract = canUploadDocuments(session);
   // null while loading; false when the agency's AI gate (BAA) is off.
   const [aiAvailable, setAiAvailable] = useState<boolean | null>(null);
-  const [extractWithAi, setExtractWithAi] = useState(true);
+  // T665: off until the person chooses it. The PCSP goes to the model only
+  // when someone asks for that.
+  const [extractWithAi, setExtractWithAi] = useState(false);
   const [phase, setPhase] = useState<AiUploadPhase | "creating" | null>(null);
   const lockedSiteId =
     session?.roleKey === "house_manager" ? session.siteId : null;
@@ -149,6 +154,7 @@ export default function AddIndividualForm({
   const [photoTakenOn, setPhotoTakenOn] = useState(centralTodayIso());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const needsId = useId();
 
   const selectedSite = useMemo(
     () => sites.find((site) => site.id === siteId),
@@ -200,7 +206,7 @@ export default function AddIndividualForm({
     if (!intakeDuplicateCheckable(identity)) return;
     let live = true;
     const timer = window.setTimeout(() => {
-      api.checkIndividualDuplicates(identity).then(
+      api.checkIndividualDuplicates({ ...identity, excludeDraftId: draftId }).then(
         (found) => live && setDuplicates(found),
         // A failed early check is not shown: the save / activate check reports it.
         () => undefined,
@@ -210,7 +216,17 @@ export default function AddIndividualForm({
       live = false;
       window.clearTimeout(timer);
     };
-  }, [api, mode, mayCheckDuplicates, fullName, dateOfBirth, dmhId]);
+  }, [api, mode, mayCheckDuplicates, fullName, dateOfBirth, dmhId, draftId]);
+
+  // T610: probable-but-not-certain matches on the roster this seat already
+  // reads (a middle name or a typo apart). Advice only: never blocks.
+  const likely = useMemo(
+    () =>
+      mode === "existing"
+        ? []
+        : findLikelyMatches(workspace?.individuals ?? [], { fullName, dateOfBirth }),
+    [mode, workspace?.individuals, fullName, dateOfBirth],
+  );
 
   useEffect(() => {
     const next = lockedSiteId ?? (draft ? "" : initialSiteId ?? "");
@@ -248,6 +264,22 @@ export default function AddIndividualForm({
   const draftConfirmationApplies = Boolean(
     draftConfirmation && draftConfirmation.key === intakeDuplicateKey({ fullName, dateOfBirth, dmhId }),
   );
+  // T665: the main button works only when nothing is left to fill in, and the
+  // sentence above it names what is left. The checks in onSubmit stay as the
+  // second line of defence.
+  const needs = addIndividualNeeds({
+    mode,
+    missingDetails: missingForActivation,
+    addingSite,
+    hasFile: Boolean(file),
+    pageCount,
+    effectiveOn,
+    existingId: selectedPerson ? existingId : "",
+    duplicateOpen: Boolean(
+      duplicates && duplicates.length > 0 && !(differentPerson && duplicateReason.trim().length >= DUPLICATE_REASON_MIN),
+    ),
+  });
+  const showSubmit = existing || mayActivate;
 
   async function saveDraft() {
     if (busy) return;
@@ -264,7 +296,7 @@ export default function AddIndividualForm({
       if (intakeDuplicateCheckable(draftFields)) {
         let found = duplicates;
         if (found === null) {
-          found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId });
+          found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId, excludeDraftId: draftId });
           setDuplicates(found);
         }
         if (found.length > 0) {
@@ -341,7 +373,7 @@ export default function AddIndividualForm({
           if (found === null) {
             setBusy(true);
             try {
-              found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId });
+              found = await api.checkIndividualDuplicates({ fullName, dateOfBirth, dmhId, excludeDraftId: draftId });
             } catch (err) {
               setError((err as Error).message);
               setBusy(false);
@@ -784,14 +816,36 @@ export default function AddIndividualForm({
             </label>
           </fieldset>
 
+          {likely.length > 0 && !(duplicates && duplicates.length > 0) && (
+            <section className="intake-likely" aria-labelledby="intake-likely-heading">
+              <h3 id="intake-likely-heading">
+                <Info size={18} aria-hidden="true" /> Similar record on your roster
+              </h3>
+              <p>Check this is not the same person before you go on. You can still save or add if it is someone else.</p>
+              <ul className="intake-duplicate-list">
+                {likely.map((match) => (
+                  <li key={match.individualId}>
+                    <strong>{match.name}</strong>
+                    <span>
+                      {match.siteName || "No site"} · born {match.dateOfBirth} · {likelyReasonText(match.reason)}
+                    </span>
+                    <a className="button" href={routeHash({ page: "Individual chart", individualId: match.individualId })}>
+                      Open chart
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {duplicates && duplicates.length > 0 && (
             <section className="intake-duplicates" role="alert" aria-labelledby="intake-duplicates-heading">
               <h3 id="intake-duplicates-heading">
                 <AlertTriangle size={18} aria-hidden="true" /> Possible duplicate: check before saving or adding
               </h3>
               <p>
-                {duplicates.length === 1 ? "This person" : "These people"} may already be in your agency. Open the chart to
-                compare. If this is the same person, do not add them again.
+                {duplicates.every((match) => match.kind === "draft")
+                  ? "Another open intake draft has the same details. If it is the same person, finish that draft instead of starting a second one."
+                  : `${duplicates.length === 1 ? "This person" : "These people"} may already be in your agency. Open the chart to compare. If this is the same person, do not add them again.`}
               </p>
               {draftConfirmationApplies && draftConfirmation && (
                 <p className="quiet-note">
@@ -802,8 +856,26 @@ export default function AddIndividualForm({
               )}
               <ul className="intake-duplicate-list">
                 {duplicates.map((match, index) => (
-                  <li key={match.individualId ?? `hidden-${index}`}>
-                    {match.visible && match.individualId ? (
+                  <li key={match.individualId ?? match.draftId ?? `hidden-${index}`}>
+                    {match.kind === "draft" ? (
+                      match.visible ? (
+                        <>
+                          <strong>Open intake draft: {match.name || "same person"}</strong>
+                          <span>
+                            {match.siteName || "No program site yet"} · started by {match.startedByName || "a staff member"}
+                            {match.dateOfBirth ? ` · born ${match.dateOfBirth}` : ""} · {duplicateReasonText(match.reason)}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <strong>An intake draft you cannot see</strong>
+                          <span>
+                            {duplicateReasonText(match.reason)}. It is for a home outside your access; ask a program
+                            manager or administrator to check.
+                          </span>
+                        </>
+                      )
+                    ) : match.visible && match.individualId ? (
                       <>
                         <strong>{match.name}</strong>
                         <span>
@@ -941,7 +1013,7 @@ export default function AddIndividualForm({
           {draftNote}
         </p>
       )}
-      {!existing && (draftId || fullName.trim()) && missingForActivation.length > 0 && (
+      {!showSubmit && missingForActivation.length > 0 && (draftId || fullName.trim()) && (
         <p className="quiet-note">
           Still needed to activate: {missingForActivation.join(", ")}.
         </p>
@@ -961,8 +1033,20 @@ export default function AddIndividualForm({
           {draftId ? "Save draft changes" : "Save draft"}
         </button>
       )}
-      {(existing || mayActivate) && (
-      <button className="button primary full" type="submit" disabled={busy || (!existing && atCap)}>
+      {showSubmit && (
+        <p id={needsId} className={needs.length > 0 ? "quiet-note intake-needs" : "sr-only"} role="status">
+          {needs.length > 0
+            ? `${existing ? "Still needed to file the PCSP" : "Still needed to activate"}: ${needs.join(", ")}.`
+            : ""}
+        </p>
+      )}
+      {showSubmit && (
+      <button
+        className="button primary full"
+        type="submit"
+        aria-describedby={needs.length > 0 ? needsId : undefined}
+        disabled={busy || needs.length > 0 || (!existing && atCap)}
+      >
         {busy && phase === "creating"
           ? existing ? "Filing…" : "Adding…"
           : busy

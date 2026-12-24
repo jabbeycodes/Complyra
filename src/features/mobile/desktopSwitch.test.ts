@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopTargetFor, opensPageFromPhone, restoredShellView } from "./desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, restoredShellView, scheduleAddress, shellOwnsRoute, staysOpenInMobileView } from "./desktopSwitch";
 
 const allPages = () => true;
 const noPages = () => false;
@@ -84,9 +84,21 @@ test("a link to a page opens that page from the phone, not the home picker", () 
     opensPageFromPhone({ routePage: "Employee Hub", landingPage: "Employee Hub", canPage: can }),
     false,
   );
+  // T653: the phone has its own Scheduling screen for this address.
+  assert.equal(opens("Scheduling"), false);
   // A page this person cannot open, or no route at all, stays put.
   assert.equal(opens("Settings"), false);
   assert.equal(opens(null), false);
+});
+
+// T592/T618 (PR #520 retest, 2026-12-21): the phone inbox owns the
+// conversation addresses, so a message link stays in the shell.
+test("a Messages link stays in the phone shell, which owns its address (T592/T618)", () => {
+  const can = () => true;
+  assert.equal(opensPageFromPhone({ routePage: "Messages", landingPage: "Overview", canPage: can }), false);
+  assert.equal(shellOwnsRoute("Messages"), true);
+  assert.equal(shellOwnsRoute("Employee Hub"), false);
+  assert.equal(shellOwnsRoute(null), false);
 });
 
 // T171 shell leg (partner retest, 2026-12-11): a reload on the shell's
@@ -107,4 +119,22 @@ test("a reload comes back to the shell screen kept in history state (T171)", () 
   assert.equal(restoredShellView({ mobileView: "nowhere" }), null);
   assert.equal(restoredShellView({ mobileView: 3 }), null);
   assert.equal(restoredShellView("hub"), null);
+});
+
+test("the phone schedule carries its own address and gives it back on leaving (T653)", () => {
+  const address = (view: string, currentHash: string) =>
+    scheduleAddress({ view, currentHash, scheduleHash: "#/scheduling", landingHash: "#/overview" });
+  assert.equal(address("scheduling", "#/overview"), "#/scheduling");
+  assert.equal(address("scheduling", "#/scheduling"), null);
+  assert.equal(address("home", "#/scheduling"), "#/overview");
+  // Any other screen's address is left alone.
+  assert.equal(address("home", "#/overview"), null);
+  assert.equal(address("messages", "#/messages/abc"), null);
+});
+
+test("F-541-1: Mobile view keeps the PCSP pages open, and only pages the phone has no screen for", () => {
+  for (const page of ["Extraction review", "Acknowledgments", "Documents", "Document upload"]) {
+    assert.equal(staysOpenInMobileView(page), true, page);
+  }
+  for (const page of ["Overview", "Scheduling", "Messages"]) assert.equal(staysOpenInMobileView(page), false, page);
 });

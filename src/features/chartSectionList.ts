@@ -25,7 +25,10 @@ export const CHART_SECTIONS: ChartSectionDef[] = [
   { key: "staff", label: "Staff", selector: 'section[aria-labelledby="staff-heading"]' },
   { key: "notes", label: "Shift notes", selector: "#chart-shift-notes" },
   { key: "menu", label: "Menu", selector: ".menu-card" },
-  { key: "documents", label: "Documents", selector: ".plan-stack" },
+  // T598: Documents is the chart's own region (records + signing links);
+  // the cover page / PCSP stack below it keeps its own jump.
+  { key: "documents", label: "Documents", selector: "#chart-documents" },
+  { key: "stack", label: "Cover page", selector: ".plan-stack" },
 ];
 
 /**

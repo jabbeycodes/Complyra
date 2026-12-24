@@ -288,7 +288,7 @@
   object-fit: contain;
 }
 
-.candidate-preview object {
+.candidate-preview iframe {
   width: 100%;
   height: 70vh;
   border: 1px solid var(--color-line);
@@ -381,6 +381,80 @@
   padding: 0.75rem;
   border-radius: var(--radius-card);
   background: var(--color-sheet-soft);
+}
+
+.candidate-share-label {
+  margin: 0;
+}
+
+/* T569: the whole one-time address, wrapped, so what is seen is what works. */
+.candidate-share-url {
+  display: block;
+  padding: 0.75rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+
+.candidate-intake .candidate-action-link,
+.binder-request .candidate-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: var(--tap-min);
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  color: var(--color-ink);
+  text-decoration: none;
+}
+
+/* T569: a document request HR can see again. */
+.candidate-request-summary {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.candidate-request-title {
+  margin: 0;
+}
+
+.candidate-request-state.waiting,
+.candidate-request-state.opened {
+  background: var(--color-accent-wash);
+  color: var(--color-accent-ink);
+}
+
+.candidate-request-state.received {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+
+.candidate-request-state.expired,
+.candidate-request-state.revoked {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+.candidate-requests {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.candidate-requests > li {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
 }
 
 /* ------------------------------------------------------------------
@@ -883,4 +957,81 @@
     grid-column: 2;
     justify-self: start;
   }
+}
+
+/* T569: the private-link request under a binder identity row. */
+.binder-request {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.binder-request button {
+  min-height: var(--tap-min);
+}
+
+/* T733: a preview is one screen. The heading and the buttons keep their size,
+   and the document takes the room left. A fixed 70vh document plus the rest
+   was taller than a phone (and vh ignores Safari's bars), so Download and
+   Open full screen were cut off below the edge. */
+.modal[data-slot="dialog-content"]:has(> .modal-body > .candidate-preview) {
+  --edge-top: max(8px, env(safe-area-inset-top, 0px));
+  --edge-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  inset: var(--edge-top) 0 var(--edge-bottom);
+  display: flex;
+  flex-direction: column;
+  max-height: min(100dvh - var(--edge-top) - var(--edge-bottom), 1100px);
+  overflow: hidden;
+}
+
+.modal:has(> .modal-body > .candidate-preview) > .modal-head {
+  flex: none;
+}
+
+.modal:has(> .modal-body > .candidate-preview) > .modal-head .icon-button {
+  flex: none;
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+
+.modal-body:has(> .candidate-preview) {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-body > .candidate-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+}
+
+.modal-body > .candidate-preview > .candidate-actions {
+  flex: none;
+}
+
+/* The document gives up its height first; below 160px the body scrolls. */
+.modal-body > .candidate-preview > .candidate-preview-frame {
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 160px;
+}
+
+/* The document is as tall as its frame, never taller: a clipped one could not
+   be scrolled to its end. */
+.modal-body > .candidate-preview > .candidate-preview-frame:has(> iframe) {
+  flex-basis: 70dvh;
+}
+
+.modal-body > .candidate-preview > .candidate-preview-frame > iframe {
+  align-self: stretch;
+  height: auto;
+  min-height: 0;
+}
+
+.modal-body > .candidate-preview img {
+  min-height: 0;
+  max-height: 70dvh;
 }

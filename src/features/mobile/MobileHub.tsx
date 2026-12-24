@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import {
   CalendarCheck,
   Clock,
@@ -13,6 +13,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
+import { startAtTop } from "../../navigation/scrollPlace";
 import type { SessionUser } from "../../data/types";
 import { createHrStore } from "../../data/hrStore";
 import { hasHubTeamPermission } from "../../data/permissions";
@@ -90,6 +91,8 @@ export default function MobileHub({
   // D71: does the next punch need a location (every house pinned + locked)?
   const clockLocationCheck = useCallback(() => api.clockLocationRequirement(), [api]);
   const [section, setSection] = useState<HubSection>(startSection ?? "home");
+  // Each hub section is its own screen, so it starts at its top.
+  useLayoutEffect(startAtTop, [section]);
   const isAuditor = session.roleKey === "auditor";
   /** Scores guide: which section to land on, and where Back returns. */
   const [guide, setGuide] = useState<{ anchor: string | null; from: HubSection }>({ anchor: null, from: "home" });

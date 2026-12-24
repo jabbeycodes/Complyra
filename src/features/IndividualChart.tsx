@@ -1,5 +1,6 @@
+import { everyStaff } from "../data/staffDeactivation";
 import Consents from "./consents/Consents";
-import MedConsentWarningGate from "./consents/MedConsentWarning";
+import { trainingAtCurrentHouse } from "../data/individualTransfer";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
 import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
@@ -15,8 +16,11 @@ import {
   medSupplyClaim,
   medSupplyDisplayState,
   recordedCountLabel,
+  MED_ON_HAND_EXPLANATION,
+  unchartedDosesNote,
+  unchartedDosesSinceCount,
 } from "../data/medInventory";
-import { scrollToSectionId } from "./sectionLinks";
+import { APPOINTMENTS_TAB_ID, scrollToSectionId } from "./sectionLinks";
 import { formatCentralTime } from "./mobile/mar";
 import type {
   MedDoseMark,
@@ -45,6 +49,7 @@ import {
   medSupplyStatusFromInventory,
 } from "../data/complianceStatus";
 import { useData } from "../data/DataProvider";
+import { planForReadiness } from "../data/planStaff";
 import {
   canLogPrnDose,
   canRecordDelivery,
@@ -69,8 +74,14 @@ import {
   canCompleteAppointments,
   canManageAppointments,
   canSeeAppointments,
+  caseloadAppointmentsFromWorkspace,
+  type AppointmentDraft,
 } from "../data/appointments";
-import { openPrintable } from "../data/openFile";
+import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
+import { openPrintable, printableWithin } from "../data/openFile";
+import { settleWithin } from "../data/settleWithin";
+import { planSignatureLine } from "../data/planSignatures";
+import { IMAGE_LIMIT_MS, imageDataUrlForPdf } from "../data/pdfImage";
 import {
   canEditCover,
   canSeeRenewals,
@@ -93,6 +104,7 @@ import { useMedAdminLockState } from "./medAdminLock";
 import AssignedDocsPanel from "./AssignedDocsPanel";
 import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import IntakeStatus from "./documents/IntakeStatus";
+import ChartDocuments from "./documents/ChartDocuments";
 import { generateConsultationPacket } from "./appointments/generateConsultationPacket";
 import ChartOverview from "./ChartOverview";
 import ProfilePhoto from "./photos/ProfilePhoto";
@@ -111,6 +123,12 @@ import TrainingSignCard from "./TrainingSignCard";
 // section — sits with the profile/context blocks, before the clinical
 // trackers below).
 import LifeEventsCard from "./lifeEvents/LifeEventsCard";
+import EmergencySheetCard from "./emergencySheet/EmergencySheetCard";
+import { emergencySheetFacts, loadEmergencySheet } from "./emergencySheet/loadEmergencySheet";
+import MonthlyPacketCard from "./monthlyPacket/MonthlyPacketCard";
+import { readPrintChoices, rememberPrint, type PrintFields } from "../data/printChoices";
+import { loadMonthlyPacket } from "./monthlyPacket/loadMonthlyPacket";
+import { canAccessReportLibrary } from "./reports/reportLibrary";
 import FamilyAccessCard from "./family/FamilyAccessCard";
 // Issue #81: agency-branded Individual face sheet (distinct from the
 // appointment-scoped consultation packet).
@@ -123,6 +141,7 @@ import { buildShiftNotesPdf, shiftNotesFileName } from "../pdf/shiftNotesPdf";
 import DelegationFormDetail from "./delegations/DelegationFormDetail";
 // LIFEPATH-P6: med inventory countdown panel (minimal hook — inventory only)
 import MedInventoryCard from "./medInventory/MedInventoryCard";
+import { DeliveryForm } from "./medInventory/DeliveryForm";
 // Issue #80: ISP / PCSP task config + shift-note entry.
 import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
@@ -392,6 +411,25 @@ export default function IndividualChart({
     return ok;
   }
 
+  // T687: the same overlap check as the Appointments page.
+  const caseloadVisits = () =>
+    caseloadAppointmentsFromWorkspace(workspace?.planStacks ?? [], workspace?.individuals ?? []);
+  const appointmentOverlaps = (id: string | null, draft: AppointmentDraft) =>
+    findAppointmentOverlaps({ ...draft, id, individualId, siteId: chartPerson.siteId }, caseloadVisits());
+  async function saveAppointment(
+    id: string | null,
+    draft: AppointmentDraft,
+    save: (overlapConfirmed: boolean) => Promise<unknown>,
+  ): Promise<boolean> {
+    let saved = false;
+    const before = caseloadVisits().find((row) => row.id === id);
+    const overlaps = overlapsToConfirm(before, draft, appointmentOverlaps(id, draft));
+    const ok = await run(async () => {
+      saved = await saveCheckingOverlap({ overlaps, confirm: confirmDialog, save });
+    });
+    return ok && saved;
+  }
+
   async function run(action: () => Promise<void>): Promise<boolean> {
     setError("");
     try {
@@ -407,13 +445,27 @@ export default function IndividualChart({
     }
   }
 
+  // T732: what is printed (or picked to print) here is what the Report
+  // Library opens on. Only looking at a chart changes nothing.
+  const printingHere = (patch: Partial<PrintFields> = {}) =>
+    rememberPrint(chartSession, { individualId, ...patch }, workspace?.individuals ?? []);
+
   // Issue #81: "Print profile" — agency-branded Individual face sheet with the
   // Overview content. Kept distinct from "Generate consultation", which is
   // appointment-scoped.
-  async function printProfile() {
+  async function printProfile(mode: "print" | "download" = "print") {
     if (!workspace) return;
+    printingHere();
+    const file = await printableWithin(makeProfile);
+    // T600: report what really happened (printed or downloaded) so the
+    // Overview can say so; a silent tap was the defect.
+    return openPrintable(file.name, file.blob, mode);
+  }
+
+  async function makeProfile() {
+    if (!workspace) throw new Error("This chart is still loading. Try again in a moment.");
     const generatedAt = new Date().toISOString();
-    const summary = pcspTaskSummary([...chartStack.required, ...chartStack.checked]);
+    const summary = pcspTaskSummary([...chartStack.required, ...chartStack.checked], isp.data?.programs);
     const today = todayIso();
     const siteManagers = (workspace.staff ?? []).filter(
       (member) =>
@@ -429,12 +481,19 @@ export default function IndividualChart({
     // builder stamps every page "Digital record generated by Complyrer").
     let lifeEventRows: import("../data/lifeEvents").LifeEventView[] = [];
     try {
-      lifeEventRows = await api.listLifeEvents(individualId);
+      lifeEventRows = await settleWithin(api.listLifeEvents(individualId), IMAGE_LIMIT_MS);
     } catch {
       lifeEventRows = [];
     }
+    // T546: the photo prints in color, and a logo stored as a link (not a
+    // data URL) is read so it can be embedded; either is skipped if unreadable.
+    const [photoDataUrl, logoDataUrl] = await Promise.all([
+      imageDataUrlForPdf(chartPerson.photoUrl),
+      imageDataUrlForPdf(workspace.branding.logoUrl),
+    ]);
     const doc = buildIndividualProfilePdf({
       agencyName: chartSession.agencyName,
+      photoDataUrl,
       legalName: profile.legalName.trim() || chartPerson.name,
       lifeEvents: lifeEventRows.map((row) => ({
         eventDate: row.eventDate,
@@ -467,13 +526,9 @@ export default function IndividualChart({
       generatedByName: chartSession.fullName,
       generatedAt,
       agencyIdentity: chartSession.agencyIdentity,
-      logoDataUrl: workspace.branding.logoUrl ?? null,
+      logoDataUrl,
     });
-    await openPrintable(
-      individualProfileFileName(chartPerson.name, generatedAt),
-      doc.output("blob") as Blob,
-      "print",
-    );
+    return { name: individualProfileFileName(chartPerson.name, generatedAt), blob: doc.output("blob") as Blob };
   }
 
   async function openShiftNotes(
@@ -482,15 +537,18 @@ export default function IndividualChart({
     range: { from: string; to: string },
   ) {
     if (!workspace || !isp.data) return;
+    setError("");
+    // T690: the chart holds the newest 30 notes; the printed range needs all of them.
+    const data = await printableWithin(() => api.getIspData(individualId, range));
     const generatedAt = new Date().toISOString();
     const printed = {
       from: range.from,
       to: range.to,
-      notes: isp.data.notes.filter((note) => note.noteDate >= range.from && note.noteDate <= range.to),
+      notes: data.notes,
     };
     const { from, to } = printed;
     const titleById = new Map(
-      (workspace.staff ?? []).map((member) => [
+      everyStaff(workspace).map((member) => [
         member.id,
         member.role || roleLabel(member.roleKey),
       ]),
@@ -500,10 +558,10 @@ export default function IndividualChart({
       location: note.location?.trim() || chartPerson.site,
       staffTitle: note.staffTitle?.trim() || titleById.get(note.staffUserId) || "",
     }));
-    const program = isp.data.programs.find((row) => notes.some((note) => note.programId === row.id))
-      ?? isp.data.programs[0];
+    const program = data.programs.find((row) => notes.some((note) => note.programId === row.id))
+      ?? data.programs[0];
     const levelLabels: Record<string, { shortLabel: string; caption: string }> = {};
-    for (const method of isp.data.scoringMethods) {
+    for (const method of data.scoringMethods) {
       for (const level of method.levels) {
         levelLabels[level.id] = { shortLabel: level.shortLabel, caption: level.caption };
       }
@@ -533,6 +591,7 @@ export default function IndividualChart({
       agencyIdentity: chartSession.agencyIdentity,
       logoDataUrl: workspace.branding.logoUrl ?? null,
     });
+    printingHere({ from, to });
     await openPrintable(shiftNotesFileName(chartPerson.name, from, to), doc.output("blob") as Blob, mode);
   }
 
@@ -542,7 +601,7 @@ export default function IndividualChart({
     mode: "download" | "print",
   ) {
     await run(async () => {
-      const file = await api.getChartFile({ type, id });
+      const file = await printableWithin(() => api.getChartFile({ type, id }));
       if (!file) throw new Error("That file is not stored yet.");
       await openPrintable(file.name, file.blob, mode);
     });
@@ -571,6 +630,28 @@ export default function IndividualChart({
       setError((err as Error).message);
     }
   }
+
+  // T665: "Assigned staff" lists the same people readiness counts; a sheet
+  // from someone who left the house stays on the chart, but apart.
+  const houseTraining = trainingAtCurrentHouse(stack.staffTraining, stack.currentHouseStaffIds);
+  const earlierTraining = stack.staffTraining.filter((row) => !houseTraining.includes(row));
+  const trainingCard = (row: (typeof houseTraining)[number]) => (
+    <TrainingSignCard
+      key={row.checklist.id}
+      row={row}
+      canCheck={
+        chartSession.userId === row.checklist.staffUserId &&
+        !row.checklist.staffSignedAt
+      }
+      canSignStaff={chartSession.userId === row.checklist.staffUserId}
+      canSignHm={canSignTrainingAsHm(chartSession.roleKey)}
+      onInitial={(lineId) =>
+        run(() => api.initialTrainingLine(row.checklist.id, lineId))
+      }
+      onDownload={() => openFile("training", row.checklist.id, "download")}
+      onPrint={() => openFile("training", row.checklist.id, "print")}
+    />
+  );
 
   return (
     <div className="individual-chart" ref={chartRootRef}>
@@ -672,11 +753,10 @@ export default function IndividualChart({
 
       {error && <p className="form-error">{error}</p>}
 
-      {/* Founder decision 2026-11-11: an expired/missing/revoked
-          medication consent warns loudly at the top of the chart
-          and never blocks anything. Renders nothing while the
-          consent register loads. */}
-      <MedConsentWarningGate individualId={individualId} />
+      {/* T597 (founder, 2026-12-21): no medication-consent banner on the
+          chart header. A consent gap shows in the chart's Consents and
+          readiness lists and the consent register; it never blocks a dose
+          (D65), and no banner appears on the MAR either. */}
 
       <ChartSectionNav rootRef={chartRootRef} />
 
@@ -700,6 +780,29 @@ export default function IndividualChart({
             api.updateIndividualDiagnosis(chartPerson.id, diagnosis).then(() => undefined)
           }
           onPrintProfile={printProfile}
+          emergencySheetSlot={
+            <>
+              <EmergencySheetCard
+                profile={profile}
+                facts={emergencySheetFacts(chartPerson, chartStack)}
+                load={() => {
+                  printingHere();
+                  return loadEmergencySheet({ api, session: chartSession, workspace, individualId });
+                }}
+              />
+              {canAccessReportLibrary(chartSession.roleKey) && (
+                <MonthlyPacketCard
+                  chosenMonth={readPrintChoices(chartSession).shared.monthKey}
+                  onMonth={(monthKey) => printingHere({ monthKey })}
+                  load={(month) => {
+                    printingHere({ monthKey: month });
+                    return loadMonthlyPacket({ api, session: chartSession, workspace, individualId, month });
+                  }}
+                />
+              )}
+            </>
+          }
+          ispPrograms={isp.data?.programs}
           photoSlot={<ProfilePhoto person={chartPerson} />}
           intakeSlot={
             <IntakeStatus
@@ -726,15 +829,24 @@ export default function IndividualChart({
             }}
           />
         )}
-        <CareScreeningSection key={individualId} individualId={individualId} />
+        <CareScreeningSection key={individualId} individualId={individualId} pcspOnFile={Boolean(stack.carePlan)} />
+        {!stack.carePlan && showReadiness && (
+          <section className="chart-widget" id="chart-pcsp" aria-labelledby="care-plan-heading">
+            <h2 id="care-plan-heading">Care plan (PCSP)</h2>
+            <p>
+              {stack.carePlanWaiting
+                ? "A PCSP is filed and waiting for approval. It becomes the care plan once it is approved."
+                : "No PCSP on the chart yet. Add one from Intake, under “File for an existing Individual”."}
+            </p>
+          </section>
+        )}
         {stack.carePlan && (
-          <section className="chart-widget" aria-labelledby="care-plan-heading">
+          <section className="chart-widget" id="chart-pcsp" aria-labelledby="care-plan-heading">
             <h2 id="care-plan-heading">Care plan document</h2>
             <p>{stack.carePlan.title}</p>
             <p>
               {stack.carePlan.versionLabel ? `${stack.carePlan.versionLabel} · ` : ""}
-              {stack.carePlan.signedCount}/{stack.carePlan.assignedCount} assigned
-              staff signed
+              {planSignatureLine(stack.carePlan)}
             </p>
             {stack.carePlan.documentVersionId && (
               <div className="chart-actions">
@@ -942,15 +1054,18 @@ export default function IndividualChart({
             profile={profile}
             canManage={manageAppointments}
             canComplete={completeAppointments}
+            overlapsFor={appointmentOverlaps}
+            startOnAppointments={initialSection === APPOINTMENTS_TAB_ID}
             onCreate={(draft) =>
-              run(() =>
-                api.createAppointment({
-                  individualId,
-                  ...draft,
-                }).then(() => undefined),
-              ).then(() => undefined)
+              saveAppointment(null, draft, (overlapConfirmed) =>
+                api.createAppointment({ individualId, ...draft, overlapConfirmed }),
+              )
             }
-            onUpdate={(id, draft) => run(() => api.updateAppointment(id, draft)).then(() => undefined)}
+            onUpdate={(id, draft) =>
+              saveAppointment(id, draft, (overlapConfirmed) =>
+                api.updateAppointment(id, { ...draft, overlapConfirmed }),
+              )
+            }
             onDelete={(id) => run(() => api.deleteAppointment(id)).then(() => undefined)}
             onGenerate={generatePacket}
             buildPacketFile={async (appointment, visit) => {
@@ -1001,9 +1116,8 @@ export default function IndividualChart({
           <section className="chart-widget" id="chart-meds" aria-labelledby="meds-heading">
             <h2 id="meds-heading">Medication board</h2>
             <p className="stack-help">
-              After a delivery, set remaining pills to the counted bottle.
-              Scheduled meds drop by pills-per-day each calendar day. PRN does
-              not auto-drop.
+              After a delivery, record the counted bottle below.{" "}
+              {MED_ON_HAND_EXPLANATION}
             </p>
             {stack.medications.length === 0 && <p>No medications on this chart.</p>}
             {stack.medications.map((med) => (
@@ -1110,6 +1224,22 @@ export default function IndividualChart({
                     {recordedCountLabel(recorded)}
                   </p>
                 )}
+                {view && onHand?.kind === "counted" && (() => {
+                  // T549: same note the forecast card shows when doses
+                  // since the count were never charted.
+                  const note = unchartedDosesNote(
+                    unchartedDosesSinceCount(
+                      view,
+                      medMarksLoad === "ready" ? medMarks : null,
+                      todayIso(),
+                    ),
+                  );
+                  return note ? (
+                    <p className="supply-uncharted-note" role="note">
+                      {note}
+                    </p>
+                  ) : null;
+                })()}
                 {orderExpiryNote && (
                   <p className="form-error" role="status">
                     {orderExpiryNote} — a prescriber review is needed.
@@ -1328,6 +1458,7 @@ export default function IndividualChart({
             onMarksChanged={() => void loadMedData()}
             photoUrl={person.photoUrl}
             color={person.color}
+            profile={profile}
           />
         )}
 
@@ -1352,26 +1483,22 @@ export default function IndividualChart({
             checklist the first time they are assigned. They check off each
             item, then sign. House manager countersigns.
           </p>
-          {stack.staffTraining.length === 0 && (
+          {stack.carePlan && (
+            <p className="stack-help">
+              These are training signatures. The PCSP is signed on its own: {planSignatureLine(stack.carePlan)}.
+            </p>
+          )}
+          {houseTraining.length === 0 && (
             <p>No assigned staff training sheets yet.</p>
           )}
-          {stack.staffTraining.map((row) => (
-            <TrainingSignCard
-              key={row.checklist.id}
-              row={row}
-              canCheck={
-                session.userId === row.checklist.staffUserId &&
-                !row.checklist.staffSignedAt
-              }
-              canSignStaff={session.userId === row.checklist.staffUserId}
-              canSignHm={canSignTrainingAsHm(session.roleKey)}
-              onInitial={(lineId) =>
-                run(() => api.initialTrainingLine(row.checklist.id, lineId))
-              }
-              onDownload={() => openFile("training", row.checklist.id, "download")}
-              onPrint={() => openFile("training", row.checklist.id, "print")}
-            />
-          ))}
+          {houseTraining.map(trainingCard)}
+          {earlierTraining.length > 0 && (
+            <details className="chart-earlier-staff">
+              <summary>Earlier staff who no longer work here ({earlierTraining.length})</summary>
+              <p className="stack-help">Kept as history. These sheets do not count toward chart readiness.</p>
+              {earlierTraining.map(trainingCard)}
+            </details>
+          )}
         </section>
 
         {/* Issue #80: Shift notes (ISP Data) — real entry surface. Joshua:
@@ -1399,6 +1526,7 @@ export default function IndividualChart({
             canViewReadiness={
               canConfigureIspData(chartSession) || hasPermission(chartSession, "acknowledgments.manage")
             }
+            planSignatures={planForReadiness(workspace, individualId)}
             shiftClock={shiftClockFromFacts(
               workspace?.sites.find((site) => site.id === chartPerson.siteId) ?? {
                 dayShiftStart: "06:00",
@@ -1417,12 +1545,13 @@ export default function IndividualChart({
               return waiverServiceNames().includes(label) ? label : "";
             })()}
             staffTitles={Object.fromEntries(
-              (workspace?.staff ?? []).map((member) => [
+              everyStaff(workspace).map((member) => [
                 member.id,
                 member.role || roleLabel(member.roleKey),
               ]),
             )}
-            onOpenNotes={openShiftNotes}
+            onOpenNotes={(...args) =>
+              openShiftNotes(...args).catch((failure) => setError((failure as Error).message))}
           />
         )}
         {ispEnabled && isp.error && !isp.data && (
@@ -1445,6 +1574,16 @@ export default function IndividualChart({
             siteName={person.site}
           />
         )}
+
+        {/* T598: the chart's own Documents region: this person's document
+            records and where each private signing link (D37) stands. */}
+        <ChartDocuments
+          individualId={individualId}
+          personName={chartPerson.name}
+          onOpenConsents={() =>
+            document.getElementById("chart-consents")?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+        />
       </div>
 
       <AssignedDocsPanel
@@ -1642,99 +1781,5 @@ function RenewalUpload({
   );
 }
 
-export function DeliveryForm({
-  defaultRemaining,
-  defaultPerDay,
-  scheduled,
-  expectedPills,
-  onSave,
-}: {
-  /** The on-hand figure (countEntryPrefill); null = no figure yet → empty box. */
-  defaultRemaining: number | null;
-  defaultPerDay: number;
-  scheduled: boolean;
-  /** The countdown's expected on-hand figure; a count that differs from
-   * it must carry a variance note (the API refuses it otherwise). */
-  expectedPills: number | null;
-  onSave: (remaining: number, perDay: number, varianceReason: string) => void;
-}) {
-  const seed = defaultRemaining === null ? "" : formatPillCount(defaultRemaining);
-  const [remaining, setRemaining] = useState(seed);
-  // Wave 4C (batch 311): the box was seeded once, on the first render —
-  // before the countdown had loaded — so it kept the stored row's figure
-  // (the projection-like 18 / 5) while the headline said 28 / 10. Until
-  // the user types, the box follows the on-hand figure.
-  const [edited, setEdited] = useState(false);
-  useEffect(() => {
-    if (!edited) setRemaining(seed);
-  }, [seed, edited]);
-  const [perDay, setPerDay] = useState(String(defaultPerDay || 1));
-  const [varianceReason, setVarianceReason] = useState("");
-  const differs =
-    expectedPills !== null &&
-    remaining.trim() !== "" &&
-    Number(remaining) !== expectedPills;
-  return (
-    <form
-      className="renewal-upload"
-      onSubmit={(e) => {
-        e.preventDefault();
-        // An empty box (no on-hand figure yet) is not a count of zero.
-        if (remaining.trim() === "") return;
-        // After a save the reloaded on-hand figure re-seeds the box.
-        setEdited(false);
-        onSave(
-          Number(remaining),
-          scheduled ? Number(perDay) : 0,
-          differs ? varianceReason : "",
-        );
-      }}
-    >
-      <label>
-        Pills remaining
-        <input
-          type="number"
-          min="0"
-          required
-          value={remaining}
-          onChange={(e) => {
-            setEdited(true);
-            setRemaining(e.target.value);
-          }}
-        />
-      </label>
-      {expectedPills !== null && (
-        <p className="muted">
-          Expected on hand: {formatPillCount(expectedPills)} pills
-        </p>
-      )}
-      {differs && (
-        <label>
-          Count variance — why the count differs (required)
-          <input
-            value={varianceReason}
-            onChange={(e) => setVarianceReason(e.target.value)}
-          />
-        </label>
-      )}
-      {scheduled && (
-        <label>
-          Pills per day
-          <input
-            type="number"
-            min="1"
-            value={perDay}
-            onChange={(e) => setPerDay(e.target.value)}
-          />
-        </label>
-      )}
-      <button
-        className="button primary"
-        type="submit"
-        disabled={remaining.trim() === "" || (differs && !varianceReason.trim())}
-      >
-        Record delivery count
-      </button>
-    </form>
-  );
-}
+// Re-exported for existing importers (tests); the form lives in its own module.
+export { DeliveryForm };

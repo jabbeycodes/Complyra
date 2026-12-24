@@ -20,6 +20,7 @@ import {
   BellOff,
   CheckCheck,
   CircleAlert,
+  CalendarDays,
   Clock,
   FileWarning,
   GraduationCap,
@@ -27,8 +28,10 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import type { NotificationType } from "./notify";
+import type { NotificationCategory, NotificationType } from "./notify";
 import {
+  notificationCategory,
+  notificationCategoryCounts,
   groupNotifications,
   isUnread,
   metaForType,
@@ -48,6 +51,11 @@ function iconForType(type: NotificationType) {
       return FileWarning;
     case "med.low_stock":
       return Pill;
+    case "appointment.scheduled":
+    case "appointment.changed":
+    case "appointment.cancelled":
+    case "appointment.reminder":
+      return CalendarDays;
     case "checklist.assigned":
       return Clock;
     case "checklist.late":
@@ -89,7 +97,13 @@ interface NotificationsPanelProps {
   onMarkAllRead: () => void;
   /** Navigate to the notification's deep link (app route like /checklists/<id>). */
   onNavigate: (deepLink: string, row: NotificationRow) => void;
-  onClose: () => void;
+  /**
+   * T575: only for a panel that stands on its own. Inside the app Modal
+   * (App.tsx) the Modal already carries the "Notifications" title and the
+   * one close button, so the panel adds neither — no nested header, no
+   * second close.
+   */
+  onClose?: () => void;
   onRetry?: () => void;
 }
 
@@ -107,9 +121,16 @@ export default function NotificationsPanel({
 }: NotificationsPanelProps) {
   const [showUnreadOnly, setShowUnreadOnly] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
-  const visible = showUnreadOnly
-    ? notifications.filter(isUnread)
-    : notifications;
+  // T652: one type at a time. A type whose last notice went away falls
+  // back to all types instead of an empty list under a missing choice.
+  const [pickedType, setPickedType] = useState<NotificationCategory | "all">("all");
+  const types = notificationCategoryCounts(notifications);
+  const typeFilter = types.some((type) => type.id === pickedType) ? pickedType : "all";
+  const visible = notifications.filter(
+    (row) =>
+      (!showUnreadOnly || isUnread(row)) &&
+      (typeFilter === "all" || notificationCategory(row.type) === typeFilter),
+  );
   // Batches 51/52/58: collapse repeats about one subject into a single
   // counted row; the members stay individually reachable via expansion.
   const groups = groupNotifications(visible);
@@ -164,10 +185,23 @@ export default function NotificationsPanel({
   }
 
   return (
-    <div className="notif-panel" role="region" aria-label="Notifications">
-      <div className="notif-panel-head">
-        <h2>Notifications</h2>
+    <div className={`notif-panel${onClose ? "" : " is-hosted"}`} role="region" aria-label="Notifications">
+      <div className={`notif-panel-head${onClose ? "" : " is-hosted"}`}>
+        {onClose && <h2>Notifications</h2>}
         <div className="notif-panel-actions">
+          {types.length > 1 && (
+            <select
+              className="notif-type-filter"
+              aria-label="Show notification type"
+              value={typeFilter}
+              onChange={(event) => setPickedType(event.target.value as NotificationCategory | "all")}
+            >
+              <option value="all">All types ({notifications.length})</option>
+              {types.map((type) => (
+                <option key={type.id} value={type.id}>{type.label} ({type.count})</option>
+              ))}
+            </select>
+          )}
           <Toggle
             className="notif-filter-toggle"
             pressed={showUnreadOnly}
@@ -185,14 +219,16 @@ export default function NotificationsPanel({
               Mark all read
             </button>
           )}
-          <button
-            type="button"
-            className="notif-close"
-            onClick={onClose}
-            aria-label="Close notifications"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+          {onClose && (
+            <button
+              type="button"
+              className="notif-close"
+              onClick={onClose}
+              aria-label="Close notifications"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -215,7 +251,11 @@ export default function NotificationsPanel({
       ) : visible.length === 0 ? (
         <div className="notif-state">
           <BellOff size={22} aria-hidden="true" />
-          <p>{showUnreadOnly ? "No unread notifications." : "You're all caught up."}</p>
+          <p>
+            {!showUnreadOnly
+              ? "You're all caught up."
+              : typeFilter === "all" ? "No unread notifications." : "No unread notifications of this type."}
+          </p>
           <small>
             {showUnreadOnly
               ? "Everything here has been read."

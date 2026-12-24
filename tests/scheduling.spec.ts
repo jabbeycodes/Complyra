@@ -368,7 +368,9 @@ test("overnight coverage agrees across the week and schedule views", async ({ pa
   await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · .*note due/)).toBeVisible();
   await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · Not covered/)).toHaveCount(0);
   await expect(board.getByText(/Overtime approved/i)).toHaveCount(0);
-  await expect(saturday.getByText("Overtime reason: Coverage gap")).toBeVisible();
+  // D72/T586: the demo DSP has unmet readiness requirements, so the board
+  // records both overrides the manager's one reason covered.
+  await expect(saturday.getByText("Overtime reason · Published while NOT READY: Coverage gap")).toBeVisible();
   await expect(board.getByText(/48 h · Overtime/)).toBeVisible();
 
   await saturday.getByRole("button", { name: "Change" }).click();
@@ -407,7 +409,9 @@ test("overnight coverage agrees across the week and schedule views", async ({ pa
   const mobileCards = page.locator(".msh-sched-card");
   const carriedCard = mobileCards.filter({ hasText: editedContinuation });
   await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(1);
-  await carriedCard.getByRole("button", { name: "Take off" }).click();
+  await carriedCard.getByRole("button", { name: "Cancel shift" }).click();
+  // T588: taking a published shift off asks first.
+  await page.getByRole("dialog", { name: "Cancel this shift?" }).getByRole("button", { name: "Yes, cancel the shift" }).click();
   await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(0);
   await expect(carriedCard).toHaveCount(0);
   await page.getByRole("button", { name: "‹ Home", exact: true }).click();

@@ -1,6 +1,7 @@
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { plainErrorMessage } from "../../data/plainErrors";
-import { Download, Plus, Sparkles, Trash2 } from "lucide-react";
+import { Download, Eye, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { Badge, PageHeading } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
@@ -13,6 +14,7 @@ import { downloadBlob } from "../../data/openFile";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import { todayIso } from "../../data/chart";
 import { formatRolloverNotice } from "./rolloverNotice";
+import ChecklistAnswersView from "./ChecklistAnswersView";
 import type {
   ChecklistAnswer,
   HmWeeklyChecklist,
@@ -26,11 +28,12 @@ import {
   SERVICE_LOG_KINDS,
   SERVICE_LOG_KIND_LABELS,
   SERVICE_LOG_PROMPTS,
+  checklistAnsweredLabel,
+  checklistDueLabel,
+  checklistDueState,
   checklistSiteOptions,
   computeChecklistStatus,
-  deadlineMondayIso,
   deadlinePassed,
-  formatDueAt,
   formatShortDate,
   resolveChecklistSiteId,
   weekOfSundayIso,
@@ -103,6 +106,7 @@ export default function HmWeeklyChecklistPage() {
   const [logStaff, setLogStaff] = useState("");
   const [logDateTime, setLogDateTime] = useState("");
   const [rolloverNotice, setRolloverNotice] = useState("");
+  const [viewingId, setViewingId] = useState<string | null>(null);
   // Batch 55: the page opened whichever house's open list came first.
   // The house is now an explicit selection (picker below), defaulting to
   // the phone shell's remembered pick, then the viewer's membership home.
@@ -288,22 +292,17 @@ export default function HmWeeklyChecklistPage() {
               </h2>
               <p>
                 Home: {openSite?.name ?? "—"} · {CHECKLIST_DEADLINE_TEXT} (
-                {formatShortDate(deadlineMondayIso(openList.weekOf))})
+                {checklistDueLabel(openList.weekOf)})
                 {overdue ? " — past due" : ""}
               </p>
-              {openList.dueAt && (
-                <p
-                  className={`scheduler-due-line${openComputedStatus === "late" ? " is-late" : ""}`}
-                >
-                  <span>
-                    Due{" "}
-                    <span className="scheduler-due-date">
-                      {formatDueAt(openList.dueAt)}
-                    </span>
-                  </span>
-                  <span>Week of {weekRangeLabel(openList.weekOf)}</span>
-                </p>
-              )}
+              <p
+                className={`scheduler-due-line${openComputedStatus === "late" || overdue ? " is-late" : ""}`}
+              >
+                <span className="checklist-answered-count" role="status">
+                  {checklistAnsweredLabel(openList.items)}
+                </span>
+                <span>Week of {weekRangeLabel(openList.weekOf)}</span>
+              </p>
             </div>
             <Badge status={overdue ? "Overdue" : statusBadge(openList.status)} />
           </div>
@@ -520,13 +519,16 @@ export default function HmWeeklyChecklistPage() {
                 <tr>
                   <th>Week</th>
                   <th>Status</th>
+                  <th>Answered</th>
                   <th>Due</th>
                   <th>Submitted</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
-                {past.map((c) => (
+                {past.map((c) => {
+                  const due = checklistDueState(c);
+                  return (
                   <tr key={c.id}>
                     <td>{weekRangeLabel(c.weekOf)}</td>
                     <td>
@@ -536,33 +538,62 @@ export default function HmWeeklyChecklistPage() {
                         <Badge status={statusBadge(c.status)} />
                       )}
                     </td>
-                    <td>{formatDueAt(c.dueAt)}</td>
+                    <td>{checklistAnsweredLabel(c.items)}</td>
+                    <td>
+                      <span>{due.dueLabel}</span>
+                      <span className="cell-sub">{due.stateText}</span>
+                    </td>
                     <td>
                       {c.submittedAt
                         ? formatShortDate(c.submittedAt.slice(0, 10))
                         : "—"}
                     </td>
                     <td>
+                      <div className="checklist-past-actions">
+                      <button
+                        className="button secondary small"
+                        aria-expanded={viewingId === c.id}
+                        onClick={() => setViewingId(viewingId === c.id ? null : c.id)}
+                      >
+                        <Eye size={14} /> View answers
+                      </button>
                       <button
                         className="button secondary small"
                         onClick={() => run(() => download(c.id))}
                       >
                         <Download size={14} /> Checklist
-                      </button>{" "}
+                      </button>
                       <button
                         className="button secondary small"
                         onClick={() => run(() => downloadServiceLog(c.id))}
                       >
                         <Download size={14} /> Service log
                       </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </section>
       )}
+      {(() => {
+        const viewing = viewingId ? past.find((c) => c.id === viewingId) : null;
+        if (!viewing) return null;
+        return (
+          <ChecklistAnswersView
+            checklist={viewing}
+            siteName={workspace.sites.find((s) => s.id === viewing.siteId)?.name ?? "Home"}
+            hmName={
+              everyStaff(workspace).find((s) => s.id === viewing.assignedToUserId)?.name ?? "House manager"
+            }
+            onClose={() => setViewingId(null)}
+            onDownloadPdf={() => run(() => download(viewing.id))}
+          />
+        );
+      })()}
     </div>
   );
 }

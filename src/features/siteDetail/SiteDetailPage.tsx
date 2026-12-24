@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { housePool } from "../overview/houseCompliance";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { Avatar, Badge, Empty, formatDate } from "../../components";
 import StatusMixDonut from "../../components/StatusMixDonut";
+import QaScoreDonut from "../qa/QaScoreDonut";
 import { useData } from "../../data/DataProvider";
 import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
@@ -35,7 +37,7 @@ import {
 } from "../../data/siteReview";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { SERVICE_LOG_KIND_LABELS } from "../../data/hmChecklist";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, printableWithin } from "../../data/openFile";
 import { monthKeyOf, monthLabel } from "../../data/mileage";
 import HouseCardPanel from "../houseCard/HouseCardPanel";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
@@ -97,6 +99,8 @@ import HowScoredLink from "../scoresGuide/HowScoredLink";
 interface SiteDetailPageProps {
   siteId: string;
   onBack: () => void;
+  /** The tab to open on; defaults to Overview. */
+  initialTab?: SiteDetailTabId;
   /** Back button text; defaults to "Back to sites". */
   backLabel?: string;
   onOpenIndividual: (name: string) => void;
@@ -178,6 +182,7 @@ interface TrainingRow {
 export default function SiteDetailPage({
   siteId,
   onBack,
+  initialTab = "overview",
   backLabel = "Back to sites",
   onOpenIndividual,
   onOpenPage,
@@ -188,7 +193,16 @@ export default function SiteDetailPage({
   // 2026-11-02): scored consent items join the site's requirement pool.
   const consentScore = useConsentScoreInput(workspace?.sites ?? []);
   const tabs = useMemo(() => getSiteDetailTabs(session), [session]);
-  const [tab, setTab] = useState<SiteDetailTabId>("overview");
+  const [tab, setTab] = useState<SiteDetailTabId>(initialTab);
+  // T663: opened for one tab, so bring the tabs up; they sit below the
+  // home's summary. Next frame, after the page change's own scroll to top.
+  const showStartTab = useCallback(
+    (strip: HTMLDivElement | null) => {
+      if (!strip || initialTab === "overview") return;
+      requestAnimationFrame(() => strip.scrollIntoView({ block: "start" }));
+    },
+    [initialTab],
+  );
   const [month, setMonth] = useState(() => monthKeyOf(todayIso()));
   // Issue #94: month filters for the rebuilt Checklists tab.
   const [checklistMonth, setChecklistMonth] = useState<string | "all">("all");
@@ -570,16 +584,9 @@ export default function SiteDetailPage({
     setExportBusy(key);
     setExportError("");
     try {
-      const file =
-        kind === "checklists"
-          ? await api.downloadHmChecklists({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            })
-          : await api.downloadServiceLogs({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            });
+      const scope = { siteId, monthKey: monthKey === "all" ? null : monthKey };
+      const file = await printableWithin(() =>
+        kind === "checklists" ? api.downloadHmChecklists(scope) : api.downloadServiceLogs(scope));
       await openPrintable(file.name, file.blob, mode);
     } catch (err) {
       setExportError(
@@ -644,6 +651,7 @@ export default function SiteDetailPage({
             items={siteRequirements}
             includesConsents={sitePopulation.includesConsents}
             pending={sitePopulation.final ? undefined : sitePopulation.status}
+            center={sitePopulation.assessed ? { value: `${sitePopulation.score}%`, label: "current" } : undefined}
           />
           <div className="site-hero-scores site-hero-kpis" aria-label={`${site.name} status`}>
             <div className="site-hero-score" aria-busy={sitePopulation.load === "loading"}>
@@ -764,7 +772,7 @@ export default function SiteDetailPage({
         value={activeTab}
         onValueChange={(value) => selectTab(value as SiteDetailTabId)}
       >
-      <div className="site-detail-tabstrip">
+      <div className="site-detail-tabstrip" ref={showStartTab}>
       <TabsList
         className="tabs site-detail-tabs"
         aria-label={`${site.name} sections`}
@@ -816,8 +824,19 @@ export default function SiteDetailPage({
               {dueItems &&
                 dueItems.basedOnAssignedStaff &&
                 dueItems.shiftNoteCount > 0 && (
-                  <p className="muted site-detail-note">Based on assigned house staff.</p>
+                  // T558: say plainly why staff are named when no schedule exists.
+                  <p className="site-detail-note due-items-no-shifts">
+                    No one is on the schedule at this home yet, so these Shift notes
+                    are asked of the staff assigned here.
+                  </p>
                 )}
+              {/* T558: a day nobody is scheduled names no one as owing notes. */}
+              {dueItems?.noShiftsScheduled && !loadingDue && (
+                <p className="site-detail-note due-items-no-shifts">
+                  No one is scheduled at this home today, so no Shift notes are owed.
+                  Add today&rsquo;s shifts in Scheduling to set who writes them.
+                </p>
+              )}
               {dueItemsError && <p role="alert">{dueItemsError}</p>}
               {overviewError && <p role="alert">{overviewError}</p>}
               {qaError && <p role="alert">QA review status is unavailable.</p>}
@@ -844,9 +863,9 @@ export default function SiteDetailPage({
                   {dueItems?.items.map((item) => (
                     <li key={item.id} className="record-row due-item-row">
                       <div className="due-item-body">
-                        <strong>{item.title}</strong>
-                        <span className="muted"> · {item.line2}</span>
-                        <p className="muted due-item-line3">{item.line3}</p>
+                        <strong>{plainText(item.title)}</strong>
+                        <span className="muted"> · {plainText(item.line2)}</span>
+                        <p className="muted due-item-line3">{plainText(item.line3)}</p>
                         {item.reason && (
                           <p className="muted due-item-why">{item.reason}</p>
                         )}
@@ -934,12 +953,8 @@ export default function SiteDetailPage({
               <div className="panel qa-review-badge">
                 <h2>QA Review score</h2>
                 <HowScoredLink section="qa-audit" />
-                <div className="site-kpi-grid">
-                  <div>
-                    <strong>{latestQaPct}%</strong>
-                    <span>{latestQa ? auditPeriodLabel(latestQa) : "Latest review"}</span>
-                  </div>
-                </div>
+                <p className="site-detail-note">{latestQa ? auditPeriodLabel(latestQa) : "Latest review"}</p>
+                {latestQaScore && <QaScoreDonut score={latestQaScore} label="QA Review score" />}
                 {latestQaScore && (
                   <ul className="qa-badge-sections">
                     {QA_SECTIONS.map((s) => {
@@ -1656,7 +1671,7 @@ export default function SiteDetailPage({
                   <li key={note.id} className="record-row">
                     <div>
                       <strong>
-                        {note.individualName} · {note.noteDate} · {note.shift}
+                        {plainText(note.individualName)} · {note.noteDate} · {note.shift}
                         {isLateShiftNote(note)
                           ? ` · ${LATE_SHIFT_NOTE_LABEL}`
                           : ""}

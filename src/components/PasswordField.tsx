@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { FieldError } from "./FormField";
 import {
   PasswordInput,
   PasswordInputControl,
@@ -28,6 +29,9 @@ export default function PasswordField({
   minLength,
   required,
   autoComplete = "new-password",
+  tag,
+  hint,
+  error,
 }: {
   id?: string;
   label: string;
@@ -36,12 +40,28 @@ export default function PasswordField({
   minLength?: number;
   required?: boolean;
   autoComplete?: string;
+  /** Words beside the label, such as "Required" (kept out of the label itself). */
+  tag?: ReactNode;
+  /** The rule, shown before anything is typed. */
+  hint?: string;
+  error?: string;
 }) {
   const autoId = useId();
   const inputId = id ?? autoId;
+  const hintId = `${inputId}-hint`;
+  const errorId = `${inputId}-error`;
+  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="form-label">
-      <label htmlFor={inputId}>{label}</label>
+      {tag ? (
+        <div className="field-head">
+          <label htmlFor={inputId}>{label}</label>
+          {tag}
+        </div>
+      ) : (
+        <label htmlFor={inputId}>{label}</label>
+      )}
+      {hint && <p className="form-help" id={hintId}>{hint}</p>}
       <PasswordInput
         className="password-field"
         value={value}
@@ -49,7 +69,12 @@ export default function PasswordField({
         autoComplete={autoComplete}
         required={required}
       >
-        <PasswordInputControl id={inputId} minLength={minLength} />
+        <PasswordInputControl
+          id={inputId}
+          minLength={minLength}
+          aria-describedby={describedBy}
+          aria-invalid={error ? true : undefined}
+        />
         <PasswordInputToggle
           render={(props, state) => (
             <button
@@ -66,6 +91,7 @@ export default function PasswordField({
           )}
         />
       </PasswordInput>
+      {error && <FieldError id={errorId}>{error}</FieldError>}
     </div>
   );
 }

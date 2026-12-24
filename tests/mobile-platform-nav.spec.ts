@@ -1,4 +1,4 @@
-import { test, expect, type Page, openMobileMar } from "./fixtures";
+import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtures";
 
 // Platform-wide bottom navigation + collapsed-by-default sidebar, on the
 // regular (desktop-layout) pages in mobile view. The mobile shell has its
@@ -35,12 +35,8 @@ async function signIn(page: Page, username: string) {
 async function toShellHome(page: Page) {
   // Multi-home users land on the home picker first; single-home users
   // skip straight in.
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Already in the shell home.
   }
   await expect(
     page.getByRole("heading", { name: "Today at Cedar House" }),
@@ -193,11 +189,15 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   await drawerTo(page, "Appointments");
   await expect(nav).toBeVisible();
 
-  // The Weekly checklist's sticky sign-&-submit bar owns the bottom on
-  // that screen — the pill stays away entirely.
+  // T582: the Weekly checklist keeps the pill (hiding it read as leaving
+  // the phone view); its sign-&-submit bar floats above the pill.
   await drawerTo(page, "Weekly checklist");
-  await expect(page.locator(".checklist-sticky-bar")).toBeVisible();
-  await expect(nav).toHaveCount(0);
+  const bar = page.locator(".checklist-sticky-bar");
+  await expect(bar).toBeVisible();
+  await expect(nav).toBeVisible();
+  const barBox = await bar.boundingBox();
+  const navBox = await nav.boundingBox();
+  expect(barBox && navBox && barBox.y + barBox.height <= navBox.y).toBeTruthy();
 
   // Back in the shell (the deep link's "Home" return in the top bar), the
   // shell's own pill is on EVERY screen — the MAR flow and the ISP entry

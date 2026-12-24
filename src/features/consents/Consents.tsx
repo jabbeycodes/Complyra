@@ -1,3 +1,5 @@
+import { plainText } from "../../data/plainText";
+import { everyStaff } from "../../data/staffDeactivation";
 import Packets from "./Packets";
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
@@ -76,12 +78,18 @@ function printSummary(register: ConsentRegister, individualId: string, brand: Re
     stampRecordMark(pdf);
     void openPrintable('Consent summary.pdf', pdf.output('blob'), 'print');
 }
-export default function Consents({ individualId, attentionOnly = false, siteId, embedded = false }: {
+export default function Consents({ individualId, attentionOnly = false, siteId, embedded = false, onChanged }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
     /** Inside the Consents page's side panel: drop the explanatory copy the panel already gives. */
     embedded?: boolean;
+    /**
+     * T611: something in this register changed (a consent, a rights packet or
+     * a consent packet). The Consents page passes its list reload, so the row
+     * behind the side panel is current without closing the panel or reloading.
+     */
+    onChanged?: () => void | Promise<void>;
 }) {
     const { api, session, workspace } = useData();
     const [data, setData] = useState<ConsentRegister | null>(null);
@@ -127,6 +135,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         try {
             await action();
             setData(applyScope(await api.getConsents()));
+            void onChanged?.();
             setDraft(null);
             setRevoking(null);
             setConfig(null);
@@ -158,7 +167,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         ? [data && consentRegisterPerson(data, individualId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
         : data?.individuals.filter(p => !site || p.siteId === site)) ?? [];
     const versionNumbers = data ? consentVersionNumbers(data) : new Map<string, number>();
-    const staffName = (userId: string) => workspace?.staff.find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
+    const staffName = (userId: string) => everyStaff(workspace).find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
     const standingFor = (personId: string) => {
         // The chart's per-Individual verdict (founder decision,
         // 2026-11-02): consent currency counts, so an Individual
@@ -189,8 +198,8 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     const revokeForm = revoking && <form ref={formRef} className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.revokeConsent(revoking, revokedOn, reason)); }}><h4>Record revocation</h4><p>Recorded by {session?.fullName}. The signed consent stays in history.</p><div className="cx-form-grid"><label>Revocation date<input type="date" required value={revokedOn} onChange={e => setRevokedOn(e.target.value)}/></label></div><label>Reason<textarea required value={reason} onChange={e => setReason(e.target.value)}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setRevoking(null)}>Cancel</button><button className="button danger" disabled={busy}>Record revocation</button></div></form>;
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
-    <RightsPackets individualId={individualId}/>
-    <Packets individualId={individualId} onFiled={async () => setData(applyScope(await api.getConsents()))}/>
+    <RightsPackets individualId={individualId} onChanged={onChanged}/>
+    <Packets individualId={individualId} onFiled={async () => setData(applyScope(await api.getConsents()))} onChanged={onChanged}/>
     <section className="cx-block" aria-labelledby={`cx-consents-${individualId ?? 'all'}`}>
     <div className="cx-block-head">
       <h2 id={`cx-consents-${individualId ?? 'all'}`}>{individualId ? 'Consents and version history' : 'Consents register'}</h2>
@@ -212,7 +221,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         </div>
         {draftFor(person.id) && draftForm}
         {revokingFor(person.id) && revokeForm}
-        <div className="consent-table"><table><caption className="sr-only">Consent status for {person.fullName}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/review</th><th scope="col">Actions and history</th></tr></thead><tbody>
+        <div className="consent-table"><table><caption className="sr-only">Consent status for {plainText(person.fullName)}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/review</th><th scope="col">Actions and history</th></tr></thead><tbody>
         {data.types.map(type => {
                     const status = consentStatusFor(data, person.id, type.id);
                     const badge = consentBadge(status, role);

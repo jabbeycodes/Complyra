@@ -10,11 +10,17 @@
  * list_intake_drafts / discard_intake_draft and the activation trigger in
  * 20261218180000); this is the surface.
  */
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, FilePen, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, FilePen, Trash2 } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { canActivateIntake, canSaveIntakeDraft } from "../../data/permissions";
-import { intakeDraftMissing, intakeDraftTitle, type IntakeDraft } from "../../data/intakeDrafts";
+import {
+  intakeDraftDuplicateState,
+  intakeDraftMissing,
+  intakeDraftTitle,
+  type IntakeDraft,
+} from "../../data/intakeDrafts";
+import { findLikelyMatches, likelyReasonText } from "../../data/admission";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import AddIndividualForm, { type IntakeFollowUp } from "../AddIndividualForm";
 import "./intakeDrafts.css";
@@ -38,7 +44,7 @@ export default function IntakeWorkspace({
 }: {
   onCreated: (name: string, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const mayDraft = Boolean(session && canSaveIntakeDraft(session));
   const maySee = mayDraft || Boolean(session && canActivateIntake(session));
   const [drafts, setDrafts] = useState<IntakeDraft[] | null>(null);
@@ -49,15 +55,33 @@ export default function IntakeWorkspace({
   const [formKey, setFormKey] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // T612: reloads can overlap (a save, then another save or a discard);
+  // only the newest one may write the list.
+  const latest = useRef(0);
   const load = useCallback(async () => {
     if (!maySee) return;
+    const mine = ++latest.current;
     try {
-      setDrafts(await api.listIntakeDrafts());
+      const next = await api.listIntakeDrafts();
+      if (mine !== latest.current) return;
+      setDrafts(next);
       setLoadError("");
     } catch (err) {
+      if (mine !== latest.current) return;
       setLoadError((err as Error).message);
     }
   }, [api, maySee]);
+
+  // T612: the save answer IS the saved draft, so the list shows it in the
+  // same moment as "Draft saved" (site, "Still needed", last saved), then
+  // re-reads in the background for anything else that changed.
+  function showSaved(saved: IntakeDraft) {
+    setDrafts((current) => {
+      if (current === null) return current;
+      const rest = current.filter((draft) => draft.id !== saved.id);
+      return [saved, ...rest];
+    });
+  }
 
   useEffect(() => {
     void load();
@@ -125,6 +149,12 @@ export default function IntakeWorkspace({
               {list.map((draft) => {
                 const missing = intakeDraftMissing(draft.fields);
                 const open = resuming?.id === draft.id;
+                const dup = intakeDraftDuplicateState(draft);
+                // T665: the form's "Similar record" advice (T610) shows on the
+                // draft too, so a similar person is never a plain "Ready".
+                const likely = dup.state === "none"
+                  ? findLikelyMatches(workspace?.individuals ?? [], draft.fields)
+                  : [];
                 return (
                   <li key={draft.id} className={`intake-draft-row${open ? " is-open" : ""}`}>
                     <div className="intake-draft-main">
@@ -140,8 +170,58 @@ export default function IntakeWorkspace({
                           Last saved by {draft.updatedByName || "a staff member"} · {when(draft.updatedAt)}
                         </span>
                       )}
+                      {dup.state === "on_roster" || dup.state === "other_draft" ? (
+                        <p className="intake-draft-flag" role="note">
+                          <AlertTriangle size={18} aria-hidden="true" />
+                          <span>
+                            <strong>
+                              {dup.state === "on_roster" ? "Possible duplicate: already on the roster" : "Possible duplicate: another draft"}
+                            </strong>
+                            {dup.matches.map((match, index) => (
+                              <span key={match.individualId ?? match.draftId ?? `hidden-${index}`} className="intake-draft-flag-line">
+                                {!match.visible
+                                  ? "Someone you cannot see has the same details. Ask a program manager or administrator to check."
+                                  : match.kind === "individual"
+                                    ? `${match.name}${match.siteName ? ` · ${match.siteName}` : ""} · born ${match.dateOfBirth}`
+                                    : `Draft for ${match.name || "the same person"} · started by ${match.startedByName || "a staff member"}${match.startedAt ? ` · ${when(match.startedAt)}` : ""}`}
+                              </span>
+                            ))}
+                            <span className="intake-draft-flag-line">
+                              {dup.state === "on_roster"
+                                ? "If this is the same person, discard this draft. Resume it only if it is a different person."
+                                : "Keep one draft for each person. Discard the extra one, or resume it to confirm it is a different person."}
+                            </span>
+                          </span>
+                        </p>
+                      ) : dup.state === "confirmed" ? (
+                        <span className="cell-sub intake-draft-confirmed">
+                          <CheckCircle2 size={16} aria-hidden="true" />
+                          <span>
+                            Possible duplicate, checked as a different person by{" "}
+                            {dup.confirmation.confirmedByName || "a staff member"}: “{dup.confirmation.reason}”
+                          </span>
+                        </span>
+                      ) : likely.length > 0 ? (
+                        <p className="intake-draft-flag" role="note">
+                          <AlertTriangle size={18} aria-hidden="true" />
+                          <span>
+                            <strong>Similar record on your roster</strong>
+                            {likely.map((match) => (
+                              <span key={match.individualId} className="intake-draft-flag-line">
+                                {`${match.name}${match.siteName ? ` · ${match.siteName}` : ""} · born ${match.dateOfBirth} · ${likelyReasonText(match.reason)}`}
+                              </span>
+                            ))}
+                          </span>
+                        </p>
+                      ) : null}
                       <span className="cell-sub">
-                        {missing.length ? `Still needed: ${missing.join(", ")}` : "Ready to activate"}
+                        {missing.length
+                          ? `Still needed: ${missing.join(", ")}`
+                          : dup.state === "on_roster" || dup.state === "other_draft"
+                            ? "Details complete. Check the possible duplicate before activating."
+                            : likely.length > 0
+                              ? "Details complete. Check the similar record is not the same person before activating."
+                              : "Ready to activate"}
                       </span>
                     </div>
                     <div className="intake-draft-actions">
@@ -190,6 +270,7 @@ export default function IntakeWorkspace({
           draft={resuming}
           onDraftSaved={(saved) => {
             setResuming(saved);
+            showSaved(saved);
             void load();
           }}
           onCreated={(name, uploaded, siteName, followUp) => {

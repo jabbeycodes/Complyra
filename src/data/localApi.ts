@@ -15,6 +15,8 @@ import {
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { chartCarePlan, chartCarePlanWaiting } from "./chartCarePlan";
+import { countSignatures, withSheetCounts } from "./planSignatures";
 import {
   intakeDraftSaveProblem,
   normalizeIntakeDraftFields,
@@ -27,6 +29,7 @@ import {
   cleanPersonName,
   DUPLICATE_REASON_MIN,
   findDuplicateMatches,
+  findDraftDuplicateMatches,
   INTAKE_DRAFT_DUPLICATE_CONFIRMED_ACTION,
   intakeDuplicateCheckable,
   intakeDuplicateKey,
@@ -140,6 +143,9 @@ import {
   siteGroupReasonLabel,
   messageDedupeKey,
   messagePreview,
+  messageSearchHits,
+  MESSAGE_SEARCH_MIN,
+  normalizeSearchQuery,
   sortThreads,
   systemAddedBody,
   isMessagingRole,
@@ -284,6 +290,7 @@ import {
   signInFailedMessage,
   type SignInLockStatus,
 } from "./signInLockout";
+import { accessEnded, canDeactivateStaff, type StaffAccountView, type StaffReactivation } from "./staffDeactivation";
 import { assignedSiteIds, canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import {
@@ -354,6 +361,7 @@ import type {
   ExpiringCertificate,
   HmWeeklyChecklist,
   IndividualRecord,
+  Membership,
   CreateAgencyInput,
   CreateAgencyResult,
   AgencyStatus,
@@ -430,6 +438,7 @@ import {
   delegationReviewReadyPayload,
   delegationPublishedPayload,
   delegationAckOverduePayload,
+  messageThreadDeepLink,
   shiftNoteDeepLink,
   NOTIFICATION_RECENT_WINDOW,
 } from "../features/notifications/notify";
@@ -497,6 +506,7 @@ import {
   ISP_SCALES,
   computeReadiness,
   configurationGoalSummary,
+  distributionStatus,
   grantOverlay,
   hasCurrentAcknowledgement,
   isPipelineGrantableKey,
@@ -520,6 +530,9 @@ import {
   publishedSummary,
   type ConfigRevisionInput,
 } from "./ispConfiguration";
+import {
+  addDiagnosis, allergyEntry, allergyKey, blankCoverDates, diagnosisEntry, planDates, removeDiagnosis,
+} from "./planPlacement";
 import {
   canManageFamilyAccess,
   validateFamilyAccessGrant,
@@ -653,17 +666,19 @@ import {
   canEditAloneTime,
   computeMedDueItems,
   computeShiftNoteDueItems,
+  serviceDayHasShifts,
   blockForShiftLabel,
   shiftBlocksForSite,
   consecutiveRefusals,
   alreadyMarkedDoseMessage,
+  MAR_CORRECTION_REASON_MESSAGE,
   marLateRecording,
   marRecordingProblem,
   recordingCostsAPoint,
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
-import { readLocalCoverage } from "./localSchedule";
+import { readLocalCoverage, siteHasLocalSchedule } from "./localSchedule";
 import {
   medAdminClearanceMessage,
   roleRequiresMedClearance,
@@ -728,6 +743,7 @@ import {
   validateGerDraft,
   validateGerResolution,
   type GerReport,
+  type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
@@ -745,6 +761,8 @@ import {
   healthAlertTargets,
   healthEntryNeedsAlert,
   healthTrackTitle,
+  HEALTH_TRACK_ACTIVITY_ACTIONS,
+  healthTrackActivityDetail,
   isImmunizationOverdue,
   validateHealthCorrection,
   lowFluidAlertTargets,
@@ -849,6 +867,7 @@ import {
   buildAgencyCode,
   validateAgencyCodeParts,
 } from "./agencyCode";
+import { AgencySetupError } from "./agencySetupErrors";
 import {
   ADOPTED_SIGNATURE_MARK,
   assertAdoptableSignature,
@@ -868,6 +887,11 @@ import {
 
 const META_KEY = "complyra-v2-meta";
 const FILE_PREFIX = "complyra-v2-file:";
+
+export interface NotificationListOptions {
+  /** false = read only, skip the sweeps (default true). */
+  sweep?: boolean;
+}
 
 export interface ComplyraApi {
   listConsentPackets(): Promise<ConsentPacket[]>;
@@ -891,7 +915,13 @@ export interface ComplyraApi {
   getCareScreeningData(individualId?: string): Promise<CareScreeningData>;
   mutateCareScreening(input: CareAction): Promise<void>;
   sweepCareScreening(): Promise<void>;
-  listNotifications(): Promise<import("../features/notifications/notify").NotificationRow[]>;
+  /**
+   * T562/T577: `{ sweep: false }` is the fast read — the stored list only,
+   * without the reminder/consent sweeps that raise and retire notices. The
+   * bell and the phone badge paint from it at once; the full (swept) read
+   * follows on its own cadence. Omitted options keep the full read.
+   */
+  listNotifications(options?: NotificationListOptions): Promise<import("../features/notifications/notify").NotificationRow[]>;
   markNotificationsRead(ids: string[]): Promise<void>;
   // LIFE EVENTS — per-Individual timeline (context, not compliance: no
   // alerts; editors record/edit/void, everyone who can read the
@@ -937,6 +967,8 @@ export interface ComplyraApi {
     individualId: string,
   ): Promise<import("./messaging").MessageThreadView[]>;
   getMessageUnreadTotal(): Promise<number>;
+  /** T594: messages in the viewer's visible conversations that contain the text. */
+  searchMessages(query: string): Promise<import("./messaging").MessageSearchHit[]>;
   getSession(): Promise<SessionUser | null>;
   signIn(input: LoginInput): Promise<SessionUser>;
   signOut(): Promise<void>;
@@ -976,6 +1008,12 @@ export interface ComplyraApi {
   getStaffSignInLock?(userId: string): Promise<import("./signInLockout").SignInLockStatus>;
   /** T495: clear a sign-in lockout early (members.unlock_sign_in; Activity-logged). */
   unlockStaffSignIn?(userId: string): Promise<void>;
+  /** T664: account status, history and what deactivating would change (members.deactivate). */
+  getStaffAccountStatus(userId: string): Promise<import("./staffDeactivation").StaffAccountView>;
+  /** T664: turn a leaver's sign-in off now; every record is kept (members.deactivate; Activity-logged). */
+  deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }>;
+  /** T664: turn sign-in back on. accessEnded = their own access end date has passed. */
+  reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<import("./staffDeactivation").StaffReactivation>;
   watchSessionLoss?(onLoss: () => void): () => void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
@@ -1075,7 +1113,11 @@ export interface ComplyraApi {
    * Staff only ever receive approved programs (approve gate); DPM/admin
    * receive drafts too. Notes are the caller's visible slice.
    */
-  getIspData(individualId: string): Promise<{
+  getIspData(
+    individualId: string,
+    /** T690: every note in these days, for a printed record. Without it, the newest 30. */
+    range?: { from: string; to: string },
+  ): Promise<{
     programs: import("./shiftNotes").IspProgramView[];
     scoringMethods: import("./shiftNotes").IspScoringMethod[];
     notes: import("./shiftNotes").ShiftNoteView[];
@@ -1276,12 +1318,16 @@ export interface ComplyraApi {
     status: import("./types").MedDoseMarkStatus;
     lateReason?: string;
     baseMarkedAt?: string;
+    /** T616: required when correcting a recorded dose (baseMarkedAt set). */
+    correctionReason?: string;
   }): Promise<void>;
   // ===== MEDICATION ORDERS + RECONCILIATION =====
   /** Prescriber orders for one Individual, newest first. */
   listMedicationOrders(
     individualId: string,
   ): Promise<import("./types").MedicationOrder[]>;
+  /** T645: whether any order is active in the agency (the new-agency list's last step). */
+  hasActiveMedicationOrder(): Promise<boolean>;
   /** Draft + active orders across every Individual the caller may read (review worklist + expiring report). */
   listMedicationOrderWorklist(): Promise<
     import("./types").MedicationOrderView[]
@@ -1591,7 +1637,13 @@ export interface ComplyraApi {
    * and date of birth, or the same DMH ID. Details only for people the
    * caller can read.
    */
-  checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]>;
+  checkIndividualDuplicates(input: {
+    fullName: string;
+    dateOfBirth: string;
+    dmhId?: string;
+    /** T565: the draft being edited, never its own match. */
+    excludeDraftId?: string | null;
+  }): Promise<DuplicateMatch[]>;
   /**
    * T503: the true number of Individuals living at a site the caller can
    * reach (not just the ones the caller reads), for the capacity message.
@@ -1652,6 +1704,8 @@ export interface ComplyraApi {
   readmitIndividual(input: ReadmitInput): Promise<ReadmitResult>;
   /** T456: the person's discharge / re-admission history (newest first). */
   listDischargeHistory(individualId: string): Promise<DischargeHistoryRow[]>;
+  /** T690: every appointment on one Individual's chart, for a printed record. Fails rather than come back short. */
+  listAppointments(individualId: string): Promise<Appointment[]>;
   createAppointment(
     input: AppointmentDraft & { individualId: string },
   ): Promise<{ id: string }>;
@@ -1824,10 +1878,11 @@ export interface ComplyraApi {
   /** Resolve an action: stamps resolved_at (correctiveActions.manage). */
   resolveCorrectiveAction(id: string): Promise<CorrectiveAction>;
   // ===== THERAP-CORE-GAPS-1 API (event reports / GER) =====
-  /** Reports at one site the session may read (site scope enforced). */
-  listGerReports(input: { siteId: string }): Promise<GerReport[]>;
+  /** Reports at one site the session may read (site scope enforced). Every match, or an error. */
+  listGerReports(input: GerReportFilter): Promise<GerReport[]>;
   /** Submitted/approved reports across the session's sites (dashboard). */
   listAgencyGerReports(): Promise<GerReport[]>;
+  getGerReport(id: string): Promise<GerReport | null>;
   createGerReport(draft: GerReportDraft): Promise<GerReport>;
   updateGerReport(id: string, draft: GerReportDraft): Promise<GerReport>;
   submitGerReport(id: string): Promise<GerReport>;
@@ -1846,9 +1901,11 @@ export interface ComplyraApi {
   ): Promise<BehaviorPlan>;
   // D69 (2026-12-18): the behavior log was removed — no entry methods.
   // ===== THERAP-CORE-GAPS-1 API (health trackers) =====
+  /** With `range` (T690, a printed record): every entry in those days, or an error. */
   listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]>;
   addHealthTrackEntry(
     individualId: string,
@@ -2510,6 +2567,12 @@ export interface ComplyraApi {
    * Decline is removeTrackableItem().
    */
   acceptTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** T697: put a diagnosis or allergy that was added before this reached the chart on the chart now. */
+  placeTrackableItemOnChart(itemId: string): Promise<TrackableItem>;
+  /** T697: fill the cover page's BLANK plan dates from an approved PCSP. Resolves to the dates written. */
+  placePlanDates(uploadId: string): Promise<{ implementationStart?: string; implementationEnd?: string }>;
+  /** T699: add staff who work with this Individual now to an open signature sheet. Never removes anyone. */
+  updatePacketRoster(packetId: string): Promise<void>;
   /** Undo what an added item placed (provider, DRAFT order, draft tasks). */
   removePlacedRecord(itemId: string): Promise<TrackableItem>;
   /**
@@ -2694,7 +2757,11 @@ export interface WorkspaceView {
     hiredOn: string | null;
     /** profiles.supervisor_id — who supervises this staff member. */
     supervisorId?: string | null;
+    /** T664: absent = active. "deactivated" only appears in deactivatedStaff. */
+    accountStatus?: "active" | "not_started" | "deactivated";
   }[];
+  /** T664: people whose account is deactivated. Never in `staff`, so no picker or count offers them. */
+  deactivatedStaff?: WorkspaceView["staff"];
   roles: AgencyRole[];
   requirements: Requirement[];
   plans: Plan[];
@@ -3076,7 +3143,7 @@ function currentSession(store: MemoryStore): SessionUser | null {
   const membership = store.db.memberships.find(
     (m) => m.userId === store.sessionUserId,
   );
-  if (!profile || !membership) return null;
+  if (!profile || !membership || profile.deactivatedAt) return null;
   if (membership.expiresOn && membership.expiresOn < todayIso()) return null;
   const agency = store.db.agencies.find((row) => row.id === membership.agencyId);
   if (!agency) return null;
@@ -3545,29 +3612,33 @@ function localAppendItemTasks(
 }
 
 /** Staff expected to acknowledge an Individual's published plan. */
+// T665: who works with this person comes from currentHouseStaffIds, the same
+// answer the chart's training sheets use (mirrors isp_configuration_readiness,
+// 20261222070000), so a house-level assignment counts here too.
 function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecord) {
   const today = centralTodayIso();
+  const working = new Set(
+    currentHouseStaffIds(
+      individual,
+      store.db.memberships.filter((m) => m.agencyId === individual.agencyId),
+      store.db.assignments.filter((a) => a.agencyId === individual.agencyId),
+      today,
+    ),
+  );
   const ids = new Set<string>();
   for (const m of store.db.memberships) {
     if (m.agencyId !== individual.agencyId) continue;
     if (m.expiresOn && m.expiresOn < today) continue;
     const roleKey = m.roleKey ?? m.role;
     if (!(ACKNOWLEDGING_ROLE_KEYS as readonly string[]).includes(roleKey)) continue;
-    const assigned = store.db.assignments.some(
-      (a) =>
-        a.userId === m.userId &&
-        a.individualId === individual.id &&
-        a.startsOn <= today &&
-        (!a.endsOn || a.endsOn >= today),
-    );
-    if (m.siteId === individual.siteId || assigned) ids.add(m.userId);
+    if (working.has(m.userId)) ids.add(m.userId);
   }
   return [...ids].flatMap((userId) => {
     const profile = store.db.profiles.find((p) => p.id === userId);
     const membership = store.db.memberships.find(
       (m) => m.userId === userId && m.agencyId === individual.agencyId,
     );
-    if (!profile || profile.deletedAt) return [];
+    if (!profile || profile.deletedAt || profile.deactivatedAt) return [];
     return [{ userId, name: profile.fullName, roleKey: membership?.roleKey ?? membership?.role ?? "" }];
   });
 }
@@ -3912,6 +3983,9 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     effective: version.effectiveOn,
     status: reviewStatusLabel(version.status),
     pages: version.pageCount,
+    individualId: individual.id,
+    uploadedAt: version.createdAt ?? null,
+    hasFile: Boolean(version.storagePath),
   };
 }
 
@@ -3992,12 +4066,17 @@ function assignedUserIds(store: MemoryStore, individual: IndividualRecord) {
       assignment.startsOn <= centralTodayIso() &&
       (!assignment.endsOn || assignment.endsOn >= centralTodayIso());
     if (!active) continue;
-    if (assignment.individualId === individual.id) {
+    // T699: since D68 staff also reach a person through their house.
+    if (
+      assignment.individualId === individual.id ||
+      (!assignment.individualId && assignment.siteId === individual.siteId)
+    ) {
       ids.add(assignment.userId);
     }
   }
   for (const membership of store.db.memberships) {
     if (membership.agencyId !== individual.agencyId) continue;
+    if (accessEnded(membership.expiresOn, centralTodayIso())) continue;
     const roleKey = membership.roleKey ?? membership.role;
     if (!PLAN_SIGNER_ROLE_KEYS.includes(roleKey as (typeof PLAN_SIGNER_ROLE_KEYS)[number])) {
       continue;
@@ -4115,6 +4194,7 @@ function siteTrainingRoster(store: MemoryStore, person: IndividualRecord) {
   }
   for (const membership of store.db.memberships) {
     if (membership.agencyId !== person.agencyId) continue;
+    if (accessEnded(membership.expiresOn, centralTodayIso())) continue;
     if (membership.siteId === person.siteId) ids.add(membership.userId);
   }
   return [...ids];
@@ -4207,12 +4287,10 @@ function mapPlanStack(
     const rows = store.db.obligationSignatures.filter(
       (row) => row.obligationId === item.id,
     );
-    return {
-      item,
-      mySignature: rows.find((row) => row.userId === session.userId) ?? null,
-      signedCount: rows.filter((row) => row.signedAt).length,
-      assignedCount: rows.length,
-    };
+    return withSheetCounts(
+      { item, mySignature: rows.find((row) => row.userId === session.userId) ?? null, ...countSignatures(rows) },
+      store.db,
+    );
   });
   const required = views.filter((view) => view.item.mode === "required");
   const checked = views.filter((view) => view.item.mode === "checked");
@@ -4256,20 +4334,14 @@ function mapPlanStack(
           }))
           .sort((a, b) => a.nextDueOn.localeCompare(b.nextDueOn))
       : [],
-    carePlan: (() => {
-      const pcsp = required.find((view) => view.item.kind === "pcsp" && view.item.enabled);
-      if (!pcsp) return null;
-      const version = pcsp.item.documentVersionId
-        ? store.db.versions.find((row) => row.id === pcsp.item.documentVersionId)
-        : null;
-      return {
-        title: pcsp.item.title,
-        versionLabel: version?.versionLabel ?? null,
-        documentVersionId: pcsp.item.documentVersionId,
-        signedCount: pcsp.signedCount,
-        assignedCount: pcsp.assignedCount,
-      };
-    })(),
+    carePlan: chartCarePlan(person.id, {
+      documents: store.db.documents,
+      versions: store.db.versions,
+      packets: store.db.packets,
+      rows: store.db.rows,
+      obligations: required.map((view) => ({ ...view.item, signedCount: view.signedCount, assignedCount: view.assignedCount })),
+    }),
+    carePlanWaiting: chartCarePlanWaiting(person.id, store.db),
     medications: canSeeMeds(session.roleKey)
       ? store.db.medications
           .filter((row) => row.individualId === person.id)
@@ -4313,14 +4385,22 @@ function mapPlanStack(
   };
 }
 
-function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket) {
+/** Parity with private.fill_packet_roster(): never touches a closed sheet or adds an account that is off. */
+function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket): number {
+  if (packet.status !== "open") return 0;
+  let added = 0;
   const individual = store.db.individuals.find((p) => p.id === packet.individualId)!;
   const existing = new Set(
     store.db.rows.filter((r) => r.packetId === packet.id).map((r) => r.userId),
   );
-  for (const userId of assignedUserIds(store, individual)) {
+  // F-541-2: everyone Staff readiness counts is on the sheet, including staff
+  // whose home house this is without an assignment row.
+  const confirming = localAcknowledgingStaff(store, individual).map((row) => row.userId);
+  for (const userId of new Set([...assignedUserIds(store, individual), ...confirming])) {
     if (existing.has(userId)) continue;
     const profile = store.db.profiles.find((p) => p.id === userId)!;
+    if (profile.deactivatedAt) continue;
+    added += 1;
     store.db.rows.push({
       id: crypto.randomUUID(),
       agencyId: packet.agencyId,
@@ -4335,6 +4415,7 @@ function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket) {
       signatureMark: null,
     });
   }
+  return added;
 }
 
 function activateVersion(
@@ -4570,9 +4651,11 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   // activity.read opens the full feed (shared rule with the hosted
   // policies — see activityAccess.ts); everyone else keeps their own.
   const audit = readableAudit(store, session);
+  // T664: people whose account is deactivated leave the roster (deactivatedStaff).
+  const deactivatedIds = new Set(store.db.profiles.filter((p) => p.deactivatedAt).map((p) => p.id));
   const managerBySite = Object.fromEntries(
     memberships
-      .filter((m) => m.role === "manager" && m.siteId)
+      .filter((m) => m.role === "manager" && m.siteId && !deactivatedIds.has(m.userId))
       .map((m) => {
         const profile = store.db.profiles.find((p) => p.id === m.userId)!;
         return [m.siteId as string, profile.fullName];
@@ -4580,7 +4663,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   );
   const fallbackManager =
     store.db.profiles.find(
-      (p) => memberships.find((m) => m.userId === p.id)?.role === "administrator",
+      (p) => !p.deactivatedAt && memberships.find((m) => m.userId === p.id)?.role === "administrator",
     )?.fullName ?? session.fullName;
   const colors = ["purple", "green", "peach", "blue"];
   const orderReminderDays = operatingRulesFrom(
@@ -4619,6 +4702,37 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
         photoTakenOn: null,
       };
   };
+  const staffRow = (membership: Membership) => {
+      const profile = store.db.profiles.find((p) => p.id === membership.userId)!;
+      const site = membership.siteId
+        ? sites.find((s) => s.id === membership.siteId)
+        : undefined;
+      return {
+        id: profile.id,
+        name: profile.fullName,
+        role: roleLabel(membership.roleKey ?? membership.role, profile.jobTitle),
+        site: site?.name ?? "Agency-wide",
+        siteId: membership.siteId,
+        // Home-site NAME from the full agency site set: the viewer's
+        // access-scoped `sites` list above must not decide whether a
+        // colleague "has" a home (the Binder Board's "No home assigned"
+        // defect — a colleague at a house the viewer cannot open still
+        // has that home).
+        siteName: membership.siteId
+          ? (store.db.sites.find(
+              (s) => s.id === membership.siteId && s.agencyId === session.agencyId,
+            )?.name ?? null)
+          : null,
+        email: profile.email,
+        username: profile.username,
+        appRole: membership.role,
+        roleKey: membership.roleKey ?? membership.role,
+        expiresOn: membership.expiresOn ?? null,
+        hiredOn: profile.hiredOn ?? null,
+        supervisorId: profile.supervisorId ?? null,
+        accountStatus: profile.deactivatedAt ? ("deactivated" as const) : ("active" as const),
+      };
+  };
   return {
     session,
     sites: sites.map((site, i) => ({
@@ -4650,36 +4764,8 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     dischargedPlanStacks: dischargedPeople.map((person) =>
       mapPlanStack(store, session, person, orderReminderDays),
     ),
-    staff: memberships.map((membership) => {
-      const profile = store.db.profiles.find((p) => p.id === membership.userId)!;
-      const site = membership.siteId
-        ? sites.find((s) => s.id === membership.siteId)
-        : undefined;
-      return {
-        id: profile.id,
-        name: profile.fullName,
-        role: roleLabel(membership.roleKey ?? membership.role, profile.jobTitle),
-        site: site?.name ?? "Agency-wide",
-        siteId: membership.siteId,
-        // Home-site NAME from the full agency site set: the viewer's
-        // access-scoped `sites` list above must not decide whether a
-        // colleague "has" a home (the Binder Board's "No home assigned"
-        // defect — a colleague at a house the viewer cannot open still
-        // has that home).
-        siteName: membership.siteId
-          ? (store.db.sites.find(
-              (s) => s.id === membership.siteId && s.agencyId === session.agencyId,
-            )?.name ?? null)
-          : null,
-        email: profile.email,
-        username: profile.username,
-        appRole: membership.role,
-        roleKey: membership.roleKey ?? membership.role,
-        expiresOn: membership.expiresOn ?? null,
-        hiredOn: profile.hiredOn ?? null,
-        supervisorId: profile.supervisorId ?? null,
-      };
-    }),
+    staff: memberships.filter((m) => !deactivatedIds.has(m.userId)).map(staffRow),
+    deactivatedStaff: memberships.filter((m) => deactivatedIds.has(m.userId)).map(staffRow),
     requirements: requirements.map((row) => mapRequirement(store, row)),
     plans: versions.map((version) => mapPlan(store, version)),
     activity: audit.map((event) => localActivity(event, readableIndividualName(store, session))),
@@ -5409,13 +5495,22 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async listNotifications() {
+  /** Wave 7M clear set from the most recent full sweep (reused by fast reads). */
+  private lastMedClearSiteIds = new Set<string>();
+
+  async listNotifications(options: NotificationListOptions = {}) {
     const session = assertSession(this.store);
-    const medClearSiteIds = await this.sweepOperatingReminders();
-    await this.sweepConsentAlerts();
-    if (canViewCare(session.roleKey)) await this.sweepCareScreening();
-    await this.sweepPhysicianOrderReminders();
-    await this.sweepCertificateReminders();
+    let medClearSiteIds = this.lastMedClearSiteIds;
+    if (options.sweep !== false) {
+      medClearSiteIds = await this.sweepOperatingReminders();
+      this.lastMedClearSiteIds = medClearSiteIds;
+      await this.sweepConsentAlerts();
+      if (canViewCare(session.roleKey)) await this.sweepCareScreening();
+      await this.sweepPhysicianOrderReminders();
+      await this.sweepCertificateReminders();
+      await this.sweepShiftNotices();
+      await this.sweepAppointmentReminders();
+    }
     return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       // Wave 7M: an "Unmarked medication" row retires once the sweep in
       // this same call verified the site has no overdue unmarked dose.
@@ -5436,7 +5531,9 @@ export class LocalApi implements ComplyraApi {
 
   async markNotificationsRead(ids: string[]) {
     const session = assertSession(this.store);
-    const visible = new Set((await this.listNotifications()).map((row) => row.id));
+    // T562: marking read never re-runs the sweeps — the fast read is enough
+    // to decide which rows this reader can see.
+    const visible = new Set((await this.listNotifications({ sweep: false })).map((row) => row.id));
     const now = new Date().toISOString();
     this.store.db.notificationReads ??= {};
     for (const row of this.store.db.notifications ?? []) {
@@ -5718,7 +5815,7 @@ export class LocalApi implements ComplyraApi {
           ? `${session.fullName} added you to a conversation`
           : `New message from ${session.fullName}`,
         body: `${view.title} — ${messagePreview(anchorMessage.body)}`,
-        deepLink: "/messages",
+        deepLink: messageThreadDeepLink(thread.id),
         entityType: "message_thread",
         entityId: thread.id,
         dedupeKey,
@@ -5983,6 +6080,13 @@ export class LocalApi implements ComplyraApi {
     return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
   }
 
+  async searchMessages(query: string) {
+    if (normalizeSearchQuery(query).length < MESSAGE_SEARCH_MIN) return [];
+    const threads = await this.listMessageThreads();
+    const messages = threads.flatMap((thread) => this.threadMessages(thread.id));
+    return messageSearchHits(threads, messages, query);
+  }
+
   async getSession() {
     await hydrate();
     return currentSession(this.store);
@@ -6008,7 +6112,8 @@ export class LocalApi implements ComplyraApi {
     const credential = profile
       ? this.store.db.credentials.find((row) => row.userId === profile.id)
       : undefined;
-    if (!agency || !profile || !credential) {
+    // T664: a deactivated account answers like an unknown one (sign_in_resolve).
+    if (!agency || !profile || !credential || profile.deactivatedAt) {
       throw new Error(LOGIN_FAILED_MESSAGE);
     }
     // T495: the kiosk lockout standard (mirrors the sign-in edge function):
@@ -6173,7 +6278,10 @@ export class LocalApi implements ComplyraApi {
         (row) => row.agencyCode === agencyCode && row.status !== "rejected",
       )
     ) {
-      throw new Error("That agency code is already in use. Try a different short name.");
+      throw new AgencySetupError(
+        "That agency code is already in use. Try a different short name.",
+        "code_in_use",
+      );
     }
     const username = normalizeUsername(input.adminUsername);
     if (!USERNAME_PATTERN.test(username)) {
@@ -6748,7 +6856,8 @@ export class LocalApi implements ComplyraApi {
       membership.roleKey === "administrator" &&
       roleKey !== "administrator" &&
       this.store.db.memberships.filter(
-        (row) => row.agencyId === session.agencyId && row.roleKey === "administrator",
+        (row) => row.agencyId === session.agencyId && row.roleKey === "administrator" &&
+          !accessEnded(row.expiresOn, centralTodayIso()),
       ).length < 2
     ) {
       throw new Error("Keep at least one agency administrator.");
@@ -6806,7 +6915,7 @@ export class LocalApi implements ComplyraApi {
     );
     const profile = this.store.db.profiles.find((row) => row.id === userId);
     const credential = this.store.db.credentials.find((row) => row.userId === userId);
-    if (!membership || !profile || profile.homeAgencyId !== session.agencyId || !credential) {
+    if (!membership || !profile || profile.homeAgencyId !== session.agencyId || !credential || profile.deactivatedAt) {
       throw new Error("Staff member not found.");
     }
     if (!canResetStaffPassword(session.roleKey, membership.roleKey) ||
@@ -6849,7 +6958,7 @@ export class LocalApi implements ComplyraApi {
     const hash = Array.from(new Uint8Array(digest)).join(",");
     const credential = this.store.db.credentials.find((row) => row.reset?.hash === hash);
     const profile = this.store.db.profiles.find((row) => row.id === credential?.userId);
-    if (!credential?.reset || credential.reset.expiresAt <= Date.now() || !profile || profile.deletedAt) {
+    if (!credential?.reset || credential.reset.expiresAt <= Date.now() || !profile || profile.deletedAt || profile.deactivatedAt) {
       throw new Error("This link is invalid, expired, or already used.");
     }
     const { requestedBy } = credential.reset;
@@ -6868,7 +6977,7 @@ export class LocalApi implements ComplyraApi {
     const hash = Array.from(new Uint8Array(digest)).join(",");
     const credential = this.store.db.credentials.find((row) => row.reset?.hash === hash);
     const profile = this.store.db.profiles.find((row) => row.id === credential?.userId);
-    return credential?.reset && credential.reset.expiresAt > Date.now() && profile && !profile.deletedAt
+    return credential?.reset && credential.reset.expiresAt > Date.now() && profile && !profile.deletedAt && !profile.deactivatedAt
       ? "ready"
       : "unavailable";
   }
@@ -6912,6 +7021,123 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  /** T664: mirrors private.staff_deactivation_agency + staff_deactivation_block (20261222060000). */
+  private staffAccountTarget(userId: string) {
+    const session = assertSession(this.store);
+    const membership = this.store.db.memberships.find(
+      (row) => row.userId === userId && row.agencyId === session.agencyId,
+    );
+    const profile = this.store.db.profiles.find((row) => row.id === userId);
+    if (session.mustChangePassword || !canDeactivateStaff(session.permissions) ||
+        !membership || !profile || profile.homeAgencyId !== session.agencyId) {
+      throw new Error("You do not have permission to manage this person's account.");
+    }
+    const today = centralTodayIso();
+    const isAdmin = (row: Membership) => (row.roleKey ?? row.role) === "administrator";
+    const otherAdmin = this.store.db.memberships.some((row) => row.agencyId === session.agencyId &&
+      row.userId !== userId && isAdmin(row) && !accessEnded(row.expiresOn, today));
+    const worksElsewhere = this.store.db.memberships.some((row) => row.userId === userId &&
+      row.agencyId !== session.agencyId && !accessEnded(row.expiresOn, today));
+    const blocked = userId === session.userId
+      ? "You cannot deactivate your own account. Ask another administrator."
+      : profile.platformAdmin
+        ? "The platform owner account cannot be deactivated here."
+        : isAdmin(membership) && session.roleKey !== "administrator"
+          ? "Only an administrator can deactivate or reactivate an administrator."
+          : isAdmin(membership) && !profile.deactivatedAt && !otherAdmin
+            ? "This is the agency's only administrator. Give someone else the administrator role first."
+            : worksElsewhere
+              ? "This person also works for another agency with the same sign-in. Contact Complyrer support."
+              : null;
+    return { session, membership, profile, blocked, today };
+  }
+
+  private staffAccountChange(userId: string, reason: string, confirmed: boolean) {
+    const target = this.staffAccountTarget(userId);
+    if (!confirmed || !reason.trim() || reason.trim().length > 1000) {
+      throw new Error("Enter a reason and confirm the change.");
+    }
+    if (target.blocked) throw new Error(target.blocked);
+    return target;
+  }
+
+  /** The demo's shifts and punches live in the hub store: this person's future shifts, and whether they are at work now. */
+  private async staffHubState(session: SessionUser, userId: string) {
+    const { createHrStore, kioskStateFromPunches, KIOSK_STATE_WINDOW_DAYS } = await import("./hrStore");
+    const hub = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
+    const now = new Date().toISOString();
+    const windowStart = new Date(Date.parse(now) - KIOSK_STATE_WINDOW_DAYS * 86_400_000).toISOString();
+    const shifts = (await hub.listShifts(windowStart, "9999-12-31T00:00:00.000Z"))
+      .filter((row) => row.staffId === userId && row.status !== "cancelled");
+    return {
+      hub,
+      rows: shifts.filter((row) => row.startsAt > now),
+      shiftInProgress: shifts.some((row) => row.startsAt <= now && row.endsAt > now),
+      clockedIn: kioskStateFromPunches(userId, await hub.listPunches(userId, windowStart, now)).clockedIn,
+    };
+  }
+
+  async getStaffAccountStatus(userId: string): Promise<StaffAccountView> {
+    const { session, profile, blocked } = this.staffAccountTarget(userId);
+    const { rows, clockedIn, shiftInProgress } = await this.staffHubState(session, userId);
+    return {
+      status: profile.deactivatedAt ? "deactivated" : "active",
+      blocked,
+      upcomingShifts: rows.length,
+      clockedIn,
+      shiftInProgress,
+      history: (this.store.db.staffDeactivations ?? [])
+        .filter((row) => row.agencyId === session.agencyId && row.userId === userId)
+        .map(({ agencyId: _a, userId: _u, priorExpiresOn: _p, endedOn: _e, ...row }) => row)
+        .reverse(),
+    };
+  }
+
+  async deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }> {
+    const { session, membership, profile, today } = this.staffAccountChange(userId, reason, confirmed);
+    if (profile.deactivatedAt) throw new Error("This account is already deactivated.");
+    const { hub, rows } = await this.staffHubState(session, userId);
+    for (const row of rows) await hub.updateShift(row.id, { staffId: null });
+    const now = new Date().toISOString();
+    const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    (this.store.db.staffDeactivations ??= []).push({
+      id: crypto.randomUUID(), agencyId: session.agencyId, userId, reason: reason.trim(),
+      deactivatedBy: session.fullName, deactivatedAt: now,
+      reactivatedBy: null, reactivatedAt: null, reactivatedReason: null,
+      priorExpiresOn: membership.expiresOn ?? null, endedOn: yesterday,
+    });
+    profile.deactivatedAt = now;
+    if (!accessEnded(membership.expiresOn, today)) membership.expiresOn = yesterday;
+    const credential = this.store.db.credentials.find((row) => row.userId === userId);
+    if (credential) delete credential.reset;
+    if (this.store.sessionUserId === userId) this.store.sessionUserId = null;
+    const released = rows.length;
+    log(this.store, session, "member.deactivated",
+      `${session.fullName} deactivated ${profile.fullName}'s account. Sign-in is off.` +
+        (released === 1 ? " 1 upcoming shift is now open." : released > 1 ? ` ${released} upcoming shifts are now open.` : ""),
+      "profile", userId, { actor_name: session.fullName, target_name: profile.fullName, released_shifts: released });
+    await persistMeta(this.store);
+    return { releasedShifts: released };
+  }
+
+  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<StaffReactivation> {
+    const { session, membership, profile, today } = this.staffAccountChange(userId, reason, confirmed);
+    const episode = (this.store.db.staffDeactivations ?? [])
+      .find((row) => row.agencyId === session.agencyId && row.userId === userId && !row.reactivatedAt);
+    if (!profile.deactivatedAt || !episode) throw new Error("This account is not deactivated.");
+    if (membership.expiresOn === episode.endedOn) membership.expiresOn = episode.priorExpiresOn;
+    profile.deactivatedAt = null;
+    episode.reactivatedBy = session.fullName;
+    episode.reactivatedAt = new Date().toISOString();
+    episode.reactivatedReason = reason.trim();
+    log(this.store, session, "member.reactivated",
+      `${session.fullName} reactivated ${profile.fullName}'s account.`, "profile", userId,
+      { actor_name: session.fullName, target_name: profile.fullName });
+    await persistMeta(this.store);
+    // The demo has no auth server, so nothing else can hold a sign-in.
+    return { accessEnded: accessEnded(membership.expiresOn, today), signInHeld: false };
+  }
+
   async listAgencies(): Promise<PendingAgency[]> {
     const session = assertSession(this.store);
     if (!session.platformAdmin) {
@@ -6925,6 +7151,8 @@ export class LocalApi implements ComplyraApi {
         stateCode: row.stateCode,
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
+        email: row.email ?? "",
+        phone: row.phone ?? "",
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -6943,6 +7171,8 @@ export class LocalApi implements ComplyraApi {
         stateCode: row.stateCode,
         provisionedBy: row.provisionedBy ?? "self",
         status: row.status,
+        email: row.email ?? "",
+        phone: row.phone ?? "",
       }));
   }
 
@@ -7545,7 +7775,7 @@ export class LocalApi implements ComplyraApi {
     };
   }
 
-  async getIspData(individualId: string) {
+  async getIspData(individualId: string, range?: { from: string; to: string }) {
     const session = assertSession(this.store);
     if (!canSeeShiftNotes(session.roleKey) && !canConfigureIspTasks(session.roleKey)) {
       throw new Error("You do not have access to shift notes.");
@@ -7571,10 +7801,11 @@ export class LocalApi implements ComplyraApi {
         (note) =>
           note.agencyId === session.agencyId &&
           note.individualId === individualId &&
+          (!range || (note.noteDate >= range.from && note.noteDate <= range.to)) &&
           !note.deletedAt,
       )
       .sort((a, b) => b.noteDate.localeCompare(a.noteDate) || b.createdAt.localeCompare(a.createdAt))
-      .slice(0, 30)
+      .slice(0, range ? undefined : 30)
       .map((note) => this.shiftNoteView(note));
     return { programs, scoringMethods, notes };
   }
@@ -8354,6 +8585,27 @@ export class LocalApi implements ComplyraApi {
     return db.medDoseMarks;
   }
 
+  /** T616: every replaced version of a mark (mirrors med_dose_mark_history). */
+  private medDoseMarkHistoryRows(): Array<
+    import("./types").MedDoseMark & {
+      replacedBy: string;
+      replacedAt: string;
+      correctionReason: string;
+    }
+  > {
+    const db = this.store.db as LocalDatabase & {
+      medDoseMarkHistory?: Array<
+        import("./types").MedDoseMark & {
+          replacedBy: string;
+          replacedAt: string;
+          correctionReason: string;
+        }
+      >;
+    };
+    if (!db.medDoseMarkHistory) db.medDoseMarkHistory = [];
+    return db.medDoseMarkHistory;
+  }
+
   private prnDoseLogRows(): import("./types").PrnDoseLog[] {
     const db = this.store.db as LocalDatabase & {
       prnDoseLogs?: import("./types").PrnDoseLog[];
@@ -8399,6 +8651,7 @@ export class LocalApi implements ComplyraApi {
       if (m.agencyId !== session.agencyId) continue;
       if (m.siteId !== siteId) continue;
       if (m.roleKey !== "dsp") continue;
+      if (accessEnded(m.expiresOn, centralTodayIso())) continue;
       if (seen.has(m.userId)) continue;
       seen.add(m.userId);
       writers.push({ userId: m.userId, name: nameById.get(m.userId) ?? "Staff" });
@@ -8476,6 +8729,9 @@ export class LocalApi implements ComplyraApi {
 
     // #75 — missing Shift notes.
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
+    let noShiftsScheduled = false;
+    // T558: writers come from assignments only on a house never scheduled.
+    let writersFromSchedule = false;
     const canSeeNotes = canSeeShiftNotes(session.roleKey);
     const requiredWriters = this.siteRequiredWriters(session, siteId);
     if (canSeeNotes) {
@@ -8499,6 +8755,14 @@ export class LocalApi implements ComplyraApi {
         ...shift,
         staffName: shift.staffUserId ? nameById.get(shift.staffUserId) ?? shift.staffName : "Open",
       }));
+      // T558: only a house on a schedule reads an empty day as "nobody owes".
+      const onSchedule = scheduledShifts.length > 0 || siteHasLocalSchedule(session.agencyId, siteId);
+      writersFromSchedule = onSchedule;
+      noShiftsScheduled =
+        onSchedule &&
+        site.staffed24h !== false &&
+        people.length > 0 &&
+        !serviceDayHasShifts(scheduledShifts, serviceDate);
       shiftNoteItems = computeShiftNoteDueItems({
         serviceDate,
         now,
@@ -8508,7 +8772,7 @@ export class LocalApi implements ComplyraApi {
         staffed24h: site.staffed24h !== false,
         individuals: people.map((p) => ({ id: p.id, name: p.fullName })),
         requiredWriters,
-        scheduledShifts,
+        scheduledShifts: onSchedule ? scheduledShifts : undefined,
         notes,
         aloneTime: this.aloneTimeRows().filter(
           (w) => w.agencyId === session.agencyId,
@@ -8536,7 +8800,11 @@ export class LocalApi implements ComplyraApi {
       items,
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
-      basedOnAssignedStaff: requiredWriters.length > 0,
+      // T558: only a never-scheduled house names its assigned staff; on a
+      // schedule the owed notes follow the shifts, so the "no one is on the
+      // schedule yet" line must not show there.
+      basedOnAssignedStaff: requiredWriters.length > 0 && !writersFromSchedule,
+      noShiftsScheduled,
       serviceDate,
       doseDate: today,
     };
@@ -8923,6 +9191,10 @@ export class LocalApi implements ComplyraApi {
       if (!canCorrectDoseMark(session.roleKey, session.userId, existing)) {
         throw new Error("You can correct only MAR entries you recorded. Ask your house manager or nurse.");
       }
+      // T616: a recorded dose is final; a correction says why.
+      if (!(input.correctionReason ?? "").trim()) {
+        throw new Error(MAR_CORRECTION_REASON_MESSAGE);
+      }
     }
     // A first mark recorded after the dose window ended is stamped Late
     // and must carry a brief reason; corrections keep the original stamp
@@ -8946,7 +9218,14 @@ export class LocalApi implements ComplyraApi {
       lateAfterHours: rules.lateRecordingAfterHours,
     });
     if (existing) {
+      this.medDoseMarkHistoryRows().push({
+        ...existing,
+        replacedBy: session.userId,
+        replacedAt: now,
+        correctionReason: (input.correctionReason ?? "").trim(),
+      });
       existing.status = input.status;
+      existing.correctionReason = (input.correctionReason ?? "").trim();
       existing.markedBy = session.userId;
       existing.markedByName = session.fullName;
       existing.markedAt = now;
@@ -9123,6 +9402,16 @@ export class LocalApi implements ComplyraApi {
       )
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
       .map((row) => ({ ...row }));
+  }
+
+  async hasActiveMedicationOrder(): Promise<boolean> {
+    const session = assertSession(this.store);
+    if (!canViewMedicationOrders(session.roleKey)) {
+      throw new Error("You cannot view medication orders.");
+    }
+    return this.medOrderRows().some(
+      (row) => row.agencyId === session.agencyId && row.status === "active",
+    );
   }
 
   async listMedicationOrderWorklist(): Promise<MedicationOrderView[]> {
@@ -9355,6 +9644,9 @@ export class LocalApi implements ComplyraApi {
       existing.pillsPerDay = fields.pillsPerDay;
       existing.sourceOrderId = order.id;
       existing.prescriptionFileId = order.prescriptionFileId ?? null;
+      // Hosted twin: the medication_orders_sync_directions trigger.
+      existing.route = order.route;
+      existing.directions = order.schedule;
     } else {
       medicationId = `med-${crypto.randomUUID().slice(0, 8)}`;
       this.store.db.medications.push({
@@ -9371,6 +9663,8 @@ export class LocalApi implements ComplyraApi {
         lastCountdownOn: null,
         sourceOrderId: order.id,
         prescriptionFileId: order.prescriptionFileId ?? null,
+        route: order.route,
+        directions: order.schedule,
       });
     }
     // Project the order's dose times onto the MAR schedule (med_inventory).
@@ -9805,6 +10099,23 @@ export class LocalApi implements ComplyraApi {
       "obligation_signature",
       row.id,
     );
+    // T742: the same plan has a signature sheet; one signature files on both.
+    if (item.kind === "pcsp") {
+      const sheet = this.store.db.packets.find(
+        (p) => p.documentVersionId === item.documentVersionId && p.status === "open",
+      );
+      const onSheet = this.store.db.rows.find((r) => r.packetId === sheet?.id && r.userId === session.userId && !r.signedAt);
+      if (sheet && onSheet) {
+        Object.assign(onSheet, {
+          openedAt: onSheet.openedAt ?? row.openedAt,
+          signatureName: row.signatureName,
+          signatureMark: row.signatureMark,
+          signedAt: row.signedAt,
+        });
+        log(this.store, session, "acknowledgment.signed",
+          `${session.fullName} signed ${sheet.whatAcknowledging} from the chart`, "acknowledgment_row", onSheet.id);
+      }
+    }
     await persistMeta(this.store);
   }
 
@@ -11462,7 +11773,7 @@ export class LocalApi implements ComplyraApi {
       fullName,
       dateOfBirth: input.dateOfBirth,
       dmhId: input.dmhId,
-    });
+    }, input.intakeDraftId ?? null);
     const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
     if (duplicates.length > 0) {
       if (!duplicateReason) throw new PossibleDuplicateError(duplicates);
@@ -11501,7 +11812,13 @@ export class LocalApi implements ComplyraApi {
         `${session.fullName} confirmed a new admission is a different person from ${duplicates.length} possible duplicate${duplicates.length === 1 ? "" : "s"}. Reason: ${duplicateReason}`,
         "individual",
         person.id,
-        { matches: duplicates.map((row) => ({ individual_id: row.individualId, match: row.reason })), reason: duplicateReason },
+        {
+          matches: duplicates.map((row) =>
+            row.kind === "draft"
+              ? { intake_draft_id: row.draftId, match: row.reason }
+              : { individual_id: row.individualId, match: row.reason }),
+          reason: duplicateReason,
+        },
       );
     }
     this.store.db.clinicalRenewals.push(
@@ -11576,6 +11893,58 @@ export class LocalApi implements ComplyraApi {
   private duplicateMatchesFor(
     session: SessionUser,
     candidate: { fullName: string; dateOfBirth: string; dmhId?: string },
+    excludeDraftId: string | null = null,
+  ): DuplicateMatch[] {
+    return [
+      ...this.liveDuplicateMatchesFor(session, candidate),
+      ...this.draftDuplicateMatchesFor(session, candidate, excludeDraftId),
+    ];
+  }
+
+  // T565: other OPEN intake drafts for the same person (mirrors
+  // private.intake_open_draft_matches / intake_duplicate_view in 20261221120000).
+  private draftDuplicateMatchesFor(
+    session: SessionUser,
+    candidate: { fullName: string; dateOfBirth: string; dmhId?: string },
+    excludeDraftId: string | null,
+  ): DuplicateMatch[] {
+    const drafts = (this.store.db.intakeDrafts ?? []).filter(
+      (row) => row.agencyId === session.agencyId && row.status === "draft",
+    );
+    const matches = findDraftDuplicateMatches(
+      drafts.map((row) => ({
+        id: row.id,
+        fullName: row.fields.fullName ?? "",
+        dateOfBirth: row.fields.dateOfBirth ?? "",
+        dmhId: row.fields.dmhId ?? "",
+      })),
+      candidate,
+      excludeDraftId,
+    );
+    const name = (id: string | null) =>
+      (id && this.store.db.profiles.find((p) => p.id === id)?.fullName) || "";
+    return matches.map((match) => {
+      const row = drafts.find((draft) => draft.id === match.id)!;
+      const visible = this.intakeDraftVisible(session, row);
+      const site = row.siteId ? this.store.db.sites.find((item) => item.id === row.siteId) : undefined;
+      return {
+        kind: "draft" as const,
+        individualId: null,
+        draftId: visible ? row.id : null,
+        name: visible ? row.fields.fullName ?? "" : "",
+        siteName: visible ? site?.name ?? "" : "",
+        dateOfBirth: visible ? row.fields.dateOfBirth ?? "" : "",
+        reason: match.reason,
+        visible,
+        startedByName: visible ? name(row.startedBy) : "",
+        startedAt: visible ? row.startedAt : "",
+      };
+    });
+  }
+
+  private liveDuplicateMatchesFor(
+    session: SessionUser,
+    candidate: { fullName: string; dateOfBirth: string; dmhId?: string },
   ): DuplicateMatch[] {
     const people = this.store.db.individuals.filter((row) => row.agencyId === session.agencyId);
     const matches = findDuplicateMatches(
@@ -11592,6 +11961,7 @@ export class LocalApi implements ComplyraApi {
       const visible = canActAtSite(session, row.siteId, this.store.db.assignments, this.store.db.individuals);
       const site = this.store.db.sites.find((item) => item.id === row.siteId);
       return {
+        kind: "individual" as const,
         individualId: visible ? row.id : null,
         name: visible ? row.fullName : "",
         siteName: visible ? site?.name ?? "" : "",
@@ -11602,12 +11972,17 @@ export class LocalApi implements ComplyraApi {
     });
   }
 
-  async checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]> {
+  async checkIndividualDuplicates(input: {
+    fullName: string;
+    dateOfBirth: string;
+    dmhId?: string;
+    excludeDraftId?: string | null;
+  }): Promise<DuplicateMatch[]> {
     const session = assertSession(this.store);
     if (!hasPermission(session, "intake.activate") && !hasPermission(session, "intake.save_draft")) {
       throw new Error("You do not have permission to check for duplicate Individuals.");
     }
-    return this.duplicateMatchesFor(session, input);
+    return this.duplicateMatchesFor(session, input, input.excludeDraftId ?? null);
   }
 
   async siteIndividualCount(siteId: string): Promise<number> {
@@ -11631,7 +12006,7 @@ export class LocalApi implements ComplyraApi {
     );
   }
 
-  private intakeDraftView(row: LocalIntakeDraftRow): IntakeDraft {
+  private intakeDraftView(row: LocalIntakeDraftRow, session?: SessionUser): IntakeDraft {
     const name = (id: string | null) =>
       (id && this.store.db.profiles.find((p) => p.id === id)?.fullName) || "";
     return {
@@ -11653,6 +12028,15 @@ export class LocalApi implements ComplyraApi {
             confirmedAt: row.duplicateConfirmedAt ?? "",
           }
         : null,
+      // T565: who this open draft may duplicate (mirrors intake_draft_json).
+      possibleDuplicates:
+        session && row.status === "draft" && intakeDuplicateCheckable(row.fields)
+          ? this.duplicateMatchesFor(session, {
+              fullName: row.fields.fullName,
+              dateOfBirth: row.fields.dateOfBirth,
+              dmhId: row.fields.dmhId,
+            }, row.id)
+          : [],
     };
   }
 
@@ -11664,7 +12048,7 @@ export class LocalApi implements ComplyraApi {
     return (this.store.db.intakeDrafts ?? [])
       .filter((row) => this.intakeDraftVisible(session, row))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((row) => this.intakeDraftView(row));
+      .map((row) => this.intakeDraftView(row, session));
   }
 
   async saveIntakeDraft(input: {
@@ -11707,7 +12091,7 @@ export class LocalApi implements ComplyraApi {
           fullName: fields.fullName,
           dateOfBirth: fields.dateOfBirth,
           dmhId: fields.dmhId,
-        })
+        }, input.id ?? null)
       : [];
     const duplicateReason = input.duplicateConfirmation?.trim() ?? "";
     let confirmation: Pick<LocalIntakeDraftRow,
@@ -11788,12 +12172,15 @@ export class LocalApi implements ComplyraApi {
         "intake_draft", row.id,
         {
           intake_draft_id: row.id,
-          matches: duplicates.map((match) => ({ individual_id: match.individualId, match: match.reason })),
+          matches: duplicates.map((match) =>
+            match.kind === "draft"
+              ? { intake_draft_id: match.draftId, match: match.reason }
+              : { individual_id: match.individualId, match: match.reason }),
           reason: duplicateReason,
         });
     }
     await persistMeta(this.store);
-    return this.intakeDraftView(row);
+    return this.intakeDraftView(row, session);
   }
 
   async discardIntakeDraft(id: string): Promise<void> {
@@ -12238,6 +12625,15 @@ export class LocalApi implements ComplyraApi {
       }));
   }
 
+  async listAppointments(individualId: string): Promise<Appointment[]> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    return visibleAppointments(
+      (this.store.db.appointments ?? []).filter((row) => row.agencyId === session.agencyId && row.individualId === individualId),
+      canManageAppointments(session.roleKey),
+    );
+  }
+
   async createAppointment(input: AppointmentDraft & { individualId: string }) {
     const session = assertSession(this.store);
     if (!canManageAppointments(session.roleKey)) {
@@ -12246,6 +12642,7 @@ export class LocalApi implements ComplyraApi {
     const person = accessibleIndividual(this.store, session, input.individualId);
     const draft = validateAppointmentDraft(input);
     ensurePlanCollections(this.store);
+    const overlap = await this.assertAppointmentFree(draft, person.id, null, input.overlapConfirmed);
     const now = new Date().toISOString();
     const row: Appointment = {
       id: crypto.randomUUID(),
@@ -12266,6 +12663,8 @@ export class LocalApi implements ComplyraApi {
       "appointment",
       row.id,
     );
+    if (overlap) this.logAppointmentOverlap(session, row);
+    await this.notifyAppointment(session, "appointment.scheduled", row);
     await persistMeta(this.store);
     return { id: row.id };
   }
@@ -12284,6 +12683,10 @@ export class LocalApi implements ComplyraApi {
     accessibleIndividual(this.store, session, row.individualId);
     const draft = validateAppointmentDraft(patch);
     const detail = appointmentChangeDetail(row, draft);
+    const before = { ...row };
+    const { appointmentMoved, visitRetimed } = await import("./appointmentSafeguards");
+    const overlap =
+      visitRetimed(before, draft) && (await this.assertAppointmentFree(draft, row.individualId, row.id, patch.overlapConfirmed));
     const now = new Date().toISOString();
     Object.assign(row, draft, {
       updatedBy: session.userId,
@@ -12291,7 +12694,98 @@ export class LocalApi implements ComplyraApi {
       updatedAt: now,
     });
     log(this.store, session, "appointment.updated", detail, "appointment", row.id);
+    if (overlap) this.logAppointmentOverlap(session, row);
+    if (appointmentMoved(before, row)) await this.notifyAppointment(session, "appointment.changed", row, before);
     await persistMeta(this.store);
+  }
+
+  /**
+   * T687, mirroring private.appointment_guard: refuses a second visit for
+   * one Individual at the same time unless it was confirmed. True when a
+   * confirmed overlap is being saved.
+   */
+  private async assertAppointmentFree(
+    draft: AppointmentDraft,
+    individualId: string,
+    ownId: string | null,
+    confirmed = false,
+  ): Promise<boolean> {
+    const { AppointmentOverlapError, appointmentOverlapRefusal, visitsOverlap } = await import("./appointmentSafeguards");
+    const clash = this.store.db.appointments.find(
+      (item) =>
+        item.individualId === individualId && item.id !== ownId && !isAppointmentRemoved(item) && visitsOverlap(item, draft),
+    );
+    if (clash && !confirmed) throw new AppointmentOverlapError(appointmentOverlapRefusal(clash));
+    return Boolean(clash);
+  }
+
+  private logAppointmentOverlap(session: SessionUser, row: Appointment) {
+    log(
+      this.store,
+      session,
+      "appointment.overlap_confirmed",
+      `Saved at the same time as another appointment: ${row.consultant} on ${row.startsOn}`,
+      "appointment",
+      row.id,
+    );
+  }
+
+  /** T688, mirroring private.appointment_after_write: tell staff on save. */
+  private async notifyAppointment(
+    session: SessionUser,
+    type: import("./appointmentSafeguards").AppointmentNoticeType,
+    row: Appointment,
+    before?: Appointment,
+  ) {
+    const { APPOINTMENT_FALLBACK_LINE, appointmentAudience, appointmentFallbackAudience, appointmentNotice } =
+      await import("./appointmentSafeguards");
+    const { appointmentSpan } = await import("./appointmentReminders");
+    const person = this.store.db.individuals.find((item) => item.id === row.individualId);
+    const visits = before ? [row, before] : [row];
+    const spans = visits.map(appointmentSpan);
+    if (!person || person.status === "discharged" || row.completedAt) return;
+    if (Math.max(...spans.map((span) => span.endMs)) <= Date.now()) return;
+    const { createHrStore } = await import("./hrStore");
+    const day = 86_400_000;
+    const shifts = await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey })
+      .listShifts(
+        new Date(Math.min(...spans.map((span) => span.startMs)) - 2 * day).toISOString(),
+        new Date(Math.max(...spans.map((span) => span.endMs)) + 2 * day).toISOString(),
+      )
+      .catch(() => [] as import("./hr").HrShift[]);
+    const told = new Set(
+      visits.flatMap((visit) =>
+        appointmentAudience({
+          visit,
+          siteId: person.siteId,
+          memberships: this.store.db.memberships,
+          assignments: this.store.db.assignments,
+          shifts,
+          today: centralTodayIso(),
+        }),
+      ),
+    );
+    told.delete(session.userId);
+    const notice = appointmentNotice(type, person.fullName, row, before);
+    if (told.size === 0) {
+      notice.body += ` ${APPOINTMENT_FALLBACK_LINE}`;
+      appointmentFallbackAudience({
+        agencyId: session.agencyId, actorId: session.userId, memberships: this.store.db.memberships, today: centralTodayIso(),
+      }).forEach((userId) => told.add(userId));
+    }
+    for (const userId of told) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        type,
+        ...notice,
+        deepLink: `/plans/${encodeURIComponent(row.individualId)}#chart-appointments`,
+        entityType: "appointment",
+        entityId: row.id,
+        dedupeKey: `${type}:${row.id}:${userId}:${crypto.randomUUID()}`,
+      });
+    }
   }
 
   async deleteAppointment(appointmentId: string) {
@@ -12318,6 +12812,7 @@ export class LocalApi implements ComplyraApi {
       "appointment",
       appointmentId,
     );
+    await this.notifyAppointment(session, "appointment.cancelled", row);
     await persistMeta(this.store);
   }
 
@@ -15118,15 +15613,29 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
-  async listGerReports(input: { siteId: string }): Promise<GerReport[]> {
+  async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
     const session = assertSession(this.store);
     if (!canViewGerReports(session)) return [];
     if (!this.canAccessGerSite(session, input.siteId)) return [];
     const rows = this.gerReportsOf().filter(
-      (row) => row.agencyId === session.agencyId && row.siteId === input.siteId,
+      (row) =>
+        row.agencyId === session.agencyId && row.siteId === input.siteId &&
+        (!input.individualId || row.individualId === input.individualId || row.linkedIndividualIds.includes(input.individualId)) &&
+        (!input.from || row.eventDate >= input.from) && (!input.to || row.eventDate <= input.to),
     );
-    for (const row of rows) this.queueGerOverdueNotifications(session, row);
+    if (!input.individualId) for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);
+  }
+
+  /** T663: one report by id; null when it is gone or outside this person's access. */
+  async getGerReport(id: string): Promise<GerReport | null> {
+    const session = assertSession(this.store);
+    if (!canViewGerReports(session)) return null;
+    try {
+      return this.findGerReport(session, id);
+    } catch {
+      return null;
+    }
   }
 
   async listAgencyGerReports(): Promise<GerReport[]> {
@@ -15524,6 +16033,7 @@ export class LocalApi implements ComplyraApi {
   async listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]> {
     const session = assertSession(this.store);
     if (!canViewHealthTrack(session)) return [];
@@ -15534,20 +16044,24 @@ export class LocalApi implements ComplyraApi {
           row.agencyId === session.agencyId &&
           row.individualId === input.individualId &&
           (!input.kind || row.kind === input.kind) &&
+          (!input.range || (row.occurredOn >= input.range.from && row.occurredOn <= input.range.to)) &&
           // T493: a voided entry stays on the record but leaves the list.
           !row.voidedAt,
       )
       .map((row) => ({
         ...row,
         recordedByName: this.healthProfileName(row.recordedByUserId),
-      }));
+      }))
+      .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
+    // Printing one month raises no alerts; opening the records does.
+    if (input.range) return rows;
     // Time-based alert: an overdue immunization alerts once (deduped).
     for (const row of rows) {
       if (isImmunizationOverdue(row, rows)) this.queueHealthAlert(session, row);
     }
     // Time-based alert: a finished day with very low fluids alerts once.
     this.queueLowFluidAlerts(session, input.individualId);
-    return rows.sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
+    return rows;
   }
 
   async addHealthTrackEntry(
@@ -15576,6 +16090,20 @@ export class LocalApi implements ComplyraApi {
       createdAt: new Date().toISOString(),
     };
     this.healthTrackEntriesOf().unshift(entry);
+    // T555: create, edit and void all land in Activity (mirrors hosted).
+    log(
+      this.store,
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.recorded,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "recorded",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     if (healthEntryNeedsAlert(entry)) this.queueHealthAlert(session, entry);
     // A backdated intake entry can complete a low-fluid day.
     if (entry.kind === "intake") {
@@ -15618,6 +16146,20 @@ export class LocalApi implements ComplyraApi {
     entry.voidedAt = new Date().toISOString();
     entry.voidedByUserId = session.userId;
     entry.voidReason = reason.trim();
+    log(
+      this.store,
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.voided,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "voided",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+        reason,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     await persistMeta(this.store);
   }
 
@@ -15709,6 +16251,20 @@ export class LocalApi implements ComplyraApi {
     };
     this.healthTrackEntryHistoryOf().unshift(history);
     Object.assign(entry, corrected);
+    log(
+      this.store,
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.edited,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "edited",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+        reason: rationale,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     if (healthEntryNeedsAlert(entry)) this.queueHealthAlert(session, entry);
     await persistMeta(this.store);
     return { ...entry, recordedByName: this.healthProfileName(entry.recordedByUserId) };
@@ -21103,6 +21659,11 @@ export class LocalApi implements ComplyraApi {
       }
     }
 
+    // T697: a diagnosis or allergy goes on the chart (deduped).
+    if ((item.itemType === "diagnosis" || item.itemType === "allergy") && individual) {
+      item.detail = { ...item.detail, ...this.placePlanFact(session, item, individual) };
+    }
+
     // Stage 2b: a medication becomes a DRAFT order (deduped; never active).
     if (item.itemType === "medication" && individual) {
       const d = item.detail;
@@ -21273,6 +21834,115 @@ export class LocalApi implements ComplyraApi {
     return this.activateTrackableItem(itemId);
   }
 
+  /** T697 parity with private.place_plan_fact(): returns what to record on the item. */
+  private placePlanFact(
+    session: SessionUser,
+    item: TrackableItem,
+    individual: IndividualRecord,
+  ): Record<string, unknown> {
+    const profile = normalizeProfile(individual, individual.profile);
+    const who = `accepted by ${session.fullName} on ${centralTodayIso()}`;
+    const skipped = (what: string) =>
+      log(this.store, session, "pcsp.duplicate_skipped",
+        `${what}, so it was not added again. Checked by ${session.fullName}.`, "individual", individual.id);
+    const placed = { placed_by_name: session.fullName, placed_on: centralTodayIso() };
+
+    if (item.itemType === "diagnosis") {
+      const entry = diagnosisEntry(item);
+      if (!entry) throw new Error("Name the diagnosis before adding it.");
+      const next = addDiagnosis(profile.diagnosis, entry);
+      if (next.already) {
+        skipped(`${entry} is already on ${individual.fullName}'s chart`);
+        return { already_on_chart: true };
+      }
+      individual.profile = { ...profile, diagnosis: next.text };
+      log(this.store, session, "pcsp.diagnosis_added",
+        `Diagnosis ${entry} added to ${individual.fullName}'s chart. From PCSP extraction, ${who}.`, "individual", individual.id);
+      return { chart_entry: entry, ...placed };
+    }
+
+    const entry = allergyEntry(item);
+    if (!entry) {
+      throw new Error('This is not an allergy. Record "no known allergies" on the chart\'s Health section.');
+    }
+    const same = profile.allergies.filter((row) => allergyKey(row.allergen) === allergyKey(entry.allergen));
+    if (same.length > 0) {
+      const status = same.some((row) => row.status === "active") ? "active" : "resolved";
+      skipped(`Allergy ${entry.allergen} is already on ${individual.fullName}'s chart (${status})`);
+      return { already_on_chart: true, existing_status: status };
+    }
+    individual.profile = {
+      ...profile,
+      allergies: [...profile.allergies, entry],
+      allergiesStamp: nextAllergiesStamp(profile.allergiesStamp, session, new Date().toISOString()),
+    };
+    log(this.store, session, "pcsp.allergy_added",
+      `Allergy ${entry.allergen} added to ${individual.fullName}'s chart. From PCSP extraction, ${who}.`, "individual", individual.id);
+    return { chart_entry: entry.allergen, chart_reaction: entry.reaction, chart_severity: entry.severity ?? "", ...placed };
+  }
+
+  async placeTrackableItemOnChart(itemId: string): Promise<TrackableItem> {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const item = db.documentTrackableItems.find((i) => i.id === itemId && i.agencyId === session.agencyId);
+    if (!item) throw new Error("Trackable item not found.");
+    this.assertExtractionAccess(session, item.extractionId);
+    const extraction = db.documentExtractions.find((e) => e.id === item.extractionId);
+    const upload = db.documentUploads.find((u) => u.id === extraction?.uploadId);
+    const individual = db.individuals.find((p) => p.id === upload?.individualId);
+    if (upload?.status === "rejected") {
+      throw new Error("This upload was rejected. Nothing from it can be added.");
+    }
+    if (!individual || distributionStatus(item)?.state !== "confirmed_only") {
+      throw new Error("There is nothing left to put on the chart from this item.");
+    }
+    item.detail = { ...item.detail, ...this.placePlanFact(session, item, individual) };
+    await persistMeta(this.store);
+    return item;
+  }
+
+  async placePlanDates(uploadId: string) {
+    const session = assertSession(this.store);
+    assertCan(session, "documents.review");
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    const upload = db.documentUploads.find((u) => u.id === uploadId && u.agencyId === session.agencyId);
+    if (!upload) throw new Error("Upload not found.");
+    const individual = accessibleIndividual(this.store, session, upload.individualId);
+    if (upload.documentType !== "pcsp" || (upload.status !== "approved" && upload.status !== "activated")) {
+      throw new Error("Approve the PCSP before using its dates.");
+    }
+    const profile = normalizeProfile(individual, individual.profile);
+    const patch = blankCoverDates(
+      profile, planDates(db.documentExtractions.find((e) => e.uploadId === uploadId)?.extractedData),
+    );
+    if (Object.keys(patch).length > 0) {
+      individual.profile = { ...profile, ...patch };
+      log(this.store, session, "pcsp.plan_dates_added",
+        `Plan dates from the PCSP added to ${individual.fullName}'s cover page by ${session.fullName}.`,
+        "individual", individual.id);
+      await persistMeta(this.store);
+    }
+    return patch;
+  }
+
+  async updatePacketRoster(packetId: string) {
+    const session = assertSession(this.store);
+    assertCan(session, "acknowledgments.manage");
+    const packet = this.store.db.packets.find((p) => p.id === packetId && p.agencyId === session.agencyId);
+    if (!packet) throw new Error("Acknowledgment packet not found.");
+    accessibleIndividual(this.store, session, packet.individualId);
+    if (packet.status !== "open") throw new Error("This acknowledgment sheet is locked.");
+    const added = syncPacketRoster(this.store, packet);
+    if (added > 0) {
+      log(this.store, session, "acknowledgment.roster_updated",
+        `${added} staff added to the acknowledgment sheet for ${packet.whatAcknowledging}.`, "acknowledgment_packet", packet.id);
+    }
+    await persistMeta(this.store);
+  }
+
   async removePlacedRecord(itemId: string): Promise<TrackableItem> {
     const session = assertSession(this.store);
     assertCan(session, "documents.review");
@@ -21305,6 +21975,26 @@ export class LocalApi implements ComplyraApi {
     if (typeof item.detail.provider_contact_id === "string" && individual) {
       const profile = normalizeProfile(individual, individual.profile);
       profile.providerContacts = profile.providerContacts.filter((c) => c.id !== item.detail.provider_contact_id);
+      individual.profile = profile;
+      removed += 1;
+    }
+    if (typeof item.detail.chart_entry === "string" && individual) {
+      const changed = "This was changed on the chart since it was added. Edit it on the chart.";
+      const entry = item.detail.chart_entry;
+      const profile = normalizeProfile(individual, individual.profile);
+      if (item.itemType === "diagnosis") {
+        const next = removeDiagnosis(profile.diagnosis, entry);
+        if (next === null) throw new Error(changed);
+        profile.diagnosis = next;
+      } else {
+        const at = profile.allergies.map((row) =>
+          row.allergen === entry && row.status === "active" && row.reaction === (item.detail.chart_reaction ?? "") &&
+          (row.severity ?? "") === (item.detail.chart_severity ?? ""),
+        ).lastIndexOf(true);
+        if (at < 0) throw new Error(changed);
+        profile.allergies = profile.allergies.filter((_, index) => index !== at);
+        profile.allergiesStamp = nextAllergiesStamp(profile.allergiesStamp, session, new Date().toISOString());
+      }
       individual.profile = profile;
       removed += 1;
     }
@@ -22294,6 +22984,130 @@ export class LocalApi implements ComplyraApi {
     for (const reminder of medicationOrderReminders(order, { name: person.fullName, siteId: person.siteId }, memberships, today, thresholds)) {
       this.notifyRole(reminder);
     }
+  }
+
+  /**
+   * D72 (T602/T603) local mirror of the hosted hr_shifts triggers and the
+   * shift-reminders pg_cron job: the signed-in person's scheduled /
+   * changed / cancelled notices and reminders, plus "starts soon but is a
+   * draft" for schedulers. Rules: data/shiftSafeguards.planShiftNotices.
+   */
+  async sweepShiftNotices(now = new Date()) {
+    const session = assertSession(this.store);
+    const { createHrStore } = await import("./hrStore");
+    const { planShiftNotices } = await import("./shiftSafeguards");
+    const fromIso = new Date(now.getTime() - 2 * 86_400_000).toISOString();
+    const toIso = new Date(now.getTime() + 60 * 86_400_000).toISOString();
+    let shifts: import("./hr").HrShift[];
+    try {
+      shifts = await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey })
+        .listShifts(fromIso, toIso);
+    } catch {
+      return;
+    }
+    const seenKey = `complyrer.shiftNoticeSeen.v1:${session.agencyId}:${session.userId}`;
+    let seen: Record<string, string> = {};
+    try {
+      seen = JSON.parse(globalThis.localStorage?.getItem(seenKey) ?? "{}") as Record<string, string>;
+    } catch {
+      seen = {};
+    }
+    const role = session.roleKey;
+    const schedulesSites: ReadonlySet<string> | "all" | null =
+      role === "administrator" || role === "program_manager"
+        ? "all"
+        : role === "house_manager" && session.siteId
+          ? new Set([session.siteId])
+          : null;
+    const plan = planShiftNotices({
+      userId: session.userId,
+      shifts,
+      seen,
+      siteNameOf: (siteId) => (siteId ? this.store.db.sites.find((site) => site.id === siteId)?.name ?? null : null),
+      now,
+      schedulesSites,
+      windowFromIso: fromIso,
+    });
+    const before = this.store.db.notifications?.length ?? 0;
+    for (const row of plan.notices) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId: row.userId,
+        roleKey: null,
+        type: row.type,
+        title: row.title,
+        body: row.body,
+        deepLink: row.deepLink,
+        entityType: "hr_shift",
+        entityId: row.entityId,
+        dedupeKey: row.dedupeKey,
+      });
+    }
+    try {
+      globalThis.localStorage?.setItem(seenKey, JSON.stringify(plan.seen));
+    } catch {
+      // Storage off: notices still dedupe on their keys.
+    }
+    if ((this.store.db.notifications?.length ?? 0) !== before) await persistMeta(this.store);
+  }
+
+  /**
+   * T652 demo mirror of private.sweep_appointment_reminders, for the
+   * signed-in person: the visit's scheduler, the home's house manager, or
+   * someone on a published shift at the home during the visit.
+   */
+  async sweepAppointmentReminders(now = new Date()) {
+    const session = assertSession(this.store);
+    const { appointmentReminderNotice, appointmentSpan, dueReminderKinds } = await import("./appointmentReminders");
+    const due = (this.store.db.appointments ?? [])
+      .filter((row) => row.agencyId === session.agencyId)
+      .map((row) => ({ row, kinds: dueReminderKinds(row, now) }))
+      .filter(({ kinds }) => kinds.length > 0);
+    if (due.length === 0) return;
+    const { createHrStore } = await import("./hrStore");
+    const shifts = await createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey })
+      .listShifts(
+        new Date(now.getTime() - 2 * 86_400_000).toISOString(),
+        new Date(now.getTime() + 5 * 86_400_000).toISOString(),
+      )
+      .catch(() => [] as import("./hr").HrShift[]);
+    const before = this.store.db.notifications?.length ?? 0;
+    for (const { row, kinds } of due) {
+      let person: ReturnType<typeof accessibleIndividual>;
+      try {
+        person = accessibleIndividual(this.store, session, row.individualId);
+      } catch {
+        continue;
+      }
+      if (person.status === "discharged") continue;
+      const span = appointmentSpan(row);
+      const reminded =
+        row.createdBy === session.userId ||
+        (session.roleKey === "house_manager" && session.siteId === person.siteId) ||
+        shifts.some(
+          (shift) =>
+            shift.staffId === session.userId &&
+            shift.siteId === person.siteId &&
+            shift.status === "published" &&
+            Date.parse(shift.startsAt) < span.endMs &&
+            Date.parse(shift.endsAt) > span.startMs,
+        );
+      if (!reminded) continue;
+      for (const kind of kinds) {
+        this.pushRecognitionNotification({
+          agencyId: session.agencyId,
+          userId: session.userId,
+          roleKey: null,
+          type: "appointment.reminder",
+          ...appointmentReminderNotice(row, kind, person.fullName, now),
+          deepLink: `/plans/${encodeURIComponent(row.individualId)}#chart-appointments`,
+          entityType: "appointment",
+          entityId: row.id,
+          dedupeKey: `appointment_reminder:${row.id}:${kind}:${Math.floor(span.startMs / 1000)}:${session.userId}`,
+        });
+      }
+    }
+    if ((this.store.db.notifications?.length ?? 0) !== before) await persistMeta(this.store);
   }
 
   async sweepCertificateReminders(today = centralTodayIso()) {

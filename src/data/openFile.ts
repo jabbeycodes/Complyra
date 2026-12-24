@@ -1,13 +1,31 @@
 import { isNativeApp } from "../mobile/native";
+import { settleWithin } from "./settleWithin";
+
+/** T701: how long a printout may take to make. Past this the button comes back and says so. */
+export const PRINT_LIMIT_MS = 45_000;
+export const PRINT_SLOW_MESSAGE =
+  "This is taking too long to make, so it was stopped. Nothing was printed. Check your connection and try again.";
+
+/**
+ * Make a printable, with an end to the wait. A request that never answered
+ * used to leave the button on "Preparing…" until the page was reloaded. Only
+ * the making is timed: the print window stays open as long as the person
+ * needs it. A late file is dropped, so nothing prints by surprise.
+ */
+export function printableWithin<T>(make: () => Promise<T>): Promise<T> {
+  return settleWithin(make(), PRINT_LIMIT_MS, PRINT_SLOW_MESSAGE);
+}
 
 /** Phone app: hand the file to the system share sheet (save, print, send). */
 async function shareNative(name: string, blob: Blob) {
   try {
     const { shareFile } = await import("../mobile/nativeFiles");
     await shareFile(name, blob);
-  } catch {
+  } catch (err) {
+    // T546: say why, so a failure on a phone can be diagnosed from the toast.
+    const reason = err instanceof Error && err.message ? ` (${err.message})` : "";
     const { showToast } = await import("../components/AppToast");
-    showToast("Could not open that file.", { variant: "error" });
+    showToast(`Could not open that file${reason}.`, { variant: "error" });
   }
 }
 
@@ -151,21 +169,54 @@ export function printBlob(name: string, blob: Blob): "print" | "download" {
   return "print";
 }
 
+/** Pages in a PDF this app made; null for an uploaded file that hides its page list. */
+export async function pdfPageCount(blob: Blob): Promise<number | null> {
+  if (blob.type && blob.type !== "application/pdf") return null;
+  return (await blob.text()).match(/\/Type\s*\/Page\b(?!s)/g)?.length || null;
+}
+
 /** The confirmation line for a Download / Print button, by what really happened. */
 export function printableDoneMessage(mode: "download" | "print", outcome: "print" | "download") {
   if (mode === "download") return "Downloaded.";
   return outcome === "print"
-    ? "Opened for printing."
+    ? "Opened for printing. If no print window appeared, print from the page that opened."
     : "Downloaded — this browser saves PDFs instead of showing them, so print it from the downloaded file.";
 }
 
+/**
+ * Print or download a generated PDF.
+ *
+ * Website: Print opens the browser's print dialog (printBlob), Download
+ * saves the file. Phone app (T546): a web view can neither print nor
+ * download a blob, so the file is written to the app cache and Print opens
+ * the system print dialog on it (falling back to the share sheet), and
+ * Download opens the share sheet. The phone path is awaited and a failure
+ * is thrown AND toasted — the caller's error line may be scrolled out of
+ * view, and a Print tap must never look dead.
+ */
 export async function openPrintable(
   name: string,
   blob: Blob,
   mode: "download" | "print",
 ): Promise<"print" | "download"> {
-  if (mode === "print" && !isNativeApp()) return printBlob(name, blob);
-  downloadBlob(name, blob);
-  // Phone app: the share sheet it opens is where Print lives.
-  return mode === "print" ? "print" : "download";
+  if (!isNativeApp()) {
+    if (mode === "print") return printBlob(name, blob);
+    downloadBlob(name, blob);
+    return "download";
+  }
+  try {
+    const files = await import("../mobile/nativeFiles");
+    if (mode === "print") {
+      await files.printFile(name, blob);
+      return "print";
+    }
+    await files.shareFile(name, blob);
+    return "download";
+  } catch (err) {
+    const reason = err instanceof Error && err.message ? err.message : "unknown error";
+    const message = `Could not open ${mode === "print" ? "printing" : "the file"}: ${reason}`;
+    const { showToast } = await import("../components/AppToast");
+    showToast(message, { variant: "error" });
+    throw new Error(message);
+  }
 }

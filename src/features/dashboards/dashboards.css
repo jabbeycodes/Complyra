@@ -183,10 +183,10 @@
   font-size: 13px;
 }
 
-.fill-attention { background: var(--color-clay); stroke: var(--color-clay); }
-.fill-dueSoon { background: var(--color-h-c49c60); stroke: var(--color-h-c49c60); }
-.fill-upcoming { background: var(--color-h-6f815c); stroke: var(--color-h-6f815c); }
-.fill-complete { background: var(--color-moss-deep); stroke: var(--color-moss-deep); }
+.fill-attention { background: var(--meter-missing); }
+.fill-dueSoon { background: var(--meter-due); }
+.fill-upcoming { background: var(--meter-later); }
+.fill-complete { background: var(--meter-good); }
 
 /* Status tags: icon + text, always. */
 .work-status {
@@ -224,7 +224,8 @@
 .dash-row,
 .dash-legend-row,
 .dash-house-pick,
-.dash-column,
+.dash-due-alert,
+.dash-due-bar,
 .dash-type-bar,
 .dash-trend-column,
 .dash-manager-house,
@@ -237,13 +238,13 @@
   text-align: left;
   transition: background var(--dur-quick) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
-:is(.dash-kpi, .dash-chip, .dash-row, .dash-legend-row, .dash-house-pick, .dash-column, .dash-type-bar,
+:is(.dash-kpi, .dash-chip, .dash-row, .dash-legend-row, .dash-house-pick, .dash-due-alert, .dash-due-bar, .dash-type-bar,
   .dash-trend-column, .dash-manager-house, .dash-icon-button, .dash-clear):focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  :is(.dash-row, .dash-legend-row, .dash-house-pick, .dash-column, .dash-type-bar, .dash-manager-house,
+  :is(.dash-row, .dash-legend-row, .dash-house-pick, .dash-due-bar, .dash-type-bar, .dash-manager-house,
     .dash-icon-button):hover {
     background: var(--color-sheet-soft);
   }
@@ -437,25 +438,6 @@
   height: 150px;
   flex: none;
 }
-.dash-donut-track {
-  fill: none;
-  stroke: var(--color-sheet-soft);
-  stroke-width: 16;
-}
-.dash-donut-arc {
-  fill: none;
-  stroke-width: 16;
-}
-.dash-donut-value {
-  font-family: var(--font-display);
-  font-size: 28px;
-  font-weight: 800;
-  fill: var(--color-ink);
-}
-.dash-donut-unit {
-  font-size: 12px;
-  fill: var(--color-text-quiet);
-}
 .dash-legend {
   list-style: none;
   margin: 0;
@@ -487,8 +469,66 @@
   border-radius: 4px;
 }
 
-/* Due timeline columns */
-.dash-columns-chart,
+/* When it falls due: the overdue count, then bars for the work ahead */
+.dash-due { display: grid; gap: 8px; }
+.dash-due-alert,
+.dash-due-clear {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: var(--radius-chip);
+  font-size: 16px;
+}
+.dash-due-alert {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+.dash-due-alert strong {
+  font-size: 26px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.dash-due-clear {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+.dash-due-note { margin: 0; font-size: 14px; color: var(--color-muted); }
+.dash-due-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.dash-due-bar {
+  display: grid;
+  grid-template-columns: 5.25rem minmax(0, 1fr) 2.5em;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 4px;
+  border-radius: var(--radius-chip);
+  font-size: 15px;
+}
+.dash-due-bar strong { text-align: right; font-variant-numeric: tabular-nums; }
+.dash-due-track {
+  height: 14px;
+  border-radius: 4px;
+  background: var(--meter-track);
+}
+.dash-due-fill {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: 4px;
+  /* The later tint is close to the track, so every bar wears an edge. */
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+}
+
 .dash-trend-columns {
   list-style: none;
   margin: 0;
@@ -497,39 +537,6 @@
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 6px;
-}
-.dash-column {
-  display: grid;
-  grid-template-rows: auto 120px auto;
-  justify-items: center;
-  gap: 4px;
-  width: 100%;
-  min-height: var(--tap-min);
-  padding: 6px 2px;
-  border-radius: var(--radius-chip);
-}
-.dash-column-value {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.dash-column-track {
-  position: relative;
-  width: min(36px, 80%);
-  height: 100%;
-  border-radius: 8px 8px 4px 4px;
-  background: var(--color-sheet-soft);
-  overflow: hidden;
-}
-.dash-column-fill {
-  position: absolute;
-  inset: auto 0 0 0;
-  border-radius: 8px 8px 4px 4px;
-}
-.dash-column-label {
-  font-size: 12px;
-  color: var(--color-muted);
-  text-align: center;
-  line-height: 1.25;
 }
 
 /* Stacked bars (houses compared, manager houses) */

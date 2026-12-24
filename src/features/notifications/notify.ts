@@ -86,9 +86,21 @@ export type NotificationType =
   | "hr.open_shift_picked_up"
   | "hr.open_shift_approved"
   | "hr.open_shift_denied"
+  | "hr.shift_scheduled"
+  | "hr.shift_changed"
+  | "hr.shift_cancelled"
+  | "hr.shift_reminder"
+  | "hr.shift_unpublished_soon"
+  | "appointment.scheduled"
+  | "appointment.changed"
+  | "appointment.cancelled"
+  | "appointment.reminder"
   | "candidate.submitted"
   | "cover_sheet.manager_requested"
-  | "cover_sheet.completed";
+  | "cover_sheet.completed"
+  | "document.extraction_ready"
+  | "document.extraction_approved"
+  | "document.item_activated";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "password_reset",
@@ -155,9 +167,21 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.open_shift_picked_up",
   "hr.open_shift_approved",
   "hr.open_shift_denied",
+  "hr.shift_scheduled",
+  "hr.shift_changed",
+  "hr.shift_cancelled",
+  "hr.shift_reminder",
+  "hr.shift_unpublished_soon",
+  "appointment.scheduled",
+  "appointment.changed",
+  "appointment.cancelled",
+  "appointment.reminder",
   "candidate.submitted",
   "cover_sheet.manager_requested",
   "cover_sheet.completed",
+  "document.extraction_ready",
+  "document.extraction_approved",
+  "document.item_activated",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -230,6 +254,15 @@ export function isWellFormedDeepLink(deepLink: string): boolean {
   return !deepLink.startsWith("//") && !/[\\\s\u0000-\u001f]/.test(deepLink) && !deepLink.includes("://");
 }
 
+/**
+ * T591: a message notification opens its conversation, not the inbox
+ * overview. Rows stored before this carry the bare `/messages` link; the
+ * bell falls back to their entity id (entity_type "message_thread").
+ */
+export function messageThreadDeepLink(threadId: string): string {
+  return `/messages/${encodeURIComponent(threadId)}`;
+}
+
 /** A missing Shift note opens that person's chart at the notes. */
 export function shiftNoteDeepLink(individualId: string): string {
   return `/plans/${encodeURIComponent(individualId)}#chart-shift-notes`;
@@ -265,6 +298,8 @@ export function notificationDestination(link: string): {
   page: string;
   individualId: string | null;
   hash: string | null;
+  /** T591: the conversation a `/messages/<threadId>` link names. */
+  threadId?: string | null;
 } | null {
   const page = notificationPage(link);
   if (!page) return null;
@@ -282,7 +317,50 @@ export function notificationDestination(link: string): {
   }
   const rawHash = hashIndex === -1 ? "" : link.slice(hashIndex);
   const hash = /^#[A-Za-z][\w-]*$/.test(rawHash) ? rawHash : null;
+  const thread = /^\/messages\/([^/]+)$/.exec(path);
+  if (thread) {
+    let threadId: string | null;
+    try {
+      threadId = decodeURIComponent(thread[1]);
+    } catch {
+      threadId = null;
+    }
+    return { page, individualId, hash, threadId };
+  }
   return { page, individualId, hash };
+}
+
+/**
+ * T591: the conversation a bell row opens — from its `/messages/<id>`
+ * link, or (rows stored before that link) its message_thread entity id.
+ * Null for anything that is not a message notice.
+ */
+export function messageNoticeThreadId(row: {
+  type: string;
+  deep_link: string;
+  entity_type: string | null;
+  entity_id: string | null;
+}): string | null {
+  if (row.type !== "message.received") return null;
+  const target = notificationDestination(row.deep_link);
+  if (target?.threadId) return target.threadId;
+  return row.entity_type === "message_thread" && row.entity_id ? row.entity_id : null;
+}
+
+/**
+ * T663: the event report (GER) a bell row is about. Every writer (both API
+ * layers and the database's deadline sweep) stores the report as the row's
+ * entity while the link only names the person's chart, so the entity
+ * decides, and notices already stored open their report too.
+ */
+export function eventReportNoticeId(row: {
+  type: string;
+  entity_type: string | null;
+  entity_id: string | null;
+}): string | null {
+  return row.type === "incident.followup" && row.entity_type === "ger_report" && row.entity_id
+    ? row.entity_id
+    : null;
 }
 
 /** DB row as the client reads it. */
@@ -308,6 +386,17 @@ export function isUnread(row: NotificationRow): boolean {
 
 export function unreadCount(rows: NotificationRow[]): number {
   return rows.filter(isUnread).length;
+}
+
+/**
+ * The text an unread badge shows, the same on every bell (the phone shell's
+ * and the desktop topbar's): the count up to 99, then "99+". The bell's
+ * accessible name always carries the exact count. Returns "" for none.
+ */
+export function unreadBadgeText(unread: number): string {
+  const n = Number.isFinite(unread) ? Math.max(0, Math.floor(unread)) : 0;
+  if (n === 0) return "";
+  return n > 99 ? "99+" : String(n);
 }
 
 export type NotificationStatus = "compliant" | "expiring" | "expired" | "missing" | "late" | "pending";
@@ -359,7 +448,7 @@ export const NOTIFICATION_META: Record<
   "recognition.dsp_winner": { status: "compliant", label: "DSP of the Week" },
   "delegation.unacknowledged": { status: "pending", label: "Delegation unacknowledged" },
   "isp.renewal_soon": { status: "expiring", label: "Plan renewal approaching" },
-  "incident.followup": { status: "late", label: "Incident follow-up" },
+  "incident.followup": { status: "late", label: "Event report (GER)" },
   "message.received": { status: "pending", label: "New message" },
   "qa.dispute_raised": { status: "pending", label: "QA finding disputed" },
   "qa.dispute_resolved": { status: "compliant", label: "QA dispute resolved" },
@@ -386,19 +475,84 @@ export const NOTIFICATION_META: Record<
   "screening.due_soon": { status: "expiring", label: "Health screening due soon" },
   "screening.overdue": { status: "expired", label: "Health screening overdue" },
   "hr.open_shift_denied": { status: "expired", label: "Open shift not approved" },
+  "hr.shift_scheduled": { status: "pending", label: "You are scheduled" },
+  "hr.shift_changed": { status: "late", label: "Your shift changed" },
+  "hr.shift_cancelled": { status: "expired", label: "Your shift was cancelled" },
+  "hr.shift_reminder": { status: "pending", label: "Shift reminder" },
+  "hr.shift_unpublished_soon": { status: "late", label: "Shift starts soon but is not published" },
   "delegation.review_ready": { status: "pending", label: "Delegation ready for review" },
   "physician_order.due_soon": { status: "expiring", label: "Physician orders due soon" },
   "physician_order.overdue": { status: "expired", label: "Physician orders overdue" },
   "physician_order.signature_pending": { status: "late", label: "Signed physician orders not back" },
   "delegation.published": { status: "pending", label: "Delegation training published" },
   "delegation.ack_overdue": { status: "late", label: "Delegation acknowledgment overdue" },
+  "appointment.scheduled": { status: "pending", label: "New appointment" },
+  "appointment.changed": { status: "late", label: "Appointment changed" },
+  "appointment.cancelled": { status: "expired", label: "Appointment cancelled" },
+  "appointment.reminder": { status: "pending", label: "Appointment reminder" },
   "candidate.submitted": { status: "pending", label: "Candidate application received" },
   "cover_sheet.manager_requested": { status: "pending", label: "Cover sheet waiting for your section" },
   "cover_sheet.completed": { status: "compliant", label: "Applicant cover sheet complete" },
+  "document.extraction_ready": { status: "pending", label: "Document ready to review" },
+  "document.extraction_approved": { status: "compliant", label: "Document approved" },
+  "document.item_activated": { status: "compliant", label: "Now being tracked" },
 };
 
+/**
+ * T652: the bell's type filter. Every type lands in exactly one group;
+ * anything unlisted (a type newer than this build) reads as "Other".
+ */
+export type NotificationCategory =
+  | "schedule" | "appointments" | "messages" | "medications" | "training" | "records" | "other";
+
+export const NOTIFICATION_CATEGORIES: { id: NotificationCategory; label: string }[] = [
+  { id: "schedule", label: "Shifts and time" },
+  { id: "appointments", label: "Appointments" },
+  { id: "messages", label: "Messages" },
+  { id: "medications", label: "Medications" },
+  { id: "training", label: "Training and certificates" },
+  { id: "records", label: "Records and reviews" },
+  { id: "other", label: "Other" },
+];
+
+const CATEGORY_BY_PREFIX: Record<string, NotificationCategory> = {
+  hr: "schedule",
+  appointment: "appointments",
+  message: "messages",
+  med: "medications",
+  physician_order: "medications",
+  training: "training",
+  certificate: "training",
+  delegation: "training",
+  consent: "records",
+  care: "records",
+  screening: "records",
+  isp: "records",
+  incident: "records",
+  documentation: "records",
+  document: "records",
+  checklist: "records",
+  qa: "records",
+  review: "records",
+};
+
+export function notificationCategory(type: string): NotificationCategory {
+  return CATEGORY_BY_PREFIX[type.split(".")[0]] ?? "other";
+}
+
+/** The groups present in these rows, in the fixed order, with counts. */
+export function notificationCategoryCounts(rows: { type: string }[]) {
+  return NOTIFICATION_CATEGORIES
+    .map((category) => ({
+      ...category,
+      count: rows.filter((row) => notificationCategory(row.type) === category.id).length,
+    }))
+    .filter((category) => category.count > 0);
+}
+
 export function metaForType(type: NotificationType) {
-  return NOTIFICATION_META[type] ?? { status: "pending" as const, label: type };
+  // T663: a type newer than this build reads as words, never as its code.
+  return NOTIFICATION_META[type] ?? { status: "pending" as const, label: "Update" };
 }
 
 /**
@@ -627,10 +781,34 @@ export interface NotificationGroup {
   key: string;
   /** Every row in the group, in panel order (the order rows were given). */
   rows: NotificationRow[];
-  /** The member whose title/body/deep link represent the group (its first). */
+  /**
+   * The member whose title/body/deep link represent the group (its first).
+   * A consent summary keeps that member's link but speaks for all of them.
+   */
   head: NotificationRow;
   unreadCount: number;
 }
+
+/**
+ * T663: consent gaps arrive one notice per person and consent, so an agency
+ * could open the bell to a hundred of them with everything else buried.
+ * They are all worked from the Consents page, so each kind folds into one
+ * row; every notice is still listed under "Show all".
+ */
+const CONSENT_SUMMARY: Partial<Record<NotificationType, { title: string; body: string }>> = {
+  "consent.missing": {
+    title: "Consents need attention",
+    body: "Open Consents to see each person and what is needed.",
+  },
+  "consent.expiring": {
+    title: "Consents expiring soon",
+    body: "Open Consents to see each person and the date.",
+  },
+  "consent.packet_outstanding": {
+    title: "Consent packets not finished",
+    body: "Open Consents to see who still needs to sign.",
+  },
+};
 
 /**
  * Bell display grouping (simulation batches 51/52/58): repeat reminders
@@ -647,13 +825,17 @@ export function groupNotifications(rows: NotificationRow[]): NotificationGroup[]
   const groups: NotificationGroup[] = [];
   const byKey = new Map<string, NotificationGroup>();
   for (const row of rows) {
-    const key = row.entity_id
-      ? `${row.type}|${row.entity_type ?? ""}|${row.entity_id}`
-      : null;
+    const summary = CONSENT_SUMMARY[row.type];
+    const key = summary
+      ? row.type
+      : row.entity_id
+        ? `${row.type}|${row.entity_type ?? ""}|${row.entity_id}`
+        : null;
     if (key) {
       const existing = byKey.get(key);
       if (existing) {
         existing.rows.push(row);
+        if (summary) existing.head = { ...existing.rows[0], ...summary };
         if (isUnread(row)) existing.unreadCount += 1;
         continue;
       }

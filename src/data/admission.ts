@@ -252,14 +252,24 @@ export const INTAKE_DRAFT_DUPLICATE_CONFIRMED_ACTION = "intake_draft.duplicate_c
 
 export type DuplicateMatchReason = "name_dob" | "dmh_id";
 
-/** One possible duplicate. Name and site are blank when the caller cannot see that person. */
+/**
+ * One possible duplicate. Name and site are blank when the caller cannot see
+ * that record. T565: a match is either a live Individual or another OPEN
+ * intake draft for the same person (check_intake_duplicates, 20261221120000).
+ */
 export interface DuplicateMatch {
+  kind: "individual" | "draft";
   individualId: string | null;
+  /** T565: the matching open draft (kind "draft", visible only). */
+  draftId?: string | null;
   name: string;
   siteName: string;
   dateOfBirth: string;
   reason: DuplicateMatchReason;
   visible: boolean;
+  /** T565: who started the matching draft, and when (kind "draft"). */
+  startedByName?: string;
+  startedAt?: string;
 }
 
 /** Shortest "different person" reason accepted (mirrors the trigger). */
@@ -303,19 +313,109 @@ export function findDuplicateMatches(
   return out;
 }
 
+/**
+ * T565: open intake drafts naming the same person (mirrors
+ * private.intake_open_draft_matches). The draft being edited is excluded.
+ */
+export function findDraftDuplicateMatches(
+  drafts: ReadonlyArray<{ id: string; fullName: string; dateOfBirth: string; dmhId?: string | null }>,
+  candidate: { fullName: string; dateOfBirth: string; dmhId?: string | null },
+  excludeDraftId?: string | null,
+): Array<{ id: string; reason: DuplicateMatchReason }> {
+  return findDuplicateMatches(
+    drafts.filter((draft) => draft.id !== excludeDraftId),
+    candidate,
+  );
+}
+
 export function duplicateReasonText(reason: DuplicateMatchReason): string {
   return reason === "dmh_id" ? "Same DMH ID" : "Same name and date of birth";
 }
 
-/** Map one row of check_individual_duplicates() (hosted JSON). */
+/** Map one row of check_intake_duplicates() / check_individual_duplicates() (hosted JSON). */
 export function mapDuplicateMatch(row: Record<string, unknown>): DuplicateMatch {
   const visible = row.visible === true;
+  const kind = row.kind === "draft" ? "draft" : "individual";
   return {
-    individualId: visible && row.individual_id ? String(row.individual_id) : null,
+    kind,
+    individualId: kind === "individual" && visible && row.individual_id ? String(row.individual_id) : null,
+    draftId: kind === "draft" && visible && row.intake_draft_id ? String(row.intake_draft_id) : null,
     name: visible ? String(row.full_name ?? "") : "",
     siteName: visible ? String(row.site_name ?? "") : "",
     dateOfBirth: visible ? String(row.date_of_birth ?? "") : "",
     reason: row.match === "dmh_id" ? "dmh_id" : "name_dob",
     visible,
+    ...(kind === "draft"
+      ? {
+          startedByName: visible ? String(row.started_by_name ?? "") : "",
+          startedAt: visible ? String(row.started_at ?? "") : "",
+        }
+      : {}),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Likely matches (T610): shown, never blocking                        */
+/* ------------------------------------------------------------------ */
+
+export type LikelyMatchReason = "similar_name_same_dob" | "same_name_other_dob";
+
+export interface LikelyMatch {
+  individualId: string;
+  name: string;
+  siteName: string;
+  dateOfBirth: string;
+  reason: LikelyMatchReason;
+}
+
+function nameTokens(name: string): string[] {
+  return normalizePersonName(name)
+    .replace(/[^\p{L}\p{N} ]/gu, " ")
+    .split(" ")
+    .filter(Boolean);
+}
+
+/**
+ * T610: people on the caller's own roster who are probably, but not
+ * certainly, the same person: the same date of birth with the same first
+ * and last name (middle names, initials, hyphens and punctuation ignored),
+ * or the exact same name with a different date of birth (a typo in either
+ * record). Exact matches are left to the duplicate gate, which blocks.
+ * Only the roster the caller already reads is searched, so nothing new is
+ * disclosed; the result is advice, never a refusal.
+ */
+export function findLikelyMatches(
+  roster: ReadonlyArray<{ id: string; name: string; site?: string; dateOfBirth: string }>,
+  candidate: { fullName: string; dateOfBirth: string },
+): LikelyMatch[] {
+  const name = normalizePersonName(candidate.fullName);
+  const tokens = nameTokens(candidate.fullName);
+  const dob = candidate.dateOfBirth.trim();
+  if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(dob)) return [];
+  const first = tokens[0] ?? "";
+  const last = tokens[tokens.length - 1] ?? "";
+  const out: LikelyMatch[] = [];
+  for (const person of roster) {
+    const theirs = normalizePersonName(person.name);
+    if (!theirs) continue;
+    const exactName = theirs === name;
+    if (exactName && person.dateOfBirth === dob) continue; // the gate's job
+    const t = nameTokens(person.name);
+    let reason: LikelyMatchReason | null = null;
+    if (person.dateOfBirth === dob && tokens.length > 1 && t.length > 1 && t[0] === first && t[t.length - 1] === last) {
+      reason = "similar_name_same_dob";
+    } else if (exactName) {
+      reason = "same_name_other_dob";
+    }
+    if (reason) {
+      out.push({ individualId: person.id, name: person.name, siteName: person.site ?? "", dateOfBirth: person.dateOfBirth, reason });
+    }
+  }
+  return out;
+}
+
+export function likelyReasonText(reason: LikelyMatchReason): string {
+  return reason === "similar_name_same_dob"
+    ? "Similar name, same date of birth"
+    : "Same name, different date of birth";
 }

@@ -32,6 +32,7 @@ import { AlertTriangle, CheckCircle2, Clock3, Plus, Send, Trash2 } from "lucide-
 import { Badge } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { useData } from "../../data/DataProvider";
+import { planForReadiness } from "../../data/planStaff";
 import {
   ISP_FREQUENCY_LABELS,
   ISP_SCALE_KEYS,
@@ -111,7 +112,7 @@ export default function IspConfigurationWorkspace({
   /** T135: called after a draft is discarded (the host closes / refreshes). */
   onDiscarded?: (message: string) => void;
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const canConfigure = Boolean(session && canConfigureIspData(session));
   const [view, setView] = useState<IspConfigurationView | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -494,7 +495,12 @@ export default function IspConfigurationWorkspace({
 
           {/* T135: readiness follows the live published version, also while a revision is open. */}
           {(view.published || !view.isDraft) && (
-            <IspReadinessPanel api={api} programId={view.published?.id ?? view.program.id} version={version} />
+            <IspReadinessPanel
+              api={api}
+              programId={view.published?.id ?? view.program.id}
+              version={version}
+              planSignatures={planForReadiness(workspace, view.program.individualId)}
+            />
           )}
         </>
       )}
