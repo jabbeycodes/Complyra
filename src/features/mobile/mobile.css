@@ -989,7 +989,7 @@ button.msh-site-chip:active,
   min-width: var(--tap-min, 48px);
 }
 
-/* A plain note after an action that worked (not an error). */
+/* A plain note by an action (not an error, not an empty list). */
 .msh-note {
   margin: 0 0 12px;
   padding: 12px 14px;

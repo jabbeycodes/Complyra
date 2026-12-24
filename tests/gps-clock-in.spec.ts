@@ -40,8 +40,8 @@ async function pinTheHouse(page: Page) {
   await form.getByLabel("Longitude").fill(String(AT_HOUSE.longitude));
   await form.getByRole("button", { name: "Save pin" }).click();
   await expect(page.getByText("GPS lock is on")).toBeVisible();
-  await page.locator(".topbar").getByRole("button", { name: /profile|account|tanya/i }).first().click();
-  await page.getByRole("button", { name: /Sign out/ }).first().click();
+  await page.getByRole("button", { name: "Your profile" }).click();
+  await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByLabel("Provider code")).toBeVisible();
 }
 
@@ -55,13 +55,13 @@ async function openPhoneClock(page: Page, width: number) {
     { user: STAFF.id, site: WILLOW.id },
   );
   await signIn(page, STAFF.username);
-  // The phone clock is a per-person permission; the demo grants it here.
-  await page.goto("/#/hub");
-  await page.getByRole("button", { name: /My Hub/ }).first().click();
+  await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^My Hub/ }).click();
   await page.getByRole("button", { name: /Time clock/i }).first().click();
   await expect(page.getByRole("heading", { name: "Today's punches" })).toBeVisible();
 }
 
+/** The phone clock is a per-person permission; the demo grants it here. */
 async function allowPhoneClock(page: Page) {
   await page.evaluate((staffId) => {
     const root = JSON.parse(localStorage.getItem("complyrer.hr.v1") ?? "{}");
@@ -86,6 +86,7 @@ test.describe("GPS clock-in on the phone", () => {
   ];
   for (const c of cases) {
     test(c.name, async ({ page, context }) => {
+      test.slow(); // two sign-ins in one journey
       await pinTheHouse(page);
       if (c.position !== undefined) {
         await context.grantPermissions(["geolocation"]);
@@ -108,7 +109,7 @@ test.describe("GPS clock-in on the phone", () => {
       await clockIn.click();
       if (c.says) await expect(page.getByText(c.says)).toBeVisible();
       await expect(page.getByText(c.saved ? /^Clocked in since/ : "You are clocked out.")).toBeVisible();
-      await expect(page.getByRole("alert")).toHaveCount(c.saved ? 0 : 1);
+      await expect(page.getByRole("main").getByRole("alert")).toHaveCount(c.saved ? 0 : 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
       await page.screenshot({
         path: `${process.env.WALKTHROUGH_DIR}/gps-clock-${c.width}-${c.name.replace(/\W+/g, "-")}.png`,

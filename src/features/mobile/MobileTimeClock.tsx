@@ -199,7 +199,7 @@ export default function MobileTimeClock({
         </p>
       ) : (
         asksLocation &&
-        (grant === "allowed" || grant === "unknown") && <p className="msh-empty">{CLOCK_LOCATION_EXPLAINER}</p>
+        (grant === "allowed" || grant === "unknown") && <p className="msh-note">{CLOCK_LOCATION_EXPLAINER}</p>
       )}
       <h4 className="msh-pass-title">Today's punches</h4>
       {loading ? (
