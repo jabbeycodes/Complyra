@@ -1,4 +1,4 @@
-import { AUTHORITY_OPTIONS, RIGHTS_PACKET_ACKNOWLEDGEMENTS, type RightsPacketCompletion } from '../../data/rightsPackets';
+import { AUTHORITY_OPTIONS, rightsPacketAcknowledgementsFor, type RightsPacketCompletion } from '../../data/rightsPackets';
 
 /**
  * The completion form for a Rights packet: the acknowledgment receipts,
@@ -7,8 +7,10 @@ import { AUTHORITY_OPTIONS, RIGHTS_PACKET_ACKNOWLEDGEMENTS, type RightsPacketCom
  * EMPTY on purpose — a manager types the date the packet was signed;
  * it is never pre-stamped with today.
  */
-export default function RightsPacketForm({ value, onChange, paper = false }: {
+export default function RightsPacketForm({ value, onChange, paper = false, copyVersion }: {
     value: RightsPacketCompletion;
+    /** The packet's copy version: a packet keeps the wording it was started under. */
+    copyVersion?: string;
     onChange: (next: RightsPacketCompletion) => void;
     paper?: boolean;
 }) {
@@ -16,7 +18,7 @@ export default function RightsPacketForm({ value, onChange, paper = false }: {
     const setSigner = (patch: Partial<RightsPacketCompletion['signer']>) =>
         onChange({ ...value, signer: { ...signer, ...patch } });
     return <>
-  {RIGHTS_PACKET_ACKNOWLEDGEMENTS.map(item => <fieldset key={item.key}><legend>{item.heading}</legend><p>{item.text}</p></fieldset>)}
+  {rightsPacketAcknowledgementsFor(copyVersion).map(item => <fieldset key={item.key}><legend>{item.heading}</legend><p>{item.text}</p></fieldset>)}
   <label>My rights have been reviewed with me by<input required maxLength={500} value={value.reviewedBy} onChange={e => onChange({ ...value, reviewedBy: e.target.value })} /></label>
   <label>Signer printed name<input required maxLength={500} value={signer.printedName} onChange={e => setSigner({ printedName: e.target.value })} /></label>
   <label>Legal authority to make medical decisions<select value={signer.authority} onChange={e => setSigner({ authority: e.target.value })}>{AUTHORITY_OPTIONS.map(a => <option key={a}>{a}</option>)}</select></label>

@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import PasswordField from "./PasswordField";
+import ChangePasswordScreen from "../auth/ChangePasswordScreen";
+import { DataContext, type DataContextValue } from "../data/DataProvider";
+import { HostedApi } from "../data/hostedApi";
+import type { AgencyProvisionedBy } from "../data/types";
 
 describe("PasswordField", () => {
   it("renders a masked password input by default, never a text input", () => {
@@ -225,6 +230,66 @@ describe("PasswordField interactions (slice 4)", () => {
     await unmount(root);
   });
 
+  const forcedChangeCases = [
+    { provisionedBy: "self", label: "Current password", description: "Change the password you chose for your agency setup" },
+    { provisionedBy: "platform", label: "Temporary password", description: "Replace the temporary password for your account" },
+  ] as const;
+
+  for (const { provisionedBy, label, description } of forcedChangeCases) {
+    it(`shows ${label} after hosted sign-in for a ${provisionedBy}-provisioned agency`, async () => {
+      const api = hostedAdministratorApi(provisionedBy);
+      const password = "test-password";
+      const session = await api.signIn({ agencyCode: "TEST-MO", username: "test.admin", password });
+      assert.equal(session.mustChangePassword, true);
+      assert.equal(session.agencyProvisionedBy, provisionedBy);
+      assert.deepEqual(await api.getSession(), session);
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      let submissions = 0;
+      const data = {
+        session,
+        changePassword: async () => { submissions += 1; },
+      } as unknown as DataContextValue;
+      try {
+        await React.act(async () => {
+          root.render(<DataContext.Provider value={data}><ChangePasswordScreen /></DataContext.Provider>);
+          await settle();
+        });
+        const [current, next, confirm] = container.querySelectorAll<HTMLInputElement>("input");
+        assert.equal(current.labels?.[0]?.textContent, label);
+        assert.ok(container.querySelector(".login-card > p")?.textContent?.startsWith(description));
+        const passwordDescription = label.toLowerCase();
+        assert.equal(
+          container.querySelector(".form-help")?.textContent,
+          `Use at least 8 characters and a password different from your ${passwordDescription}.`,
+        );
+        for (const input of [current, next, confirm]) await type(input, password);
+        const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        await React.act(async () => {
+          submit.click();
+          await settle();
+        });
+        assert.equal(
+          container.querySelector('[role="alert"]')?.textContent,
+          `Choose a new password different from your ${passwordDescription}.`,
+        );
+        assert.equal(submissions, 0);
+        await type(next, "different-password");
+        await type(confirm, "different-password");
+        await React.act(async () => {
+          submit.click();
+          await settle();
+        });
+        assert.equal(submissions, 1);
+      } finally {
+        await unmount(root);
+        container.remove();
+      }
+    });
+  }
+
   it("carries autocomplete, required and minLength to the native input", async () => {
     const signIn = await mountField({ autoComplete: "current-password" });
     assert.equal(
@@ -240,3 +305,50 @@ describe("PasswordField interactions (slice 4)", () => {
     await unmount(setup.root);
   });
 });
+
+function hostedAdministratorApi(provisionedBy: AgencyProvisionedBy) {
+  const user = { id: "test-user", email: "admin@example.invalid" };
+  const agencyId = "test-agency";
+  const client = {
+    functions: {
+      invoke: async (name: string) => name === "sign-in"
+        ? { data: { access_token: "test-access-token", refresh_token: "test-refresh-token" } }
+        : { data: { ok: true } },
+    },
+    auth: {
+      setSession: async () => ({ data: { user } }),
+      getUser: async () => ({ data: { user } }),
+    },
+    rpc: async (name: string) => {
+      assert.equal(name, "login_context");
+      return {
+        data: {
+          profile: {
+            ...user,
+            full_name: "Test Administrator",
+            username: "test.admin",
+            must_change_password: true,
+          },
+          membership: { agency_id: agencyId, role: "administrator" },
+          agency: {
+            id: agencyId,
+            name: "Test Agency",
+            agency_code: "TEST-MO",
+            status: provisionedBy === "self" ? "pending" : "active",
+            provisioned_by: provisionedBy,
+          },
+        },
+      };
+    },
+    // Direct agency and role reads are blocked until the forced change is complete.
+    from: () => {
+      const query = {
+        select: () => query,
+        eq: () => query,
+        maybeSingle: async () => ({ data: null }),
+      };
+      return query;
+    },
+  };
+  return new HostedApi(client as unknown as SupabaseClient);
+}

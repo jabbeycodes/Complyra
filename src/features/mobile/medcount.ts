@@ -156,7 +156,7 @@ export function centralWallTimeMs(dateIso: string, hhmm: string): number {
  * carries one; for legacy rows (no timestamp) the end of the counted
  * day in Central — the old date-only rule, preserved for those rows.
  */
-function baselineMomentMs(baseline: {
+export function baselineMomentMs(baseline: {
   countedOn: string;
   countedAt: string | null;
 }): number {
@@ -272,6 +272,22 @@ export function computeMedCountdown(input: MedCountdownInput): MedCountdown {
   return { hasBaseline: true, pillsLeft, daysLeft, outOfStock, label, countedLabel };
 }
 
+/**
+ * The newest delivery/count record — the countdown's baseline. When two
+ * counts share a date, the one recorded later (countedAt) wins. Undefined
+ * when the med has no count record (a maintained row count, or never
+ * counted).
+ */
+export function newestCountRecord(
+  view: Pick<MedInventoryView, "deliveries">,
+): MedInventoryView["deliveries"][number] | undefined {
+  return [...view.deliveries].sort((a, b) => {
+    const byDay = b.countedOn.localeCompare(a.countedOn);
+    if (byDay !== 0) return byDay;
+    return (b.countedAt ?? "").localeCompare(a.countedAt ?? "");
+  })[0];
+}
+
 /** Adapter: build the countdown for one medication's inventory view. */
 export function medCountdown(
   view: MedInventoryView,
@@ -283,11 +299,7 @@ export function medCountdown(
   // recorded later (countedAt) is the baseline. Without any delivery
   // record, the medication row's count (dated by lastCountedOn) is a
   // maintained current count.
-  const delivery = [...view.deliveries].sort((a, b) => {
-    const byDay = b.countedOn.localeCompare(a.countedOn);
-    if (byDay !== 0) return byDay;
-    return (b.countedAt ?? "").localeCompare(a.countedAt ?? "");
-  })[0];
+  const delivery = newestCountRecord(view);
   const baseline = delivery
     ? {
         countedOn: delivery.countedOn.slice(0, 10),

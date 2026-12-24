@@ -1,0 +1,190 @@
+/* Role homes (House Manager / Nurse). Tokens only — no new colors or fonts.
+ * The grid is a size container so tiles reflow by the space they have
+ * (container queries), not the viewport. */
+.role-home {
+  margin-bottom: 20px;
+}
+.role-home-section + .role-home-section {
+  margin-top: 6px;
+}
+.role-home-section > h3 {
+  margin: 14px var(--panel-inline, 18px) 8px;
+  font-family: var(--font-display);
+  font-size: var(--text-display-sm);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+}
+.role-home-grid {
+  container: role-tiles / inline-size;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  padding: 0 var(--panel-inline, 18px) 16px;
+}
+@container role-tiles (inline-size > 34rem) {
+  .role-home-grid > .role-home-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container role-tiles (inline-size > 56rem) {
+  .role-home-grid > .role-home-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.role-home-tiles {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+.role-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+.role-tile-open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--tap-min);
+  margin: -6px -8px 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.role-tile-open:hover {
+  background: var(--color-sheet-soft);
+}
+.role-tile-open:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.role-tile-title {
+  min-width: 0;
+}
+.role-tile-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.role-tile-body .status-mix {
+  flex: none;
+  margin: 0;
+}
+.role-tile-text {
+  min-width: 0;
+  flex: 1;
+}
+.role-tile-figure {
+  flex: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 76px;
+}
+.role-tile-figure strong {
+  font-family: var(--font-display);
+  font-size: var(--text-figure);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display-tight);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+  line-height: 1.1;
+}
+.role-tile-figure span {
+  font-size: 12px;
+  color: var(--color-text-quiet);
+}
+.role-tile-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.role-tile-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-ink-2);
+}
+.role-tile-line svg,
+.role-tile-state svg {
+  flex: none;
+  margin-top: 2px;
+}
+.role-tile-line.tone-good svg {
+  color: var(--color-status-good);
+}
+.role-tile-line.tone-due svg {
+  color: var(--color-status-due);
+}
+.role-tile-line.tone-overdue svg,
+.role-tile-state.tone-overdue {
+  color: var(--color-status-missing);
+}
+.role-tile-next,
+.role-tile-empty {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--color-ink-2);
+}
+.role-tile-state {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.role-tile-basis {
+  margin: auto 0 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-quiet);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .role-tile-spin {
+    animation: role-tile-spin 1s linear infinite;
+  }
+}
+@keyframes role-tile-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* A global narrow-screen rule grows .status-mix-chart to 180px in a
+ * column (layout.css); a tile's mini ring keeps its size beside the
+ * legend on every width, like the phone compliance band does. */
+.role-tile .status-mix {
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  padding: 0;
+  gap: 0;
+}
+.role-tile .status-mix-chart {
+  width: 76px;
+  height: 76px;
+  max-width: 76px;
+  margin-inline: 0;
+  flex: none;
+}

@@ -1,4 +1,5 @@
 import { publicAppOrigin } from "../../mobile/native";
+import { consentSigningLink } from "../../data/consentSigningLink";
 import { useCallback, useEffect, useState } from "react";
 import {
   Collapsible,
@@ -635,7 +636,7 @@ export default function MobileConsents({
                                 expiry,
                               );
                               setLink(
-                                `${publicAppOrigin()}${window.location.pathname}#/consent-sign/${token}`,
+                                consentSigningLink(publicAppOrigin(), window.location.pathname, token),
                               );
                             })
                           }

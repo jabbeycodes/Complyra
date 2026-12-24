@@ -32,6 +32,10 @@ import {
 import { medicationStaysOnMar } from "./medicationOrders";
 import { medCountdown } from "../features/mobile/medcount";
 
+/** D61: a prescription (script) on file, so activation is not refused for a missing script. */
+const testScript = () => new File(["%PDF-1.4"], "script.pdf", { type: "application/pdf" });
+
+
 function store() {
   return new MemoryStore(structuredClone(createEvergreenSeed()));
 }
@@ -188,6 +192,7 @@ test("a variance count's history entry names the recorder and the figures — ne
   )!.fullName;
 
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: ellis.id,
     medicationName: "Simulamine",
     dose: "10 mg",

@@ -73,6 +73,8 @@ import {
 } from "./dueItems";
 import { addDaysIso, MEAL_SLOT_LABELS, type MealSlot } from "./menuRecords";
 import type { HmWeeklyChecklist } from "./types";
+import { scheduledDoseTimesOn } from "./doseSchedule";
+import { plainText } from "./plainText";
 
 export const ACCOUNTABILITY_TIME_ZONE = "America/Chicago";
 
@@ -176,7 +178,10 @@ export function computeShiftAccountability(input: {
       })
       .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.label.localeCompare(b.label));
     const doneCount = inWindow.filter((item) => item.done).length;
-    const missingItems = inWindow.filter((item) => !item.done);
+    // T518: the label names the Individual; every reader prints it as it is.
+    const missingItems = inWindow
+      .filter((item) => !item.done)
+      .map((item) => ({ ...item, label: plainText(item.label) }));
     const ownerId = shift.staffId ?? null;
     let state: ShiftAccountabilityState;
     if (!ownerId) state = "unowned";
@@ -233,7 +238,8 @@ export function medicationAccountabilityItems(input: {
   const items: AccountabilityDueItem[] = [];
   for (const date of input.dates) {
     for (const dose of input.scheduledDoses) {
-      for (const time of dose.doseTimes) {
+      // T119: nothing is owed before an activated order's first dose.
+      for (const time of scheduledDoseTimesOn(dose.doseTimes, dose, date)) {
         const [h, m] = time.split(":").map(Number);
         items.push({
           id: `acc-med:${date}:${dose.medicationId}:${time}`,

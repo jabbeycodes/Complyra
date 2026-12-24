@@ -1,0 +1,103 @@
+/* T746: the check before a dose. Theme tokens only. */
+.allergy-line {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-weight: 700;
+  font-size: 1rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.allergy-line svg {
+  flex: none;
+  margin-top: 1px;
+}
+.allergy-line.is-none {
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+  font-weight: 600;
+}
+/* On the dark person band. */
+.msh-person-band .allergy-line.is-none {
+  background: var(--band-chip-bg);
+  color: var(--band-muted);
+}
+
+.med-facts {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.med-facts > div {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  gap: 10px;
+}
+.med-facts dt {
+  color: var(--color-muted);
+}
+.med-facts dd {
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.med-facts dd.is-missing {
+  color: var(--color-status-missing);
+}
+
+/* Phone dose forms: person, allergy and medication in one panel. */
+.med-verify {
+  display: grid;
+  gap: 10px;
+}
+.med-verify-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.med-verify-person strong,
+.med-verify-person small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.med-verify-person strong {
+  font: 800 1.1rem var(--font-display);
+}
+.med-verify-person small {
+  color: var(--color-muted);
+}
+.med-verify .msh-form-title {
+  overflow-wrap: anywhere;
+}
+.med-verify .msh-form-title:focus {
+  outline: none;
+}
+
+/* Chart MAR: the person and allergy stay in view while the doses scroll. */
+.mar-card .mar-person {
+  flex-wrap: wrap;
+  padding: 8px 0;
+  background: var(--color-sheet);
+}
+/* A short window (a phone on its side) keeps the room for the dose itself. */
+@media (min-height: 640px) {
+  .mar-card .mar-person {
+    position: sticky;
+    /* Under the page header and the chart's section bar (ChartSectionNav). */
+    top: calc(var(--chart-nav-top, 8px) + var(--chart-nav-height, 0px));
+    z-index: 2;
+    border-bottom: 1px solid var(--color-line);
+  }
+}
+.mar-card .mar-person .allergy-line {
+  flex: 1 1 260px;
+}
+.mar-card .med-facts {
+  margin: 6px 0;
+}

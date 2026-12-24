@@ -14,11 +14,12 @@
  *    use. Auditors are read-only: no upload, verify, or edit controls.
  */
 import { openExternal } from "../../mobile/native";
+import { openBlob } from "../../data/openFile";
+import { isIdentityDocumentKey } from "../../data/documentClasses";
 import { useEffect, useMemo, useState } from "react";
-import { Check, Eye, Pencil, RotateCcw, Upload } from "lucide-react";
+import { ArrowRightLeft, Check, Eye, Link2, Pencil, RotateCcw, Upload, Users } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { todayIso } from "../../data/chart";
-import type { ComplianceEvidence } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import { hasPermission } from "../../data/permissions";
 import type { SessionUser } from "../../data/types";
@@ -34,10 +35,24 @@ import {
   type StaffBinder,
   type StaffEmergencyContact,
 } from "../../data/newHireBinder";
-import { summarizePerformanceRecords } from "../../data/performanceRecords";
-import { documentHasReadableContent } from "../../data/starterDocuments";
+import {
+  assembleReadinessEvidence,
+  readinessSharedReads,
+  type ReadinessApi,
+} from "../../data/staffReadiness";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import BinderDonut from "./BinderDonut";
+import { binderFile } from "./binderPrint";
+import { DocumentRequestSummary, ShareLinkBox } from "../candidates/CandidateRecord";
+import { binderRequestField, useBinderRequests } from "./useBinderRequests";
+import { misfiledCopyFor, walletCapableItem } from "./binderIdentity";
+import {
+  canEditObtainedDate,
+  obtainedDateForUpload,
+  obtainedDateNeedsSave,
+  obtainedDateShown,
+} from "./obtainedDate";
 import {
   binderDonutSegments,
   binderStatusCounts,
@@ -76,7 +91,7 @@ export function BinderTab({
   /** Jump to the Performance tab for this staff member (build 3). */
   onOpenPerformance?: (staffId: string) => void;
 }) {
-  const { api } = useData();
+  const { api, workspace } = useData();
   const isAuditor = session.roleKey === "auditor";
   const canViewTeam =
     hasPermission(session, "hub.view_team") ||
@@ -125,9 +140,13 @@ export function BinderTab({
     relationship: "",
     phone: "",
     alternatePhone: "",
+    address: "",
   });
   const [obtainedDates, setObtainedDates] = useState<Record<string, string>>({});
   const [reloadKey, setReloadKey] = useState(0);
+  // T569: secure-link requests for identity rows (HR, hires from Candidate intake).
+  const requests = useBinderRequests(session, subjectId);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -135,50 +154,22 @@ export function BinderTab({
     setError("");
     (async () => {
       try {
-        const [binderRow, wallet, contactRow, evidence, docs, acks, profile, perfReviews, perfActions] =
-          await Promise.all([
-            store.getBinder(subjectId, subject.roleKey),
-            store.listBinderDocuments(subjectId),
-            store.getEmergencyContact(subjectId),
-            store
-              .getComplianceEvidence(subjectId)
-              .catch(
-                (): ComplianceEvidence => ({
-                  certs: [],
-                  trainings: [],
-                  delegations: [],
-                  docAcks: [],
-                }),
-              ),
-            store.listDocuments().catch(() => []),
-            store.listDocumentAcks().catch(() => []),
-            api.getStaffTrainingProfile(subjectId).catch(() => null),
-            store.listPerformanceReviews(subjectId).catch(() => []),
-            store.listStaffCorrectiveActions(subjectId).catch(() => []),
-          ]);
+        // HR P0: the binder reads its evidence through the readiness
+        // engine's shared assembly, so a binder row and the READY / NOT
+        // READY verdict can never read different records (H-19: the
+        // certificate records HR entered are merged in for the self-view).
+        const binderRow = await store.getBinder(subjectId, subject.roleKey);
+        const assembled = await assembleReadinessEvidence(
+          store,
+          api as unknown as ReadinessApi,
+          subjectId,
+          subject.roleKey,
+          readinessSharedReads(store),
+          { binder: binderRow, withPerformance: true },
+        );
         if (cancelled) return;
-        const titleById = new Map(docs.map((d) => [d.id, d.title]));
-        const bundle: BinderEvidence = {
-          certificates: evidence.certs.map((c) => ({
-            certName: c.name,
-            expiresOn: c.expiresOn,
-          })),
-          trainingProfile: profile,
-          documentAcks: acks
-            .filter((a) => a.staffId === subjectId)
-            .map((a) => ({
-              docKey: titleById.get(a.docId) ?? a.docId,
-              ackedAt: a.ackedAt,
-            })),
-          libraryDocuments: docs.map((d) => ({
-            title: d.title,
-            hasContent: documentHasReadableContent(d),
-            active: d.active,
-          })),
-          walletDocuments: wallet,
-          emergencyContact: contactRow,
-          performance: summarizePerformanceRecords(perfReviews, perfActions),
-        };
+        const contactRow = assembled.binderEvidence.emergencyContact;
+        const bundle: BinderEvidence = assembled.binderEvidence;
         setBinder(binderRow);
         setContact(contactRow);
         setDerived(deriveBinder(binderRow, bundle, todayIso()));
@@ -215,12 +206,55 @@ export function BinderTab({
         staffId: subjectId,
         itemKey: item.item.key,
         file,
+        // Nothing typed → the store keeps the date already on file.
         obtainedOn: item.item.withObtainedDate
-          ? obtainedDates[item.item.key] || null
+          ? obtainedDateForUpload(obtainedDates[item.item.key])
           : null,
         uploaderName: session.fullName,
       });
+      clearObtainedDraft(item.item.key);
     }, "Could not upload the document.");
+
+  const clearObtainedDraft = (key: string) =>
+    setObtainedDates((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+  // BINDER-INTEGRITY item 1: a date entered on a file already on file is
+  // saved on its own — it no longer waits for an upload that never comes.
+  const saveObtainedDate = (doc: BinderDocument, key: string) => {
+    const draft = obtainedDates[key];
+    if (!obtainedDateNeedsSave(draft, doc)) return;
+    void run(async () => {
+      await store.setBinderDocumentObtainedOn(doc.id, obtainedDateForUpload(draft) ?? null);
+      clearObtainedDraft(key);
+    }, "Could not save the obtained date.");
+  };
+
+  // T570: a license copy filed in another slot (often the MVR) is copied
+  // into the license slot. Identity-class files come through the
+  // authenticated route; others through their short-lived link.
+  const copyIntoSlot = (item: DerivedBinderItem, doc: BinderDocument) =>
+    run(async () => {
+      let blob: Blob | null = null;
+      if (isIdentityDocumentKey(doc.itemKey)) {
+        blob = (await store.getBinderDocumentFile(doc.id))?.blob ?? null;
+      } else {
+        const url = await store.getBinderDocumentFileUrl(doc.id);
+        if (url) blob = await (await fetch(url)).blob();
+      }
+      if (!blob) throw new Error("That file could not be read. Download it and upload it here instead.");
+      await store.uploadBinderDocument({
+        staffId: subjectId,
+        itemKey: item.item.key,
+        file: new File([blob], doc.fileName, { type: doc.mimeType || blob.type }),
+        obtainedOn: null,
+        uploaderName: session.fullName,
+      });
+      setNotice(`${doc.fileName} is now the ${item.item.label.toLowerCase()}. The copy in the other slot is unchanged: send it back there or replace it.`);
+    }, "Could not copy the file.");
 
   const verify = (doc: BinderDocument) =>
     run(async () => {
@@ -236,6 +270,17 @@ export function BinderTab({
 
   const viewFile = (doc: BinderDocument) =>
     run(async () => {
+      // DOC-LINK-1: identity-class documents never open through a signed
+      // URL (a forwardable bearer link). They are fetched as bytes
+      // through the authenticated download route and opened locally.
+      if (isIdentityDocumentKey(doc.itemKey)) {
+        const file = await store.getBinderDocumentFile(doc.id);
+        if (!file) {
+          throw new Error("No viewable file is attached to this document yet.");
+        }
+        openBlob(file.name, file.blob);
+        return;
+      }
       const url = await store.getBinderDocumentFileUrl(doc.id);
       if (!url) {
         throw new Error("No viewable file is attached to this document yet.");
@@ -255,16 +300,92 @@ export function BinderTab({
       relationship: contact?.relationship ?? "",
       phone: contact?.phone ?? "",
       alternatePhone: contact?.alternatePhone ?? "",
+      address: contact?.address ?? "",
     });
     setEditingContact(true);
   };
 
+  const allDocuments = derived
+    ? derived.sections.flatMap((section) => section.items.map((entry) => entry.document))
+        .filter((doc): doc is BinderDocument => doc != null)
+    : [];
+  const itemLabels = new Map(
+    (derived?.sections ?? []).flatMap((section) => section.items.map((entry) => [entry.item.key, entry.item.label] as const)),
+  );
+
+  /** T569: the secure-link line under an identity row (request, its state, send again). */
+  const renderRequest = (row: DerivedBinderItem) => {
+    const target = binderRequestField(row.item.key);
+    if (!target || !requests.available || readOnly) return null;
+    const existing = requests.requestFor(row.item.key);
+    const linkHere = requests.link?.itemKey === row.item.key ? requests.link : null;
+    if (!existing && row.satisfied) return null;
+    return (
+      <div className="binder-request">
+        {existing ? (
+          <DocumentRequestSummary
+            row={existing}
+            busy={requests.busy}
+            showName={false}
+            onResend={() => void requests.resend(row.item.key, existing.id)}
+            onRevoke={() => void requests.revoke(row.item.key, existing.id)}
+          />
+        ) : (
+          <p className="hub-item-sub">
+            Ask {subject.fullName} for the {target.label} by private link. What they send stays in their
+            encrypted candidate profile.
+          </p>
+        )}
+        {existing?.submitted_at && (
+          <p className="hub-item-sub">
+            Received by private link. It is kept in the encrypted candidate profile.{" "}
+            <button type="button" className="text-button" onClick={() => onJumpToTab("candidates")}>
+              <Users size={15} aria-hidden="true" /> Open in Candidates
+            </button>
+          </p>
+        )}
+        {!existing && (
+          <button type="button" className="hub-btn" disabled={requests.busy} onClick={() => void requests.request(row.item.key)}>
+            <Link2 size={15} aria-hidden="true" /> Request by private link
+          </button>
+        )}
+        {linkHere && (
+          <ShareLinkBox
+            link={linkHere.url}
+            label={`${linkHere.label} for ${subject.fullName}`}
+            emailTo={requests.email}
+            onCopy={() => {
+              void navigator.clipboard.writeText(linkHere.url).then(
+                () => setNotice("Link copied."),
+                () => setNotice("Select the link and copy it."),
+              );
+            }}
+            onHide={requests.hideLink}
+          />
+        )}
+      </div>
+    );
+  };
+
   const renderItemActions = (row: DerivedBinderItem) => {
     const item = row.item;
-    if (item.kind === "document") {
+    const misfiled = !row.document && !row.satisfied && item.kind === "certificate"
+      ? misfiledCopyFor(item, allDocuments)
+      : null;
+    if (walletCapableItem(item)) {
       const doc = row.document;
       return (
         <div className="binder-actions">
+          {item.kind === "certificate" && canReadCerts && (
+            <button className="hub-btn" onClick={() => setShowCerts(true)}>
+              <Eye size={15} /> Certificates of record
+            </button>
+          )}
+          {misfiled && canUpload && (
+            <button className="hub-btn" disabled={busy} onClick={() => copyIntoSlot(row, misfiled)}>
+              <ArrowRightLeft size={15} aria-hidden="true" /> Use {misfiled.fileName} here
+            </button>
+          )}
           {doc && (
             <button
               className="hub-btn"
@@ -302,18 +423,22 @@ export function BinderTab({
                   Obtained
                   <input
                     type="date"
-                    value={obtainedDates[item.key] ?? doc?.obtainedOn ?? ""}
+                    value={obtainedDateShown(obtainedDates[item.key], doc)}
+                    disabled={busy || !canEditObtainedDate(doc, canUpload, canVerify)}
                     onChange={(e) =>
                       setObtainedDates((prev) => ({
                         ...prev,
                         [item.key]: e.target.value,
                       }))
                     }
+                    onBlur={() => {
+                      if (doc) saveObtainedDate(doc, item.key);
+                    }}
                   />
                 </label>
               )}
               <label className="hub-btn binder-upload">
-                <Upload size={15} /> {doc ? "Replace" : "Upload"}
+                <Upload size={15} /> {doc ? "Replace" : item.kind === "certificate" ? "Upload a copy" : "Upload"}
                 <input
                   type="file"
                   accept="application/pdf,image/png,image/jpeg"
@@ -411,14 +536,24 @@ export function BinderTab({
         )}
       </div>
 
-      {error && (
+      {(error || requests.error) && (
         <div className="hub-error" role="alert">
-          {error}
+          {error || requests.error}
         </div>
       )}
+      {notice && (
+        <p className="binder-awaiting" role="status">
+          {notice}
+        </p>
+      )}
 
-      {loading || !derived || !binder ? (
+      {loading ? (
         <p>Loading binder…</p>
+      ) : !derived || !binder ? (
+        // T745: the read failed (the alert above says why).
+        <button type="button" className="hub-btn" onClick={() => setReloadKey((n) => n + 1)}>
+          Try again
+        </button>
       ) : (
         <>
           <div className="binder-head">
@@ -452,6 +587,17 @@ export function BinderTab({
             )}
             {readOnly && <p className="binder-awaiting">Read-only — auditor view</p>}
           </div>
+          <div className="print-download-row">
+            <PrintDownloadButtons
+              key={subjectId}
+              what={`${subject.fullName}'s binder`}
+              className="hub-btn"
+              load={() => binderFile(
+                { agencyName: session.agencyName, logoUrl: workspace?.branding?.logoUrl },
+                { staffName: subject.fullName, roleKey: subject.roleKey, derived },
+              )}
+            />
+          </div>
 
           {derived.sections.map(({ section, items, satisfied, total, optional, informational }) => (
             <div className="binder-section" key={section.key}>
@@ -460,7 +606,9 @@ export function BinderTab({
                 <span className="binder-section-count">
                   {informational > 0
                     ? "File records — not counted in completeness"
-                    : `${satisfied} of ${total} complete${
+                    : total === 0 && optional > 0
+                      ? "Optional — tracked, not counted in completeness"
+                      : `${satisfied} of ${total} complete${
                         optional > 0 ? ` · ${optional} optional` : ""
                       }`}
                 </span>
@@ -476,6 +624,16 @@ export function BinderTab({
                         )}
                       </span>
                       <span className="hub-item-sub">{row.note}</span>
+                      {!row.document && !row.satisfied && row.item.kind === "certificate" && (() => {
+                        const misfiled = misfiledCopyFor(row.item, allDocuments);
+                        return misfiled ? (
+                          <span className="hub-item-sub binder-misfiled" role="note">
+                            {misfiled.fileName} is filed under {itemLabels.get(misfiled.itemKey) ?? "another item"}. If it
+                            is the {row.item.label.toLowerCase()}, use it here.
+                          </span>
+                        ) : null;
+                      })()}
+                      {renderRequest(row)}
                       {row.document && (
                         <span className="hub-item-sub">
                           {row.document.fileName} · uploaded by{" "}
@@ -550,6 +708,16 @@ export function BinderTab({
                         ...f,
                         alternatePhone: e.target.value,
                       }))
+                    }
+                  />
+                </label>
+                <label>
+                  Address (optional)
+                  <input
+                    value={contactForm.address ?? ""}
+                    autoComplete="off"
+                    onChange={(e) =>
+                      setContactForm((f) => ({ ...f, address: e.target.value }))
                     }
                   />
                 </label>

@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(41);
+select plan(43);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -24,6 +24,14 @@ insert into hr_staff_permission_grants(agency_id,staff_id,permission_key,granted
  ('a5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','hub.remote_punch','d5100000-0000-0000-0000-000000000002');
 insert into hr_kiosk_tokens(agency_id,site_id,label,token_hash,created_by) values
  ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','Front desk',encode(extensions.digest('tc-kiosk','sha256'),'hex'),'d5100000-0000-0000-0000-000000000002');
+-- T262: a kiosk punch needs a clock pass from a verified sign-in. These two
+-- stand in for sign-ins on the days the kiosk punches below are dated.
+insert into private.hr_kiosk_clock_passes(pass_hash,agency_id,site_id,token_id,staff_id,issued_at,expires_at)
+select encode(extensions.digest(x.pass,'sha256'),'hex'), t.agency_id, t.site_id, t.id,
+       'd5100000-0000-0000-0000-000000000001', x.at, x.at + interval '15 minutes'
+from hr_kiosk_tokens t,
+     (values ('tc-pass-2', (current_date-2)::timestamptz), ('tc-pass-4', (current_date-4)::timestamptz)) x(pass, at)
+where t.token_hash = encode(extensions.digest('tc-kiosk','sha256'),'hex');
 insert into hr_pay_periods(id,agency_id,starts_on,ends_on,status) values
  ('e5100000-0000-0000-0000-000000000001','a5100000-0000-0000-0000-000000000001','2026-09-13','2026-09-26','open'),
  ('e5100000-0000-0000-0000-000000000002','a5100000-0000-0000-0000-000000000001',current_date-30,current_date+30,'locked');
@@ -62,11 +70,26 @@ select lives_ok($$select request_punch_correction('e5100000-0000-0000-0000-00000
 select is((select staff_id from hr_punch_corrections where reason='Flagged'), 'd5100000-0000-0000-0000-000000000001'::uuid, 'as a request on that person''s time');
 select is((select (approve_punch_as_is('e5100000-0000-0000-0000-000000000021','Looked right')).status), 'approved', 'HR approves a punch as-is');
 select is((select punched_at from hr_punches where id='e5100000-0000-0000-0000-000000000021'), '2026-09-14T12:45:00Z'::timestamptz, 'and the punch does not change');
-select lives_ok($$update hr_timecard_approvals set status='approved' where id='e5100000-0000-0000-0000-000000000011'$$, 'HR approves a timecard');
+-- Time exception system (20261218213000): the Sep 14 clock-in plus the
+-- approved missed punch's Sep 15 clock-in leave a double clock-in — a pending
+-- critical exception — so the approval carries an explicit override note.
+-- (T459: the approval carries the hours reviewed — the Sep 15 missed-punch
+-- shift; a 0.00 h timecard is never approved.)
+select lives_ok($$update hr_timecard_approvals set status='approved', approved_minutes=480,
+  approved_punch_ids=(select array_agg(id) from hr_punches where staff_id='d5100000-0000-0000-0000-000000000001'
+    and punched_at >= '2026-09-13T05:00:00Z' and punched_at < '2026-09-27T05:00:00Z'),
+  exception_override_note='Double clock-in checked against the house log'
+  where id='e5100000-0000-0000-0000-000000000011'$$, 'HR approves a timecard (naming the punches reviewed)');
 select is((select decided_by from hr_timecard_approvals where id='e5100000-0000-0000-0000-000000000011'), 'd5100000-0000-0000-0000-000000000003'::uuid, 'The server records who decided');
-select throws_ok($$update hr_punches set note='x' where id='e5100000-0000-0000-0000-000000000021'$$, 'P0001', null, 'Approved time cannot be edited');
-select throws_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000033'$$, 'P0001', null, 'nor changed through a correction');
-select throws_ok($$update hr_timecard_approvals set status='changes_requested' where id='e5100000-0000-0000-0000-000000000011'$$, 'P0001', null, 'Returning an approved card needs a reason');
+-- T136: approved time is no longer refused or absorbed — a change becomes an
+-- amendment and the approval keeps its own snapshot.
+select lives_ok($$update hr_punches set punched_at='2026-09-14T12:30:00Z' where id='e5100000-0000-0000-0000-000000000021'$$, 'A change to approved time is recorded');
+select is((select amendment_status from hr_timecard_approvals where id='e5100000-0000-0000-0000-000000000011'), 'open', 'as an amendment to the approved timecard');
+select ok((select (e->>'punched_at')::timestamptz = '2026-09-14T12:45:00Z'::timestamptz
+  from hr_timecard_approvals a, jsonb_array_elements(a.approved_punches) e
+  where a.id='e5100000-0000-0000-0000-000000000011' and e->>'id'='e5100000-0000-0000-0000-000000000021'), 'while the approval keeps the reviewed time');
+select lives_ok($$update hr_punch_corrections set status='approved' where id='e5100000-0000-0000-0000-000000000033'$$, 'A correction to approved time is an amendment too');
+select throws_ok($$update hr_timecard_approvals set status='changes_requested' where id='e5100000-0000-0000-0000-000000000011'$$, 'P0001', null, 'An approved card is settled: it cannot be returned for changes (T111)');
 reset role;
 
 -- The employee.
@@ -89,12 +112,12 @@ reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000001"}',true);
 set local role authenticated;
 select throws_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','in',current_date-3,'d5100000-0000-0000-0000-000000000001','kiosk_pin')$$, '42501', null, 'An employee cannot backdate a kiosk-marked punch into a locked period');
-select lives_ok($$select submit_kiosk_punch('tc-kiosk','d5100000-0000-0000-0000-000000000001','in',current_date-2,null,null,null,null,null,true)$$, 'A signed-in kiosk with a valid token still clocks in');
-select throws_ok($$select submit_kiosk_punch('wrong','d5100000-0000-0000-0000-000000000001','in',current_date-2,null,null,null,null,null,true)$$, 'P0001', null, 'but not with a wrong token');
+select lives_ok($$select submit_kiosk_punch('tc-kiosk','tc-pass-2','in',current_date-2,null,null,null,null,null,true)$$, 'A signed-in kiosk with a valid token still clocks in');
+select throws_ok($$select submit_kiosk_punch('wrong','tc-pass-2','in',current_date-2,null,null,null,null,null,true)$$, 'P0001', null, 'but not with a wrong token');
 reset role;
 select set_config('request.jwt.claims','{"role":"anon"}',true);
 set local role anon;
-select lives_ok($$select submit_kiosk_punch('tc-kiosk','d5100000-0000-0000-0000-000000000001','in',current_date-4,null,null,null,null,null,true)$$, 'A signed-out kiosk clocks in');
+select lives_ok($$select submit_kiosk_punch('tc-kiosk','tc-pass-4','in',current_date-4,null,null,null,null,null,true)$$, 'A signed-out kiosk clocks in');
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
 set local role authenticated;
@@ -127,7 +150,11 @@ select throws_ok($$update hr_punch_corrections set status='approved' where id='e
 select throws_ok($$select decide_missed_punch_report('e5100000-0000-0000-0000-000000000042', true)$$, 'P0001', null, 'nor their own missed punch');
 select throws_ok($$select approve_punch_as_is('e5100000-0000-0000-0000-000000000022','Mine')$$, 'P0001', null, 'nor approve their own punch as-is');
 select throws_ok($$update hr_punches set note='x' where id='e5100000-0000-0000-0000-000000000022'$$, 'P0001', null, 'nor edit their own punch');
-update hr_pay_periods set status='open' where id='e5100000-0000-0000-0000-000000000002';
+reset role;
+-- D64: reopening is HR's by default (payroll.reopen_period), with a reason.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d5100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+update hr_pay_periods set status='open', reopen_reason='Late correction' where id='e5100000-0000-0000-0000-000000000002';
 reset role;
 set local role service_role;
 select is((select count(*)::int from audit_events where action='payroll.period_status' and target_id='e5100000-0000-0000-0000-000000000002'), 1, 'Reopening a period is recorded');

@@ -10,6 +10,7 @@ import {
   shiftTimeLabel,
   staffPicksForShift,
   weekDayShifts,
+  weekShiftsByHouse,
   yourShiftText,
   type SchedStaffChoice,
 } from "./scheduling";
@@ -313,4 +314,28 @@ test("the strip text caps the still-to-do names and counts the rest", () => {
     acc({ state: "upcoming", totalDue: 2, doneCount: 0, missingItems: [{ id: "m1", kind: "menu", label: "Dinner record — Morgan Pruitt", dueAt: FRI_START, done: false }] }),
   );
   assert.match(upcoming.detail, /^0 of 2 done · Due on this shift: /);
+});
+
+test("T724: the week's shifts are counted per house, the way Team Schedule counts them", () => {
+  const dates = ["2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31"];
+  const sites = [
+    { id: CEDAR, name: "Cedar House" },
+    { id: WILLOW, name: "Willow House" },
+  ];
+  const { houses, noHouse } = weekShiftsByHouse({
+    sites,
+    dates,
+    shifts: [
+      shift({ id: "a", siteId: WILLOW }),
+      shift({ id: "b", siteId: WILLOW, status: "scheduled" }),
+      shift({ id: "c", siteId: WILLOW, status: "cancelled" }),
+      // Read for its spill into the week, but works the week after.
+      shift({ id: "d", siteId: WILLOW, startsAt: "2026-11-01T14:00:00.000Z", endsAt: "2026-11-01T22:00:00.000Z" }),
+      shift({ id: "e", siteId: null }),
+      // A house this person cannot see is never named or counted.
+      shift({ id: "f", siteId: "site-elsewhere" }),
+    ],
+  });
+  assert.deepEqual(houses.map((house) => [house.name, house.count]), [["Cedar House", 0], ["Willow House", 2]]);
+  assert.equal(noHouse, 1);
 });
