@@ -52,7 +52,8 @@
 .house-gps-pin-summary > div { min-width: 0; flex: 1 1 16rem; }
 .house-gps-pin-name { margin: 0; font-size: 1.0625rem; font-weight: 700; color: var(--text); }
 .house-gps-pin-line { margin: 4px 0 0; font-size: 0.9375rem; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
-.house-gps-pin-line a { color: var(--color-moss-deep); font-weight: 600; }
+.house-gps-pin-line a { display: inline-flex; align-items: center; min-height: var(--tap-min, 48px); color: var(--color-moss-deep); font-weight: 600; }
+.house-gps-pin-summary .button { min-height: var(--tap-min, 48px); }
 .house-gps-pin-status { display: inline-block; margin: 8px 0 0; padding: 4px 12px; border-radius: var(--radius-pill); font-size: 0.875rem; font-weight: 700; }
 .house-gps-pin-status.is-on { color: var(--color-status-good); background: var(--color-status-good-bg); }
 .house-gps-pin-status.is-off { color: var(--color-status-due); background: var(--color-status-due-bg); }
@@ -64,6 +65,6 @@
 .house-gps-pin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 10px; }
 .house-gps-pin-fields label, .house-gps-pin-radius { display: grid; gap: 4px; font-weight: 600; font-size: 0.9375rem; color: var(--text); }
 .house-gps-pin-fields input, .house-gps-pin-radius select { min-height: var(--tap-min, 48px); font: inherit; font-size: 1rem; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--white); color: var(--text); max-width: 20rem; }
-.house-gps-pin-lock { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; font-weight: 600; font-size: 0.9375rem; color: var(--text); cursor: pointer; }
+.house-gps-pin-lock { display: flex; align-items: flex-start; gap: 12px; min-height: var(--tap-min, 48px); font-weight: 600; font-size: 0.9375rem; color: var(--text); cursor: pointer; }
 .house-gps-pin-lock input[type="checkbox"] { width: 24px; height: 24px; flex: none; margin: 0; accent-color: var(--color-moss-deep); }
 .house-gps-pin-lock small { display: block; font-weight: 400; color: var(--muted); }

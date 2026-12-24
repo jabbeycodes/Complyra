@@ -7864,6 +7864,8 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.client.rpc("clock_location_required", {
       p_agency_id: session.agencyId,
     });
+    // Until the migration is applied there is no lock, so nobody is asked.
+    if (error && isMissingRpc(error)) return { required: false, houses: [] };
     throwIf(error, "Could not check GPS clock-in.");
     // The database decides the punch itself (hr_punches_b_geofence), so the
     // house list stays on the server.

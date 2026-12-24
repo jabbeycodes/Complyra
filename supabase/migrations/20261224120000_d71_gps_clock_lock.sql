@@ -24,12 +24,12 @@
 --        - Clock-in (and a transfer, judged against its destination house)
 --          outside: refused — "You look about X from {house}. Clock in when
 --          you arrive at the house."
---        - Clock-in with no fix (location denied / unavailable, or accuracy
---          worse than 500 m): refused, pointing to the kiosk or a missed-punch
---          report.
---        - Clock-out outside, or with no fix: accepted and stored, flagged
---          (exception_flags outside_geofence / no_location) into the #495
---          exception queue as a location exception.
+--        - Any punch with no fix (location denied / unavailable, or accuracy
+--          worse than 500 m): accepted and flagged no_location. A phone that
+--          cannot or may not share its location never blocks care work; the
+--          manager sees it in the exception queue instead.
+--        - Clock-out outside: accepted and stored, flagged outside_geofence.
+--          Both flags reach the #495 exception queue as location exceptions.
 --        - Android mock location (location_mock = true): accepted, flagged
 --          mock_location — never a hard block.
 --   3. EXEMPT: the kiosk (verification_method = 'kiosk_pin'), and every
@@ -49,6 +49,11 @@
 --      now returns core + location rows, so the queue read, acknowledgment,
 --      auto-resolve and the approval gate all see them unchanged. Non-critical
 --      — a location exception never blocks timecard approval.
+--      public.list_time_exceptions is wrapped the same way, to add the
+--      distance and the punch kind to those rows.
+--   6. AUDIT. A flagged punch writes timeclock.location_flagged to Activity
+--      (distance and house, never coordinates), and the location columns and
+--      flags cannot be changed after the punch is written.
 --
 -- Distance is plain haversine on double precision (mean Earth radius
 -- 6,371,008.8 m) — no PostGIS dependency for a single point-to-point check at
@@ -167,7 +172,7 @@ as $$
   end;
 $$;
 
--- Plain refusals. Mirrors: GEOFENCE_* in src/data/geofence.ts.
+-- The plain refusal. Mirror: geofenceOutsideMessage in src/data/geofence.ts.
 create or replace function private.geofence_outside_message(p_meters double precision, p_house text)
 returns text
 language sql
@@ -175,14 +180,6 @@ immutable
 as $$
   select format('You look about %s from %s. Clock in when you arrive at the house.',
     private.describe_distance(p_meters), coalesce(nullif(btrim(p_house), ''), 'the house'));
-$$;
-
-create or replace function private.geofence_no_fix_message()
-returns text
-language sql
-immutable
-as $$
-  select 'We could not find your location, so this phone cannot clock you in. Turn on location for ComplyRer and try again at the house, or clock in on the house kiosk, or send a missed-punch report.'::text;
 $$;
 
 -- ----------------------------------------------------------------------------
@@ -333,14 +330,12 @@ begin
     return new;
   end if;
 
-  if v_is_in then
-    if not v_has_fix then
-      raise exception '%', private.geofence_no_fix_message() using errcode = 'P0001';
-    end if;
+  if v_is_in and v_has_fix then
     raise exception '%', private.geofence_outside_message(v_best_d, v_best_name) using errcode = 'P0001';
   end if;
 
-  -- Clock-out is softer: kept, and flagged for the manager.
+  -- A clock-out away from the house, or any punch without a location: kept,
+  -- and flagged for the manager.
   new.exception_flags := array_append(
     new.exception_flags,
     case when v_has_fix then 'outside_geofence' else 'no_location' end
@@ -356,7 +351,9 @@ for each row execute function private.enforce_punch_geofence();
 
 -- The location columns are evidence of where a punch was taken: they never
 -- change after the punch is written (a manager edit changes the time, not
--- where the phone was).
+-- where the phone was). The location flags are frozen with them, so an edit
+-- cannot quietly take a punch out of the exception queue; other flags still
+-- change.
 create or replace function private.freeze_punch_location()
 returns trigger
 language plpgsql
@@ -368,6 +365,13 @@ begin
   new.distance_m := old.distance_m;
   new.geofence_site_id := old.geofence_site_id;
   new.location_mock := old.location_mock;
+  new.exception_flags := array(
+    select f from unnest(coalesce(new.exception_flags, '{}'::text[])) f
+    where f not in ('outside_geofence', 'no_location', 'mock_location')
+  ) || array(
+    select f from unnest(coalesce(old.exception_flags, '{}'::text[])) f
+    where f in ('outside_geofence', 'no_location', 'mock_location')
+  );
   return new;
 end;
 $$;
@@ -376,6 +380,47 @@ revoke all on function private.freeze_punch_location() from public;
 drop trigger if exists hr_punches_b_geofence_frozen on public.hr_punches;
 create trigger hr_punches_b_geofence_frozen before update on public.hr_punches
 for each row execute function private.freeze_punch_location();
+
+-- A flagged punch is in Activity with the distance and the house. The clock-in
+-- itself is already there (hr_punches_audit_clock), so an ordinary punch adds
+-- nothing. No coordinates: Activity has a wider audience than the punch row.
+create or replace function private.audit_punch_location()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_staff text;
+  v_house text;
+  v_where text;
+begin
+  select nullif(btrim(full_name), '') into v_staff from public.profiles where id = new.staff_id;
+  select nullif(btrim(name), '') into v_house from public.sites where id = new.geofence_site_id;
+  v_where := case
+    when 'no_location' = any(new.exception_flags)
+      then format('with no location shared (%s)', coalesce(v_house, 'no house set'))
+    when new.distance_m is not null
+      then format('about %s from %s', private.describe_distance(new.distance_m), coalesce(v_house, 'the house'))
+    else 'from a phone'
+  end;
+  insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
+  values (new.agency_id, new.staff_id, 'timeclock.location_flagged', 'hr_punch', new.id,
+    format('%s %s %s%s.', coalesce(v_staff, 'A staff member'),
+      case new.kind when 'in' then 'clocked in' when 'out' then 'clocked out' else 'transferred' end,
+      v_where,
+      case when 'mock_location' = any(new.exception_flags) then ' (simulated location)' else '' end),
+    jsonb_build_object('staff_id', new.staff_id, 'kind', new.kind, 'site_id', new.geofence_site_id,
+      'distance_m', new.distance_m, 'flags', to_jsonb(new.exception_flags)));
+  return null;
+end;
+$$;
+revoke all on function private.audit_punch_location() from public;
+
+drop trigger if exists hr_punches_audit_location on public.hr_punches;
+create trigger hr_punches_audit_location after insert on public.hr_punches
+for each row when (new.exception_flags && array['outside_geofence', 'no_location', 'mock_location']::text[])
+execute function private.audit_punch_location();
 
 -- ----------------------------------------------------------------------------
 -- 6. For the Time Clock screen: ask for location only when it decides the
@@ -623,6 +668,40 @@ as $$
 $$;
 revoke all on function private.derive_time_exceptions(uuid, date, date, uuid) from public, anon, authenticated;
 
+-- The queue read, with where the punch was taken. The scope checks stay in the
+-- original function, untouched: this only adds the distance and the punch kind
+-- to the location rows it already decided the caller may see.
+do $$
+begin
+  if to_regprocedure('private.list_time_exceptions_core(date, date)') is null then
+    alter function public.list_time_exceptions(date, date) rename to list_time_exceptions_core;
+    alter function public.list_time_exceptions_core(date, date) set schema private;
+  end if;
+end
+$$;
+revoke all on function private.list_time_exceptions_core(date, date) from public, anon, authenticated;
+
+create or replace function public.list_time_exceptions(p_from date, p_to date)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select core.payload || jsonb_build_object('derived', coalesce((
+    select jsonb_agg(
+      case when d.e ->> 'kind' in ('away_from_house', 'no_location', 'mock_location')
+        then d.e || jsonb_build_object('punch_kind', hp.kind, 'distance_m', hp.distance_m)
+        else d.e end
+      order by d.n)
+    from jsonb_array_elements(core.payload -> 'derived') with ordinality as d(e, n)
+    left join public.hr_punches hp on hp.id = (d.e ->> 'punch_id')::uuid
+  ), '[]'::jsonb))
+  from (select private.list_time_exceptions_core(p_from, p_to) as payload) core;
+$$;
+revoke all on function public.list_time_exceptions(date, date) from public, anon;
+grant execute on function public.list_time_exceptions(date, date) to authenticated;
+
 alter table public.hr_time_exception_acks drop constraint if exists hr_time_exception_acks_kind;
 alter table public.hr_time_exception_acks add constraint hr_time_exception_acks_kind check (kind in (
   'missed_out', 'missed_in', 'extra_in', 'late_in', 'early_out',
@@ -645,7 +724,7 @@ as $$
     when 'offline_punch' then 'a punch recorded offline'
     when 'auto_clockout' then 'a clock-out set by the system'
     when 'away_from_house' then 'a clock-out away from the house'
-    when 'no_location' then 'a clock-out with no location'
+    when 'no_location' then 'a punch with no location'
     when 'mock_location' then 'a punch from a simulated location'
     else 'a time exception'
   end;
@@ -658,7 +737,9 @@ $$;
 do $$
 begin
   if to_regprocedure('private.derive_time_exceptions_core(uuid, date, date, uuid)') is null
-     or to_regprocedure('private.derive_time_exceptions(uuid, date, date, uuid)') is null then
+     or to_regprocedure('private.derive_time_exceptions(uuid, date, date, uuid)') is null
+     or to_regprocedure('private.list_time_exceptions_core(date, date)') is null
+     or to_regprocedure('public.list_time_exceptions(date, date)') is null then
     raise exception 'D71 guard: the exception derivation is missing';
   end if;
   if not exists (select 1 from pg_trigger where tgname = 'hr_punches_b_geofence'

@@ -1,6 +1,6 @@
 /**
  * D71 GPS clock-in — the geofence rules (TS statement), their parity with
- * the database half (20261220150000_d71_gps_clock_lock.sql), the local store
+ * the database half (20261224120000_d71_gps_clock_lock.sql), the local store
  * mirror, and the local API's pin admin. Generic fixtures, fake ids.
  *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/data/geofence.test.ts
@@ -10,13 +10,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
-  GEOFENCE_NO_FIX_MESSAGE,
   NO_FIX_ACCURACY_M,
   describeDistance,
   evaluatePunchGeofence,
   geofenceOutsideMessage,
   haversineMeters,
   locationRequiredFor,
+  punchLocationWords,
   validateHousePin,
   type GeofenceHouse,
 } from "./geofence";
@@ -28,12 +28,13 @@ import {
   throwPunchRefusal,
 } from "./hrStore";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { HostedApi } from "./hostedApi";
 import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
 
 const SQL = readFileSync(
-  new URL("../../supabase/migrations/20261220150000_d71_gps_clock_lock.sql", import.meta.url),
+  new URL("../../supabase/migrations/20261224120000_d71_gps_clock_lock.sql", import.meta.url),
   "utf8",
 );
 
@@ -109,13 +110,16 @@ describe("evaluatePunchGeofence", () => {
     assert.equal(evaluatePunchGeofence({ kind: "in", fix: { lat: north(320), lng: LNG, accuracyM: 400 }, houses: [house()] }).outcome, "refuse");
   });
 
-  test("no fix or accuracy worse than 500 m: clock-in refused, pointing to the kiosk and the missed-punch report", () => {
-    for (const fix of [null, { lat: LAT, lng: LNG, accuracyM: NO_FIX_ACCURACY_M + 1 }]) {
-      const d = evaluatePunchGeofence({ kind: "in", fix, houses: [house()] });
-      assert.equal(d.outcome === "refuse" && d.message, GEOFENCE_NO_FIX_MESSAGE);
+  test("no fix or accuracy worse than 500 m: the clock-in is kept and flagged, never refused", () => {
+    for (const kind of ["in", "transfer"] as const) {
+      for (const fix of [null, { lat: north(9000), lng: LNG, accuracyM: NO_FIX_ACCURACY_M + 1 }]) {
+        const d = evaluatePunchGeofence({ kind, fix, houses: [house()] });
+        assert.equal(d.outcome, "accept");
+        assert.deepEqual(d.outcome === "accept" && d.flags, ["no_location"]);
+        assert.equal(d.distanceM, null);
+        assert.equal(d.geofenceSiteId, "house-a");
+      }
     }
-    assert.match(GEOFENCE_NO_FIX_MESSAGE, /kiosk/);
-    assert.match(GEOFENCE_NO_FIX_MESSAGE, /missed-punch report/);
   });
 
   test("clock-out is softer: kept and flagged", () => {
@@ -156,10 +160,25 @@ describe("evaluatePunchGeofence", () => {
   });
 });
 
+describe("where a punch was taken, in a manager's words", () => {
+  const p = (over: object) => ({ exceptionFlags: [] as string[], distanceM: null, ...over });
+  test("distance and house, never bare coordinates", () => {
+    assert.equal(punchLocationWords(p({ distanceM: 60 }), "Maple House"), "About 200 feet from Maple House");
+    assert.equal(punchLocationWords(p({ distanceM: 645, exceptionFlags: ["outside_geofence"] }), "Maple House"), "About 0.4 miles from Maple House");
+    assert.equal(punchLocationWords(p({ distanceM: 60 }), null), "About 200 feet from the house");
+  });
+  test("no location, a simulated location, and punches that never had one", () => {
+    assert.equal(punchLocationWords(p({ exceptionFlags: ["no_location"] }), "Maple House"), "No location shared");
+    assert.equal(punchLocationWords(p({ distanceM: 0, exceptionFlags: ["mock_location"] }), "Maple House"), "About 50 feet from Maple House (simulated location)");
+    assert.equal(punchLocationWords(p({}), "Maple House"), null);
+    assert.equal(punchLocationWords({}, null), null);
+  });
+});
+
 describe("the database half says the same thing", () => {
   test("wording, thresholds and defaults", () => {
     assert.ok(SQL.includes("You look about %s from %s. Clock in when you arrive at the house."));
-    assert.ok(SQL.includes(`'${GEOFENCE_NO_FIX_MESSAGE}'`), "no-fix message identical");
+    assert.ok(!SQL.includes("geofence_no_fix_message"), "the database never refuses for a missing location");
     assert.ok(SQL.includes("new.accuracy_m <= 500"), "500 m no-fix threshold");
     assert.ok(SQL.includes(`geofence_radius_m integer not null default ${DEFAULT_GEOFENCE_RADIUS_M}`));
     assert.ok(SQL.includes("check (geofence_radius_m between 50 and 1000)"));
@@ -223,6 +242,14 @@ describe("local store mirror", () => {
     );
     const all = await s.listPunches("staff-d71-outside", "2000-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z");
     assert.equal(all.length, 0);
+  });
+
+  test("location denied: the clock-in is saved and flagged", async () => {
+    const s = await store("denied");
+    const p = await s.clockIn(undefined, { fix: null, houses: [house()] });
+    assert.deepEqual(p.exceptionFlags, ["no_location"]);
+    assert.equal(p.punchLat ?? null, null);
+    assert.equal(p.geofenceSiteId, "house-a");
   });
 
   test("clock-out away from the house is kept and flagged", async () => {
@@ -368,5 +395,37 @@ describe("hosted store: the punch insert", () => {
     assert.ok(!("punch_lat" in inserts[1]));
     assert.equal(rows.length, 1);
     assert.equal(punch.kind, "in");
+  });
+});
+
+describe("hosted reads", () => {
+  const requirement = (result: unknown) =>
+    HostedApi.prototype.clockLocationRequirement.call({
+      requireSession: async () => ({ agencyId: "agency-h" }),
+      client: { rpc: async () => result },
+    } as unknown as HostedApi);
+
+  test("before the migration is applied nobody is asked for their location", async () => {
+    assert.deepEqual(
+      await requirement({ data: null, error: { code: "PGRST202", message: "Could not find the function public.clock_location_required" } }),
+      { required: false, houses: [] },
+    );
+    assert.deepEqual(await requirement({ data: true, error: null }), { required: true, houses: [] });
+    await assert.rejects(() => requirement({ data: null, error: { code: "500", message: "down" } }));
+  });
+
+  test("the exception queue carries the server's distance and which punch it was", async () => {
+    const row = {
+      key: "away_from_house:p1", kind: "away_from_house", severity: "non_critical", staff_id: "s1", site_id: "h1",
+      work_date: "2026-11-10", at: "2026-11-10T22:00:00Z", punch_id: "p1", punch_at: "2026-11-10T22:00:00Z",
+      punch_kind: "out", distance_m: 900,
+    };
+    const client = {
+      rpc: async () => ({ data: { derived: [row], acks: [], reports: [], names: { s1: "Staff One" }, site_names: { h1: "Maple House" } }, error: null }),
+    } as unknown as SupabaseClient;
+    const [ex] = await new SupabaseHrStore(client, "agency-h", "m1").listTimeExceptions({ from: "2026-11-10", to: "2026-11-10" });
+    assert.equal(ex.distanceM, 900);
+    assert.equal(ex.punchKind, "out");
+    assert.equal(ex.siteName, "Maple House");
   });
 });

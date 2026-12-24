@@ -145,7 +145,7 @@ describe("house pin form (jsdom)", () => {
         input: { latitude: 38.627005, longitude: -90.199401, radiusM: 250, gpsRequired: true, source: "geocoded" },
       },
     ]);
-    assert.match(saved[0], /Phone clock-in now works only at the house/);
+    assert.match(saved[0], /A phone that is away from the house can no longer clock in/);
     assert.match(host.textContent ?? "", /GPS lock is on/);
     await act(async () => root.unmount());
   });

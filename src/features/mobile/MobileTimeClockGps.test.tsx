@@ -19,7 +19,7 @@ const OUTSIDE = "You look about 0.4 miles from Maple House. Clock in when you ar
 function fakeStore(opts: { refuseIn?: string } = {}) {
   const punches: HrPunch[] = [];
   const sent: Array<{ kind: "in" | "out"; location: PunchLocationInput | undefined }> = [];
-  const add = (kind: "in" | "out"): HrPunch => {
+  const add = (kind: "in" | "out", location?: PunchLocationInput): HrPunch => {
     const p: HrPunch = {
       id: `p-${punches.length + 1}`,
       agencyId: "agency-d71",
@@ -30,6 +30,8 @@ function fakeStore(opts: { refuseIn?: string } = {}) {
       source: "hub",
       note: null,
       shiftId: null,
+      // The database flags a located punch that arrives without a fix.
+      exceptionFlags: location && !location.fix ? ["no_location"] : [],
     };
     punches.push(p);
     return p;
@@ -44,11 +46,11 @@ function fakeStore(opts: { refuseIn?: string } = {}) {
     async clockIn(_note?: string, location?: PunchLocationInput) {
       sent.push({ kind: "in", location });
       if (opts.refuseIn) throw new Error(opts.refuseIn);
-      return add("in");
+      return add("in", location);
     },
     async clockOut(_note?: string, location?: PunchLocationInput) {
       sent.push({ kind: "out", location });
-      return add("out");
+      return add("out", location);
     },
   } as unknown as HrStore;
   return { store, sent, punches };
@@ -60,6 +62,10 @@ const open = async (): Promise<ClockLocationRequirement> => ({ required: false, 
 const atHouse: PositionReader = async () => ({ coords: { latitude: 38.627, longitude: -90.1994, accuracy: 12 } });
 const deniedReader: PositionReader = async () => {
   throw { code: 1, message: "User denied Geolocation" };
+};
+
+const lostReader: PositionReader = async () => {
+  throw { code: 2, message: "Position unavailable" };
 };
 
 describe("Time clock — GPS lock (D71)", () => {
@@ -154,16 +160,33 @@ describe("Time clock — GPS lock (D71)", () => {
     await act(async () => root.unmount());
   });
 
-  it("location turned off: the clock-in never reaches the store; the kiosk and missed-punch report are named", async () => {
-    const { store, sent } = fakeStore();
-    const { host, root } = await renderMobile(store, locked, deniedReader);
-    await tap(host, "button.msh-button");
-    assert.equal(sent.length, 0);
-    const alert = host.querySelector('[role="alert"]')?.textContent ?? "";
-    assert.match(alert, /Location is turned off for ComplyRer/);
-    assert.match(alert, /kiosk/);
-    assert.match(alert, /missed-punch report/);
+  for (const [name, reader, words] of [
+    ["permission denied", deniedReader, /Location is off for ComplyRer/],
+    ["no signal", lostReader, /could not find where you are/],
+  ] as const) {
+    it(`${name}: the clock-in is saved, with a plain note and no error`, async () => {
+      const { store, sent, punches } = fakeStore();
+      const { host, root } = await renderMobile(store, locked, reader);
+      await tap(host, "button.msh-button");
+      assert.deepEqual(sent, [{ kind: "in", location: { fix: null, houses: [] } }]);
+      assert.equal(punches.length, 1);
+      assert.equal(host.querySelector('[role="alert"]'), null);
+      const note = host.querySelector('[role="status"]')?.textContent ?? "";
+      assert.match(note, /You are clocked in/);
+      assert.match(note, words);
+      await act(async () => root.unmount());
+    });
+  }
+
+  it("says why it asks for location before the person taps, and that saying no is allowed", async () => {
+    const { store } = fakeStore();
+    const { host, root } = await renderMobile(store, locked, atHouse);
+    assert.match(host.textContent ?? "", /only when you clock in or out/);
+    assert.match(host.textContent ?? "", /can still clock in/);
     await act(async () => root.unmount());
+    const plain = await renderMobile(store, open, atHouse);
+    assert.doesNotMatch(plain.host.textContent ?? "", /location/i);
+    await act(async () => plain.root.unmount());
   });
 
   it("no pin at the house: today's behaviour, location never read", async () => {
@@ -195,6 +218,31 @@ describe("Time clock — GPS lock (D71)", () => {
     void host;
   });
 
+  it("the Hub Time Clock tab also saves a clock-in with location off, and says so", async () => {
+    const { store, punches } = fakeStore();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        React.createElement(TimeClockTab, {
+          session,
+          store,
+          onChanged: () => {},
+          initialGrant: "allowed",
+          clockLocation: locked,
+          readLocation: deniedReader,
+        }),
+      );
+    });
+    await settle();
+    await tap(host, "button.hub-clock-btn");
+    assert.equal(punches.length, 1);
+    assert.equal(host.querySelector('[role="alert"]'), null);
+    assert.match(host.querySelector('[role="status"]')?.textContent ?? "", /Location is off for ComplyRer/);
+    await act(async () => root.unmount());
+  });
+
   it("the Hub Time Clock tab follows the same path", async () => {
     const { store, sent } = fakeStore({ refuseIn: OUTSIDE });
     const host = document.createElement("div");
@@ -217,5 +265,31 @@ describe("Time clock — GPS lock (D71)", () => {
     assert.equal(sent[0].location?.fix?.accuracyM, 12);
     assert.equal(host.querySelector('[role="alert"]')?.textContent, OUTSIDE);
     await act(async () => root.unmount());
+  });
+
+  it("a manager's punch list says where a phone punch was taken, in distance and house", async () => {
+    const { ManagerPunchPanel } = await import("../employeeHub/PunchEntry");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const punch = (id: string, over: Partial<HrPunch>): HrPunch => ({
+      id, agencyId: "a", siteId: null, staffId: STAFF, kind: "in", punchedAt: "2026-11-10T14:00:00Z", source: "hub", note: null, shiftId: null, ...over,
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(ManagerPunchPanel, {
+        store: {} as HrStore,
+        staffId: STAFF,
+        staffLabel: "Staff One",
+        siteNameOf: (id: string | null) => (id === "h1" ? "Maple House" : "Agency-wide"),
+        punches: [
+          punch("a", { distanceM: 60, geofenceSiteId: "h1", punchLat: 38.6, punchLng: -90.2 }),
+          punch("b", { exceptionFlags: ["no_location"], geofenceSiteId: "h1" }),
+          punch("c", { source: "kiosk" }),
+        ],
+        onSaved: () => {},
+      }),
+    );
+    assert.match(html, /About 200 feet from Maple House/);
+    assert.match(html, /No location shared/);
+    assert.equal(html.match(/from Maple House|No location shared/g)?.length, 2, "nothing invented for a kiosk punch");
+    assert.doesNotMatch(html, /38\.6|-90\.2/);
   });
 });

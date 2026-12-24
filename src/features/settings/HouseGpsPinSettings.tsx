@@ -15,8 +15,9 @@ import { capturePunchFix, type PositionReader } from "../../data/punchLocationCa
 import "./settings.css";
 
 /**
- * Settings → Homes: the house pin for GPS clock-in (D71). Phone clock-in
- * works only at the house once the pin is set and the lock is on. Offered to
+ * Settings → Homes: the house pin for GPS clock-in (D71). Once the pin is set
+ * and the lock is on, a phone that is away from the house cannot clock in; one
+ * that shares no location can, and is flagged for a manager. Offered to
  * holders of timeclock.manage_remote_punch (the same grantable permission as
  * the phone clock switch); the API and the database check again, and every
  * change is in Activity. The kiosk is never affected.
@@ -71,7 +72,7 @@ export default function HouseGpsPinSettings({
       input.latitude == null
         ? `House pin cleared for ${house.name}.`
         : input.gpsRequired
-          ? `House pin saved for ${house.name}. Phone clock-in now works only at the house.`
+          ? `House pin saved for ${house.name}. A phone that is away from the house can no longer clock in.`
           : `House pin saved for ${house.name}. The GPS lock is off.`,
     );
   }
@@ -81,9 +82,10 @@ export default function HouseGpsPinSettings({
       <span>
         <strong>GPS clock-in: the house pin</strong>
         <small>
-          With a pin, staff can clock in from their phone only when they are at
-          the house. Clock-outs away from the house are kept and flagged for a
-          manager. The house kiosk always works.
+          With a pin, a phone that is away from the house cannot clock in. If a
+          phone shares no location, the clock-in is kept and flagged for a
+          manager. Clock-outs away from the house are kept and flagged too. The
+          house kiosk always works.
         </small>
       </span>
       <div className="house-gps-pin-controls">

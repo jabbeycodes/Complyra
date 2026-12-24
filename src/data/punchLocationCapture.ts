@@ -8,7 +8,6 @@
  * gathers the fix and turns failures into plain words for the Time Clock.
  */
 import {
-  GEOFENCE_NO_FIX_MESSAGE,
   NO_FIX_ACCURACY_M,
   type ClockLocationRequirement,
   type PunchFix,
@@ -22,9 +21,9 @@ export type PunchFixResult =
   | { status: "denied" }
   | { status: "unavailable" };
 
-/** Plain words when location is turned off for the app. */
-export const LOCATION_DENIED_MESSAGE =
-  "Location is turned off for ComplyRer, so this phone cannot clock you in. Turn on location for ComplyRer in your phone's settings, or clock in on the house kiosk, or send a missed-punch report.";
+/** Shown by the clock button before the first tap: why, when, and that no is fine. */
+export const CLOCK_LOCATION_EXPLAINER =
+  "ComplyRer checks where your phone is only when you clock in or out, to confirm you are at the house. If you choose not to share it, you can still clock in and your manager will see that no location was shared.";
 
 /** The minimal position shape both the plugin and the browser return. */
 export interface RawPosition {
@@ -35,6 +34,12 @@ export type PositionReader = () => Promise<RawPosition>;
 
 /** How long to wait for a fix before giving up (ms). */
 export const PUNCH_FIX_TIMEOUT_MS = 15_000;
+/**
+ * The longest a punch waits in all. The device's own timeout covers finding
+ * the position, not the time a permission question sits unanswered, so
+ * without this an ignored question would hold up the clock-in for good.
+ */
+export const PUNCH_FIX_GIVE_UP_MS = 30_000;
 
 async function capacitorReader(): Promise<RawPosition> {
   const { Geolocation } = await import("@capacitor/geolocation");
@@ -65,9 +70,18 @@ function reportedMock(pos: RawPosition): boolean {
 }
 
 /** Read one fix. Never throws. */
-export async function capturePunchFix(read: PositionReader = capacitorReader): Promise<PunchFixResult> {
+export async function capturePunchFix(
+  read: PositionReader = capacitorReader,
+  giveUpMs = PUNCH_FIX_GIVE_UP_MS,
+): Promise<PunchFixResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const pos = await read();
+    const pos = await Promise.race([
+      read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("No answer in time")), giveUpMs);
+      }),
+    ]);
     const { latitude, longitude, accuracy } = pos.coords;
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return { status: "unavailable" };
     const fix: PunchFix = {
@@ -79,47 +93,53 @@ export async function capturePunchFix(read: PositionReader = capacitorReader): P
     return fix.accuracyM > NO_FIX_ACCURACY_M ? { status: "poor", fix } : { status: "ok", fix };
   } catch (err) {
     return isDenied(err) ? { status: "denied" } : { status: "unavailable" };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-export type PreparedPunchLocation =
-  | { ok: true; location: PunchLocationInput | undefined }
-  | { ok: false; message: string };
+export interface PreparedPunchLocation {
+  /** Undefined when no location was needed, so none was asked for. */
+  location: PunchLocationInput | undefined;
+  /** How the read went; null when no location was needed. */
+  status: PunchFixResult["status"] | null;
+}
 
 /**
- * Before a self phone / web punch: ask for location only when it decides
- * the punch. A clock-in with no usable fix stops here with plain words (the
- * database would refuse it anyway); a clock-out goes ahead without one and
+ * Before a self phone / web punch: ask for location only when it matters.
+ * This never stops a punch. Without a usable fix the punch goes ahead and
  * the database flags it for the manager.
  */
 export async function preparePunchLocation(input: {
-  kind: "in" | "out";
   requirement?: () => Promise<ClockLocationRequirement>;
   read?: PositionReader;
 }): Promise<PreparedPunchLocation> {
-  if (!input.requirement) return { ok: true, location: undefined };
+  if (!input.requirement) return { location: undefined, status: null };
   let need: ClockLocationRequirement;
-  let checkFailed = false;
   try {
     need = await input.requirement();
   } catch {
     // The check failed: try for a fix anyway and let the database decide.
     need = { required: true, houses: [] };
-    checkFailed = true;
   }
-  if (!need.required) return { ok: true, location: undefined };
+  if (!need.required) return { location: undefined, status: null };
   const result = await capturePunchFix(input.read);
-  if (result.status === "ok") {
-    return { ok: true, location: { fix: result.fix, houses: need.houses } };
-  }
-  if (input.kind === "out" || checkFailed) {
-    return {
-      ok: true,
-      location: { fix: result.status === "poor" ? result.fix : null, houses: need.houses },
-    };
-  }
-  return {
-    ok: false,
-    message: result.status === "denied" ? LOCATION_DENIED_MESSAGE : GEOFENCE_NO_FIX_MESSAGE,
-  };
+  const fix = result.status === "ok" || result.status === "poor" ? result.fix : null;
+  return { location: { fix, houses: need.houses }, status: result.status };
+}
+
+/**
+ * What to tell the person after a punch saved without a location. Read from
+ * the saved punch, so it says only what the manager will really see.
+ */
+export function missingLocationNote(
+  kind: "in" | "out",
+  status: PreparedPunchLocation["status"],
+  saved: { exceptionFlags?: readonly string[] | null },
+): string | null {
+  if (!saved.exceptionFlags?.includes("no_location")) return null;
+  const done = kind === "in" ? "You are clocked in." : "You are clocked out.";
+  return status === "denied"
+    ? `${done} Location is off for ComplyRer, so your manager will see that no location was shared. To share it next time, turn on location for ComplyRer in your phone's settings.`
+    : `${done} This phone could not find where you are, so your manager will see that no location was shared. There is nothing more you need to do.`;
 }

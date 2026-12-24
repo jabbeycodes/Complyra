@@ -245,6 +245,17 @@
   gap: 12px;
 }
 
+/* A plain note after a punch that worked (not an error). */
+.hub-clock-note {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
 .hub-clock-btn.clock-out {
   background: var(--color-clay);
 }

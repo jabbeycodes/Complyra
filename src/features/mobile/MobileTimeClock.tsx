@@ -15,7 +15,13 @@ import {
 } from "../employeeHub/kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
 import type { ClockLocationRequirement } from "../../data/geofence";
-import { preparePunchLocation, type PositionReader } from "../../data/punchLocationCapture";
+import {
+  CLOCK_LOCATION_EXPLAINER,
+  missingLocationNote,
+  preparePunchLocation,
+  type PositionReader,
+} from "../../data/punchLocationCapture";
+import { useClockLocationNeeded } from "../employeeHub/useClockLocationNeeded";
 import { centralTodayIso, formatCentralTime } from "./mar";
 
 /**
@@ -106,28 +112,29 @@ export default function MobileTimeClock({
   const clockedIn = view.clockedIn;
 
   const [locating, setLocating] = useState(false);
+  // D71: said after a punch that saved without a location.
+  const [locationNote, setLocationNote] = useState<string | null>(null);
+  const asksLocation = useClockLocationNeeded(clockLocation);
 
   const act = async () => {
     setBusy(true);
     setError("");
+    setLocationNote(null);
+    const kind = clockedIn ? "out" : "in";
     try {
-      // D71: read the location at the punch moment, only when it decides
-      // the punch. The database makes the decision either way.
+      // D71: read the location at the punch moment, only when a house asks
+      // for it. No location never stops the punch; the database decides.
       setLocating(Boolean(clockLocation));
       const prepared = await preparePunchLocation({
-        kind: clockedIn ? "out" : "in",
         requirement: clockLocation,
         read: readLocation,
       });
       setLocating(false);
-      if (!prepared.ok) {
-        setError(prepared.message);
-        return;
-      }
       const punch = clockedIn
         ? await store.clockOut(undefined, prepared.location)
         : await store.clockIn(undefined, prepared.location);
       setRingPunchId(punch.id);
+      setLocationNote(missingLocationNote(kind, prepared.status, punch));
       load();
     } catch (err) {
       setError(
@@ -145,7 +152,7 @@ export default function MobileTimeClock({
 
   return (
     <div>
-      <button type="button" className="msh-text-button" onClick={onBack}>
+      <button type="button" className="msh-text-button msh-clock-back" onClick={onBack}>
         ‹ My Hub
       </button>
       <h3 className="msh-pass-title">Time clock</h3>
@@ -185,6 +192,14 @@ export default function MobileTimeClock({
           <Clock size={18} aria-hidden="true" />{" "}
           {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock out" : "Clock in"}
         </button>
+      )}
+      {locationNote ? (
+        <p className="msh-note" role="status">
+          {locationNote}
+        </p>
+      ) : (
+        asksLocation &&
+        (grant === "allowed" || grant === "unknown") && <p className="msh-empty">{CLOCK_LOCATION_EXPLAINER}</p>
       )}
       <h4 className="msh-pass-title">Today's punches</h4>
       {loading ? (

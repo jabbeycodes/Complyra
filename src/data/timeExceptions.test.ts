@@ -133,16 +133,25 @@ describe("deriveTimeExceptions — the shared fixture", () => {
         geofenceSiteId: HOME_A,
         distanceM: 900,
       }),
-      punch("g3", "dsp-b", HOME_B, "in", "2026-11-10T14:00:00Z"),
-      punch("g4", "dsp-b", HOME_B, "out", "2026-11-10T22:00:00Z", { exceptionFlags: ["no_location"] }),
+      punch("g3", "dsp-b", HOME_B, "in", "2026-11-10T14:00:00Z", { exceptionFlags: ["no_location"] }),
+      punch("g4", "dsp-b", HOME_B, "out", "2026-11-10T22:00:00Z"),
     ];
     const rows = deriveTimeExceptions({ punches: day, shifts: [], reports: [], nowIso: NOW, from: "2026-11-10", to: "2026-11-10" });
-    assert.deepEqual(rows.map((r) => r.key).sort(), ["away_from_house:g2", "mock_location:g1", "no_location:g4"]);
+    assert.deepEqual(rows.map((r) => r.key).sort(), ["away_from_house:g2", "mock_location:g1", "no_location:g3"]);
     assert.ok(rows.every((r) => r.severity === "non_critical"));
     assert.equal(rows.find((r) => r.kind === "away_from_house")!.siteId, HOME_A, "a hub punch is scoped to the house it was checked against");
     assert.ok(!CRITICAL_KINDS.includes("away_from_house"));
     assert.equal(
-      describeTimeException({ ...rows.find((r) => r.kind === "away_from_house")!, report: null }),
+      describeTimeException({ ...rows.find((r) => r.kind === "away_from_house")!, report: null, siteName: "Maple House" }),
+      "Clocked out at 4:00 PM, about 0.6 miles from Maple House.",
+    );
+    assert.equal(
+      describeTimeException({ ...rows.find((r) => r.kind === "no_location")!, report: null }),
+      "Clocked in at 8:00 AM. The phone did not share a location.",
+    );
+    // An acknowledged row whose punch is gone has no distance to give.
+    assert.equal(
+      describeTimeException({ ...rows.find((r) => r.kind === "away_from_house")!, report: null, distanceM: null }),
       "Clocked out at 4:00 PM away from the house.",
     );
   });
@@ -287,10 +296,10 @@ describe("rules both stores and the database share", () => {
   });
 
   it("the database half carries the same kinds, keys and windows", () => {
-    // D71 (20261220150000) adds the location kinds on top of the #495 derivation.
+    // D71 (20261224120000) adds the location kinds on top of the #495 derivation.
     const sql =
       readFileSync(new URL("../../supabase/migrations/20261218213000_time_exception_system.sql", import.meta.url), "utf8") +
-      readFileSync(new URL("../../supabase/migrations/20261220150000_d71_gps_clock_lock.sql", import.meta.url), "utf8");
+      readFileSync(new URL("../../supabase/migrations/20261224120000_d71_gps_clock_lock.sql", import.meta.url), "utf8");
     for (const kind of Object.keys(TIME_EXCEPTION_KINDS)) assert.ok(sql.includes(`'${kind}'::text`), `${kind} derived in SQL`);
     for (const prefix of ["missed_out:", "missed_in:", "extra_in:", "late_in:", "early_out:", "offline:", "auto_clockout:", "over_schedule:", "report:"]) {
       assert.ok(sql.includes(`'${prefix}'`), `${prefix} key in SQL`);

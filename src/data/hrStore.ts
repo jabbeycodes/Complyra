@@ -1210,6 +1210,8 @@ function mapDerivedTimeException(r: Record<string, unknown>): DerivedTimeExcepti
     shiftEndsAt: str(r.shift_ends_at),
     workedMinutes: num(r.worked_minutes),
     scheduledMinutes: num(r.scheduled_minutes),
+    // D71: on location rows only.
+    ...("distance_m" in r ? { distanceM: num(r.distance_m), punchKind: str(r.punch_kind) as HrPunch["kind"] | null } : {}),
   };
 }
 

@@ -1,0 +1,118 @@
+import { test, expect, type Page } from "./fixtures";
+
+/**
+ * D71 GPS clock-in with the browser's real location permission: HR pins the
+ * house, then a staff member clocks in from a phone with location allowed,
+ * refused, not found, and away from the house. Demo sign-ins only.
+ */
+const HR = "tanya.brooks";
+const STAFF = { username: "casey.adams", id: "00000000-0000-4000-8000-000000000206" };
+const WILLOW = { id: "00000000-0000-4000-8000-000000000012", name: "Willow House" };
+const AT_HOUSE = { latitude: 38.627, longitude: -90.1994, accuracy: 12 };
+const AWAY = { latitude: 38.6328, longitude: -90.1994, accuracy: 12 };
+
+async function signIn(page: Page, username: string) {
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill(username);
+  await page.locator('input[autocomplete="current-password"]').fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByLabel("Provider code")).toBeHidden({ timeout: 15_000 });
+  await page
+    .getByRole("dialog", { name: "Interactive demo tour" })
+    .waitFor({ state: "visible", timeout: 2_000 })
+    .catch(() => undefined);
+  await page.keyboard.press("Escape");
+}
+
+/** HR types the Willow House pin on Settings → Homes, then signs out. */
+async function pinTheHouse(page: Page) {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("complyrer.viewMode", "desktop"));
+  await signIn(page, HR);
+  await page.locator(".sidebar").getByRole("button", { name: "Settings", exact: true }).click();
+  // Homes starts open for some roles: open it only when it is closed.
+  const homes = page.getByRole("button", { name: /^Homes.*Per site/s });
+  if ((await homes.getAttribute("aria-expanded")) !== "true") await homes.click();
+  await page.getByRole("button", { name: `Set pin for ${WILLOW.name}` }).click();
+  const form = page.getByRole("form", { name: `House pin for ${WILLOW.name}` });
+  await form.getByLabel("Latitude").fill(String(AT_HOUSE.latitude));
+  await form.getByLabel("Longitude").fill(String(AT_HOUSE.longitude));
+  await form.getByRole("button", { name: "Save pin" }).click();
+  await expect(page.getByText("GPS lock is on")).toBeVisible();
+  await page.locator(".topbar").getByRole("button", { name: /profile|account|tanya/i }).first().click();
+  await page.getByRole("button", { name: /Sign out/ }).first().click();
+  await expect(page.getByLabel("Provider code")).toBeVisible();
+}
+
+async function openPhoneClock(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 780 });
+  await page.evaluate(
+    ({ user, site }) => {
+      localStorage.setItem("complyrer.viewMode", "mobile");
+      localStorage.setItem(`complyrer.mobileSite.${user}`, site);
+    },
+    { user: STAFF.id, site: WILLOW.id },
+  );
+  await signIn(page, STAFF.username);
+  // The phone clock is a per-person permission; the demo grants it here.
+  await page.goto("/#/hub");
+  await page.getByRole("button", { name: /My Hub/ }).first().click();
+  await page.getByRole("button", { name: /Time clock/i }).first().click();
+  await expect(page.getByRole("heading", { name: "Today's punches" })).toBeVisible();
+}
+
+async function allowPhoneClock(page: Page) {
+  await page.evaluate((staffId) => {
+    const root = JSON.parse(localStorage.getItem("complyrer.hr.v1") ?? "{}");
+    for (const agency of Object.values(root) as Record<string, { remoteGrants?: unknown[] }>[]) {
+      for (const bucket of Object.values(agency)) {
+        (bucket.remoteGrants ??= []).push({
+          staffId, permissionKey: "hub.remote_punch", grantedBy: null,
+          grantedAt: "2026-09-01T12:00:00.000Z", revokedAt: null, revokedBy: null,
+        });
+      }
+    }
+    localStorage.setItem("complyrer.hr.v1", JSON.stringify(root));
+  }, STAFF.id);
+}
+
+test.describe("GPS clock-in on the phone", () => {
+  const cases = [
+    { name: "allowed, at the house", width: 390, position: AT_HOUSE, saved: true, says: null },
+    { name: "refused by the person", width: 320, position: undefined, saved: true, says: /You are clocked in\. Location is off for ComplyRer/ },
+    { name: "allowed, but no position found", width: 360, position: null, saved: true, says: /You are clocked in\. This phone could not find where you are/ },
+    { name: "allowed, away from the house", width: 390, position: AWAY, saved: false, says: /You look about 0\.4 miles from Willow House/ },
+  ];
+  for (const c of cases) {
+    test(c.name, async ({ page, context }) => {
+      await pinTheHouse(page);
+      if (c.position !== undefined) {
+        await context.grantPermissions(["geolocation"]);
+        await context.setGeolocation(c.position);
+      }
+      await openPhoneClock(page, c.width);
+      const clockIn = page.getByRole("button", { name: "Clock in", exact: true });
+      if (!(await clockIn.isVisible())) {
+        await allowPhoneClock(page);
+        await page.reload();
+        const door = page.getByRole("button", { name: /Time clock/i }).first();
+        await door.or(clockIn).first().waitFor();
+        if (await door.isVisible()) await door.click();
+      }
+      await expect(page.getByText(/only when you clock in or out/)).toBeVisible();
+      for (const target of [clockIn, page.getByRole("button", { name: "‹ My Hub" })]) {
+        const box = await target.boundingBox();
+        expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(48);
+      }
+      await clockIn.click();
+      if (c.says) await expect(page.getByText(c.says)).toBeVisible();
+      await expect(page.getByText(c.saved ? /^Clocked in since/ : "You are clocked out.")).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(c.saved ? 0 : 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.screenshot({
+        path: `${process.env.WALKTHROUGH_DIR}/gps-clock-${c.width}-${c.name.replace(/\W+/g, "-")}.png`,
+      });
+    });
+  }
+});

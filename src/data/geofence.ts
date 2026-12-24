@@ -5,7 +5,7 @@
  *
  * This module is the ONE TypeScript statement of the geofence rules. The
  * hosted database enforces them in private.enforce_punch_geofence
- * (supabase/migrations/20261220150000_d71_gps_clock_lock.sql) — a BEFORE
+ * (supabase/migrations/20261224120000_d71_gps_clock_lock.sql) — a BEFORE
  * INSERT trigger on hr_punches the client cannot skip; the local (demo) store
  * calls evaluatePunchGeofence directly. Wording, thresholds and the decision
  * must stay identical in both — src/data/geofence.test.ts pins the SQL side.
@@ -20,13 +20,13 @@
  *   - Inside: distance ≤ radius + min(accuracy, radius) for some locked house.
  *   - Not inside, but one of the person's houses is unlocked → accept (they
  *     may be at the house with no pin; it cannot be judged).
- *   - Otherwise a CLOCK-IN (or transfer) is refused: outside → "You look
- *     about X from {house}. Clock in when you arrive at the house."; no fix
- *     (location denied / unavailable, or accuracy worse than 500 m) → the
- *     no-fix message pointing to the kiosk and the missed-punch report.
- *   - A CLOCK-OUT is softer: accepted and flagged outside_geofence or
- *     no_location, which the #495 exception queue shows as a location
- *     exception.
+ *   - No usable fix (location denied / unavailable, or accuracy worse than
+ *     500 m) → accepted and flagged no_location, clocking in or out. A phone
+ *     that cannot or may not share its location never blocks care work.
+ *   - Otherwise, outside: a CLOCK-IN (or transfer) is refused: "You look
+ *     about X from {house}. Clock in when you arrive at the house."; a
+ *     CLOCK-OUT is accepted and flagged outside_geofence.
+ *   - The #495 exception queue shows both flags as location exceptions.
  *   - A mock (simulated) location is flagged mock_location, never blocked.
  *   - The kiosk and punches written for someone else (manager add / edit,
  *     an approved missed-punch report) are exempt.
@@ -44,9 +44,6 @@ export const NO_FIX_ACCURACY_M = 500;
 
 /** Radius choices offered on Settings → Homes (meters). */
 export const GEOFENCE_RADIUS_CHOICES_M: readonly number[] = [100, 150, 250, 400];
-
-export const GEOFENCE_NO_FIX_MESSAGE =
-  "We could not find your location, so this phone cannot clock you in. Turn on location for ComplyRer and try again at the house, or clock in on the house kiosk, or send a missed-punch report.";
 
 export const GEOFENCE_SET_PIN_PROMPT = "Set the house pin to turn on GPS lock";
 
@@ -135,6 +132,22 @@ export function geofenceOutsideMessage(meters: number | null | undefined, houseN
   return `You look about ${describeDistance(meters)} from ${house}. Clock in when you arrive at the house.`;
 }
 
+/**
+ * Where a phone punch was taken, for a manager: distance and house, never
+ * bare coordinates. Null for a punch that carries no location facts (kiosk,
+ * manager entry, a house with no pin).
+ */
+export function punchLocationWords(
+  punch: { exceptionFlags?: readonly string[] | null; distanceM?: number | null },
+  houseName: string | null | undefined,
+): string | null {
+  const flags = punch.exceptionFlags ?? [];
+  const mock = flags.includes("mock_location") ? " (simulated location)" : "";
+  if (flags.includes("no_location")) return `No location shared${mock}`;
+  if (punch.distanceM == null) return mock ? "Simulated location" : null;
+  return `About ${describeDistance(punch.distanceM)} from ${houseName?.trim() || "the house"}${mock}`;
+}
+
 /** meters → "about 490 ft" for the radius control. */
 export function radiusLabel(meters: number): string {
   return `${meters} m (about ${Math.round((meters * 3.28084) / 10) * 10} ft)`;
@@ -167,7 +180,7 @@ export function validateHousePin(input: { latitude: number | null; longitude: nu
   validateGeofenceRadius(input.radiusM);
 }
 
-/** True when a phone punch must carry a location (every house is locked). */
+/** True when a phone punch should ask for a location (every house is locked). */
 export function locationRequiredFor(houses: readonly GeofenceHouse[]): boolean {
   return houses.length > 0 && houses.every(isHouseLocked);
 }
@@ -225,10 +238,10 @@ export function evaluatePunchGeofence(input: {
   if ((fix && best.inside) || anyUnlocked) {
     return { outcome: "accept", flags, distanceM, geofenceSiteId };
   }
-  if (isIn) {
+  if (isIn && fix) {
     return {
       outcome: "refuse",
-      message: fix ? geofenceOutsideMessage(best.d, best.house.name) : GEOFENCE_NO_FIX_MESSAGE,
+      message: geofenceOutsideMessage(best.d, best.house.name),
       distanceM,
       geofenceSiteId,
     };
@@ -262,7 +275,7 @@ export interface HouseGpsPinInput {
 
 /** What the Time Clock screen needs before a punch. */
 export interface ClockLocationRequirement {
-  /** Every house the person works at is locked: the punch needs a fix. */
+  /** Every house the person works at is locked: ask for a fix at the punch. */
   required: boolean;
   /**
    * The houses, for the local (demo) store's mirror of the database check.
