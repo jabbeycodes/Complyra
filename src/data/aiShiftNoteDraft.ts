@@ -1553,7 +1553,7 @@ function embeddedReport(words: string[]): number {
 
 /** Nouns that name what someone said or wrote ("in her WORDS", "by her ACCOUNT", "from the LOG"). */
 const STATEMENT_NOUN =
-  /^(?:words?|accounts?|opinion|telling|view|versions?|reports?|statements?|recollection|memory|logs?|logbook|notes?|charts?|records?)$/;
+  /^(?:words?|accounts?|opinion|telling|view|versions?|reports?|statements?|recollection|memory|logs?|logbook|notes?|charts?|records?|stor(?:y|ies)|tales?|claims?|rumou?rs?|gossip|hearsay)$/;
 /** Adverbs that say the source is not the speaker. */
 const EVIDENTIAL = /^(?:apparently|reportedly|allegedly|supposedly|evidently|presumably|seemingly|purportedly)$/;
 /** Participles that take their source after "by" ("NOTED by the nurse"). */
@@ -1609,6 +1609,9 @@ function plainOwnSubject(words: string[], k: number): boolean {
   const state = skipFrameFiller(words, j + 1);
   const w = words[state];
   if (w === undefined || (isPastForm(w) && !STATE_PARTICIPLE.test(w)) || SOURCE_PARTICIPLE.test(w)) return false;
+  // "she was the source", "she was her source": who said it, not how she was.
+  if (/^(?:the|her|his|their)$/.test(w) && !PLAIN_STATE.has(words[state + 1] ?? "")) return false;
+  if (words.slice(state).some((x) => STATEMENT_NOUN.test(x) || /^(?:source|witness)$/.test(x))) return false;
   return !opensSource(words.slice(state));
 }
 
@@ -1677,11 +1680,47 @@ function plainContinuation(words: string[], prev: Clause): boolean {
 // open classes, so what follows "so" holds everything before it UNLESS it is
 // positively one of the closed plain results in `plainResult`.
 
-/** "so it was clear", "so that was official": how sure someone is of the statement, not a result of it. */
-const CERTAINTY = /^(?:sure|certain|adamant|positive|clear|obvious|official)$/;
+// Naming what was said is just as open ("that is her roommate's STORY / take /
+// side", "so gossip", "her story was good"), so both halves of "[a thing] was
+// [some way]" are closed sets of plain words (review 9): a word nobody listed
+// holds the score. Never list a word for speech, writing or how true it is.
 
-/** "her hair was wet", "it was a good night": how a THING was. A person as the subject, or anything written or said, may be the source. */
-function plainThingState(words: string[]): boolean {
+const wordSet = (list: string) => new Set(list.split(/\s+/));
+/** How a person, a thing or a time WAS. Not "true", "right", "clear", "sure": those judge the statement. */
+const PLAIN_STATE = wordSet(
+  `good great fine okay ok nice lovely better best well bad rough tough hard easy smooth calm quiet busy long short quick slow
+   fun pleasant favorite first second usual regular normal whole full empty new early late ready safe comfortable uncomfortable
+   happy sad mad angry tired sleepy awake asleep cheerful content proud hungry thirsty sick relaxed excited bored finished dressed
+   pleased satisfied agitated worried confused frustrated exhausted annoyed scared irritated upset
+   clean dirty wet dry damp soaked soaking warm hot cold cool fresh soft red sore itchy shiny messy neat tidy tangled slippery
+   all much many`,
+);
+/** Things in the room or on her that can be some way. Never something said or written. */
+const PLAIN_THING = wordSet(
+  `hair skin face body hand hands foot feet nail nails tooth teeth mouth breath arm arms leg legs back scalp
+   clothes clothing pajamas outfit shirt pants dress socks shoes towel towels washcloth
+   bathroom shower bath tub bathtub water floor room bedroom bed sheets bedding kitchen house home mood appetite energy temperature`,
+);
+/** Times and choices a result can be ("a good NIGHT", "her CHOICE"). */
+const PLAIN_OCCASION = wordSet(
+  `night day evening morning afternoon shift weekend time start end shower bath meal breakfast lunch dinner choice decision preference
+   turn birthday routine goal idea`,
+);
+
+/** "that's" / "it's" as two words, so the subject and "is" are read apart. */
+const uncontracted = (words: string[]) => words.flatMap((w) => (/^(?:it|that|this)'s$/.test(w) ? [w.slice(0, -2), "is"] : [w]));
+
+/** From `k`: a determiner, plain describing words, and a plain time or choice. Returns the index after it, or -1. */
+function plainOccasion(words: string[], k: number): number {
+  if (!SUBJECT_DETERMINERS.has(words[k] ?? "")) return -1;
+  let j = k + 1;
+  while (j < words.length && (PLAIN_STATE.has(words[j]) || PLAIN_OCCASION.has(words[j]) || FRAME_DEGREE.has(words[j]) || words[j] === "own")) j += 1;
+  return PLAIN_OCCASION.has(words[j - 1]) ? j : -1;
+}
+
+/** "her hair was wet", "it was a good night": how a THING was, both halves from the closed sets above. */
+function plainThingState(clause: string[]): boolean {
+  const words = uncontracted(clause);
   const c = words.findIndex((w) => STATE_COPULA.test(w));
   if (c < 1) return false;
   const subject = words.slice(0, c);
@@ -1689,11 +1728,37 @@ function plainThingState(words: string[]): boolean {
     (c === 1 && /^(?:it|that|this)$/.test(subject[0])) ||
     (SUBJECT_DETERMINERS.has(subject[0]) &&
       (c === 2 || c === 3) &&
-      subject.slice(1).every((w) => isContentToken(w) && !actorOf(w, null) && !PERSON_NOUN.test(w) && !STATEMENT_NOUN.test(w)));
+      subject.slice(1).every((w) => PLAIN_THING.has(w) || PLAIN_OCCASION.has(w) || PLAIN_STATE.has(w)));
   if (!thing) return false;
-  const state = words.slice(skipFrameFiller(words, c + 1));
-  if (!state.length || (isPastForm(state[0]) && !STATE_PARTICIPLE.test(state[0]))) return false;
-  return !opensSource(state) && !state.some((w) => /ing$/.test(w) || CERTAINTY.test(w) || SOURCE_PARTICIPLE.test(w) || STATEMENT_NOUN.test(w));
+  let k = skipFrameFiller(words, c + 1);
+  const occasion = plainOccasion(words, k);
+  if (occasion >= 0) k = occasion;
+  else {
+    const from = k;
+    while (k < words.length && (PLAIN_STATE.has(words[k]) || FRAME_DEGREE.has(words[k]))) k += 1;
+    if (k === from) return false;
+  }
+  return trailingAdjunct(words, k);
+}
+
+/**
+ * On any other join, or as a sentence of its own, "that / it / this is
+ * [someone's] …" names whose statement it was ("and that is her roommate's
+ * take") unless it is a plain time or choice ("it was her choice"). Without an
+ * owner it is usually the next remark ("it was hot"), so there the noun must
+ * be one of saying ("that is the story").
+ */
+function namesStatement(clause: string[]): boolean {
+  const words = uncontracted(clause);
+  let k = 0;
+  while (k < words.length && (SUBJECT_FILLER.has(words[k]) || /^(?:or|at|least|only|just)$/.test(words[k]))) k += 1;
+  if (!/^(?:it|that|this|those|these)$/.test(words[k] ?? "") || !/^(?:is|was|are|were)$/.test(words[k + 1] ?? "")) return false;
+  const at = skipFrameFiller(words, k + 2);
+  if (plainOccasion(words, at) >= 0) return false;
+  // The noun phrase itself, not what comes after it ("it was hot IN her notes").
+  const stop = words.findIndex((w, i) => i > at && (SUBORDINATOR.has(w) || NOMINATIVE.has(w) || STATE_COPULA.test(w)));
+  const phrase = words.slice(at, stop < 0 ? undefined : stop);
+  return /^(?:her|his|their|my|our|your)$/.test(phrase[0] ?? "") || phrase.some((w) => /'s$/.test(w) || STATEMENT_NOUN.test(w));
 }
 
 /**
@@ -1702,16 +1767,18 @@ function plainThingState(words: string[]): boolean {
  *  - a plain continuation ("she was clean", "I helped her", "no problems");
  *  - how a thing was ("her hair was wet", "it was a good night");
  *  - what it was for: "so that she could go out";
- *  - no subject and at most one describing word: "so quickly", "so ready for bed".
+ *  - no subject and at most one plain describing word: "so quickly", "so ready for bed".
  */
 function plainResult(words: string[], prev: Clause): boolean {
-  if (plainContinuation(words, prev) || plainThingState(words)) return true;
+  // "so" never opens a further item of a refused list: "refused her shower, so rumor".
+  const unscoped: Clause = { ...prev, refused: false, negated: false, irrealis: false };
+  if (plainContinuation(words, unscoped) || plainThingState(words)) return true;
   if (words[0] === "that" && /^(?:she|he|they)$/.test(words[1] ?? "") && /^(?:could|can|would|will)$/.test(words[2] ?? "")) return !opensSource(words.slice(3));
   const end = words.length > 2 && words.at(-1) === "bed" && words.at(-2) === "for" ? words.length - 2 : words.length;
   const rest = words
     .slice(0, end)
     .filter((w) => !FRAME_DEGREE.has(w) && !isMannerAdverb(w) && !TASK_PHRASE_MODIFIER.has(w) && !ADJUNCT_TIME.test(w) && !/^(?:all|much|many)$/.test(w));
-  return rest.length <= 1 && rest.every((w) => isContentToken(w) && !opensSource([w]) && !SOURCE_PARTICIPLE.test(w) && !actorOf(w, null) && !PERSON_NOUN.test(w) && !STATEMENT_NOUN.test(w));
+  return rest.length <= 1 && rest.every((w) => PLAIN_STATE.has(w));
 }
 
 /** Verbs that are something the person DID, not a way of saying what the note says ("but her roommate complained"). */
@@ -1797,7 +1864,7 @@ function trailingOwnSubject(words: string[]): boolean {
 function attributionFragment(text: string): boolean {
   if (/[,;:]\s*\S/.test(text.trim())) return false;
   const words = tokens(text);
-  if (relaysBack(words)) return true;
+  if (relaysBack(words) || namesStatement(words)) return true;
   let k = 0;
   while (k < words.length && (SUBJECT_FILLER.has(words[k]) || words[k] === "or")) k += 1;
   if (k >= words.length) return false;
@@ -1858,7 +1925,7 @@ export function clausesOf(text: string, pronoun: DraftPronoun | null): Clause[] 
       if (!directSubjectAt(prev.words, prev.words.length)) holdEarlier(prevPart!.sentence);
     }
     // "(or) so <someone> says" (review 8), inverted the same way: only a plain result does not attribute.
-    if (sameSentence && ((part.afterSo && !plainResult(clause.words, prev)) || (part.afterConj && saysFrame(clause.words)))) {
+    if (sameSentence && ((part.afterSo && !plainResult(clause.words, prev)) || (part.afterConj && saysFrame(clause.words)) || namesStatement(clause.words))) {
       holdEarlier(part.sentence);
     }
     // A phrase that names a source attributes its whole sentence, wherever it stands.

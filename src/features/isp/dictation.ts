@@ -198,6 +198,8 @@ async function startNative(handlers: DictationHandlers, language: string): Promi
   } catch (e) {
     closed = true;
     await cleanup();
+    // It can fail after the microphone came up. Not waited for: the message matters more.
+    void plugin.stop().catch(() => undefined);
     // The plugin's own wording is for developers; only a refusal is told apart.
     throw new Error(/denied|permission/i.test((e as Error)?.message ?? "") ? DICTATION_DENIED : DICTATION_UNAVAILABLE);
   }

@@ -1483,6 +1483,103 @@ test("review 8 controls: a plain result after \"so\" still scores", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Review 9 (#514, head 34a00965): "so that is her roommate's story". What the
+// result says is a closed set on both sides now (the thing, and how it was),
+// so a noun nobody listed holds the score instead of slipping through.
+// ---------------------------------------------------------------------------
+
+const R9_LEVELS = ["She showered", "She did not shower", "She refused her shower"];
+
+test("review 9: a clause that names the statement as someone's words holds the score, on every level", () => {
+  const tails = [
+    ", so that is her roommate's story.",
+    ", so that is the story.",
+    ", so it is her roommate's story.",
+    ", so that is her story.",
+    ", so those are her stories.",
+    ", so that's her roommate's story.",
+    // The class, not the noun: none of these need to be listed anywhere.
+    ", so that is her roommate's take.",
+    ", so this is her side.",
+    ", so that is the gist.",
+    ", so that is gossip.",
+    ", so that is a yarn.",
+    ", so that was the talk.",
+    ", so that is scuttlebutt.",
+    ", so rumor.",
+    ", so scuttlebutt.",
+    // A plain word in front does not make it a plain result.
+    ", so it was a good story.",
+    ", so it was a good night story.",
+    ", so it was good news.",
+    ", so this was good to know.",
+    // How true it is, not how it was.
+    ", so it is true.",
+    ", so that is right.",
+    ", so it was a lie.",
+    // What was said, as the thing described.
+    ", so her story was good.",
+    ", so her side was good.",
+    ", so the scuttlebutt was good.",
+    // She is the source.
+    ", so she was the source.",
+    ", so she was her source.",
+    // The same words on the other joins, and as a sentence of their own.
+    ", and that is her roommate's story.",
+    ", but that is her roommate's take.",
+    ", but that is her account.",
+    ", or that is the story.",
+    ", though that is her story.",
+    ", in her roommate's story.",
+    ". That is her roommate's story.",
+    ". That's her roommate's take.",
+    ". So that is her account.",
+    ". That is the story.",
+    ". It is her roommate's story.",
+  ];
+  for (const said of R9_LEVELS.flatMap((l) => tails.map((t) => l + t))) {
+    const score = r7Score(said);
+    assert.equal(score.status, "check", `${said} (${score.flags.join(",")})`);
+    assert.ok(score.flags.includes("reported_speech"), `${said}: ${score.flags.join(",")}`);
+  }
+});
+
+test("review 9 controls: how it went, and how she or a thing was, still scores on every level", () => {
+  const tails = [
+    ", so that was good.",
+    ", so it was a good night.",
+    ", so it was fine.",
+    ", so that was great today.",
+    ", so it was a very good day.",
+    ", so it was a quiet evening.",
+    ", so it was a long shower.",
+    ", so it was her choice.",
+    ", so her hair was wet.",
+    ", so her skin was dry.",
+    ", so her clothes were clean.",
+    ", so her mood was good.",
+    ", so the towels were wet.",
+    ", so the bathroom floor was wet.",
+    ", so she was clean.",
+    ", so she was her usual self.",
+    ", so happy.",
+    ", so tired.",
+    ", so all good.",
+    ". That was good.",
+    ". It was a good night.",
+    ". It was her choice.",
+    ". That was her first time today.",
+    ". It was her shower day.",
+    ", and it was her choice.",
+    ", but that was her choice.",
+  ];
+  for (const said of [...R9_LEVELS.flatMap((l) => tails.map((t) => l + t)), "It was her choice, so she showered.", "It was the heat, so she showered."]) {
+    const score = r7Score(said);
+    assert.equal(score.status, "accepted", `${said} (${score.flags.join(",")})`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Eval gate (runs in CI): invented-fact rate must be zero.
 // ---------------------------------------------------------------------------
 

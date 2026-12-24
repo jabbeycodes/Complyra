@@ -121,7 +121,11 @@ export default function AiDraftPanel({
   /** What was in "Your words" when listening began; the transcript is added after it. */
   const dictationBase = useRef("");
   const [dictationPaused, setDictationPaused] = useState("");
+  /** Real words have arrived, so the transcript is rewriting the box (this can start before `listening`). */
+  const [hearing, setHearing] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** Goes up with each draft asked for, and when the panel is closed or left, so an older one sends and shows nothing. */
+  const draftRun = useRef(0);
   const [error, setError] = useState("");
   const errorLine = useRef<HTMLParagraphElement>(null);
   // The tapped button can be at the edge of the screen, with the message past it.
@@ -163,6 +167,7 @@ export default function AiDraftPanel({
   useEffect(
     () => () => {
       dictationRun.current += 1;
+      draftRun.current += 1;
       void session.current?.cancel();
     },
     [],
@@ -237,9 +242,12 @@ export default function AiDraftPanel({
     let base: string | null = null;
     // The box stays open for typing until listening begins, so read it then.
     const keepTyped = () => {
-      if (base === null) dictationBase.current = base = wordsNow.current.trim();
+      if (base !== null) return;
+      dictationBase.current = base = wordsNow.current.trim();
+      setHearing(true);
     };
     let ended = false;
+    setHearing(false);
     setDictation("starting");
     try {
       const started = await startDictation(support.engine, {
@@ -286,11 +294,15 @@ export default function AiDraftPanel({
   const makeDraft = async () => {
     // One draft per note: a second draft could otherwise be mixed into text from the first.
     if (inserted || busy) return;
+    const run = ++draftRun.current;
+    const live = () => draftRun.current === run;
     setBusy(true);
     setError("");
     setDictationPaused("");
     if (session.current) await stopDictation();
     else cancelDictation();
+    // Closed or left while waiting for the last words: send nothing.
+    if (!live()) return;
     try {
       const next = await api.draftShiftNote({
         individualId,
@@ -298,14 +310,16 @@ export default function AiDraftPanel({
         inputText: wordsNow.current,
         inputMode: inputMode.current,
       });
+      // Closed or left while it was being written: it must not come back on its own.
+      if (!live()) return;
       setDraft(next);
       setUsedScores(new Set());
       setAddedChecks(new Set());
       setSummaryUsed(false);
     } catch (e) {
-      setError((e as Error).message);
+      if (live()) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (live()) setBusy(false);
     }
   };
 
@@ -359,7 +373,7 @@ export default function AiDraftPanel({
             if (!e.target.value.trim()) inputMode.current = "typed";
           }}
           // The transcript rewrites this box as it grows; an edit made now would be lost.
-          readOnly={listening}
+          readOnly={dictation !== "off" && hearing}
           rows={5}
           placeholder={"- Brushed her teeth with one reminder\n- Said no to her shower, she was tired"}
         />
@@ -390,6 +404,8 @@ export default function AiDraftPanel({
           className={btn("secondary")}
           onClick={() => {
             cancelDictation();
+            draftRun.current += 1;
+            setBusy(false);
             setDictationPaused("");
             setOpen(false);
             // Closing keeps any AI text already in the note, and its link.

@@ -145,6 +145,14 @@ test("phone: the plugin's developer wording never reaches the screen", async () 
   assert.deepEqual(native.removed.sort(), ["listeningState", "partialResults"], "no listener is left behind");
 });
 
+test("phone: a start that fails after the microphone came up turns it off", async () => {
+  const native = nativePlugin({ startError: "Recognizer busy" });
+  dictationEnv.isNative = () => true;
+  dictationEnv.plugin = async () => native.plugin as never;
+  await assert.rejects(startDictation("native", { onText: noEnd, onEnd: noEnd }), { message: DICTATION_UNAVAILABLE });
+  assert.equal(native.stops(), 1);
+});
+
 test("phone: listening that ends by itself is reported once, and its listeners are removed", async () => {
   dictationEnv.isNative = () => true;
   for (const [reason, message, kind] of [

@@ -171,7 +171,8 @@ describe("AI draft panel in the shift-note form", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    return { act, container, click, type, saves, drafts };
+    const unmount = () => act(async () => root.unmount());
+    return { act, container, click, type, saves, drafts, unmount };
   }
 
   it("drafts from the DSP's words, fills only on tap, and saves with the draft linked", async () => {
@@ -393,7 +394,7 @@ describe("AI draft panel in the shift-note form", () => {
       words(): HTMLTextAreaElement;
       waitFor(ms?: number): Promise<void>;
     }) => Promise<void>,
-    opts: { available?: () => Promise<string>; install?: () => Promise<boolean> } = {},
+    opts: { available?: () => Promise<string>; install?: () => Promise<boolean>; api?: Partial<Record<string, unknown>> } = {},
   ) {
     const { dictationEnv } = await import("./dictation");
     const saved = { ...dictationEnv };
@@ -420,7 +421,7 @@ describe("AI draft panel in the shift-note form", () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (() => assert.fail("dictation must not make a network request")) as never;
     try {
-      const h = await render({});
+      const h = await render(opts.api ?? {});
       await h.click("Draft with AI from your words");
       const button = (label: string) => [...h.container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
       const words = () => h.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your words"]')!;
@@ -480,6 +481,80 @@ describe("AI draft panel in the shift-note form", () => {
     });
   });
 
+  it("closing while Draft note waits for the last words sends nothing and shows no draft later", async () => {
+    await withRecognizer(async ({ made, act, click, waitFor, button, words, container, drafts }) => {
+      await click("Dictate");
+      await act(async () => made[0].hear("brushed her teeth after one", false));
+      await click("Draft note");
+      assert.equal(made[0].stops, 1, "waiting for the recogniser");
+      await click("Close");
+      await act(async () => {
+        made[0].hear("brushed her teeth after one reminder");
+        made[0].fail();
+      });
+      await waitFor();
+      assert.equal(drafts.length, 0, "a closed panel sends nothing and spends nothing");
+      await click("Draft with AI from your words");
+      assert.ok(!container.querySelector(".ai-draft-result"), "no draft came back");
+      assert.equal(words().value, "brushed her teeth after one", "what was heard before closing is kept");
+      assert.equal(button("Draft note")?.disabled, false, "not stuck on Drafting…");
+      // A new tap is a new draft, from what is in the box.
+      await click("Draft note");
+      assert.equal(drafts.length, 1);
+      assert.ok(container.querySelector(".ai-draft-result"));
+    });
+  });
+
+  it("leaving the form while Draft note waits for the last words sends nothing", async () => {
+    await withRecognizer(async ({ made, act, click, waitFor, drafts, unmount }) => {
+      await click("Dictate");
+      await act(async () => made[0].hear("brushed her teeth after one", false));
+      await click("Draft note");
+      await unmount();
+      made[0].fail();
+      await waitFor();
+      assert.equal(drafts.length, 0);
+    });
+  });
+
+  it("a draft or an error that arrives after closing stays out; only the newest request shows", async () => {
+    const sent: Array<{ resolve(d: ShiftNoteDraft): void; reject(e: Error): void }> = [];
+    const { act, container, click, type } = await render({
+      draftShiftNote: () => new Promise<ShiftNoteDraft>((resolve, reject) => sent.push({ resolve, reject })),
+    });
+    const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+    const settle = (run: () => void) => act(async () => { run(); await new Promise((r) => setTimeout(r, 10)); });
+    const reopen = async () => { await click("Close"); await click("Draft with AI from your words"); };
+    const result = () => container.querySelector(".ai-draft-result");
+    await click("Draft with AI from your words");
+    await type('textarea[aria-label="Your words"]', "brushed her teeth after one reminder");
+
+    // Closed, answered while closed, reopened.
+    await click("Draft note");
+    await click("Close");
+    await settle(() => sent[0].resolve(draftFixture()));
+    await click("Draft with AI from your words");
+    assert.ok(!result(), "the late draft does not come back");
+    assert.ok(!button("Drafting…"));
+
+    // Closed and reopened, then a second request: the first one's answer changes nothing.
+    await click("Draft note");
+    await reopen();
+    await click("Draft note");
+    await settle(() => sent[1].resolve({ ...draftFixture(), draftId: "stale" }));
+    assert.ok(!result(), "an older answer is not shown");
+    assert.ok(button("Drafting…"), "still waiting for the newest one");
+    await settle(() => sent[2].resolve(draftFixture()));
+    assert.ok(result());
+
+    // A failure from a closed request is not shown either.
+    await reopen();
+    await click("Draft note");
+    await reopen();
+    await settle(() => sent[3].reject(new Error("too late")));
+    assert.ok(!container.querySelector('[role="alert"]'));
+  });
+
   it("a second tap on Stop does not start listening again", async () => {
     await withRecognizer(async ({ made, act, click, waitFor, button }) => {
       await click("Dictate");
@@ -527,6 +602,44 @@ describe("AI draft panel in the shift-note form", () => {
       },
       { available: async () => "downloadable", install: () => new Promise((resolve) => { installed = resolve; }) },
     );
+  });
+
+  it("phone: the box is locked from the first words heard, before the microphone reports ready", async () => {
+    const { dictationEnv } = await import("./dictation");
+    const saved = { ...dictationEnv };
+    const listeners: Record<string, (e: unknown) => void> = {};
+    let ready: () => void = () => {};
+    dictationEnv.isNative = () => true;
+    dictationEnv.plugin = async () =>
+      ({
+        available: async () => ({ available: true }),
+        isOnDeviceRecognitionAvailable: async () => ({ available: true }),
+        requestPermissions: async () => ({ speechRecognition: "granted" }),
+        addListener: async (name: string, fn: (e: unknown) => void) => {
+          listeners[name] = fn;
+          return { remove: async () => undefined };
+        },
+        start: () => new Promise<void>((resolve) => { ready = resolve; }),
+        stop: async () => undefined,
+      }) as never;
+    try {
+      const { act, container, click, type, unmount } = await render({});
+      const words = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your words"]')!;
+      await click("Draft with AI from your words");
+      await click("Dictate");
+      assert.equal(words().readOnly, false, "typing is open until words arrive");
+      await type('textarea[aria-label="Your words"]', "typed first");
+      await act(async () => listeners.partialResults({ matches: ["she ate lunch"] }));
+      assert.equal(words().readOnly, true, "the next words would overwrite an edit made now");
+      await act(async () => { ready(); await new Promise((r) => setTimeout(r, 10)); });
+      assert.equal(words().readOnly, true);
+      assert.equal(words().value, "typed first\nshe ate lunch");
+      await act(async () => listeners.listeningState({ state: "stopped", sessionId: undefined, reason: "silence" }));
+      assert.equal(words().readOnly, false, "open again once listening ends");
+      await unmount();
+    } finally {
+      Object.assign(dictationEnv, saved);
+    }
   });
 
   it("where speech cannot stay on the device, there is no Dictate button and the reason says to type", async () => {
