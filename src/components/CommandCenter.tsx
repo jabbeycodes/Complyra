@@ -1129,7 +1129,9 @@ export default function CommandCenter() {
         controlledCounts: dueItemGroups.flatMap((group, index) =>
           group.items
             .filter((item) => item.kind === "controlled_count" && item.severity === "overdue")
-            .map((item) => ({ item, siteName: workspace?.sites[index]?.name ?? "" })),
+            .map((item) => ({
+              item, siteId: workspace?.sites[index]?.id ?? "", siteName: workspace?.sites[index]?.name ?? "",
+            })),
         ),
         physicianOrderLetters,
         readinessSources,

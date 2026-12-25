@@ -38,8 +38,6 @@ export interface ControlledCountMedication {
   kind: "scheduled" | "prn";
   /** No longer ordered, but still in the home: counted until none is left. */
   discontinued: boolean;
-  /** Null when it has never been counted. */
-  expected: number | null;
 }
 
 export interface ControlledCountLine {
@@ -89,6 +87,10 @@ export interface MissedControlledCount {
   oneSignature: boolean;
 }
 
+/**
+ * What the page is given. The expected figure is not part of it until the
+ * first person signs; from then on it is on the count's lines.
+ */
 export interface ControlledCountView {
   siteId: string;
   siteName: string;
@@ -104,6 +106,20 @@ export interface ControlledCountEntry {
   medicationId: string;
   counted: number;
   explanation: string | null;
+}
+
+/**
+ * The first signature was refused: these medications differ from the records
+ * and have no explanation. It does not say what was expected, so a recount
+ * still comes from the bottle.
+ */
+export class CountUnexplainedError extends Error {
+  readonly medicationIds: string[];
+  constructor(message: string, medicationIds: string[]) {
+    super(message);
+    this.name = "CountUnexplainedError";
+    this.medicationIds = medicationIds;
+  }
 }
 
 export interface SubmitControlledCountInput {
@@ -143,6 +159,11 @@ export function differenceText(expected: number, counted: number): string {
 /** "Evening shift change, 2:00 PM Thu, Dec 24" */
 export function shiftChangeLabel(slot: Pick<ControlledCountSlot, "shiftBlock" | "changeAt">): string {
   return `${SHIFT_BLOCKS[slot.shiftBlock].label} shift change, ${formatCentralTime(slot.changeAt)} ${formatIsoDay(agencyDay(slot.changeAt))}`;
+}
+
+/** The page for one home. A link that names no home opens the first one. */
+export function controlledCountsLink(siteId: string): string {
+  return `/controlled-counts/${encodeURIComponent(siteId)}`;
 }
 
 // ───────────────────────── Shift changes (LocalApi) ─────────────────────────

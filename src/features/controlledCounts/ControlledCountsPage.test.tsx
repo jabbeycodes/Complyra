@@ -2,7 +2,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import type { ComplyraApi } from "../../data/localApi";
-import type { ControlledCountView, SubmitControlledCountInput } from "../../data/controlledCounts";
+import { CountUnexplainedError, type ControlledCountView, type SubmitControlledCountInput } from "../../data/controlledCounts";
 import { ReauthRequiredError } from "../signatures/signatureUtils";
 
 describe("Controlled counts page", () => {
@@ -45,7 +45,7 @@ describe("Controlled counts page", () => {
   const base: ControlledCountView = {
     siteId: "s1", siteName: "Home A", count: null, openDiscrepancies: [], missed: [], recent: [],
     slot: { countDate: "2026-12-16", shiftBlock: "evening", changeAt: new Date().toISOString(), endsAt: new Date().toISOString(), staffed: true },
-    medications: [{ medicationId: "m1", individualId: "i1", individualName: "Person One", name: "Clonazepam", strength: "0.5 mg", kind: "scheduled", discontinued: false, expected: 18 }],
+    medications: [{ medicationId: "m1", individualId: "i1", individualName: "Person One", name: "Clonazepam", strength: "0.5 mg", kind: "scheduled", discontinued: false }],
   };
   const waiting: ControlledCountView = {
     ...base, openDiscrepancies: [line],
@@ -65,12 +65,13 @@ describe("Controlled counts page", () => {
     return screen;
   }
 
-  it("hides the expected figure until a count is entered, and asks why it differs", async () => {
+  it("asks for a recount or a reason when the count is off, without giving the figure", async () => {
     const sent: SubmitControlledCountInput[] = [];
     let checked = false;
     const screen = await open("dsp", "u1", base, {
       submitControlledCount: async (input) => {
         if (!checked) throw new ReauthRequiredError();
+        if (!input.lines[0].explanation) throw new CountUnexplainedError("Off", ["m1"]);
         sent.push(input);
       },
       verifySigningPassword: async () => { checked = true; return { reauthAt: "" }; },
@@ -80,14 +81,19 @@ describe("Controlled counts page", () => {
     sign();
     assert.ok(screen.getByText("Enter the number you counted."));
     tl.fireEvent.change(screen.getByLabelText(/Clonazepam/), { target: { value: "17" } });
-    assert.ok(screen.getByText("18 expected, 17 counted (1 short)"));
-    sign();
-    assert.equal(sent.length, 0);
-    tl.fireEvent.change(screen.getByLabelText(/say what you know/), { target: { value: "One short" } });
+    assert.doesNotMatch(screen.container.textContent!, /match|expected/, "typing a number reveals nothing");
     sign();
     // The password sheet opens, and the same count goes through after it.
     tl.fireEvent.change(await screen.findByLabelText("Account password"), { target: { value: "pw" } });
     tl.fireEvent.click(screen.getByRole("button", { name: "Confirm and sign" }));
+    await screen.findByText("Does not match the records");
+    assert.equal(sent.length, 0);
+    assert.doesNotMatch(screen.container.textContent!, /18|expected/);
+    // Signing the same figure again still needs a reason.
+    sign();
+    assert.equal(sent.length, 0);
+    tl.fireEvent.change(screen.getByLabelText(/say what you know/), { target: { value: "One short" } });
+    sign();
     await tl.waitFor(() => assert.equal(sent.length, 1));
     assert.deepEqual(sent[0].lines, [{ medicationId: "m1", counted: 17, explanation: "One short" }]);
     screen.unmount();
@@ -126,5 +132,27 @@ describe("Controlled counts page", () => {
     assert.ok(screen.getByText("Connection lost."));
     assert.equal((screen.getByLabelText(/Clonazepam/) as HTMLInputElement).value, "18");
     screen.unmount();
+  });
+
+  it("asks for nothing at a home with no controlled medications", async () => {
+    const screen = await open("dsp", "u1", { ...base, medications: [] });
+    assert.ok(screen.getByText("Nothing to count"));
+    assert.doesNotMatch(screen.container.textContent!, /overdue|missed|due/i);
+    assert.equal(screen.queryAllByRole("button").length, 0);
+    assert.equal(screen.queryAllByRole("textbox").length, 0);
+    screen.unmount();
+  });
+
+  it("tells every role on the chart that a medication is counted, and only some can take it off", async () => {
+    const { default: Control } = await import("./ControlledMedicationControl");
+    for (const [roleKey, buttons] of [["dsp", 0], ["auditor", 0], ["house_manager", 0], ["nurse", 1]] as const) {
+      const screen = tl.render(React.createElement(Control, { controlled: true, roleKey, onChange: () => {} }));
+      assert.ok(screen.getByText(/count it at every shift change/), roleKey);
+      assert.equal(screen.queryAllByRole("button").length, buttons, roleKey);
+      screen.unmount();
+    }
+    const plain = tl.render(React.createElement(Control, { controlled: false, roleKey: "dsp", onChange: () => {} }));
+    assert.equal(plain.container.textContent, "");
+    plain.unmount();
   });
 });

@@ -11,12 +11,12 @@ import {
 import { DEMO_PASSWORD } from "./types";
 import {
   controlledCountCompliant, controlledCountDueItems, controlledCountSlots, controlledCountState,
-  differenceText, openControlledCountSlot, parseCount, type ControlledCountView,
+  CountUnexplainedError, differenceText, openControlledCountSlot, parseCount, type ControlledCountView,
 } from "./controlledCounts";
 import { buildAttentionFeed } from "./attentionFeed";
 import { siteDueWorkItems } from "../features/dashboards/workItems";
 import { ReauthRequiredError } from "../features/signatures/signatureUtils";
-import { notificationPage } from "../features/notifications/notify";
+import { notificationDestination } from "../features/notifications/notify";
 
 const NOW = Date.parse("2026-12-16T20:30:00Z"); // 2:30 PM Central, half an hour into evening
 
@@ -102,7 +102,14 @@ test("two different people sign, each with a fresh password", async (t) => {
 test("a difference is explained, flagged, sent at once, and stays open until someone else closes it", async (t) => {
   const { store, api, as, siteId, med, submit } = await setup(t);
   await api.verifySigningPassword(DEMO_PASSWORD);
-  await assert.rejects(submit(11), /12 expected, 11 counted. Recount, or explain the difference/);
+  // Before the first signature nothing the page is given says what is expected.
+  assert.doesNotMatch(JSON.stringify(await api.getControlledCount(siteId)), /expected/);
+  await assert.rejects(submit(11), (error: unknown) => {
+    assert.ok(error instanceof CountUnexplainedError);
+    assert.deepEqual(error.medicationIds, [med.id]);
+    assert.doesNotMatch(error.message, /\d/, "the refusal does not give the figure either");
+    return true;
+  });
   assert.equal(store.db.controlledMedCounts?.length ?? 0, 0);
   await submit(11, "One tablet not in the bottle");
   // Told before the second signature.
@@ -110,7 +117,8 @@ test("a difference is explained, flagged, sent at once, and stays open until som
   const roles = new Set(notices.map((row) => store.db.memberships.find((m) => m.userId === row.userId)?.roleKey));
   assert.ok(roles.has("house_manager") && roles.has("nurse"), [...roles].join());
   assert.match(notices[0].body, /12 expected, 11 counted/);
-  assert.equal(notificationPage(notices[0].deepLink), "Controlled counts");
+  const target = notificationDestination(notices[0].deepLink)!;
+  assert.deepEqual([target.page, target.siteId], ["Controlled counts", siteId], "the notice opens the home it is about");
 
   let view = await api.getControlledCount(siteId);
   assert.equal(controlledCountCompliant(view), false);
@@ -125,7 +133,7 @@ test("a difference is explained, flagged, sent at once, and stays open until som
   await api.verifySigningPassword(DEMO_PASSWORD);
   await api.signControlledCount(view.count!.id);
   view = await api.getControlledCount(siteId);
-  assert.equal(view.medications[0].expected, 11, "the next shift starts from what was in the bottle");
+  assert.equal(med.remainingPills, 11, "the next shift starts from what was in the bottle");
   assert.equal(view.openDiscrepancies.length, 1, "signing does not clear the flag");
   await assert.rejects(api.resolveControlledDiscrepancy(view.openDiscrepancies[0].id, "fine"), /someone else has to close it/);
 
@@ -179,7 +187,7 @@ test("due rows reach the dashboards and the attention feed", () => {
   const view = {
     siteId: "s1", siteName: "Home A", count: null, recent: [],
     slot: { countDate: "2026-12-16", shiftBlock: "evening", changeAt: "2026-12-16T20:00:00.000Z", endsAt: "2026-12-17T04:00:00.000Z", staffed: true },
-    medications: [{ medicationId: "m1", individualId: "i1", individualName: "Person One", name: "Clonazepam", strength: "0.5 mg", kind: "scheduled", discontinued: false, expected: 18 }],
+    medications: [{ medicationId: "m1", individualId: "i1", individualName: "Person One", name: "Clonazepam", strength: "0.5 mg", kind: "scheduled", discontinued: false }],
     openDiscrepancies: [{ id: "l1", individualId: "i1", individualName: "Person One", medicationName: "Clonazepam", strength: "0.5 mg", expected: 18, counted: 17 }],
     missed: [{ countDate: "2026-12-16", shiftBlock: "day", changeAt: "2026-12-16T12:00:00.000Z", oneSignature: false }],
   } as unknown as ControlledCountView;
@@ -190,13 +198,56 @@ test("due rows reach the dashboards and the attention feed", () => {
 
   const work = siteDueWorkItems({ id: "s1", name: "Home A" }, { items }, [{ id: "i1", name: "Person One" } as never]);
   assert.deepEqual(work.map((row) => row.subject.kind), ["individual", "house", "house"]);
-  assert.ok(work.every((row) => row.drill.kind === "page" && row.drill.page === "Controlled counts"));
+  assert.ok(work.every((row) => row.drill.kind === "controlled_count" && row.drill.siteId === "s1"));
 
   const feed = buildAttentionFeed({
     riskContext: { now: new Date(NOW), certificates: [], checklists: [], training: [], medications: [], requirements: [], correctiveActions: [] },
     timelineFacts: { now: new Date(NOW), certificates: [], checklists: [], trainings: [], planRenewals: [], medications: [], correctiveActions: [], providerRecertification: null },
-    controlledCounts: [{ item: items[0], siteName: "Home A" }],
+    controlledCounts: [{ item: items[0], siteId: "s1", siteName: "Home A" }],
   } as never);
   assert.equal(feed[0].severity, "critical");
-  assert.equal(feed[0].deepLink, "/controlled-counts");
+  assert.equal(feed[0].deepLink, "/controlled-counts/s1");
+});
+
+test("a home with no controlled medications owes nothing, now or a week on", async (t) => {
+  const { api, as, siteId, med } = await setup(t);
+  med.controlled = false;
+  for (const later of [0, 7 * 86_400_000]) {
+    t.mock.timers.setTime(NOW + later);
+    await as(DEMO_DSP_USERNAME);
+    const view = await api.getControlledCount(siteId);
+    assert.deepEqual([view.medications, view.missed, view.count], [[], [], null]);
+    assert.equal(controlledCountState(view, Date.now()), "none");
+    // Four hours past the shift change, when a home that owes a count is overdue.
+    assert.deepEqual(controlledCountDueItems(view, Date.now() + 4 * 3_600_000), []);
+    assert.equal(controlledCountCompliant(view), true);
+    const due = await api.getSiteDueItems(siteId);
+    assert.deepEqual(due.items.filter((item) => item.kind === "controlled_count"), []);
+    await api.verifySigningPassword(DEMO_PASSWORD);
+    await assert.rejects(
+      api.submitControlledCount({ siteId, ...view.slot, lines: [] }), /no controlled medications to count/);
+  }
+});
+
+test("a home owes counts from the day a person arrives, not from before", async (t) => {
+  const { store, api, as, siteId, med, dsp } = await setup(t);
+  med.controlledSince = new Date(NOW - 6 * 86_400_000).toISOString();
+  assert.ok((await api.getControlledCount(siteId)).missed.length > 10, "the home they lived in all week missed counts");
+  // They move to a home that had nothing to count.
+  store.db.sites.push({ ...store.db.sites.find((row) => row.id === siteId)!, id: "new-home", name: "New Home" });
+  store.db.individuals.find((row) => row.id === med.individualId)!.siteId = "new-home";
+  store.db.audit.unshift({
+    id: "move-1", agencyId: dsp.agencyId, actorId: dsp.userId, action: "individual.transferred", targetType: "individual",
+    targetId: med.individualId, detail: "", createdAt: new Date(NOW).toISOString(), metadata: { to_site_id: "new-home" },
+  });
+  store.db.memberships.find((row) => row.userId === dsp.userId)!.siteId = "new-home";
+  await as(DEMO_DSP_USERNAME);
+  let view = await api.getControlledCount("new-home");
+  assert.equal(view.medications.length, 1);
+  assert.deepEqual(view.missed, []);
+  assert.equal(controlledCountState(view), "due", "this shift's count is still owed");
+  t.mock.timers.setTime(NOW + 16 * 3_600_000);
+  await as(DEMO_DSP_USERNAME);
+  view = await api.getControlledCount("new-home");
+  assert.deepEqual(view.missed.map((row) => row.shiftBlock), ["overnight"]);
 });

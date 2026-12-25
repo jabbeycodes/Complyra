@@ -311,6 +311,8 @@ export function notificationDestination(link: string): {
   hash: string | null;
   /** T591: the conversation a `/messages/<threadId>` link names. */
   threadId?: string | null;
+  /** The home a `/controlled-counts/<siteId>` link names. */
+  siteId?: string | null;
 } | null {
   const page = notificationPage(link);
   if (!page) return null;
@@ -337,6 +339,16 @@ export function notificationDestination(link: string): {
       threadId = null;
     }
     return { page, individualId, hash, threadId };
+  }
+  const count = /^\/controlled-counts\/([^/]+)$/.exec(path);
+  if (count) {
+    let siteId: string | null;
+    try {
+      siteId = decodeURIComponent(count[1]);
+    } catch {
+      siteId = null;
+    }
+    return { page, individualId, hash, siteId };
   }
   return { page, individualId, hash };
 }

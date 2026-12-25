@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ClipboardCheck } from "lucide-react";
 import { canManageControlledCounts, canRemoveFromControlledCount } from "../../data/controlledCounts";
 
 /** On the chart's Medication board: put a medication on the shift count, or take it off with a reason. */
@@ -20,12 +21,21 @@ export default function ControlledMedicationControl({
       </button>
     ) : null;
   }
-  if (!canRemoveFromControlledCount(roleKey)) return null;
+  // Everyone who sees the medication sees that it is counted.
+  const counted = (
+    <p className="muted">
+      <ClipboardCheck size={16} aria-hidden="true" /> Controlled. Two people count it at every shift change.
+    </p>
+  );
+  if (!canRemoveFromControlledCount(roleKey)) return counted;
   if (!removing) {
     return (
-      <button type="button" className="button" onClick={() => setRemoving(true)}>
-        Take off the controlled count
-      </button>
+      <>
+        {counted}
+        <button type="button" className="button" onClick={() => setRemoving(true)}>
+          Take off the controlled count
+        </button>
+      </>
     );
   }
   return (

@@ -401,6 +401,8 @@ function WorkspaceApp() {
   const [messageThreadId, setMessageThreadId] = useState<string | null>(
     () => parseRouteHash(window.location.hash)?.threadId ?? null,
   );
+  // The home the Controlled counts page is on (#/controlled-counts/<siteId>).
+  const [countSiteId, setCountSiteId] = useState<string | null>(null);
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
   // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
@@ -906,6 +908,7 @@ function WorkspaceApp() {
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
       if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
+      if (route.page === "Controlled counts") setCountSiteId(route.siteId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -1338,6 +1341,7 @@ function WorkspaceApp() {
     if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
     // Opening the page lands on the list, not on the review last opened.
     if (next === "Extraction review") setExtractionUploadId(null);
+    if (next === "Controlled counts") setCountSiteId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -1391,6 +1395,14 @@ function WorkspaceApp() {
     if (window.location.hash === hash) return;
     if (options.replace) window.history.replaceState(null, "", hash);
     else window.history.pushState(null, "", hash);
+  }
+  // One home's controlled count, with its own address. Opening it is one
+  // history entry; picking another home on the page replaces it.
+  function openControlledCounts(siteId: string) {
+    if (!pageVisible(session!, "Controlled counts")) return;
+    if (page !== "Controlled counts") navigate("Controlled counts");
+    setCountSiteId(siteId);
+    window.history.replaceState(window.history.state, "", routeHash({ page: "Controlled counts", siteId }));
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
   // extraction review page with the new upload selected — for roles that
@@ -1843,6 +1855,10 @@ function WorkspaceApp() {
             openSite: (siteId) => {
               setForceDesktop(true);
               openSiteDetail(siteId);
+            },
+            openControlledCounts: (siteId) => {
+              setForceDesktop(true);
+              openControlledCounts(siteId);
             },
             openEventReport: (reportId) => {
               setForceDesktop(true);
@@ -2438,6 +2454,7 @@ function WorkspaceApp() {
                   consentScore={consentScore}
                   onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
                   onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenPerson={(name, section) => openPersonChart(name, section)}
                   onOpenRequirement={(id) => {
                     const row = visibleRequirements.find((r) => r.id === id);
@@ -2475,6 +2492,7 @@ function WorkspaceApp() {
                   }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenReports={(siteId) => {
                     rememberPrint(session, { siteId }, workspace?.individuals ?? []);
                     navigate("Report Library");
@@ -3445,7 +3463,10 @@ function WorkspaceApp() {
               {/* LIFEPATH-P6-PAGE (med supply forecast) */}
               {page === "Supply forecast" && <MedInventoryPage />}
               {page === "Controlled counts" && (
-                <ControlledCountsPage initialSiteId={workspace?.sites.find((row) => row.name === site)?.id} />
+                <ControlledCountsPage
+                  initialSiteId={countSiteId ?? workspace?.sites.find((row) => row.name === site)?.id}
+                  onSiteChange={openControlledCounts}
+                />
               )}
               {page === "Medication orders" && (
                 <MedicationOrdersPage onOpenPerson={openPersonChart} />
@@ -4258,6 +4279,10 @@ function WorkspaceApp() {
                 openPersonChart(person.name, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
                 if (hash) scrollWhenPresent(hash);
+                return;
+              }
+              if (target.page === "Controlled counts" && target.siteId) {
+                openControlledCounts(target.siteId);
                 return;
               }
               if (target.page === "Employee Hub") {

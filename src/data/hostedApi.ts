@@ -510,6 +510,7 @@ import {
 import {
   canSeeControlledCounts,
   controlledCountDueItems,
+  CountUnexplainedError,
   type ControlledCountView,
   type SubmitControlledCountInput,
 } from "./controlledCounts";
@@ -15429,6 +15430,9 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.client.rpc(name, args);
     if (isMissingRpc(error)) throw new Error("The controlled count is not available yet. Ask your administrator.");
     if ((error as { hint?: string } | null)?.hint === "reauth_required") throw new ReauthRequiredError(error!.message);
+    if (error?.hint === "explanation_required") {
+      throw new CountUnexplainedError(error.message, JSON.parse(error.details) as string[]);
+    }
     throwIf(error, "The controlled count is unavailable.");
     return data as T;
   }

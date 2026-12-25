@@ -184,7 +184,7 @@ create policy controlled_med_count_lines_select on public.controlled_med_count_l
 using (private.can_read_site(agency_id, site_id) and private.can_see_controlled_counts(agency_id, site_id));
 
 -- Family viewers never reach these tables, and nobody writes a new count for a
--- discharged person. The list below is 20261219230000's with one row added.
+-- discharged person. The list below is 20261224170000's with one row added.
 select private.apply_viewer_guard('public.controlled_med_counts');
 select private.apply_viewer_guard('public.controlled_med_count_lines');
 create or replace function private.discharge_write_guard_exemptions()
@@ -201,6 +201,8 @@ as $$
     ('controlled_med_count_lines', 'insert_only',
      'Controlled counts: no new count for a discharged person; a difference found before the discharge must still be closed.'),
     -- Lifecycle records written by discharge / re-admit / transfer themselves.
+    ('ownership_assignments', 'exempt',
+     'T777: who owns the ISP admission and each event report follow-up. Written only by triggers and set_admission_owner (which refuses a discharged person); a discharged person''s open event reports still change hands.'),
     ('individual_discharges', 'exempt',
      'Written only by discharge_individual / readmit_individual (no client write policy); the discharge row is written for a discharged person by design.'),
     ('individual_transfers', 'exempt',
@@ -417,8 +419,10 @@ revoke all on function private.controlled_count_open_slot(uuid) from public, ano
 
 -- What has to be counted: controlled medications of the people living there.
 -- A discontinued one stays on the count until none is left in the home.
+-- `owed_since`: when it was marked controlled, or when the person came to
+-- live in this home if that is later. A home owes nothing from before then.
 create or replace function private.controlled_count_medications(p_site_id uuid)
-returns table (medication_id uuid, individual_id uuid, individual_name text, name text, strength text, kind text, discontinued boolean, expected numeric, controlled_since timestamptz)
+returns table (medication_id uuid, individual_id uuid, individual_name text, name text, strength text, kind text, discontinued boolean, expected numeric, owed_since timestamptz)
 language sql stable security definer set search_path = public as $$
   select x.* from (
     select m.id, i.id, i.full_name, m.name, m.strength, m.kind,
@@ -427,10 +431,14 @@ language sql stable security definer set search_path = public as $$
         (select bool_or(o.status = 'active') from medication_orders o where o.medication_id = m.id and o.agency_id = m.agency_id),
         true) as discontinued,
       private.expected_med_count(m.id) as expected,
-      m.controlled_since
+      greatest(m.controlled_since,
+        (select max(t.created_at) from individual_transfers t
+          where t.agency_id = i.agency_id and t.individual_id = i.id and t.to_site_id = p_site_id),
+        (select max(d.created_at) from individual_discharges d
+          where d.agency_id = i.agency_id and d.individual_id = i.id and d.kind = 'readmitted' and d.site_id = p_site_id)) as owed_since
     from medications m join individuals i on i.id = m.individual_id and i.agency_id = m.agency_id
     where i.site_id = p_site_id and i.status = 'active' and m.controlled
-  ) as x(medication_id, individual_id, individual_name, name, strength, kind, discontinued, expected, controlled_since)
+  ) as x(medication_id, individual_id, individual_name, name, strength, kind, discontinued, expected, owed_since)
   where not x.discontinued or coalesce(x.expected, 0) > 0
   order by x.individual_name, x.name, x.medication_id;
 $$;
@@ -463,6 +471,9 @@ $$;
 revoke all on function private.controlled_count_json(public.controlled_med_counts) from public, anon, authenticated;
 
 -- 5. Reading a home's count --------------------------------------------------
+-- The expected figure is not in this payload: the count has to come from the
+-- bottle. It is stored on each line when the first person signs, and shown
+-- from then on.
 
 create or replace function public.controlled_med_count_status(p_site_id uuid)
 returns jsonb
@@ -481,7 +492,8 @@ begin
     raise exception 'Home not found or outside your assigned access.' using errcode = '42501';
   end if;
   select * into v_slot from private.controlled_count_open_slot(p_site_id);
-  select min(controlled_since) into v_since from private.controlled_count_medications(p_site_id);
+  -- Null when the home has no controlled medications: no count was ever owed.
+  select min(owed_since) into v_since from private.controlled_count_medications(p_site_id);
 
   return jsonb_build_object(
     'siteId', v_site.id,
@@ -490,7 +502,7 @@ begin
       'changeAt', v_slot.change_at, 'endsAt', v_slot.ends_at, 'staffed', v_slot.staffed),
     'medications', coalesce((select jsonb_agg(jsonb_build_object(
         'medicationId', m.medication_id, 'individualId', m.individual_id, 'individualName', m.individual_name,
-        'name', m.name, 'strength', m.strength, 'kind', m.kind, 'discontinued', m.discontinued, 'expected', m.expected)
+        'name', m.name, 'strength', m.strength, 'kind', m.kind, 'discontinued', m.discontinued)
         order by m.individual_name, m.name, m.medication_id)
       from private.controlled_count_medications(p_site_id) m), '[]'::jsonb),
     'count', (select private.controlled_count_json(c) from controlled_med_counts c
@@ -503,7 +515,9 @@ begin
           'oneSignature', exists (select 1 from controlled_med_counts c where c.site_id = p_site_id and c.count_date = s.count_date
             and c.shift_block = s.shift_block and c.status = 'awaiting_second')) order by s.change_at desc)
       from private.controlled_count_slots(p_site_id, greatest(v_since, now() - interval '7 days'), v_slot.change_at - interval '1 second') s
-      where s.staffed and not exists (select 1 from controlled_med_counts c where c.site_id = p_site_id
+      -- greatest() skips a null, so without this check a home with nothing to
+      -- count would be owed the whole week.
+      where v_since is not null and s.staffed and not exists (select 1 from controlled_med_counts c where c.site_id = p_site_id
         and c.count_date = s.count_date and c.shift_block = s.shift_block and c.status = 'complete')), '[]'::jsonb),
     'recent', coalesce((select jsonb_agg(private.controlled_count_json(c) order by c.counted_at desc)
       from controlled_med_counts c where c.site_id = p_site_id and c.status = 'complete' and c.change_at > now() - interval '14 days'), '[]'::jsonb));
@@ -589,6 +603,8 @@ declare
   v_note text;
   v_off integer := 0;
   v_total integer := 0;
+  v_unexplained text;
+  v_unexplained_ids jsonb;
 begin
   select * into v_site from sites where id = p_site_id;
   v_name := private.controlled_count_signer(v_site.agency_id, v_site.id);
@@ -618,6 +634,27 @@ begin
     raise exception 'Count every controlled medication on the list before signing.' using errcode = 'P0001';
   end if;
 
+  for v_med in select * from private.controlled_count_medications(p_site_id) loop
+    select l into v_line from jsonb_array_elements(p_lines) l where l->>'medicationId' = v_med.medication_id::text;
+    v_counted := case when jsonb_typeof(v_line->'counted') = 'number' then (v_line->>'counted')::numeric end;
+    if v_counted is null or v_counted < 0 or v_counted > 100000 then
+      raise exception 'Enter a valid count for %.', v_med.name using errcode = 'P0001';
+    end if;
+  end loop;
+  -- Every difference with no explanation, named together. The refusal does
+  -- not say what was expected, so the recount comes from the bottle too.
+  select string_agg(m.name, ', ' order by m.individual_name, m.name, m.medication_id),
+         jsonb_agg(m.medication_id order by m.individual_name, m.name, m.medication_id)
+    into v_unexplained, v_unexplained_ids
+  from private.controlled_count_medications(p_site_id) m
+  join jsonb_array_elements(p_lines) l on l->>'medicationId' = m.medication_id::text
+  where round(m.expected * 100) <> round((l->>'counted')::numeric * 100)
+    and nullif(btrim(coalesce(l->>'explanation', '')), '') is null;
+  if v_unexplained is not null then
+    raise exception 'The count does not match the records: %. Count again. If it is still off, write what you know.', v_unexplained
+      using errcode = 'P0001', hint = 'explanation_required', detail = v_unexplained_ids::text;
+  end if;
+
   if v_old.id is not null then
     update controlled_med_counts set status = 'replaced', replaced_at = now() where id = v_old.id;
     insert into audit_events (agency_id, actor_id, action, target_type, target_id, detail)
@@ -630,16 +667,9 @@ begin
 
   for v_med in select * from private.controlled_count_medications(p_site_id) loop
     select l into v_line from jsonb_array_elements(p_lines) l where l->>'medicationId' = v_med.medication_id::text;
-    v_counted := case when jsonb_typeof(v_line->'counted') = 'number' then (v_line->>'counted')::numeric end;
+    v_counted := (v_line->>'counted')::numeric;
     v_note := nullif(btrim(coalesce(v_line->>'explanation', '')), '');
-    if v_counted is null or v_counted < 0 or v_counted > 100000 then
-      raise exception 'Enter a valid count for %.', v_med.name using errcode = 'P0001';
-    end if;
     if v_med.expected is not null and round(v_med.expected * 100) <> round(v_counted * 100) then
-      if v_note is null then
-        raise exception '%: % expected, % counted. Recount, or explain the difference.',
-          v_med.name, private.pill_label(v_med.expected), private.pill_label(v_counted) using errcode = 'P0001', hint = 'explanation_required';
-      end if;
       v_off := v_off + 1;
       -- An unfinished count never moved the expected figure, so this is the
       -- same difference seen again: the newer line carries the flag.
@@ -662,7 +692,7 @@ begin
       select v_site.agency_id, a.user_id, 'med.count_discrepancy', 'Controlled count is off',
         format('%s: %s, %s. %s expected, %s counted. %s wrote: %s', v_site.name, v_med.individual_name,
           btrim(v_med.name || ' ' || v_med.strength), private.pill_label(v_med.expected), private.pill_label(v_counted), v_name, v_note),
-        '/controlled-counts', 'medication', v_med.medication_id::text,
+        '/controlled-counts/' || p_site_id, 'medication', v_med.medication_id::text,
         'med.count_discrepancy:' || v_id || ':' || v_med.medication_id || ':' || a.user_id
       from private.controlled_count_audience(v_site.agency_id, p_site_id) a
       on conflict (agency_id, dedupe_key) where dedupe_key is not null do nothing;

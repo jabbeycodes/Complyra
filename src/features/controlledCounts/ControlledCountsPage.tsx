@@ -8,7 +8,7 @@ import {
   canSeeControlledCounts,
   canSignControlledCount,
   controlledCountState,
-  countDiffers,
+  CountUnexplainedError,
   differenceText,
   parseCount,
   shiftChangeLabel,
@@ -74,29 +74,38 @@ function CountedLine({ line }: { line: ControlledCountLine }) {
 }
 
 /**
- * The count sheet. The expected figure stays out of sight until a number is
- * entered, so the count comes from the bottle and not from the screen.
+ * The count sheet. The page is never given the expected figure, so the count
+ * comes from the bottle and not from the screen. When a count does not match,
+ * the server names the medication and this asks for a recount or a reason.
  */
 function CountSheet({
   medications,
+  unexplained,
   busy,
   onSubmit,
   onCancel,
 }: {
   medications: ControlledCountMedication[];
+  /** Medications the server refused: they differ and have no explanation. */
+  unexplained: string[];
   busy: boolean;
   onSubmit: (lines: { medicationId: string; counted: number; explanation: string | null }[]) => void;
   onCancel?: () => void;
 }) {
   const [draft, setDraft] = useState<Record<string, { count: string; note: string }>>({});
   const [tried, setTried] = useState(false);
+  /** The counts last sent, to tell a refused figure from a recounted one. */
+  const [sent, setSent] = useState<Record<string, number>>({});
   const form = useRef<HTMLFormElement>(null);
   const rows = medications.map((med) => {
     const { count = "", note = "" } = draft[med.medicationId] ?? {};
     const counted = parseCount(count);
-    const differs = counted !== null && countDiffers(med.expected, counted);
-    return { med, count, note, counted, differs };
+    const asked = unexplained.includes(med.medicationId);
+    return { med, count, note, counted, asked, differs: asked && counted === sent[med.medicationId] };
   });
+  useEffect(() => {
+    if (unexplained.length > 0) document.getElementById(`cc-${unexplained[0]}`)?.focus();
+  }, [unexplained]);
   const edit = (id: string, patch: Partial<{ count: string; note: string }>) =>
     setDraft((prev) => ({ ...prev, [id]: { ...{ count: "", note: "" }, ...prev[id], ...patch } }));
 
@@ -108,17 +117,18 @@ function CountSheet({
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
       return;
     }
+    setSent(Object.fromEntries(rows.map((row) => [row.med.medicationId, row.counted!])));
     onSubmit(rows.map((row) => ({
       medicationId: row.med.medicationId,
       counted: row.counted!,
-      explanation: row.differs ? row.note.trim() : null,
+      explanation: row.note.trim() || null,
     })));
   }
 
   return (
     <form ref={form} className="cc-sheet" onSubmit={submit} noValidate>
       <ul className="cc-lines">
-        {rows.map(({ med, count, note, counted, differs }) => {
+        {rows.map(({ med, count, note, counted, asked, differs }) => {
           const id = `cc-${med.medicationId}`;
           const badCount = tried && counted === null;
           const badNote = tried && differs && !note.trim();
@@ -145,13 +155,9 @@ function CountSheet({
               />
               <p id={`${id}-result`} className="cc-result" aria-live="polite">
                 {badCount && <span className="form-error">Enter the number you counted.</span>}
-                {counted !== null && med.expected === null && "First count for this medication."}
-                {counted !== null && med.expected !== null && !differs && (
-                  <StateChip tone="good" text={`Matches, ${formatPillCount(med.expected)} expected`} />
-                )}
-                {differs && <StateChip tone="overdue" text={differenceText(med.expected!, counted!)} />}
+                {differs && <StateChip tone="overdue" text="Does not match the records" />}
               </p>
-              {differs && (
+              {asked && (
                 <label className="cc-explain">
                   Count again. If it is still off, say what you know
                   <textarea
@@ -247,15 +253,26 @@ function RecentCount({ count }: { count: ControlledCount }) {
   );
 }
 
-export default function ControlledCountsPage({ initialSiteId }: { initialSiteId?: string | null }) {
+export default function ControlledCountsPage({
+  initialSiteId,
+  onSiteChange,
+}: {
+  initialSiteId?: string | null;
+  onSiteChange?: (siteId: string) => void;
+}) {
   const { api, session, workspace } = useData();
   const sites = workspace?.sites ?? [];
   const [picked, setPicked] = useState(initialSiteId ?? "");
+  // A notice about another home, followed while this page is open.
+  useEffect(() => {
+    if (initialSiteId) setPicked(initialSiteId);
+  }, [initialSiteId]);
   const siteId = sites.some((site) => site.id === picked) ? picked : sites[0]?.id ?? "";
   const [view, setView] = useState<ControlledCountView | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [recounting, setRecounting] = useState(false);
+  const [unexplained, setUnexplained] = useState<string[]>([]);
   const [retry, setRetry] = useState<(() => void) | null>(null);
   const allowed = Boolean(session && canSeeControlledCounts(session.roleKey));
   const current = useRef(siteId);
@@ -271,6 +288,7 @@ export default function ControlledCountsPage({ initialSiteId }: { initialSiteId?
     setView(null);
     setError("");
     setRecounting(false);
+    setUnexplained([]);
     load().catch((err) => {
       if (current.current === siteId) setError((err as Error).message);
     });
@@ -292,11 +310,14 @@ export default function ControlledCountsPage({ initialSiteId }: { initialSiteId?
     try {
       await action();
       setRecounting(false);
+      setUnexplained([]);
       showToast(saved);
       await load();
     } catch (err) {
       if (err instanceof ReauthRequiredError) {
         setRetry(() => () => void run(action, saved));
+      } else if (err instanceof CountUnexplainedError) {
+        setUnexplained(err.medicationIds);
       } else {
         setError((err as Error).message);
         // A dropped connection can hide a saved signature: show what the server has.
@@ -325,11 +346,15 @@ export default function ControlledCountsPage({ initialSiteId }: { initialSiteId?
       {sites.length > 1 && (
         <label className="cc-home">
           Home
-          <select value={siteId} disabled={busy} onChange={(event) => setPicked(event.target.value)}>
+          <select value={siteId} disabled={busy} onChange={(event) => {
+            setPicked(event.target.value);
+            onSiteChange?.(event.target.value);
+          }}>
             {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
           </select>
         </label>
       )}
+      {picked && siteId && picked !== siteId && <p role="status">That home is not one of yours. This is {sites[0].name}.</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {!view && !error && siteId && <p role="status">Loading the count…</p>}
       {!siteId && <Empty title="No home" text="You are not assigned to a home." />}
@@ -373,8 +398,12 @@ export default function ControlledCountsPage({ initialSiteId }: { initialSiteId?
             <CountSheet
               key={`${view.siteId}:${view.slot.changeAt}`}
               medications={view.medications}
+              unexplained={unexplained}
               busy={busy}
-              onCancel={recounting ? () => setRecounting(false) : undefined}
+              onCancel={recounting ? () => {
+                setRecounting(false);
+                setUnexplained([]);
+              } : undefined}
               onSubmit={(lines) =>
                 void run(
                   () => api.submitControlledCount({

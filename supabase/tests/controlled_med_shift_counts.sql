@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(54);
+select plan(68);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- Controlled medication count at every shift change: the outgoing and the
@@ -66,6 +66,9 @@ create function pg_temp.submit(p_lines jsonb) returns uuid language sql as $$
     (pg_temp.status()->'slot'->>'countDate')::date, pg_temp.status()->'slot'->>'shiftBlock', p_lines) $$;
 create function pg_temp.count_id() returns uuid language sql security definer set search_path=public as $$
   select id from controlled_med_counts where status <> 'replaced' order by created_at desc, counted_at desc limit 1 $$;
+-- The expected figure, read past the page: the page itself never carries it.
+create function pg_temp.expected(p_name text) returns numeric language sql security definer set search_path=public as $$
+  select private.expected_med_count(id) from medications where name=p_name and id::text like 'f9300000-%' $$;
 grant execute on all functions in schema pg_temp to authenticated;
 
 set local role authenticated;
@@ -73,8 +76,9 @@ set local role authenticated;
 select pg_temp.act('d9300000-0000-0000-0000-000000000001');
 select ok(pg_temp.status()->'slot'->>'shiftBlock' in ('day','evening','overnight'), 'a count is due for the current shift change');
 select is(jsonb_array_length(pg_temp.status()->'medications'), 2, 'only controlled medications are on the count');
-select is((select (m->>'expected')::numeric from jsonb_array_elements(pg_temp.status()->'medications') m where m->>'name'='Clonazepam'), 18::numeric, 'expected is the last count minus doses charted Given');
+select is(pg_temp.expected('Clonazepam'), 18::numeric, 'expected is the last count minus doses charted Given');
 select is(pg_temp.status()->'count', 'null'::jsonb, 'nothing is counted yet');
+select ok(pg_temp.status()::text not like '%expected%', 'the expected figure is not sent before the count is signed');
 
 -- ---------------- signing needs a fresh password ----------------
 select throws_ok($$select pg_temp.submit(pg_temp.lines(18,10))$$, 'P0001', 'Enter your password to sign this count.', 'no signature without a password check');
@@ -90,7 +94,8 @@ set local role authenticated;
 -- ---------------- refusals ----------------
 select throws_ok($$select pg_temp.submit(pg_temp.lines(18,10) - 1)$$, 'P0001', 'Count every controlled medication on the list before signing.', 'a medication cannot be left out');
 select throws_ok($$select pg_temp.submit(pg_temp.lines(-1,10))$$, 'P0001', 'Enter a valid count for Clonazepam.', 'a negative count is refused');
-select throws_ok($$select pg_temp.submit(pg_temp.lines(17,10))$$, 'P0001', 'Clonazepam: 18 expected, 17 counted. Recount, or explain the difference.', 'a difference needs an explanation');
+select throws_ok($$select pg_temp.submit(pg_temp.lines(17,10))$$, 'P0001', 'The count does not match the records: Clonazepam. Count again. If it is still off, write what you know.', 'a difference needs an explanation, and the refusal does not give the figure');
+select throws_ok($$select pg_temp.submit(pg_temp.lines(17,9))$$, 'P0001', 'The count does not match the records: Clonazepam, Lorazepam. Count again. If it is still off, write what you know.', 'every medication that is off is named at once');
 select throws_ok($$select public.submit_controlled_med_count('c9300000-0000-0000-0000-000000000001', current_date-3, 'day', pg_temp.lines(18,10))$$, 'P0001', 'This shift''s count has closed. Reload to see the count that is due now.', 'an earlier shift cannot be filled in later');
 select pg_temp.act('d9300000-0000-0000-0000-000000000005');
 select throws_ok($$select pg_temp.status()$$, '42501', null, 'staff at another home cannot open this home''s count');
@@ -131,7 +136,7 @@ select is(pg_temp.status()->'count'->>'status', 'complete', 'two different signa
 select is(pg_temp.status()->'count'->>'oncomingName', 'Oncoming Staff', 'the second signature carries the signer''s own name');
 select throws_ok($$select pg_temp.submit(pg_temp.lines(18,10))$$, 'P0001', 'This shift''s count is already signed by two people.', 'a finished count cannot be replaced');
 select is(jsonb_array_length(pg_temp.status()->'openDiscrepancies'), 1, 'signing does not clear the flag');
-select is((select (m->>'expected')::numeric from jsonb_array_elements(pg_temp.status()->'medications') m where m->>'name'='Clonazepam'), 17::numeric, 'the next shift starts from what was in the bottle');
+select is(pg_temp.expected('Clonazepam'), 17::numeric, 'the next shift starts from what was in the bottle');
 reset role;
 select is((select expected_pills::text||'/'||remaining_pills||'/'||variance_reason from medication_deliveries where medication_id='f9300000-0000-0000-0000-000000000001' order by created_at desc limit 1), '18/17/One tablet not in the bottle', 'supply history shows the difference');
 select is((select count(*)::int from medication_deliveries where medication_id='f9300000-0000-0000-0000-000000000002'), 1, 'a matching count adds nothing to supply history');
@@ -179,6 +184,65 @@ insert into medication_deliveries(agency_id,medication_id,counted_on,remaining_p
  ('a9300000-0000-0000-0000-000000000001','f9300000-0000-0000-0000-000000000002',(now() at time zone 'UTC')::date,9,0,now()-interval '1 minute');
 set local role authenticated;
 select ok(jsonb_array_length(pg_temp.status()->'missed') between 7 and 9, 'every earlier shift with no finished count is listed as missed');
-select is((select (m->>'expected')::numeric from jsonb_array_elements(pg_temp.status()->'medications') m where m->>'name'='Lorazepam'), 9::numeric, 'a PRN dose taken before the count is not taken off twice');
+select is(pg_temp.expected('Lorazepam'), 9::numeric, 'a PRN dose taken before the count is not taken off twice');
+
+-- ---------------- a home with no controlled medications ----------------
+-- Home C has one person whose only medication is not controlled.
+reset role;
+insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
+ ('e9300000-0000-0000-0000-000000000002','a9300000-0000-0000-0000-000000000001','c9300000-0000-0000-0000-000000000003','Person Two','1981-01-01');
+insert into medications(id,agency_id,individual_id,name,strength,kind,pills_per_day,remaining_pills,last_delivery_on,controlled) values
+ ('f9300000-0000-0000-0000-000000000004','a9300000-0000-0000-0000-000000000001','e9300000-0000-0000-0000-000000000002','Metformin','500 mg','scheduled',2,30,current_date-5,false);
+create function pg_temp.home_c() returns jsonb language sql as $$ select pg_temp.status('c9300000-0000-0000-0000-000000000003') $$;
+grant execute on all functions in schema pg_temp to authenticated;
+set local role authenticated;
+select pg_temp.act('d9300000-0000-0000-0000-000000000005');
+select is(pg_temp.home_c()->'medications', '[]'::jsonb, 'a home with no controlled medications has nothing to count');
+select is(pg_temp.home_c()->'missed', '[]'::jsonb, 'and has missed no counts');
+select throws_ok($$select public.submit_controlled_med_count('c9300000-0000-0000-0000-000000000003',
+  (pg_temp.home_c()->'slot'->>'countDate')::date, pg_temp.home_c()->'slot'->>'shiftBlock', '[]')$$,
+  'P0001', 'This home has no controlled medications to count.', 'and is not asked for a signature');
+
+-- Counts are owed by the home the person lives in, from the day they arrive.
+reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update individuals set site_id='c9300000-0000-0000-0000-000000000003' where id='e9300000-0000-0000-0000-000000000001';
+insert into individual_transfers(id,agency_id,individual_id,from_site_id,to_site_id,reason,created_at) values
+ ('ab930000-0000-0000-0000-000000000001','a9300000-0000-0000-0000-000000000001','e9300000-0000-0000-0000-000000000001','c9300000-0000-0000-0000-000000000001','c9300000-0000-0000-0000-000000000003','Moved closer to family',now());
+set local role authenticated;
+select pg_temp.act('d9300000-0000-0000-0000-000000000005');
+select is(jsonb_array_length(pg_temp.home_c()->'medications'), 2, 'a person who moves in brings their controlled medications to the count');
+select is(pg_temp.home_c()->'missed', '[]'::jsonb, 'the new home did not miss counts from before the move');
+select pg_temp.act('d9300000-0000-0000-0000-000000000001');
+select is(pg_temp.status()->'missed', '[]'::jsonb, 'the home they left, with none remaining, owes nothing');
+reset role;
+update individual_transfers set created_at=now()-interval '2 days' where id='ab930000-0000-0000-0000-000000000001';
+set local role authenticated;
+select pg_temp.act('d9300000-0000-0000-0000-000000000005');
+select ok(jsonb_array_length(pg_temp.home_c()->'missed') between 4 and 6, 'counts skipped since the move are missed');
+reset role;
+insert into individual_discharges(agency_id,individual_id,kind,site_id,created_at) values
+ ('a9300000-0000-0000-0000-000000000001','e9300000-0000-0000-0000-000000000001','readmitted','c9300000-0000-0000-0000-000000000003',now());
+set local role authenticated;
+select is(pg_temp.home_c()->'missed', '[]'::jsonb, 'nor from while the person was discharged');
+
+-- ---------------- the notice opens the home it is about ----------------
+reset role;
+select is((select distinct deep_link from notifications where type='med.count_discrepancy'),
+  '/controlled-counts/c9300000-0000-0000-0000-000000000001', 'the notice names the home');
+
+-- ---------------- activating an order leaves the flag alone ----------------
+-- The same columns HostedApi.activateMedicationOrder writes, by an RN.
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update individuals set site_id='c9300000-0000-0000-0000-000000000001' where id='e9300000-0000-0000-0000-000000000001';
+set local role authenticated;
+select pg_temp.act('d9300000-0000-0000-0000-000000000004');
+select lives_ok($$update medications set name='Clonazepam', strength='1 mg', kind='scheduled', pills_per_day=2, source_order_id=null where id='f9300000-0000-0000-0000-000000000001'$$, 'an RN re-activates an order on a controlled medication');
+select is((select strength||'/'||controlled from medications where id='f9300000-0000-0000-0000-000000000001'), '1 mg/true', 'it takes the new strength and stays controlled');
+
+-- ---------------- this migration keeps the rows already on the list ----------------
+reset role;
+select is((select string_agg(table_name||':'||mode, ',' order by table_name) from private.discharge_write_guard_exemptions() where table_name in ('ownership_assignments','controlled_med_count_lines')),
+  'controlled_med_count_lines:insert_only,ownership_assignments:exempt', 'the discharge guard list carries both rows');
 select * from finish();
 rollback;

@@ -85,7 +85,7 @@ import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
 import MobileMessages from "./MobileMessages";
-import { eventReportNoticeId, messageNoticeThreadId } from "../notifications/notify";
+import { eventReportNoticeId, messageNoticeThreadId, notificationDestination } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
 import MobileScheduling, { MobileYourShiftDetail } from "./MobileScheduling";
 import { useYourShift } from "./useYourShift";
@@ -1022,7 +1022,9 @@ export default function MobileShell({
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}
-                onOpenControlledCount={() => nav.openPage("Controlled counts")}
+                onOpenControlledCount={() =>
+                  nav.openControlledCounts ? nav.openControlledCounts(scopedSite.id) : nav.openPage("Controlled counts")
+                }
                 yourShift={ownShiftStrip}
                 medWindowAfterMinutes={operatingRules.medWindowAfterMinutes}
                 complianceBand={
@@ -1589,6 +1591,10 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
+                      } else if (row.type === "med.count_discrepancy") {
+                        const siteId = notificationDestination(row.deep_link)?.siteId;
+                        if (siteId && nav.openControlledCounts) nav.openControlledCounts(siteId);
+                        else nav.openPage("Controlled counts");
                       } else if (row.type === "certificate.submitted") {
                         nav.openPage("Certificates");
                       } else if (row.type === "certificate.approved" || row.type === "certificate.rejected") {

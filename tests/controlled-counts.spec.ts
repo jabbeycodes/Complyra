@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, homePickerShown, type Page } from "./fixtures";
 
 const PASSWORD = "Evergreen!demo1";
 
@@ -29,9 +29,15 @@ test("two people sign the shift count, and a difference stays open", async ({ pa
   await expect(page.locator(".cc-sheet")).not.toContainText("expected");
   await lorazepam.fill("1");
   await page.getByLabel(/Oxycodone/).fill("1");
-  for (const note of await page.getByLabel(/say what you know/).all()) await note.fill("Not in the bottle");
+  await expect(page.locator(".cc-sheet")).not.toContainText("match");
   await page.getByRole("button", { name: "Sign as the outgoing staff" }).click();
   await confirmPassword(page);
+  // Refused without giving the figure, with the first one off in focus.
+  await expect(page.getByText("Does not match the records")).toHaveCount(2);
+  await expect(page.locator(".cc-sheet")).not.toContainText("expected");
+  await expect(page.locator(".cc-count").first()).toBeFocused();
+  for (const note of await page.getByLabel(/say what you know/).all()) await note.fill("Not in the bottle");
+  await page.getByRole("button", { name: "Sign as the outgoing staff" }).click();
   await expect(page.getByText("Needs a second signature")).toBeVisible();
   await expect(page.getByRole("button", { name: /sign as the oncoming staff/ })).toHaveCount(0);
 
@@ -42,4 +48,118 @@ test("two people sign the shift count, and a difference stays open", async ({ pa
   await confirmPassword(page);
   await expect(page.getByText("Signed by two people", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "2 open discrepancies" })).toBeVisible();
+});
+
+const CEDAR = "00000000-0000-4000-8000-000000000011";
+const WILLOW = "00000000-0000-4000-8000-000000000012";
+
+/** Counts owed for two days at Cedar; nothing at Willow is controlled. */
+async function oneHomeOwesCounts(page: Page) {
+  await page.evaluate(() => {
+    const key = "complyra-v2-meta";
+    const meta = JSON.parse(localStorage.getItem(key)!);
+    const homeOf = new Map(meta.db.individuals.map((row: { id: string; siteId: string }) => [row.id, row.siteId]));
+    for (const med of meta.db.medications) {
+      if (homeOf.get(med.individualId) === "00000000-0000-4000-8000-000000000012") med.controlled = false;
+      else if (med.controlled) med.controlledSince = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    }
+    localStorage.setItem(key, JSON.stringify(meta));
+  });
+  await page.reload();
+}
+
+test("desktop: only the home with controlled medications shows counts owed", async ({ page }) => {
+  await page.goto("/");
+  await signIn(page, "melissa.grant");
+  await oneHomeOwesCounts(page);
+  await page.evaluate((id) => { location.hash = `#/sites/${id}`; }, CEDAR);
+  await expect(page.getByRole("heading", { name: "Cedar House" }).first()).toBeVisible();
+  await expect(page.getByText(/controlled counts missed/).first()).toBeVisible();
+  await page.screenshot({ path: "test-results/desktop-cedar.png", fullPage: true });
+
+  await page.evaluate((id) => { location.hash = `#/sites/${id}`; }, WILLOW);
+  await expect(page.getByRole("heading", { name: "Willow House" }).first()).toBeVisible();
+  await expect(page.getByText("Loading due items…")).toHaveCount(0);
+  await expect(page.getByText(/controlled (medication )?count/i)).toHaveCount(0);
+  await page.screenshot({ path: "test-results/desktop-willow.png", fullPage: true });
+
+  // The address names the home, so the page opens on it and not on the first.
+  await page.evaluate((id) => { location.hash = `#/controlled-counts/${id}`; }, WILLOW);
+  await expect(page.getByText("Nothing to count")).toBeVisible();
+  await expect(page.getByLabel("Home", { exact: true })).toHaveValue(WILLOW);
+  await expect(page.getByRole("heading", { name: /Missed/ })).toHaveCount(0);
+  await page.getByLabel("Home", { exact: true }).selectOption(CEDAR);
+  await expect(page).toHaveURL(new RegExp(`#/controlled-counts/${CEDAR}$`));
+  await expect(page.getByRole("heading", { name: "Missed in the last 7 days" })).toBeVisible();
+});
+
+async function phoneSignIn(page: Page, username: string, home?: string) {
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  if (await homePickerShown(page)) await page.getByRole("button", { name: new RegExp(home!) }).first().click();
+  await expect(page.locator(".msh-upnext")).toBeVisible();
+}
+
+test("phone: Up next asks for a count only at the home with controlled medications", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await phoneSignIn(page, "melissa.grant", "Cedar House");
+  await oneHomeOwesCounts(page);
+  if (await homePickerShown(page)) await page.getByRole("button", { name: /Cedar House/ }).first().click();
+  const upNext = page.locator(".msh-upnext");
+  await expect(upNext.getByText(/controlled counts missed/)).toBeVisible();
+  await page.screenshot({ path: "test-results/phone-cedar.png", fullPage: true });
+  await upNext.getByText(/controlled counts missed/).click();
+  await expect(page).toHaveURL(new RegExp(`#/controlled-counts/${CEDAR}$`));
+  await expect(page.getByRole("heading", { name: "Missed in the last 7 days" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+  await page.evaluate((id) => { location.hash = `#/controlled-counts/${id}`; }, WILLOW);
+  await expect(page.getByText("Nothing to count")).toBeVisible();
+  await page.screenshot({ path: "test-results/phone-willow-count.png", fullPage: true });
+});
+
+test("phone: Up next at a home with no controlled medications has no count", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await phoneSignIn(page, "jordan.lee");
+  await oneHomeOwesCounts(page);
+  const upNext = page.locator(".msh-upnext");
+  // The home's own work has loaded, and none of it is a count.
+  await expect(upNext.locator("button").nth(1)).toBeVisible();
+  await expect(page.getByText(/controlled/i)).toHaveCount(0);
+  await page.screenshot({ path: "test-results/phone-willow.png", fullPage: true });
+});
+
+test("a discrepancy notice opens the home it is about, on a phone and at a desk", async ({ page }) => {
+  await page.goto("/");
+  await signIn(page, "jordan.lee");
+  await openCounts(page);
+  await page.getByLabel(/Lorazepam/).fill("1");
+  await page.getByRole("button", { name: "Sign as the outgoing staff" }).click();
+  await confirmPassword(page);
+  await page.getByLabel(/say what you know/).fill("Not in the bottle");
+  await page.getByRole("button", { name: "Sign as the outgoing staff" }).click();
+  await expect(page.getByText("Needs a second signature")).toBeVisible();
+  await page.getByRole("button", { name: /Sign out/ }).first().click();
+
+  // The program manager covers both homes, and Cedar is the first on the list.
+  await signIn(page, "melissa.grant");
+  await page.keyboard.press("Escape");
+  await page.locator(".notif-bell").click();
+  await page.locator(".notif-list > li").filter({ hasText: "Controlled count is off" }).getByRole("button").first().click();
+  await expect(page).toHaveURL(new RegExp(`#/controlled-counts/${WILLOW}$`));
+  await expect(page.getByLabel("Home", { exact: true })).toHaveValue(WILLOW);
+  await expect(page.getByRole("heading", { name: "1 open discrepancy" })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/overview");
+  await page.reload();
+  if (await homePickerShown(page)) await page.getByRole("button", { name: /Cedar House/ }).first().click();
+  await page.getByRole("button", { name: /^Notifications/ }).first().click();
+  await page.locator(".msh-row").filter({ hasText: "Controlled count is off" }).first().click();
+  await expect(page).toHaveURL(new RegExp(`#/controlled-counts/${WILLOW}$`));
+  await expect(page.getByRole("heading", { name: "1 open discrepancy" })).toBeVisible();
 });

@@ -108,6 +108,7 @@ interface SiteDetailPageProps {
   onOpenIndividual: (name: string) => void;
   /** Open the matching full page so site tabs stay a summary, not a gutted copy. */
   onOpenPage?: (page: string) => void;
+  onOpenControlledCounts?: (siteId: string) => void;
   /** Open the Report Library scoped to this home. */
   onOpenReports?: (siteId: string) => void;
 }
@@ -189,6 +190,7 @@ export default function SiteDetailPage({
   backLabel = "Back to sites",
   onOpenIndividual,
   onOpenPage,
+  onOpenControlledCounts,
   onOpenReports,
 }: SiteDetailPageProps) {
   const { api, session, workspace } = useData();
@@ -896,7 +898,7 @@ export default function SiteDetailPage({
                           className="button"
                           onClick={() =>
                             item.kind === "controlled_count"
-                              ? onOpenPage?.("Controlled counts")
+                              ? onOpenControlledCounts?.(site.id)
                               : onOpenIndividual(item.individualName)
                           }
                         >

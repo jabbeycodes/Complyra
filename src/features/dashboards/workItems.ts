@@ -76,6 +76,7 @@ export type DrillTarget =
   | { kind: "chart"; name: string; section?: string }
   | { kind: "staff"; userId: string; name: string }
   | { kind: "site"; siteId: string }
+  | { kind: "controlled_count"; siteId: string }
   | { kind: "page"; page: string };
 
 export interface WorkSubject {
@@ -453,7 +454,7 @@ export function siteDueWorkItems(
         siteName: site.name,
         status: row.severity === "overdue" ? ("overdue" as const) : ("dueSoon" as const),
         dueOn: null,
-        drill: { kind: "page" as const, page: "Controlled counts" },
+        drill: { kind: "controlled_count" as const, siteId: site.id },
       };
     }
     return {
