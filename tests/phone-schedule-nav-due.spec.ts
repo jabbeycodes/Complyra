@@ -20,6 +20,20 @@ async function toShellHome(page: Page) {
   await expect(home).toBeVisible();
 }
 
+/** Phones sign in to the shell's home; wider windows go to the full page. */
+async function toDashboard(page: Page, width: number) {
+  if (width <= 640) await toShellHome(page);
+  else {
+    await page.goto("/");
+    await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+    await page.getByLabel("Username").fill("sarah.mitchell");
+    await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.locator(".topbar")).toBeVisible({ timeout: 30_000 });
+  }
+  await page.evaluate(() => (location.hash = "#/dashboard"));
+}
+
 /** What the page shows, or a finger would reach, around the bar at each scroll place. */
 const underNav = (page: Page) =>
   page.evaluate(async () => {
@@ -40,7 +54,7 @@ const underNav = (page: Page) =>
     return [...found];
   });
 
-for (const [width, height] of [[390, 844], [390, 667], [360, 568]] as const) {
+for (const [width, height] of [[390, 844], [390, 667], [360, 568], [320, 568]] as const) {
   test(`T747: Scheduling ends above the navigation at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await toShellHome(page);
@@ -48,6 +62,25 @@ for (const [width, height] of [[390, 844], [390, 667], [360, 568]] as const) {
     await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Scheduling/ }).click();
     await expect(page.locator(".msh-sched-card").first()).toBeVisible();
     expect(await underNav(page)).toEqual([]);
+
+    // Halfway down, the header still covers the top, and is not see-through.
+    const header = await page.evaluate(async () => {
+      window.scrollTo({ top: (document.documentElement.scrollHeight - innerHeight) / 2, behavior: "instant" });
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const el = document.querySelector(".msh-header")!;
+      const box = el.getBoundingClientRect();
+      const inside = [4, innerWidth / 2, innerWidth - 4].flatMap((x) => [box.top + 2, box.bottom - 2].map((y) => [x, y]));
+      const [, , , alpha = "1"] = getComputedStyle(el).backgroundColor.match(/[\d.]+/g)!;
+      return {
+        scrolled: scrollY > 0,
+        top: Math.round(box.top),
+        covers: inside.every(([x, y]) => el.contains(document.elementFromPoint(x, y))),
+        alpha: Number(alpha),
+      };
+    });
+    expect(header).toMatchObject({ scrolled: true, top: 0, covers: true });
+    expect(header.alpha).toBeGreaterThanOrEqual(0.95);
+    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
 
     // The last shift's own buttons come fully clear at the end of the week.
     const dock = (await page.locator(".msh-bottomnav-dock").boundingBox())!;
@@ -59,19 +92,10 @@ for (const [width, height] of [[390, 844], [390, 667], [360, 568]] as const) {
   });
 }
 
-for (const width of [390, 1440]) {
+for (const width of [320, 390, 1440]) {
   test(`T748: due bars share a scale without the overdue count at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    if (width === 390) await toShellHome(page);
-    else {
-      await page.goto("/");
-      await page.getByLabel("Provider code").fill("EVERGREEN-MO");
-      await page.getByLabel("Username").fill("sarah.mitchell");
-      await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
-      await page.getByRole("button", { name: "Sign in" }).click();
-      await expect(page.locator(".topbar")).toBeVisible({ timeout: 30_000 });
-    }
-    await page.evaluate(() => (location.hash = "#/dashboard"));
+    await toDashboard(page, width);
     const card = page.locator("section[aria-labelledby=dash-timeline-title]");
     await expect(card.locator(".dash-due-bar")).toHaveCount(5);
     const rows = await card.locator(".dash-due-bar").evaluateAll((els) =>
@@ -93,5 +117,43 @@ for (const width of [390, 1440]) {
     await alert.click();
     await expect(page.locator("#dash-overdue button.dash-row").first()).toBeVisible();
     await expect(card.locator(".dash-due-bar")).toHaveCount(0);
+  });
+}
+
+// The right scale is no use on a bar too short to read. On a phone the labels
+// took the width first: 26px was left for due dates, and none for work by type.
+// At 1100px the cards sit two across, each as narrow as a phone's.
+for (const [width, height] of [[320, 568], [390, 844], [1100, 1000]] as const) {
+  test(`T748: dashboard bars have room to be compared at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await toDashboard(page, width);
+    for (const kind of ["due", "type"]) {
+      const card = page.locator(".dash-chart", { has: page.locator(`.dash-${kind}-bar`) });
+      await expect(card).toBeVisible({ timeout: 30_000 });
+      const rows = await card.locator(`.dash-${kind}-bar`).evaluateAll((els, name) => {
+        const section = els[0].closest("section")!;
+        const box = section.getBoundingClientRect();
+        const pad = parseFloat(getComputedStyle(section).paddingRight);
+        return els.map((el) => {
+          const row = el.getBoundingClientRect();
+          return {
+            count: Number(el.querySelector("strong")!.textContent),
+            fill: el.querySelector(`.dash-${name}-fill`)?.getBoundingClientRect().width ?? 0,
+            track: el.querySelector(`.dash-${name}-track`)!.getBoundingClientRect().width,
+            card: box.width,
+            spill: Math.max(0, Math.round(row.right - (box.right - pad))),
+            height: Math.round(row.height),
+          };
+        });
+      }, kind);
+      const max = Math.max(...rows.map((r) => r.count));
+      expect(max).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.track, `${kind}: track`).toBeGreaterThanOrEqual(row.card / 2);
+        expect(Math.abs(row.fill - (row.track * row.count) / max), `${kind}: true to its count`).toBeLessThanOrEqual(4);
+        expect(row.spill, `${kind}: inside its card`).toBe(0);
+        expect(row.height, `${kind}: tap height`).toBeGreaterThanOrEqual(48);
+      }
+    }
   });
 }

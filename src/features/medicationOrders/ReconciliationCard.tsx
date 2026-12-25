@@ -23,7 +23,7 @@ import {
   RECONCILIATION_DECISION_LABEL,
   RECONCILIATION_TRIGGER_LABEL,
 } from "../../data/medicationOrders";
-import { openPrintable } from "../../data/openFile";
+import { runPrintable } from "../../data/openFile";
 import {
   buildReconciliationPdf,
   reconciliationFileName,
@@ -153,20 +153,23 @@ export default function ReconciliationCard({
     recon: MedicationReconciliationView,
     mode: "download" | "print",
   ) {
-    const generatedAt = new Date().toISOString();
-    const doc = buildReconciliationPdf({
-      agencyName: viewer.agencyName,
-      individualName,
-      siteName,
-      reconciliation: recon,
-      generatedAt,
-      logoDataUrl: workspace?.branding.logoUrl ?? null,
-    });
-    await openPrintable(
-      reconciliationFileName(individualName, generatedAt),
-      doc.output("blob") as Blob,
-      mode,
-    );
+    setError("");
+    try {
+      await runPrintable(mode, () => {
+        const generatedAt = new Date().toISOString();
+        const doc = buildReconciliationPdf({
+          agencyName: viewer.agencyName,
+          individualName,
+          siteName,
+          reconciliation: recon,
+          generatedAt,
+          logoDataUrl: workspace?.branding.logoUrl ?? null,
+        });
+        return { name: reconciliationFileName(individualName, generatedAt), blob: doc.output("blob") as Blob };
+      });
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   const inProgress = (list ?? []).find((row) => row.status === "in_progress");

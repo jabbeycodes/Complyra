@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle, CheckCircle2, ClipboardList, Clock3, FilePlus2, History, Link2, Printer, RotateCcw, Save, Send,
+  AlertCircle, CheckCircle2, ClipboardList, Clock3, FilePlus2, History, Link2, RotateCcw, Save, Send,
 } from "lucide-react";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "../../data";
-import { openPrintable } from "../../data/openFile";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import { canRevealCoverSheetValues, hasPermission } from "../../data/permissions";
 import { centralTodayIso } from "../../data/menuRecords";
 import type { SessionUser } from "../../data/types";
@@ -221,10 +221,9 @@ export default function CoverSheetsPanel({ session, siteNames = [], focusCandida
   const missing = doc && editing === 1 ? section1Missing({ ...draft, employmentType: (draft.employmentType || null) as never })
     : doc && editing === 2 ? section2Missing(draft) : [];
 
-  const printDoc = () => {
-    if (!doc) return;
-    const html = coverSheetPrintHtml(doc, { agencyName: doc.agencyName ?? session.agencyName ?? "Agency" });
-    void openPrintable(`applicant-cover-sheet-${doc.id}.html`, new Blob([html], { type: "text/html" }), "print");
+  const printFile = async (shown: NonNullable<typeof doc>) => {
+    const html = coverSheetPrintHtml(shown, { agencyName: shown.agencyName ?? session.agencyName ?? "Agency" });
+    return { name: `applicant-cover-sheet-${shown.id}.html`, blob: new Blob([html], { type: "text/html" }) };
   };
 
   const hrSectionActions = (section: 1 | 2 | 3) => {
@@ -385,7 +384,7 @@ export default function CoverSheetsPanel({ session, siteNames = [], focusCandida
             )}
             {isHr && doc.state === "complete" && (
               <span className="cover-actions">
-                <button type="button" className="button" onClick={printDoc}><Printer size={18} aria-hidden="true" /> Print cover sheet</button>
+                <PrintDownloadButtons key={doc.id} what="cover sheet" printOnly printLabel="Print cover sheet" load={() => printFile(doc)} />
               </span>
             )}
             {isHr && <History_ doc={doc} />}

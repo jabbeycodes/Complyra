@@ -38,7 +38,7 @@ import {
 } from "../../data/siteReview";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { SERVICE_LOG_KIND_LABELS } from "../../data/hmChecklist";
-import { openPrintable, printableWithin } from "../../data/openFile";
+import { runPrintable } from "../../data/openFile";
 import { monthKeyOf, monthLabel } from "../../data/mileage";
 import HouseCardPanel from "../houseCard/HouseCardPanel";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
@@ -599,9 +599,8 @@ export default function SiteDetailPage({
     setExportError("");
     try {
       const scope = { siteId, monthKey: monthKey === "all" ? null : monthKey };
-      const file = await printableWithin(() =>
+      await runPrintable(mode, () =>
         kind === "checklists" ? api.downloadHmChecklists(scope) : api.downloadServiceLogs(scope));
-      await openPrintable(file.name, file.blob, mode);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Could not prepare the document.",

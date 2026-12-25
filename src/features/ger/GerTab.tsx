@@ -1,10 +1,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, Printer, Plus } from "lucide-react";
+import { CircleAlert, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Badge, Empty, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
-import { openPrintable } from "../../data/openFile";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import { brandedPrintHtml, type PrintHtmlBrand } from "../../data/printHtml";
 import {
   GER_EVENT_TYPES,
@@ -624,21 +624,15 @@ export default function GerTab({
             <h3 ref={headingRef} tabIndex={-1}>
               {selected.eventType} — {nameOf(selected.individualId)}
             </h3>
-            <button
-              type="button"
-              className="button"
-              onClick={() =>
-                void openPrintable(
-                  `event-report-${selected.id}.html`,
-                  new Blob([gerPrintHtml(selected, nameOf(selected.individualId), { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null }, appNotices)], {
-                    type: "text/html",
-                  }),
-                  "print",
-                )
-              }
-            >
-              <Printer size={15} aria-hidden /> Print
-            </button>
+            <PrintDownloadButtons
+              key={selected.id}
+              what="event report"
+              printOnly
+              load={async () => ({
+                name: `event-report-${selected.id}.html`,
+                blob: new Blob([gerPrintHtml(selected, nameOf(selected.individualId), { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null }, appNotices)], { type: "text/html" }),
+              })}
+            />
           </div>
           <p className="ger-status-line">
             <Badge status={GER_STATUS_LABELS[selected.status]} />
