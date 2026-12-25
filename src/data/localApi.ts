@@ -709,6 +709,23 @@ import {
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
+import {
+  canManageControlledCounts,
+  canRemoveFromControlledCount,
+  canSeeControlledCounts,
+  canSignControlledCount,
+  controlledCountDueItems,
+  controlledCountSlots,
+  controlledCountsLink,
+  countDiffers,
+  CountUnexplainedError,
+  openControlledCountSlot,
+  type ControlledCountMedication,
+  type ControlledCountView,
+  type StoredControlledCount,
+  type SubmitControlledCountInput,
+} from "./controlledCounts";
+import { formatPillCount } from "../features/mobile/medcount";
 import { readLocalCoverage, siteHasLocalSchedule } from "./localSchedule";
 import {
   medAdminClearanceMessage,
@@ -2065,6 +2082,15 @@ export interface ComplyraApi {
   exportWeeklyServiceLogPdf(
     checklistId: string,
   ): Promise<{ blob: Blob; name: string }>;
+  // ===== Controlled medication count at shift change =====
+  /** The home's count: what is due now, open discrepancies, missed and recent counts. */
+  getControlledCount(siteId: string): Promise<import("./controlledCounts").ControlledCountView>;
+  /** First signature. Needs a fresh password check (ReauthRequiredError otherwise). */
+  submitControlledCount(input: import("./controlledCounts").SubmitControlledCountInput): Promise<void>;
+  /** Second signature, by a different person. */
+  signControlledCount(countId: string): Promise<void>;
+  resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void>;
+  setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void>;
   // ===== LIFEPATH-P6 API (med inventory) =====
   getMedInventory(
     individualId: string,
@@ -8938,7 +8964,11 @@ export class LocalApi implements ComplyraApi {
       });
     }
 
-    const items = buildSiteDueItems(shiftNoteItems, medItems);
+    const items = buildSiteDueItems(
+      shiftNoteItems,
+      medItems,
+      canSeeControlledCounts(session.roleKey) ? controlledCountDueItems(await this.getControlledCount(siteId)) : [],
+    );
     return {
       items,
       shiftNoteCount: shiftNoteItems.length,
@@ -17407,6 +17437,293 @@ export class LocalApi implements ComplyraApi {
       .sort(compareMedInventory);
   }
 
+  // ===== Controlled medication count at shift change =====
+  private controlledCountRows(): StoredControlledCount[] {
+    return (this.store.db.controlledMedCounts ??= []);
+  }
+
+  private controlledCountSite(siteId: string) {
+    const session = assertSession(this.store);
+    const site = this.store.db.sites.find((row) => row.id === siteId && row.agencyId === session.agencyId);
+    if (!site || !canAccessSite(session, siteId) || !canSeeControlledCounts(session.roleKey)) {
+      throw new Error("Home not found or outside your assigned access.");
+    }
+    return { session, site };
+  }
+
+  /** When the person came to live in this home, if the store saw it happen. */
+  private controlledCountArrival(individualId: string, siteId: string): string {
+    const moves = this.store.db.audit
+      .filter((row) => row.action === "individual.transferred" && row.targetId === individualId && row.metadata?.to_site_id === siteId)
+      .map((row) => row.createdAt);
+    const returns = (this.store.db.individualDischarges ?? [])
+      .filter((row) => row.kind === "readmitted" && row.individualId === individualId && row.siteId === siteId)
+      .map((row) => row.createdAt);
+    return [...moves, ...returns].sort().at(-1) ?? "";
+  }
+
+  /** With the expected figure and the start of the obligation, which the page is not given. */
+  private async controlledCountMedications(site: { id: string; agencyId: string }): Promise<{
+    med: ControlledCountMedication; expected: number | null; owedSince: string;
+  }[]> {
+    const { expectedCountNow } = await this.p6lib();
+    const today = todayIso();
+    const orders = this.store.db.medicationOrders ?? [];
+    const rows: { med: ControlledCountMedication; expected: number | null; owedSince: string }[] = [];
+    for (const person of this.store.db.individuals) {
+      if (person.siteId !== site.id || person.agencyId !== site.agencyId || isDischarged(person)) continue;
+      for (const med of this.store.db.medications) {
+        if (med.individualId !== person.id || !med.controlled) continue;
+        const marks = this.medDoseMarkRows().filter((mark) => mark.medicationId === med.id);
+        const expected = expectedCountNow(await this.p6viewForMed(med, today), marks, today);
+        const discontinued = !medicationStaysOnMar(med, orders);
+        if (discontinued && !expected) continue;
+        rows.push({
+          med: {
+            medicationId: med.id, individualId: person.id, individualName: person.fullName,
+            name: med.name, strength: med.strength, kind: med.kind, discontinued,
+          },
+          expected,
+          owedSince: med.controlledSince ? [med.controlledSince, this.controlledCountArrival(person.id, site.id)].sort()[1] : "",
+        });
+      }
+    }
+    return rows.sort(({ med: a }, { med: b }) =>
+      a.individualName.localeCompare(b.individualName) || a.name.localeCompare(b.name) || a.medicationId.localeCompare(b.medicationId));
+  }
+
+  async getControlledCount(siteId: string): Promise<ControlledCountView> {
+    const { session, site } = this.controlledCountSite(siteId);
+    const now = Date.now();
+    const facts = siteFactsFrom(site);
+    const staffed = (slot: { changeAt: string; endsAt: string }) =>
+      site.staffed24h !== false ||
+      [agencyDay(slot.changeAt), agencyDay(slot.endsAt)].some((day) =>
+        readLocalCoverage(session.agencyId, siteId, day).some((shift) =>
+          shift.staffUserId && Date.parse(shift.startsAt) < Date.parse(slot.endsAt) && Date.parse(shift.endsAt) > Date.parse(slot.changeAt)));
+    const open = openControlledCountSlot(facts, now);
+    const medications = await this.controlledCountMedications(site);
+    const counts = this.controlledCountRows().filter((row) => row.siteId === siteId);
+    const at = (slot: { countDate: string; shiftBlock: string }, status: string) =>
+      counts.some((row) => row.countDate === slot.countDate && row.shiftBlock === slot.shiftBlock && row.status === status);
+    const since = medications.map((row) => row.owedSince).filter(Boolean).sort()[0];
+    const missed = since
+      ? controlledCountSlots(facts, Math.max(Date.parse(since), now - 7 * 86_400_000), Date.parse(open.changeAt) - 1000)
+          .filter((slot) => staffed(slot) && !at(slot, "complete"))
+          .map(({ countDate, shiftBlock, changeAt }) => ({ countDate, shiftBlock, changeAt, oneSignature: at({ countDate, shiftBlock }, "awaiting_second") }))
+          .reverse()
+      : [];
+    return structuredClone({
+      siteId,
+      siteName: site.name,
+      slot: { ...open, staffed: staffed(open) },
+      medications: medications.map((row) => row.med),
+      count: counts.find((row) =>
+        row.countDate === open.countDate && row.shiftBlock === open.shiftBlock && row.status !== "replaced") ?? null,
+      openDiscrepancies: counts.flatMap((row) => row.lines)
+        .filter((line) => line.isDiscrepancy && !line.resolvedAt && !line.supersededAt),
+      missed,
+      recent: counts
+        .filter((row) => row.status === "complete" && Date.parse(row.changeAt) > now - 14 * 86_400_000)
+        .sort((a, b) => b.countedAt.localeCompare(a.countedAt)),
+    });
+  }
+
+  private controlledCountSigner(siteId: string) {
+    const found = this.controlledCountSite(siteId);
+    if (!canSignControlledCount(found.session.roleKey)) {
+      throw new Error("You cannot sign the controlled count for this home.");
+    }
+    this.assertFreshReauth(found.session);
+    return found;
+  }
+
+  async submitControlledCount(input: SubmitControlledCountInput): Promise<void> {
+    const { session, site } = this.controlledCountSigner(input.siteId);
+    const view = await this.getControlledCount(site.id);
+    if (input.countDate !== view.slot.countDate || input.shiftBlock !== view.slot.shiftBlock) {
+      throw new Error("This shift's count has closed. Reload to see the count that is due now.");
+    }
+    if (view.count?.status === "complete") throw new Error("This shift's count is already signed by two people.");
+    if (view.medications.length === 0) throw new Error("This home has no controlled medications to count.");
+    const entries = new Map(input.lines.map((line) => [line.medicationId, line]));
+    const expectedBy = new Map(
+      (await this.controlledCountMedications(site)).map((row) => [row.med.medicationId, row.expected]),
+    );
+    if (input.lines.length !== view.medications.length || view.medications.some((med) => !entries.has(med.medicationId))) {
+      throw new Error("Count every controlled medication on the list before signing.");
+    }
+    for (const med of view.medications) {
+      const { counted } = entries.get(med.medicationId)!;
+      if (!Number.isFinite(counted) || counted < 0 || counted > 100000) {
+        throw new Error(`Enter a valid count for ${med.name}.`);
+      }
+    }
+    const unexplained = view.medications.filter((med) => {
+      const entry = entries.get(med.medicationId)!;
+      return countDiffers(expectedBy.get(med.medicationId) ?? null, entry.counted) && !entry.explanation?.trim();
+    });
+    if (unexplained.length > 0) {
+      throw new CountUnexplainedError(
+        `The count does not match the records: ${unexplained.map((med) => med.name).join(", ")}. Count again. If it is still off, write what you know.`,
+        unexplained.map((med) => med.medicationId),
+      );
+    }
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const lines: StoredControlledCount["lines"] = view.medications.map((med) => {
+      const { counted, explanation } = entries.get(med.medicationId)!;
+      const expected = expectedBy.get(med.medicationId) ?? null;
+      const isDiscrepancy = countDiffers(expected, counted);
+      const note = explanation?.trim() || null;
+      return {
+        id: crypto.randomUUID(), countId: id, medicationId: med.medicationId, individualId: med.individualId,
+        individualName: med.individualName, medicationName: med.name, strength: med.strength,
+        expected, counted, isDiscrepancy, explanation: isDiscrepancy ? note : null,
+        resolvedAt: null, resolvedByName: null, finding: null, countedAt: now,
+        shiftBlock: view.slot.shiftBlock, countDate: view.slot.countDate,
+        outgoingUserId: session.userId, outgoingName: session.fullName, oncomingUserId: null, oncomingName: null,
+      };
+    });
+
+    // Nothing below can refuse, so a refused count leaves no trace.
+    const previous = this.controlledCountRows().find((row) => row.id === view.count?.id);
+    if (previous) {
+      previous.status = "replaced";
+      log(this.store, session, "controlled_count.replaced",
+        `${session.fullName} recounted at ${site.name} before the second signature. The first count is kept.`,
+        "controlled_med_count", previous.id);
+    }
+    for (const line of lines) {
+      if (!line.isDiscrepancy) continue;
+      for (const row of this.controlledCountRows()) {
+        if (row.status === "complete" || row.siteId !== site.id) continue;
+        for (const old of row.lines) {
+          if (old.medicationId === line.medicationId && old.isDiscrepancy && !old.resolvedAt) old.supersededAt ??= now;
+        }
+      }
+      const what = `${formatPillCount(line.expected!)} expected, ${formatPillCount(line.counted)} counted. ${session.fullName} wrote: ${line.explanation}`;
+      log(this.store, session, "controlled_count.discrepancy", `${line.medicationName} at ${site.name}: ${what}`, "medication", line.medicationId);
+      for (const userId of this.controlledCountAudience(session, site.id)) {
+        this.pushRecognitionNotification({
+          agencyId: session.agencyId, userId, roleKey: null, type: "med.count_discrepancy",
+          title: "Controlled count is off",
+          body: `${site.name}: ${line.individualName}, ${`${line.medicationName} ${line.strength}`.trim()}. ${what}`,
+          deepLink: controlledCountsLink(site.id), entityType: "medication", entityId: line.medicationId,
+          dedupeKey: `med.count_discrepancy:${id}:${line.medicationId}:${userId}`,
+        });
+      }
+    }
+    this.controlledCountRows().push({
+      id, agencyId: session.agencyId, siteId: site.id, status: "awaiting_second",
+      countDate: view.slot.countDate, shiftBlock: view.slot.shiftBlock, changeAt: view.slot.changeAt, countedAt: now,
+      outgoingUserId: session.userId, outgoingName: session.fullName,
+      oncomingUserId: null, oncomingName: null, oncomingSignedAt: null, lines,
+    });
+    log(this.store, session, "controlled_count.signed",
+      `${session.fullName} signed the ${view.slot.shiftBlock} controlled count at ${site.name}: ${lines.length} counted, ${lines.filter((line) => line.isDiscrepancy).length} off. Waiting for a second signature.`,
+      "controlled_med_count", id);
+    this.pushSignatureAudit(session, "sign_applied", { documentType: "controlled_med_count", documentId: id, fieldName: "outgoing" });
+    await persistMeta(this.store);
+  }
+
+  /** House managers and nurses of the home and the program managers; administrators when there is nobody else. */
+  private controlledCountAudience(session: SessionUser, siteId: string): string[] {
+    const others = (roles: string[]) => this.reminderRecipientIds(siteId, roles).filter((id) => id !== session.userId);
+    const home = others(["house_manager", "nurse", "program_manager"]);
+    return home.length > 0 ? home : others(["administrator"]);
+  }
+
+  async signControlledCount(countId: string): Promise<void> {
+    const count = this.controlledCountRows().find((row) => row.id === countId);
+    const { session, site } = this.controlledCountSigner(count?.siteId ?? "");
+    if (!count) throw new Error("Home not found or outside your assigned access.");
+    if (count.status === "complete") throw new Error("This shift's count is already signed by two people.");
+    if (count.status === "replaced") throw new Error("This count was replaced by a recount. Reload to sign the new one.");
+    if (count.outgoingUserId === session.userId) {
+      throw new Error("A second person has to sign. You already signed this count.");
+    }
+    const slot = openControlledCountSlot(siteFactsFrom(site), Date.now());
+    if (count.countDate !== slot.countDate || count.shiftBlock !== slot.shiftBlock) {
+      throw new Error("This shift's count has closed. Reload to see the count that is due now.");
+    }
+    count.status = "complete";
+    count.oncomingUserId = session.userId;
+    count.oncomingName = session.fullName;
+    count.oncomingSignedAt = new Date().toISOString();
+    for (const line of count.lines) {
+      line.oncomingUserId = session.userId;
+      line.oncomingName = session.fullName;
+      const med = this.store.db.medications.find((row) => row.id === line.medicationId);
+      const deliveries = this.store.db.medicationDeliveries.filter((row) => row.medicationId === line.medicationId);
+      if (!med || deliveries.some((row) => (row.countedAt ?? "") > count.countedAt)) continue;
+      if (!line.isDiscrepancy && line.expected !== null && deliveries.length > 0) continue;
+      const countedOn = agencyDay(count.countedAt);
+      // A PRN dose logged between the two signatures already came off the row.
+      const usedSince = med.kind === "prn" && line.expected !== null ? Math.max(0, line.expected - med.remainingPills) : 0;
+      med.remainingPills = Math.max(0, line.counted - usedSince);
+      med.lastDeliveryOn = countedOn;
+      med.lastCountdownOn = countedOn;
+      this.store.db.medicationDeliveries.push({
+        id: crypto.randomUUID(), medicationId: med.id, countedOn, countedAt: count.countedAt,
+        remainingPills: line.counted, pillsPerDay: med.kind === "prn" ? 0 : med.pillsPerDay,
+        recordedBy: count.outgoingUserId, expectedPills: line.expected, varianceReason: line.explanation,
+      });
+    }
+    log(this.store, session, "controlled_count.second_signed",
+      `${session.fullName} gave the second signature on the ${count.shiftBlock} controlled count at ${site.name}, counted by ${count.outgoingName}.`,
+      "controlled_med_count", count.id);
+    this.pushSignatureAudit(session, "sign_applied", { documentType: "controlled_med_count", documentId: count.id, fieldName: "oncoming" });
+    await persistMeta(this.store);
+  }
+
+  async resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void> {
+    const count = this.controlledCountRows().find((row) => row.lines.some((line) => line.id === lineId));
+    const { session } = this.controlledCountSite(count?.siteId ?? "");
+    const line = count?.lines.find((row) => row.id === lineId);
+    if (!count || !line || !canManageControlledCounts(session.roleKey)) {
+      throw new Error("A house manager, RN, program manager or administrator closes a count discrepancy.");
+    }
+    if (session.userId === count.outgoingUserId || session.userId === count.oncomingUserId) {
+      throw new Error("You signed this count, so someone else has to close it.");
+    }
+    if (!line.isDiscrepancy || line.resolvedAt || line.supersededAt) throw new Error("This discrepancy is already closed.");
+    if (!finding.trim()) throw new Error("Write what you found.");
+    line.resolvedAt = new Date().toISOString();
+    line.resolvedByName = session.fullName;
+    line.finding = finding.trim();
+    log(this.store, session, "controlled_count.discrepancy_closed",
+      `${session.fullName} closed the count discrepancy for ${line.medicationName} (${formatPillCount(line.expected!)} expected, ${formatPillCount(line.counted)} counted). Finding: ${line.finding}`,
+      "medication", line.medicationId);
+    await persistMeta(this.store);
+  }
+
+  async setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void> {
+    const { session, med } = this.p6medicationOrThrow(medicationId);
+    if (med.controlled === controlled) return;
+    if (controlled) {
+      if (!canManageControlledCounts(session.roleKey)) {
+        throw new Error("Only an RN, house manager, program manager or administrator can mark a medication controlled.");
+      }
+    } else {
+      if (!canRemoveFromControlledCount(session.roleKey)) {
+        throw new Error("Only an RN, program manager or administrator can take a medication off the controlled count.");
+      }
+      if (!reason?.trim()) throw new Error("Say why this medication no longer needs a count.");
+      const open = this.controlledCountRows().some((row) =>
+        row.lines.some((line) => line.medicationId === med.id && line.isDiscrepancy && !line.resolvedAt && !line.supersededAt));
+      if (open) throw new Error("Close the open count discrepancy first.");
+    }
+    med.controlled = controlled;
+    med.controlledSince = controlled ? new Date().toISOString() : null;
+    log(this.store, session, "medication.controlled_changed",
+      controlled
+        ? `${med.name} marked controlled. It is counted at every shift change.`
+        : `${med.name} is no longer counted as controlled. Reason: ${reason!.trim()}`,
+      "medication", med.id);
+    await persistMeta(this.store);
+  }
+
   async getMedicationSupplyStatus(
     siteId: string,
   ): Promise<import("./types").MedSupplyStatus> {
@@ -18861,7 +19178,7 @@ export class LocalApi implements ComplyraApi {
     session: SessionUser,
     action: string,
     extra: {
-      documentType?: SignableDocumentType;
+      documentType?: SignableDocumentType | "controlled_med_count";
       documentId?: string;
       fieldName?: string;
       details?: Record<string, unknown>;

@@ -172,6 +172,8 @@ export interface LocalDatabase {
   chartFiles: ChartFile[];
   medications: Medication[];
   medicationDeliveries: MedicationDelivery[];
+  /** Controlled counts at shift change, lines included; lazily initialized. */
+  controlledMedCounts?: import("./controlledCounts").StoredControlledCount[];
   /** Per-dose PRN administration records (logPrnDose); lazily initialized. */
   prnDoseLogs?: import("./types").PrnDoseLog[];
   medDoseExceptions: MedDoseException[];

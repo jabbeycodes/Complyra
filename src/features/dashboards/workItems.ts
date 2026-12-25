@@ -68,7 +68,7 @@ export const WORK_TYPE_LABELS: Record<WorkType, string> = {
   medication: "Medication orders",
   training: "Staff readiness",
   house: "House checks & drills",
-  mar: "MAR & shift notes",
+  mar: "MAR, counts & shift notes",
   event: "Event reports",
 };
 
@@ -78,6 +78,7 @@ export type DrillTarget =
   | { kind: "chart"; name: string; section?: string }
   | { kind: "staff"; userId: string; name: string }
   | { kind: "site"; siteId: string }
+  | { kind: "controlled_count"; siteId: string }
   | { kind: "page"; page: string };
 
 export interface WorkSubject {
@@ -432,6 +433,7 @@ export function siteDueWorkItems(
       individualName: string;
       title: string;
       line2: string;
+      line3?: string;
       shift?: { staffName: string; serviceDate: string };
       med?: { doseDate: string };
     }[];
@@ -441,6 +443,22 @@ export function siteDueWorkItems(
   const person = new Map(people.map((p) => [p.name, p] as const));
   return due.items.map((row) => {
     const who = person.get(row.individualName);
+    if (row.kind === "controlled_count") {
+      return {
+        id: `due:${site.id}:${row.id}`,
+        type: "mar" as const,
+        title: row.title,
+        detail: who ? row.line2 : [row.line2, row.line3].filter(Boolean).join(". "),
+        subject: who
+          ? { kind: "individual" as const, id: who.id, name: who.name }
+          : { kind: "house" as const, id: site.id, name: site.name },
+        siteId: site.id,
+        siteName: site.name,
+        status: row.severity === "overdue" ? ("overdue" as const) : ("dueSoon" as const),
+        dueOn: null,
+        drill: { kind: "controlled_count" as const, siteId: site.id },
+      };
+    }
     return {
       id: `due:${site.id}:${row.id}`,
       type: "mar" as const,

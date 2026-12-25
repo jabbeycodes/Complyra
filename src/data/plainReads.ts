@@ -23,6 +23,7 @@ const DISPLAY_READS = new Set<keyof ComplyraApi>([
   "getMedDoseMarks",
   "getMedDoseMarksInRange",
   "listPrnDoses",
+  "getControlledCount",
   "listLifeEvents",
   "listAppointments",
   "listHealthTrackEntries",
