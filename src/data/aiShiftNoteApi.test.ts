@@ -204,7 +204,7 @@ test("operator view maps drafting fields; cap input is whole dollars", () => {
 // Hosted
 // ---------------------------------------------------------------------------
 
-function hostedStub(opts: { status?: unknown; statusError?: unknown; insertFailsWithColumn?: boolean; invoke?: unknown }) {
+function hostedStub(opts: { roleKey?: string; status?: unknown; statusError?: unknown; insertFailsWithColumn?: boolean; invoke?: unknown }) {
   const inserts: Record<string, unknown>[] = [];
   const rpcs: { name: string; args: unknown }[] = [];
   const invokes: { name: string; body: unknown }[] = [];
@@ -244,7 +244,7 @@ function hostedStub(opts: { status?: unknown; statusError?: unknown; insertFails
         return {
           data: {
             profile: { id: "user-1", full_name: "Dee DSP", email: "dsp@example.invalid", job_title: "DSP", username: "d", must_change_password: false, platform_admin: false },
-            membership: { agency_id: "agency-1", role: "dsp", role_key: "dsp", site_id: "site-1", expires_on: null },
+            membership: { agency_id: "agency-1", role: opts.roleKey ?? "dsp", role_key: opts.roleKey ?? "dsp", site_id: "site-1", expires_on: null },
             agency: { id: "agency-1", name: "Agency", agency_code: "AG-MO", status: "active" },
           },
           error: null,
@@ -271,6 +271,23 @@ test("hosted: drafting status reads the agency RPC; a database without the migra
   assert.deepEqual(on.rpcs.find((r) => r.name === "ai_note_drafting_status")?.args, { p_agency_id: "agency-1" });
   const missing = hostedStub({ statusError: { code: "PGRST202", message: "function not found" } });
   assert.deepEqual(await missing.api.getNoteDraftingStatus(), { enabled: false, capReached: false });
+});
+
+test("hosted: the switch, the cap and the role each read as themselves; a failed read is never reported as off", async () => {
+  const off = hostedStub({ status: { enabled: false, cap_reached: false } });
+  assert.deepEqual(await off.api.getNoteDraftingStatus(), { enabled: false, capReached: false });
+  const cap = hostedStub({ status: { enabled: true, cap_reached: true } });
+  assert.deepEqual(await cap.api.getNoteDraftingStatus(), { enabled: true, capReached: true });
+  for (const roleKey of ["administrator", "program_manager", "house_manager", "nurse", "dsp"]) {
+    const able = hostedStub({ status: { enabled: true, cap_reached: false }, roleKey });
+    assert.deepEqual(await able.api.getNoteDraftingStatus(), { enabled: true, capReached: false }, roleKey);
+  }
+  const reader = hostedStub({ status: { enabled: true, cap_reached: false }, roleKey: "auditor" });
+  assert.deepEqual(await reader.api.getNoteDraftingStatus(), { enabled: false, capReached: false, reason: "role" });
+  assert.ok(!reader.rpcs.some((r) => r.name === "ai_note_drafting_status"));
+  const down = hostedStub({ statusError: { code: "57014", message: "canceling statement due to statement timeout" } });
+  await assert.rejects(() => down.api.getNoteDraftingStatus());
+  await assert.rejects(() => hostedStub({}).api.getNoteDraftingStatus(), /AI drafting/, "an empty answer is not an answer");
 });
 
 test("hosted: drafting goes through the draft-shift-note edge function with the DSP's words only", async () => {

@@ -60,3 +60,23 @@ test("controlled counts show plain names, and what the counter wrote stays as wr
   assert.equal(plain.count!.lines[0].explanation, "Dropped <b>one</b>");
   assert.equal(view.count.outgoingName, typed, "the stored count is not changed");
 });
+
+test("T777: the admission owner card and the event report handoff show plain names", async () => {
+  const card = { owner: { name: typed, assignedByName: typed }, candidates: [{ userId: "u1", name: typed }] };
+  const plainCard = {
+    owner: { name: "Sample Bold Person", assignedByName: "Sample Bold Person" },
+    candidates: [{ userId: "u1", name: "Sample Bold Person" }],
+  };
+  const api = plainReads({
+    getAdmissionOwner: async () => card,
+    setAdmissionOwner: async () => card,
+    getGerHandoff: async () => ({ admissionOwner: { name: typed }, notices: [{ name: typed }], assignments: [{ name: typed }] }),
+  } as unknown as ComplyraApi);
+  assert.deepEqual(await api.getAdmissionOwner("i1"), plainCard);
+  assert.deepEqual(await api.setAdmissionOwner("i1", "u1"), plainCard);
+  assert.deepEqual(await api.getGerHandoff("g1"), {
+    admissionOwner: { name: "Sample Bold Person" },
+    notices: [{ name: "Sample Bold Person" }],
+    assignments: [{ name: "Sample Bold Person" }],
+  });
+});

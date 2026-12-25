@@ -1147,7 +1147,6 @@ export default function SiteDetailPage({
             siteId={siteId}
             siteName={site.name}
             individuals={siteIndividuals}
-            staff={siteStaff}
           />
         )}
 

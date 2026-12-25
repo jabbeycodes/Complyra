@@ -6,18 +6,24 @@ import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
   MESSAGE_SEARCH_MIN,
+  SITE_GROUP_NAME_MESSAGE,
   THREAD_SUBJECT_MAX,
+  canRenameThread,
   filterThreads,
   houseGroupIntroText,
   isConversationGone,
   threadMatchReason,
+  threadNameField,
+  unreadTotal,
   normalizeSearchQuery,
   type MessageContact,
   type MessageSearchHit,
   type MessageThreadDetail,
   type MessageThreadView,
 } from "../../data/messaging";
-import { announceThreadRead } from "../messaging/messageEvents";
+import { announceThreadRead, announceUnreadTotal } from "../messaging/messageEvents";
+import RenameGroup from "../messaging/RenameGroup";
+import { useLiveInbox } from "../messaging/useLiveInbox";
 import { composerLength, readDraft, writeDraft } from "../messaging/composer";
 import MessagePrivacyNote from "../messaging/MessagePrivacyNote";
 import { canUseMessaging } from "../../data/permissions";
@@ -61,6 +67,8 @@ type Mode = "list" | "thread" | "new";
  *     A slow answer for an older tap is dropped.
  *   T619 — a tapped search match opens its thread scrolled to the message,
  *     marked "Search match", like the desktop.
+ *
+ * Dec 24 sim: T783 group names and T784 live unread, as on the desktop page.
  */
 export default function MobileMessages({
   api,
@@ -122,15 +130,21 @@ export default function MobileMessages({
   const [foundMessageId, setFoundMessageId] = useState<string | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const loadGeneration = useRef(0);
+  const listGeneration = useRef(0);
   const threadChangeRef = useRef(onThreadChange);
   threadChangeRef.current = onThreadChange;
 
   const allowed = canUseMessaging(session);
 
   const reloadThreads = useCallback(async () => {
+    const request = ++listGeneration.current;
     try {
-      setThreads(await api.listMessageThreads());
+      const rows = await api.listMessageThreads();
+      // An older, slower answer never replaces a newer list.
+      if (request !== listGeneration.current) return;
+      setThreads(rows);
       setThreadsLoaded(true);
+      announceUnreadTotal("inbox", unreadTotal(rows));
     } catch (err) {
       setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     } finally {
@@ -189,6 +203,8 @@ export default function MobileMessages({
     },
     [api, reloadThreads],
   );
+
+  useLiveInbox({ api, threads, detail, setDetail, loadGeneration, reloadThreads });
 
   // T592: the address is the source of truth for the open conversation.
   // T620: the old thread leaves the screen the moment the address changes.
@@ -287,8 +303,10 @@ export default function MobileMessages({
     setError("");
     try {
       await action();
+      return true;
     } catch (err) {
       setError(plainErrorMessage(err, "That didn't go through. Please try again."));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -333,6 +351,13 @@ export default function MobileMessages({
       await api.addThreadParticipant(threadId, addUserId);
       setAddUserId("");
       await loadThread(threadId);
+    });
+  }
+
+  async function renameGroup(id: string, name: string) {
+    return run(async () => {
+      await api.renameMessageThread(id, name);
+      await loadThread(id);
     });
   }
 
@@ -399,7 +424,7 @@ export default function MobileMessages({
             House group · Everyone who works at or oversees {detail.title}:{" "}
             {detail.participants.map((row) => row.fullName).join(", ")}. People
             join when they start working at or overseeing this house and leave
-            when that assignment or oversight ends.
+            when that assignment or oversight ends. {SITE_GROUP_NAME_MESSAGE}
           </p>
         ) : (
           <p className="msh-section-note">
@@ -421,6 +446,18 @@ export default function MobileMessages({
               <MessageSquare size={16} aria-hidden="true" /> Open{" "}
               {plainText(detail.individualName ?? "the Individual")}&rsquo;s chart
             </button>
+          )}
+          {canRenameThread(detail) && (
+            <RenameGroup
+              key={detail.id}
+              name={detail.subject}
+              busy={busy}
+              onSave={(name) => renameGroup(detail.id, name)}
+              buttonClass="msh-chip-button"
+              primaryClass="msh-button primary"
+              fieldClass="msh-field"
+              noteClass="msh-section-note"
+            />
           )}
           <button
             type="button"
@@ -463,7 +500,6 @@ export default function MobileMessages({
               </div>
             ),
           )}
-          <div ref={streamEndRef} />
         </div>
 
         <form
@@ -502,6 +538,10 @@ export default function MobileMessages({
             <Send size={18} aria-hidden="true" /> Send
           </button>
         </form>
+        {/* T662: after the composer, not before it. The composer is sticky
+            over the foot of the screen, so landing on the last message's own
+            edge left that message behind it. */}
+        <div ref={streamEndRef} />
 
         {addable.length > 0 && (
           <form
@@ -548,6 +588,7 @@ export default function MobileMessages({
     const names = pickedNames(contacts, picked);
     const linkedName = individuals.find((person) => person.id === individualId)?.name ?? null;
     const firstLength = composerLength(firstBody);
+    const nameField = threadNameField(picked.length);
     return (
       <div>
         <button
@@ -622,15 +663,21 @@ export default function MobileMessages({
           </ToggleGroup>
 
           <label className="msh-field">
-            <span>Subject (optional)</span>
+            <span>{nameField.label}</span>
             <input
               type="text"
               value={subject}
               maxLength={THREAD_SUBJECT_MAX}
               onChange={(event) => setSubject(event.target.value)}
-              placeholder="What is this conversation about?"
+              placeholder={nameField.placeholder}
+              aria-describedby={nameField.help ? "msh-name-help" : undefined}
             />
           </label>
+          {nameField.help && (
+            <p id="msh-name-help" className="msh-section-note">
+              {nameField.help}
+            </p>
+          )}
           <label className="msh-field">
             <span>About an Individual (optional)</span>
             <AppSelect
@@ -725,7 +772,7 @@ export default function MobileMessages({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search conversations and messages"
+            placeholder="Name or message words"
             aria-label="Search conversations and messages"
           />
         </label>
@@ -749,7 +796,7 @@ export default function MobileMessages({
               <button
                 key={thread.id}
                 type="button"
-                className="msh-row"
+                className={`msh-row${thread.unreadCount > 0 ? " msh-row-unread" : ""}`}
                 onClick={() => openThread(thread.id)}
                 aria-label={`${thread.title}. ${thread.lastMessagePreview}${unread ? `. ${unread}` : ""}`}
               >

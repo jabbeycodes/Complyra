@@ -7,7 +7,7 @@
 .rules .button, .rule-editor .button { min-height: 44px; }
 .rules-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
 .rules-tools .rules-category, .rules-tools .rules-show { display: none; }
-.rule-field { display: grid; gap: 6px; min-width: 0; }
+.rule-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .rule-field-label, .rule-choice legend, .rule-diff legend { font-size: 0.875rem; font-weight: 600; color: var(--text); padding: 0; }
 .rules select, .rules-search, .rule-editor select, .rule-editor textarea, .rule-editor input:not([type="radio"]):not([type="checkbox"]) {
   box-sizing: border-box; width: 100%; min-height: 48px; padding: 10px 14px; font: inherit; font-size: 1rem; color: var(--text);

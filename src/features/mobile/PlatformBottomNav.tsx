@@ -30,25 +30,30 @@ import "./mobile.css";
 export default function PlatformBottomNav({
   session,
   queueCount,
+  messageCount,
   activeId,
   fromTasks = false,
   onDestination,
   currentTile,
   onTile,
   onSwitchHome,
+  onSettings,
   onDesktopView,
   onSignOut,
 }: {
   session: SessionUser;
   queueCount: number;
+  /** T784: unread messages, for More and its Messages row. */
+  messageCount: number;
   activeId: BottomNavId | null;
   /** This page was opened from a row in My Tasks, so Tasks stays marked. */
   fromTasks?: boolean;
   onDestination: (id: Exclude<BottomNavId, "more">) => void;
   /** The More row for this page, read when the sheet opens. */
-  currentTile: () => MobileTileId | null;
+  currentTile: () => MobileTileId | "settings" | null;
   onTile: (id: MobileTileId) => void;
   onSwitchHome?: () => void;
+  onSettings: () => void;
   onDesktopView: () => void;
   onSignOut: () => void;
 }) {
@@ -73,6 +78,7 @@ export default function PlatformBottomNav({
         items={items}
         activeId={fromTasks ? "tasks" : activeId}
         taskCount={queueCount}
+        messageCount={messageCount}
         onSelect={(id) => (id === "more" ? setMoreOpen(true) : onDestination(id))}
         collapsed={collapsed}
         onRestore={restore}
@@ -80,10 +86,12 @@ export default function PlatformBottomNav({
       {moreOpen && (
         <MoreSheet
           tiles={moreSheetTiles(tiles)}
+          messageCount={messageCount}
           currentTile={currentTile()}
           userName={plainText(session.fullName)}
           onTile={onTile}
           onSwitchHome={onSwitchHome}
+          onSettings={pageVisible(session, "Settings") ? onSettings : undefined}
           onDesktopView={onDesktopView}
           onSignOut={onSignOut}
           onClose={() => setMoreOpen(false)}

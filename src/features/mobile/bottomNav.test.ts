@@ -276,6 +276,7 @@ test("T671: a page opened from More keeps More marked; others claim nothing", ()
 
 test("T671: the More sheet can mark the screen on view", () => {
   assert.equal(currentTileFor("scheduling"), "scheduling");
+  assert.equal(currentTileFor("timeclock"), "timeClock", "T658: the clock is its own screen");
   assert.equal(currentTileFor("home"), null);
   assert.equal(currentTileFor("notifications"), null);
 });
@@ -286,6 +287,7 @@ test("the More sheet marks the full page under it", () => {
   assert.equal(currentTileForPage("Employee Hub", "binder-board"), "binderBoard");
   assert.equal(currentTileForPage("Employee Hub", "payroll"), "myHub");
   assert.equal(currentTileForPage("Checklist assignments"), "checklists");
+  assert.equal(currentTileForPage("Settings"), "settings");
   assert.equal(currentTileForPage("Overview"), null);
 });
 
@@ -307,6 +309,8 @@ test("every page that keeps More marked has a row to mark, and a row's page is t
       assert.equal(activeBottomNavForPage(target.page), "more", tile.id);
     } else {
       assert.equal(activeBottomNavFor(target.view), tile.id === "health" ? "people" : "more", tile.id);
+      // The screen it opens marks the same row (T658: the clock is its own).
+      assert.equal(currentTileFor(target.view), tile.id);
     }
   }
   // A PM oversees checklists instead of filling one in (T551).

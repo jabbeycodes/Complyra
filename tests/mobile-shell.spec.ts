@@ -526,7 +526,11 @@ async function returnHomeRefreshed(page: Page) {
   const POLL_MS = 200;
   const TIMEOUT_MS = 30_000;
 
-  await page.getByRole("button", { name: "‹ Home" }).click();
+  // T658: Medications goes back to Health, so Home is the bottom bar's.
+  await page
+    .getByRole("navigation", { name: "Mobile" })
+    .getByRole("button", { name: "Home", exact: true })
+    .click();
   await expect(page.locator(".msh-donut-card")).toBeVisible({
     timeout: 15_000,
   });
@@ -784,7 +788,7 @@ test("mobile home: donut math, up next, and the bottom navigation", async ({
   await expect(navBar.getByRole("button", { name: "Meds", exact: true })).toHaveCount(0);
   await openMobileMar(page);
   await expect(navBar).toBeVisible();
-  await page.getByRole("button", { name: "‹ Home" }).click();
+  await page.getByRole("button", { name: "‹ Health" }).click();
   await expect(navBar).toBeVisible();
   await navBar.getByRole("button", { name: "People", exact: true }).click();
   await expect(

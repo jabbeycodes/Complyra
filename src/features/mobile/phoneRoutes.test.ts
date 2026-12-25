@@ -1,0 +1,88 @@
+/**
+ * T658: every phone screen that stands on its own has an address, so a
+ * link, a reload and Back/Forward all name the screen being looked at.
+ *
+ * Run: node --import tsx --test src/features/mobile/phoneRoutes.test.ts
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { initialPageForHash, PAGE_SLUGS, parseRouteHash, PHONE_VIEW_SLUGS, routeHash } from "../../navigation/routes";
+import { shellEntryHash } from "./messageRoute";
+import { opensPageFromPhone, restoredShellView } from "./desktopSwitch";
+import { desktopRouteForPhoneView, needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
+
+test("T658: each phone screen's address round-trips and never shadows a desktop page", () => {
+  const pageSlugs = new Set(Object.values(PAGE_SLUGS));
+  for (const [view, slug] of Object.entries(PHONE_VIEW_SLUGS)) {
+    assert.equal(pageSlugs.has(slug), false, `${slug} is not a desktop page`);
+    const hash = routeHash({ page: "Overview", shellView: view });
+    assert.equal(hash, `#/${slug}`);
+    assert.equal(parseRouteHash(hash)?.shellView, view);
+  }
+  assert.equal(PHONE_VIEW_SLUGS.mar, "medications");
+  assert.equal(PHONE_VIEW_SLUGS.timeclock, "time-clock");
+  assert.equal(PHONE_VIEW_SLUGS.notifications, "notifications");
+  assert.equal(parseRouteHash("#/overview")?.shellView, undefined);
+  assert.equal(parseRouteHash("#/hub")?.shellView, undefined, "#/hub is still the full Employee Hub");
+});
+
+test("T658: a phone address starts on the landing page and stays in the shell", () => {
+  assert.equal(initialPageForHash("#/health"), "Overview");
+  assert.equal(
+    opensPageFromPhone({ routePage: parseRouteHash("#/health")!.page, landingPage: "Individuals", canPage: () => true }),
+    false,
+  );
+});
+
+test("T658: opening a screen writes its address; Home gives the address back", () => {
+  const at = (view: string, currentHash: string) =>
+    shellEntryHash({ view, threadId: null, currentHash, homeHash: "#/overview" });
+  assert.equal(at("health", "#/overview"), "#/health");
+  assert.equal(at("mar", "#/health"), "#/medications");
+  assert.equal(at("tasks", "#/messages/t-1"), "#/tasks");
+  assert.equal(at("home", "#/health"), "#/overview");
+  assert.equal(at("reports", "#/health"), "#/overview", "a screen with no address of its own");
+  assert.equal(at("home", "#/requirements"), undefined, "standing over a desktop page: untouched");
+});
+
+test("T658: the time clock comes back after a reload like any other screen", () => {
+  assert.equal(restoredShellView({ mobileView: "timeclock" }), "timeclock");
+});
+
+test("T658: Medications goes back to Health, the time clock to My Hub, the rest to Home", () => {
+  assert.equal(phoneParentOf("mar"), "health");
+  assert.equal(phoneParentOf("timeclock"), "hub");
+  assert.equal(phoneParentOf("health"), "home");
+});
+
+test("T658: a link opens only what the person's own tiles offer", () => {
+  const dsp = { tiles: ["health", "myHub", "timeClock", "individuals"], canSeeMeds: true };
+  assert.equal(phoneViewAllowed("health", dsp), true);
+  assert.equal(phoneViewAllowed("mar", dsp), true);
+  assert.equal(phoneViewAllowed("housecard", dsp), false);
+  assert.equal(phoneViewAllowed("mar", { ...dsp, canSeeMeds: false }), false);
+  assert.equal(phoneViewAllowed("mar", { tiles: [], canSeeMeds: true }), false);
+  assert.equal(phoneViewAllowed("tasks", { tiles: [], canSeeMeds: false }), true);
+  assert.equal(phoneViewAllowed("notifications", { tiles: [], canSeeMeds: false }), true);
+  assert.equal(phoneViewAllowed("nowhere", dsp), false);
+});
+
+test("T658: only house-scoped screens wait for a home to be picked", () => {
+  assert.equal(needsHomePicked("health"), true);
+  assert.equal(needsHomePicked("mar"), true);
+  assert.equal(needsHomePicked("tasks"), false);
+  assert.equal(needsHomePicked("notifications"), false);
+  assert.equal(needsHomePicked("timeclock"), false);
+});
+
+test("T658: the same link on a computer opens the matching desktop page", () => {
+  const all = { canPage: () => true, landingPage: "Overview" };
+  assert.deepEqual(desktopRouteForPhoneView("timeclock", all), { page: "Employee Hub", hubTab: "timeclock" });
+  assert.deepEqual(desktopRouteForPhoneView("hub", all), { page: "Employee Hub" });
+  assert.deepEqual(desktopRouteForPhoneView("mar", all), { page: "Individuals" });
+  assert.deepEqual(desktopRouteForPhoneView("notifications", all), { page: "Overview" });
+  assert.deepEqual(
+    desktopRouteForPhoneView("housecard", { canPage: (page) => page !== "Sites & programs", landingPage: "Individuals" }),
+    { page: "Individuals" },
+  );
+});

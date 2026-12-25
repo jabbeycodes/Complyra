@@ -66,6 +66,8 @@ import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import { activeBottomNavForPage, currentTileForPage, tileTarget, type BottomNavId } from "./features/mobile/bottomNav";
 import type { MobileTileId } from "./features/mobile/tiles";
 import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute, staysOpenInMobileView } from "./features/mobile/desktopSwitch";
+import { desktopRouteForPhoneView } from "./features/mobile/phoneRoutes";
+import MobileLoading from "./features/mobile/MobileLoading";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -151,8 +153,12 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
-import { documentDateLabel, versionsOf } from "./features/documents/documentRecords";
-import DocumentFileActions, { EarlierNameNote } from "./features/documents/DocumentFileActions";
+import ExpiryNote from "./features/documents/ExpiryNote";
+import { readContentWarning } from "./features/documents/documentContent";
+import { FILED_DOCUMENT_KINDS } from "./data/documentFiling";
+import type { DocumentKind } from "./data/types";
+import { documentDateLabel, documentMatches, versionsOf } from "./features/documents/documentRecords";
+import DocumentFileActions, { ContentWarning, EarlierNameNote } from "./features/documents/DocumentFileActions";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
@@ -201,7 +207,7 @@ import SchedulingPage from "./features/scheduling/SchedulingPage";
 // MESSAGING: staff-to-staff internal messaging (auditors excluded by design).
 import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
-import { messageNoticeThreadId } from "./features/notifications/notify";
+import { messageNoticeThreadId, unreadBadgeText } from "./features/notifications/notify";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
@@ -513,6 +519,21 @@ function WorkspaceApp() {
   // desktop layout, with no mobile context, exactly as picked.
   const inMobileContext =
     viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+  // T658: where the phone shell can open its own addresses (#/health, …).
+  const phoneLayout = inMobileContext && !session?.platformAdmin;
+  const phoneLayoutRef = useRef(phoneLayout);
+  phoneLayoutRef.current = phoneLayout;
+  const settlePhoneAddress = useRef<(shellView: string) => void>(() => {});
+  settlePhoneAddress.current = (shellView) => {
+    if (!session) return;
+    const route = desktopRouteForPhoneView(shellView, {
+      canPage: (next) => pageVisible(session, next),
+      landingPage: defaultLandingPage(session),
+    });
+    setPage(route.page);
+    if (route.hubTab) setHubFocusTab(route.hubTab);
+    window.history.replaceState(null, "", routeHash(route));
+  };
   // A desktop page opened from the phone shell (a tile, a task, the
   // bottom nav): the top bar carries the way back to the shell.
   const returnToShell =
@@ -522,7 +543,6 @@ function WorkspaceApp() {
   // this once at mount; it remounts on every return from a deep link.
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
-    hubSection?: "timeclock";
   }>(() => ({
     // T171 shell leg: a reload comes back to the shell screen it left
     // (kept in the reloaded entry's history.state, see restoredShellView).
@@ -559,8 +579,8 @@ function WorkspaceApp() {
   };
   // A screen picked in the More sheet over a full page. The page keeps its
   // own history entry, so Back returns to it.
-  const openShellFromPage = (view: ShellView, hubSection?: "timeclock") => {
-    setShellStart({ view, hubSection });
+  const openShellFromPage = (view: ShellView) => {
+    setShellStart({ view });
     setMessageThreadId(null);
     window.history.pushState(null, "", window.location.hash);
     giveAddressToShell();
@@ -569,7 +589,7 @@ function WorkspaceApp() {
   const openTileFromPage = (id: MobileTileId) => {
     const target = tileTarget(id, (next) => pageVisible(session!, next));
     if ("view" in target) {
-      openShellFromPage(target.view as ShellView, target.hubSection);
+      openShellFromPage(target.view as ShellView);
       return;
     }
     if (target.hubTab) setHubFocusTab(target.hubTab);
@@ -688,6 +708,16 @@ function WorkspaceApp() {
   }, [session, page, api, operating.certificationReminderDays]);
   useEffect(() => {
     if (!session) return;
+    const shellView = parseRouteHash(window.location.hash)?.shellView;
+    if (shellView) {
+      // T658: the address names a phone screen. The phone shell reads it
+      // itself, so only the page behind the shell settles here; a computer
+      // opens the matching desktop page instead.
+      if (phoneLayout) {
+        if (!pageVisible(session, page)) setPage(defaultLandingPage(session));
+      } else settlePhoneAddress.current(shellView);
+      return;
+    }
     if (!pageVisible(session, page)) {
       // NAV-AUDIT: a refused direct URL is replaced (not stacked), so the
       // address bar shows where the user actually is and Back does not
@@ -699,7 +729,7 @@ function WorkspaceApp() {
       // The first page after sign-in gets its address too.
       window.history.replaceState(null, "", routeHash({ page }));
     }
-  }, [session, page]);
+  }, [session, page, phoneLayout]);
   // A link that names a page, opened at phone width (on arrival or while
   // the shell is up), opens that page under the top bar's "Home" return
   // instead of stopping on the shell's home picker.
@@ -785,6 +815,10 @@ function WorkspaceApp() {
         setForceDesktop(true);
         return true;
       }
+      // T658: a phone screen's own address, followed while a full page is
+      // open over the shell, reopens the shell, which reads the address.
+      // (Back onto one of the shell's entries is the T727 handler below.)
+      if (route?.shellView) setForceDesktop(false);
       return false;
     };
     if (arrivalHash.current) {
@@ -861,13 +895,17 @@ function WorkspaceApp() {
       setPerson(null);
       setChartSection(null);
       setDetailSiteId(null);
+      // Back from a sheet closes it; its own address opens it.
+      setPacket(null);
+      setPendingSheetId(route.packetId ?? null);
+      if (route.shellView && !phoneLayoutRef.current) {
+        settlePhoneAddress.current(route.shellView);
+        return;
+      }
       setPage(route.page);
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
       if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
-      // Back from a sheet closes it; its own address opens it.
-      setPacket(null);
-      setPendingSheetId(route.packetId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -976,6 +1014,17 @@ function WorkspaceApp() {
   if (kioskToken !== null) {
     return <KioskClockPage token={kioskToken} />;
   }
+  // T622: on a phone the header, with the bell and its last known count,
+  // stays up while the workspace loads.
+  const workspaceLoading =
+    session &&
+    phoneLayout &&
+    !session.mustChangePassword &&
+    session.agencyStatus === "active" ? (
+      <MobileLoading agencyName={session.agencyName} unread={notifications.unread} />
+    ) : (
+      <BrandLoader status="Loading workspace…" />
+    );
   if (loading) {
     if (loadStalled) {
       return (
@@ -985,7 +1034,7 @@ function WorkspaceApp() {
         />
       );
     }
-    return <BrandLoader status="Loading workspace…" />;
+    return workspaceLoading;
   }
   // PHASE 8: a family-access viewer gets the read-only family view and
   // nothing else — no staff shell, no navigation, no write controls.
@@ -1031,7 +1080,7 @@ function WorkspaceApp() {
         />
       );
     }
-    return <BrandLoader status="Loading workspace…" />;
+    return workspaceLoading;
   }
   if (
     needsLogoStep(session, workspace) &&
@@ -1105,8 +1154,7 @@ function WorkspaceApp() {
     (p) =>
       (site === "All sites" || p.site === site) &&
       (status === "All statuses" || p.status === status) &&
-      // T572: the box says "Search documents or individuals", so both match.
-      `${p.name} ${p.person}`.toLowerCase().includes(query.toLowerCase()),
+      documentMatches(p, query, centralTodayIso()),
   );
   const selected = selectedId
     ? (data.requirements.find((r) => r.id === selectedId) ?? null)
@@ -1301,13 +1349,12 @@ function WorkspaceApp() {
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
+    const overShell = inMobileContext && restoredShellView(window.history.state) !== null;
     if (window.location.hash === hash) {
       // T727: the phone shell shares the landing page's address, so opening
       // that page over the shell is a new entry all the same. Without one,
       // Back skipped the screen it was opened from.
-      if (inMobileContext && restoredShellView(window.history.state)) {
-        window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
-      }
+      if (overShell) window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
       return;
     }
     // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
@@ -1319,7 +1366,11 @@ function WorkspaceApp() {
     ) {
       return;
     }
-    window.history.pushState(null, "", hash);
+    // T658: a shell screen with its own address (#/tasks) opens the landing
+    // page under another one. It needs the same mark, or Forward would show
+    // the shell's Home instead of the page.
+    const landing = overShell && session && hash === routeHash({ page: defaultLandingPage(session) });
+    window.history.pushState(landing ? { [PAGE_OVER_SHELL]: true } : null, "", hash);
   }
   // T591/T592: open one conversation on the Messages page, with its own
   // address. From another page this is a new history entry; inside
@@ -1721,6 +1772,7 @@ function WorkspaceApp() {
           queueItems={personalItems}
           priorities={alertItems}
           notifications={notifications}
+          messageUnread={messageUnread}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
@@ -1750,7 +1802,6 @@ function WorkspaceApp() {
             }
           }}
           startView={shellStart.view}
-          startHubSection={shellStart.hubSection}
           // T592/T618: the phone inbox reads and writes the same route state
           // as the desktop Messages page (#/messages/<id>).
           messagesRouted={page === "Messages"}
@@ -1758,7 +1809,8 @@ function WorkspaceApp() {
           homeHash={routeHash({ page: defaultLandingPage(session) })}
           onMessagesRoute={(threadId) => {
             if (threadId === undefined) {
-              if (page === "Messages") setPage(defaultLandingPage(session));
+              // The shell's address no longer names this page (T658).
+              setPage(defaultLandingPage(session));
               setMessageThreadId(null);
               return;
             }
@@ -1870,7 +1922,10 @@ function WorkspaceApp() {
                       </span>
                     )}
                   {name === "Messages" && messageUnread > 0 && (
-                    <span className="nav-count">{messageUnread}</span>
+                    <span className="nav-count nav-count-unread">
+                      {unreadBadgeText(messageUnread)}
+                      <span className="sr-only"> unread</span>
+                    </span>
                   )}
                   {name === "Acknowledgments" &&
                     visiblePackets.some((p) =>
@@ -2994,7 +3049,7 @@ function WorkspaceApp() {
                         <Search size={17} />
                         <input
                           aria-label="Search documents"
-                          placeholder="Search documents or individuals…"
+                          placeholder="Search name, individual or expiry…"
                           value={query}
                           onChange={(e) => setQuery(e.target.value)}
                         />
@@ -3006,7 +3061,9 @@ function WorkspaceApp() {
                     {visiblePlans.length === 0 ? (
                       <Empty
                         title="No documents match your search"
-                        text="Try a different search, or clear the search and status filter to see every document."
+                        text={/expir/i.test(query)
+                          ? "Only documents with a recorded expiry date can be found this way. Clear the filters to see every document."
+                          : "Try a different search, or clear the search and status filter to see every document."}
                         mark="quiet"
                         actions={
                           <button
@@ -3032,6 +3089,7 @@ function WorkspaceApp() {
                             <th>Site</th>
                             <th>Version</th>
                             <th>Effective date</th>
+                            <th>Expiry date</th>
                             <th>Uploaded</th>
                             <th>Status</th>
                             <th />
@@ -3064,6 +3122,7 @@ function WorkspaceApp() {
                                   <span className="version">{p.version}</span>
                                 </td>
                                 <td>{documentDateLabel(p.effective)}</td>
+                                <td><ExpiryNote plan={p} /></td>
                                 <td>{documentDateLabel(p.uploadedAt)}</td>
                                 <td>
                                   <Badge status={p.status} />
@@ -3463,6 +3522,7 @@ function WorkspaceApp() {
               {page === "Settings" && !session.platformAdmin && (
                 <AgencySettings
                   session={session}
+                  phone={inMobileContext}
                   content={{
                     organization: (
                       <>
@@ -3913,6 +3973,7 @@ function WorkspaceApp() {
             {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
             {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
+          <ExpiryNote plan={plan} />
           <EarlierNameNote plan={plan} />
           <DocumentFileActions key={plan.id} plan={plan} />
           {demoMode && !plan.hasFile && (
@@ -3935,7 +3996,10 @@ function WorkspaceApp() {
                 <div key={p.id}>
                   <span>
                     <strong>{p.version}</strong>
-                    <small>Effective {documentDateLabel(p.effective)}</small>
+                    <small>
+                      Effective {documentDateLabel(p.effective)}
+                      {p.expires ? ` · Expiry date ${documentDateLabel(p.expires)}` : ""}
+                    </small>
                   </span>
                   <Badge status={p.status} />
                 </div>
@@ -4008,6 +4072,9 @@ function WorkspaceApp() {
               await api.uploadDocument({
                 individualId: payload.individualId,
                 file: payload.file,
+                kind: payload.documentKind,
+                title: payload.documentTitle,
+                expiresOn: payload.expiresOn,
                 pageCount: payload.pageCount,
                 effectiveOn: payload.dueOn,
                 requirementTitle: payload.title,
@@ -4383,12 +4450,14 @@ function WorkspaceApp() {
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
+            messageCount={messageUnread}
             activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}
             currentTile={() => currentTileForPage(page, parseRouteHash(window.location.hash)?.hubTab)}
             onTile={openTileFromPage}
             onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
+            onSettings={() => navigate("Settings")}
             onDesktopView={() => pickViewMode("desktop")}
             onSignOut={() => void signOut()}
           />
@@ -4424,6 +4493,9 @@ function CreateForm({
     dueOn: string;
     frequency: string;
     file?: File;
+    documentKind: DocumentKind;
+    documentTitle?: string;
+    expiresOn?: string;
     pageCount: number;
   }) => Promise<void>;
 }) {
@@ -4447,6 +4519,18 @@ function CreateForm({
   const [category, setCategory] = useState<Requirement["category"]>(
     "PCSP acknowledgments",
   );
+  // T785: every upload used to be filed as a PCSP whatever it was. The person says what it is.
+  const [documentKind, setDocumentKind] = useState<DocumentKind | "">("");
+  const [warning, setWarning] = useState<string | null>(null);
+  useEffect(() => {
+    setWarning(null);
+    if (!file || documentKind !== "pcsp") return;
+    let live = true;
+    void file.arrayBuffer()
+      .then((bytes) => readContentWarning({ kind: documentKind, name: "" }, new Uint8Array(bytes)))
+      .then((found) => { if (live) setWarning(found); });
+    return () => { live = false; };
+  }, [file, documentKind]);
   useEffect(() => {
     if (personId && !people.some((row) => row.id === personId)) {
       setPersonId(people[0]?.id ?? "");
@@ -4454,7 +4538,7 @@ function CreateForm({
   }, [personId, people]);
   return (
     <Modal
-      title={upload ? "Upload a PCSP" : "Create a requirement draft"}
+      title={upload ? "Add a document" : "Create a requirement draft"}
       onClose={onClose}
     >
       <p className="form-help">
@@ -4472,7 +4556,7 @@ function CreateForm({
           }
           const title = String(f.get("title")).trim();
           const source = upload
-            ? `${person?.name ?? ""} · PCSP upload`
+            ? `${person?.name ?? ""} · document upload`
             : String(f.get("source"));
           if (!siteName || !person) {
             setError("Choose a program site and an individual.");
@@ -4500,6 +4584,9 @@ function CreateForm({
               dueOn: String(f.get("due")),
               frequency: String(f.get("frequency")),
               file: file ?? undefined,
+              documentKind: documentKind || "other",
+              documentTitle: String(f.get("documentTitle") ?? "").trim() || undefined,
+              expiresOn: String(f.get("expires") ?? "") || undefined,
               pageCount,
             });
           } catch (err) {
@@ -4535,6 +4622,39 @@ function CreateForm({
               }}
             />
           </label>
+        )}
+        {upload && (
+          <label className="form-label">
+            What is this document?
+            <select
+              value={documentKind}
+              onChange={(e) => {
+                const kind = e.target.value as DocumentKind;
+                setDocumentKind(kind);
+                setCategory(kind === "pcsp" ? "PCSP acknowledgments" : "Required forms");
+              }}
+              required
+            >
+              <option value="">Choose…</option>
+              {FILED_DOCUMENT_KINDS.map((row) => (
+                <option key={row.value} value={row.value}>{row.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {upload && documentKind && documentKind !== "pcsp" && (
+          <label className="form-label">
+            Document name
+            <input name="documentTitle" required maxLength={180} placeholder="e.g. Photo consent" />
+          </label>
+        )}
+        {upload && warning && (
+          <>
+            <ContentWarning text={warning} />
+            <label className="document-content-confirm">
+              <input type="checkbox" required /> I checked. This file is the PCSP.
+            </label>
+          </>
         )}
         <div className="form-two">
           <label className="form-label">
@@ -4644,6 +4764,12 @@ function CreateForm({
             </select>
           </label>
         </div>
+        {upload && (
+          <label className="form-label">
+            Expiry date (leave blank if it has none)
+            <input type="date" name="expires" />
+          </label>
+        )}
         <div className="form-two">
           <label className="form-label">
             Source page
