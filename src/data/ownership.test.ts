@@ -181,7 +181,7 @@ test("a list row says who has the report, and a person who left counts as nobody
 test("hosted rows with nothing on file read as empty, not as errors", () => {
   assert.deepEqual(admissionOwnerFromRow({ owner: null, can_assign: true, suggested_user_id: null, candidates: [] }),
     { owner: null, canAssign: true, suggestedUserId: null, candidates: [] });
-  assert.deepEqual(gerHandoffFromRow({}), { candidates: [], admissionOwner: null, assignments: [], notices: [] });
+  assert.deepEqual(gerHandoffFromRow({}), { candidates: [], admissionOwner: null, assignments: [], notices: [], approvers: [], closers: [], canNotify: false });
 });
 
 test("the readiness list names the owner on the missing care plan, and only there", () => {
