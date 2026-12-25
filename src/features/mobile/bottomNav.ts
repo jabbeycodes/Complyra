@@ -135,6 +135,7 @@ const TILE_BY_VIEW: Record<string, MobileTileId> = {
   messages: "messages",
   scheduling: "scheduling",
   hub: "myHub",
+  timeclock: "timeClock",
   housecard: "houseCard",
   reports: "reports",
   qa: "qaReview",
@@ -151,9 +152,7 @@ export function currentTileFor(view: string): MobileTileId | null {
  * the shell opened on that screen. Every tile needs a line here, so a new
  * tile cannot be a row that does nothing.
  */
-export type TileTarget =
-  | { page: string; hubTab?: string }
-  | { view: string; hubSection?: "timeclock" };
+export type TileTarget = { page: string; hubTab?: string } | { view: string };
 
 const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
   ispData: { view: "isp" },
@@ -161,7 +160,7 @@ const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
   quickLog: { view: "quicklog" },
   messages: { view: "messages" },
   scheduling: { view: "scheduling" },
-  timeClock: { view: "hub", hubSection: "timeclock" },
+  timeClock: { view: "timeclock" },
   myHub: { view: "hub" },
   myTasks: { view: "tasks" },
   individuals: { view: "people" },
@@ -180,7 +179,7 @@ export function tileTarget(id: MobileTileId, canPage: (page: string) => boolean)
   return id === "checklists" ? { page: checklistsTilePage(canPage) } : TILE_TARGETS[id];
 }
 
-const TILE_BY_PAGE: Record<string, MobileTileId> = {
+const TILE_BY_PAGE: Record<string, MobileTileId | "settings"> = {
   Appointments: "appointments",
   Documents: "documents",
   "Extraction review": "pcspReviews",
@@ -193,10 +192,12 @@ const TILE_BY_PAGE: Record<string, MobileTileId> = {
   "QA Review": "qaReview",
   Messages: "messages",
   Staff: "staff",
+  // T661: Settings is a row of its own in the sheet, not a tile.
+  Settings: "settings",
 };
 
 /** The More row for a full page, so the sheet can say "You are here". */
-export function currentTileForPage(page: string, hubTab?: string): MobileTileId | null {
+export function currentTileForPage(page: string, hubTab?: string): MobileTileId | "settings" | null {
   if (page === "Employee Hub" && hubTab === "binder-board") return "binderBoard";
   return TILE_BY_PAGE[page] ?? null;
 }

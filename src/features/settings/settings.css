@@ -12,11 +12,22 @@
 .settings-section .settings-row strong { color: var(--text); font-size: 1rem; }
 .settings-section .settings-row small { color: var(--muted); font-size: 0.875rem; line-height: 1.5; margin-top: 4px; }
 .settings-section .settings-row .button { min-height: 44px; flex: none; }
+.agency-settings.phone { gap: 10px; }
+.agency-settings.phone .settings-section { padding-block: 0; }
+.agency-settings.phone .disclosure { margin: 0; padding: 0; }
+.agency-settings.phone .disclosure.is-open { padding-bottom: 16px; }
+.agency-settings.phone .disclosure-label { text-align: left; }
+.agency-settings.phone .disclosure-summary { white-space: nowrap; }
 .settings-section .rules { padding: 0; border: 0; box-shadow: none; background: none; }
-@media (max-width: 640px) {
+/* T661: stack a row by the room the section has, not the window: the phone
+   layout on a wide window is one narrow column, where the words beside the
+   home switches were squeezed to a word a line. */
+.settings-section { container: settings-section / inline-size; }
+@container settings-section (max-width: 700px) {
   .settings-section .settings-row { flex-direction: column; align-items: stretch; gap: 12px; }
 }
-.house-phone-clock-controls { display: grid; gap: 4px; min-width: 0; }
+/* T661: room for a home's name on one line beside the explanation. */
+.house-phone-clock-controls { display: grid; gap: 4px; flex: 0 0 auto; min-width: min(14rem, 100%); max-width: 100%; }
 .house-phone-clock-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .house-phone-clock-list label { display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--text); font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
 .house-phone-clock-list input[type="checkbox"] { width: 24px; height: 24px; flex: none; }

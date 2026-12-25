@@ -100,7 +100,6 @@ describe("MobileTimeClock — evening and stranded clock-ins (T544)", () => {
         React.createElement(MobileTimeClock, {
           store,
           session,
-          onBack: () => {},
           initialGrant: "allowed",
         }),
       );

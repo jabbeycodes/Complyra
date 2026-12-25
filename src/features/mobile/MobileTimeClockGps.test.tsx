@@ -120,7 +120,6 @@ describe("Time clock — GPS lock (D71)", () => {
         React.createElement(MobileTimeClock, {
           store,
           session,
-          onBack: () => {},
           initialGrant: "allowed",
           clockLocation,
           readLocation,
