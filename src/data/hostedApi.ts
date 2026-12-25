@@ -1,3 +1,4 @@
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -4399,6 +4400,8 @@ export class HostedApi implements ComplyraApi {
             individualId: individual.id,
             uploadedAt: version.createdAt ?? null,
             hasFile: Boolean(version.storagePath),
+            kind: document.kind,
+            ...planExpiry(version, document.kind, individualProfiles.get(individual.id)),
           } satisfies Plan,
         ];
       }),
@@ -4663,15 +4666,19 @@ export class HostedApi implements ComplyraApi {
       .eq("id", input.individualId)
       .single();
     throwIf(personError, "Individual not found.");
-    const title = input.title || `${individual!.full_name} · PCSP 2026`;
+    const filed = filedDocumentAs(input, individual!.full_name);
+    const title = filed.title;
+    const kind = hostedDocumentKind(filed.kind);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let documentId: string;
     const { data: existing } = await this.client
       .from("documents")
-      .select("id")
+      .select("id, title, kind")
       .eq("individual_id", individual!.id)
       .eq("title", title)
       .maybeSingle();
     if (existing?.id) {
+      assertSameKind(existing as Pick<DocumentRecord, "title" | "kind">, kind);
       documentId = existing.id;
     } else {
       const { data: created, error: createError } = await this.client
@@ -4680,7 +4687,7 @@ export class HostedApi implements ComplyraApi {
           agency_id: session.agencyId,
           individual_id: individual!.id,
           title,
-          kind: input.kind ?? "pcsp",
+          kind,
         })
         .select("id")
         .single();

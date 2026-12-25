@@ -1,3 +1,4 @@
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind } from "./documentFiling";
 import { agencyDay } from "./agencyDay";
 import {
   canChangeHousePhoneClock,
@@ -4061,6 +4062,8 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     individualId: individual.id,
     uploadedAt: version.createdAt ?? null,
     hasFile: Boolean(version.storagePath),
+    kind: document.kind,
+    ...planExpiry(version, document.kind, individual.profile),
   };
 }
 
@@ -7546,7 +7549,8 @@ export class LocalApi implements ComplyraApi {
     const individual = this.store.db.individuals.find((p) => p.id === input.individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
-    const title = input.title || `${individual.fullName} · PCSP 2026`;
+    const { title, kind } = filedDocumentAs(input, individual.fullName);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let document = this.store.db.documents.find(
       (d) => d.individualId === individual.id && d.title === title,
     );
@@ -7556,10 +7560,10 @@ export class LocalApi implements ComplyraApi {
         agencyId: session.agencyId,
         individualId: individual.id,
         title,
-        kind: input.kind ?? "pcsp",
+        kind,
       };
       this.store.db.documents.unshift(document);
-    }
+    } else assertSameKind(document, kind);
     const nextNumber =
       Math.max(
         0,
