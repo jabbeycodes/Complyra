@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * LIFEPATH-P2: Staff compliance profile + training engine UI.
  *
@@ -41,7 +42,7 @@ import {
   type TrainingLineSealState,
 } from "./lineSeal";
 import { can } from "../../data/status";
-import { trainingRosterView } from "./rosterState";
+import { clearedLine, trainingRosterView } from "./rosterState";
 import { downloadBlob } from "../../data/openFile";
 import {
   buildStaffTrainingChecklistPdf,
@@ -229,7 +230,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
     <div data-tour="training">
       <PageHeading
         title="Training"
-        description="In-home training and site readiness: every item acknowledged or marked N/A, the agency's training-hour minimums, and both signatures before working in-ratio."
+        description="In-home training and site readiness: every item acknowledged or marked N/A, and both signatures, before working in-ratio. Training hours are kept as a record."
       >
         {canRoster && (
           <button className="button" onClick={() => setSelected(session.userId)}>
@@ -309,9 +310,6 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                     </ul>
                   </div>
                   <div className="clearance-meta">
-                    <span className="muted">
-                      {row.hoursTotal.toFixed(1)}h ({row.hoursWithHm.toFixed(1)}h HM)
-                    </span>
                     <button className="button" onClick={() => setSelected(row.userId)}>
                       Open profile
                     </button>
@@ -326,6 +324,10 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
       {canRoster && roster.kind === "ready" && (
         <section className="panel" aria-label="All staff training status">
           <h2>All staff</h2>
+          <p className="muted">
+            {clearedLine(roster.rows.length - roster.notCleared.length, roster.rows.length)} This counts every staff
+            member you can see. Each house counts its own staff on its Training tab.
+          </p>
           <div className="table-scroll">
           <table className="data-table">
             <thead>
@@ -878,9 +880,9 @@ function ProfilePanel({
                               )}
                               <br />
                               <small className="muted">
-                                Trainer: {signoff.trainerName}
+                                Trainer: {plainText(signoff.trainerName)}
                                 {signoff.selfTraining ? " (self-training — flagged for review)" : ""}{" "}
-                                · Recorded by: {signerName}
+                                · Recorded by: {plainText(signerName ?? "")}
                               </small>
                             </>
                           ) : (

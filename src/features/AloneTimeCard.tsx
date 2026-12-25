@@ -7,6 +7,7 @@
  * Nurse / PM see the windows read-only so they don't over-document. Never uses
  * the word "unsupervised" in staff chrome; Individuals wording only.
  */
+import { agencyDay } from "../data/agencyDay";
 import { useEffect, useState } from "react";
 import { CalendarClock, Plus, Trash2 } from "lucide-react";
 import { Empty } from "../components";
@@ -274,7 +275,7 @@ export default function AloneTimeCard({
                 </strong>
                 {w.note && <p className="muted">{w.note}</p>}
                 <p className="muted alone-time-stamp">
-                  Set by {w.createdByName} · {w.updatedAt.slice(0, 10)}
+                  Set by {w.createdByName} · {agencyDay(w.updatedAt)}
                 </p>
               </div>
               {canEdit && (

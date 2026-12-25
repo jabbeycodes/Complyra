@@ -107,6 +107,37 @@ async function managerSeesNoLocation(page: Page) {
 }
 
 test.describe("GPS clock-in on the phone", () => {
+  test("HR sets the pin from a phone: every control is 48px and nothing scrolls sideways", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 780 });
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("complyrer.viewMode", "mobile"));
+    await signIn(page, HR);
+    await page.evaluate(() => (location.hash = "#/settings"));
+    const homes = page.getByRole("button", { name: /^Homes.*Per site/s });
+    if ((await homes.getAttribute("aria-expanded")) !== "true") await homes.click();
+    const card = page.locator(".house-gps-pin");
+    await card.getByRole("button", { name: `Set pin for ${WILLOW.name}` }).click();
+    const form = page.getByRole("form", { name: `House pin for ${WILLOW.name}` });
+    await form.getByLabel("Latitude").fill(String(AT_HOUSE.latitude));
+    await form.getByLabel("Longitude").fill(String(AT_HOUSE.longitude));
+    await expect(form.getByRole("link", { name: "Check this pin on a map" })).toBeVisible();
+    const small = () =>
+      card.evaluate((root) =>
+        [...root.querySelectorAll<HTMLElement>("button, a[href], input, select")].flatMap((el) => {
+          const box = (el.matches("[type=checkbox]") ? el.closest("label")! : el).getBoundingClientRect();
+          const clipped = box.right > root.getBoundingClientRect().right || el.closest("li")!.getBoundingClientRect().right > root.getBoundingClientRect().right + 0.5;
+          return box.width < 47.5 || box.height < 47.5 || clipped ? [`${el.innerText || el.tagName} ${box.width}x${box.height}`] : [];
+        }),
+      );
+    expect(await small()).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/gps-pin-form-320.png` });
+    await form.getByRole("button", { name: "Save pin" }).click();
+    await expect(card.getByText("GPS lock is on")).toBeVisible();
+    await expect(card.getByRole("link", { name: "Check it on a map" })).toBeVisible();
+    expect(await small()).toEqual([]);
+  });
+
   const cases = [
     { name: "allowed, at the house", width: 390, position: AT_HOUSE, saved: true, says: null },
     { name: "refused by the person", width: 320, position: undefined, saved: true, says: /You are clocked in\. Location is off for ComplyRer/ },

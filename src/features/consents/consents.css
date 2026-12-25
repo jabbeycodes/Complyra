@@ -25,7 +25,7 @@
 
 .cw-table-wrap { overflow-x: auto; max-width: 100%; border-radius: var(--radius-card); }
 .cw-table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--color-sheet); border: 1px solid var(--color-line); border-radius: var(--radius-card); overflow: hidden; white-space: normal; }
-.cw-table thead th { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--color-muted); background: var(--color-sheet-soft); padding: 11px 16px; border-bottom: 1px solid var(--color-line); text-align: left; }
+.cw-table thead th { font-size: 13px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--color-muted); background: var(--color-sheet-soft); padding: 11px 16px; border-bottom: 1px solid var(--color-line); text-align: left; }
 .cw-table tbody th, .cw-table tbody td { padding: 14px 16px; border-bottom: 1px solid var(--color-line); vertical-align: top; text-align: left; font-size: 14px; color: var(--color-ink); }
 .cw-table tbody tr:last-child > * { border-bottom: 0; }
 .cw-table tbody > tr > * { background: transparent; }
@@ -34,7 +34,7 @@
 .cw-row:hover { background: var(--color-sheet-soft); }
 .cw-name { all: unset; cursor: pointer; font-weight: 700; color: var(--color-ink); display: block; border-radius: 4px; }
 .cw-name:hover { text-decoration: underline; }
-.cw-site { display: block; font-size: 12.5px; font-weight: 500; color: var(--color-muted); margin-top: 2px; }
+.cw-site { display: block; font-size: 13px; font-weight: 500; color: var(--color-muted); margin-top: 2px; }
 .cw-count { display: block; font-variant-numeric: tabular-nums; color: var(--color-muted); }
 .cw-count strong { color: var(--color-ink); }
 .cw-problems { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
@@ -52,7 +52,7 @@
 
 .cw-types p { color: var(--color-muted); font-size: 14px; margin: 0 0 14px; }
 .cw-types table { white-space: normal; margin-bottom: 16px; }
-.cw-types th { font-size: 12px; text-transform: uppercase; letter-spacing: .02em; color: var(--color-muted); padding: 6px 8px; }
+.cw-types th { font-size: 13px; text-transform: uppercase; letter-spacing: .02em; color: var(--color-muted); padding: 6px 8px; }
 .cw-types td { padding: 6px 8px; border-top: 1px solid var(--color-line); }
 .cw-types td:not(:first-child), .cw-types th:not(:first-child) { text-align: center; width: 96px; }
 .cw-types input[type="text"], .cw-types td input:not([type]) { width: 100%; font: inherit; min-height: 40px; border: 1px solid var(--color-line); border-radius: 8px; padding: 0 10px; background: var(--color-sheet); }
@@ -71,7 +71,7 @@
   .cw-table tbody tr { border-bottom: 1px solid var(--color-line); padding: 12px 14px; position: relative; }
   .cw-table tbody tr:last-child { border-bottom: 0; }
   .cw-table tbody th, .cw-table tbody td { border: 0; padding: 4px 0; }
-  .cw-table tbody td[data-label]::before { content: attr(data-label); display: block; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--color-muted); margin-bottom: 3px; }
+  .cw-table tbody td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--color-muted); margin-bottom: 3px; }
   .cw-table tbody th { padding-right: 28px; }
   .cw-chevron { position: absolute; top: 16px; right: 12px; }
 }
@@ -117,7 +117,7 @@
 
 .consent-table { overflow-x: auto; max-width: 100%; }
 .consent-table table { border-collapse: collapse; width: 100%; white-space: normal; }
-.consent-table thead th { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; color: var(--color-muted); padding: 8px 10px; border-bottom: 1px solid var(--color-line); text-align: left; }
+.consent-table thead th { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; color: var(--color-muted); padding: 8px 10px; border-bottom: 1px solid var(--color-line); text-align: left; }
 .consent-table tbody th, .consent-table tbody td { padding: 12px 10px; border-bottom: 1px solid var(--color-line); vertical-align: top; text-align: left; font-size: 14px; }
 .consent-table tbody tr:last-child > * { border-bottom: 0; }
 .cx-type { font-weight: 600; }
@@ -149,7 +149,7 @@
 .cx-request:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
 .cx-request h3 { font-size: 14.5px; }
 .cx-steps { list-style: none; display: flex; gap: 4px; padding: 0; margin: 10px 0 4px; }
-.cx-steps li { flex: 1; font-size: 11.5px; color: var(--color-muted); border-top: 3px solid var(--color-line); padding-top: 5px; }
+.cx-steps li { flex: 1; font-size: 13px; color: var(--color-muted); border-top: 3px solid var(--color-line); padding-top: 5px; }
 .cx-steps li.is-done { border-color: var(--color-moss-deep); color: var(--color-ink); font-weight: 600; }
 .cx-steps li.is-late { border-color: var(--color-status-missing); }
 .cx-request-state { font-size: 13.5px; font-weight: 600; margin: 4px 0 0; }
@@ -157,12 +157,12 @@
 .cx-link { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--color-status-good-bg); margin: 12px 0; }
 .cx-link p { margin: 0; font-size: 13.5px; }
 @media (max-width: 560px) {
-  .cx-steps li { font-size: 10.5px; }
+  .cx-steps li { font-size: 13px; }
   .consent-table table, .consent-table tbody, .consent-table tr, .consent-table tbody th, .consent-table tbody td { display: block; }
   .consent-table thead, .consent-table thead th { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .consent-table tbody tr { padding: 10px 0; border-bottom: 1px solid var(--color-line); }
   .consent-table tbody th, .consent-table tbody td { border: 0; padding: 3px 0; }
-  .consent-table tbody td[data-label="Decision"]::before, .consent-table tbody td[data-label="Expiry/review"]::before { content: attr(data-label) ": "; color: var(--color-muted); font-size: 12.5px; }
+  .consent-table tbody td[data-label="Decision"]::before, .consent-table tbody td[data-label="Expiry/review"]::before { content: attr(data-label) ": "; color: var(--color-muted); font-size: 13px; }
 }
 
 /* Next step callout at the top of an Individual's panel */

@@ -1,3 +1,4 @@
+import { initials, plainText } from "../../data/plainText";
 import { APPOINTMENTS_TAB_ID } from "../sectionLinks";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -104,7 +105,7 @@ import MobileOpenPriorities, { openPrioritiesForHome } from "./MobileOpenPriorit
 import type { Requirement } from "../../domain";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
-import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
+import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements, individualsInScope } from "../../data/siteCapacity";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -181,13 +182,6 @@ const TONE_LABELS: Record<PersonalWorkItem["tone"], string> = {
 
 function siteStorageKey(userId: string) {
   return `complyrer.mobileSite.${userId}`;
-}
-
-function initialsOf(fullName: string) {
-  const parts = fullName.trim().split(/\s+/);
-  const first = parts[0]?.[0] ?? "";
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return `${first}${last}`.toUpperCase();
 }
 
 /**
@@ -371,6 +365,17 @@ export default function MobileShell({
           )
         : [],
     [workspace.individuals, scopedSite],
+  );
+  // T775: the people in this viewer's other homes, by the rule the desktop
+  // list uses, so a name search on the phone finds them too.
+  const peopleElsewhere = useMemo(
+    () =>
+      scopedSite
+        ? individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds).filter(
+            (person) => person.siteId !== scopedSite.id,
+          )
+        : [],
+    [workspace.individuals, workspace.assignedIndividualIds, sites, scopedSite],
   );
   // T538: discharged people whose last home is this one (archive readers only;
   // the workspace carries none for anyone else).
@@ -737,7 +742,7 @@ export default function MobileShell({
   );
 
   const greeting = greetingForHour(centralHour());
-  const firstName = session.fullName.split(" ")[0];
+  const firstName = plainText(session.fullName).split(" ")[0];
   const summaryParts: string[] = [];
   if (!tracking.loading && tracking.medsLeft !== null) {
     summaryParts.push(
@@ -815,8 +820,8 @@ export default function MobileShell({
             <MobileAccountMenu
               open={menuOpen}
               onOpenChange={setMenuOpen}
-              fullName={session.fullName}
-              initials={initialsOf(session.fullName)}
+              fullName={plainText(session.fullName)}
+              initials={initials(session.fullName)}
               roleLine={`${roleLabel(session.roleKey, session.jobTitle)} · ${session.agencyName}`}
               canSwitchHome={sites.length > 1}
               onSwitchHome={() => setView("sites")}
@@ -859,7 +864,7 @@ export default function MobileShell({
                   : "Nothing outstanding right now."}
               </p>
               <p className="msh-greeting-identity">
-                {session.fullName} ·{" "}
+                {plainText(session.fullName)} ·{" "}
                 {roleLabel(session.roleKey, session.jobTitle)} ·{" "}
                 {session.agencyName}
               </p>
@@ -898,7 +903,7 @@ export default function MobileShell({
 
             {/* T581: find a person straight from Home. Opens the
                 Individuals tab with the cursor in its name search. */}
-            {scopedSite && people.length > 1 && canReadPlacements(session) && (
+            {scopedSite && people.length + peopleElsewhere.length > 1 && canReadPlacements(session) && (
               <button
                 type="button"
                 className="msh-search msh-home-find"
@@ -1220,7 +1225,7 @@ export default function MobileShell({
           <MobileScheduling
             api={api}
             session={session}
-            sites={schedSites.map((site) => ({ id: site.id, name: site.name }))}
+            sites={schedSites}
             staff={workspace.staff}
             siteId={schedSite?.id ?? null}
             onSiteChange={setSchedPickId}
@@ -1339,6 +1344,7 @@ export default function MobileShell({
           <>
             <MobilePeopleList
               people={people}
+              elsewhere={peopleElsewhere}
               onPick={(person) => nav.openPersonChart(person.name)}
               emptyText="No Individuals at this home."
               showCount
@@ -1449,6 +1455,11 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
+                      } else if (row.type === "certificate.submitted") {
+                        nav.openPage("Certificates");
+                      } else if (row.type === "certificate.approved" || row.type === "certificate.rejected") {
+                        setHubStartSection("compliance");
+                        setView("hub");
                       } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);
@@ -1492,7 +1503,7 @@ export default function MobileShell({
         <MoreSheet
           tiles={sheetTiles}
           currentTile={currentTile}
-          userName={session.fullName}
+          userName={plainText(session.fullName)}
           onTile={openTile}
           onSwitchHome={sites.length > 1 ? () => setView("sites") : undefined}
           onDesktopView={() => onDesktopView({ view, siteId: scopedSite?.id ?? null })}
@@ -1581,7 +1592,10 @@ export function MoreSheet({
             ›
           </span>
         </button>
-        {/* T653: signing out was only behind the initials button. */}
+      </div>
+      {/* T653: signing out was only behind the initials button.
+          T778: and then a full scroll below the fold; it stays on screen. */}
+      <div className="msh-sheet-foot">
         <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
           <span className="msh-tile-icon" aria-hidden="true">
             <LogOut size={22} />

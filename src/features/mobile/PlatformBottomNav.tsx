@@ -16,6 +16,7 @@
  * goes anywhere. (It used to return to the shell first, so the page and its
  * address were gone before anything was picked.)
  */
+import { plainText } from "../../data/plainText";
 import { useMemo, useState } from "react";
 import { pageVisible } from "../../data/status";
 import type { SessionUser } from "../../data/types";
@@ -80,7 +81,7 @@ export default function PlatformBottomNav({
         <MoreSheet
           tiles={moreSheetTiles(tiles)}
           currentTile={currentTile()}
-          userName={session.fullName}
+          userName={plainText(session.fullName)}
           onTile={onTile}
           onSwitchHome={onSwitchHome}
           onDesktopView={onDesktopView}

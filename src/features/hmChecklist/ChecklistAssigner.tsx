@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { ClipboardList, Download, Eye, RefreshCw } from "lucide-react";
@@ -282,7 +283,7 @@ export default function ChecklistAssigner() {
                       </td>
                       <td>
                         {c?.submittedAt
-                          ? formatShortDate(c.submittedAt.slice(0, 10))
+                          ? formatShortDate(agencyDay(c.submittedAt))
                           : "—"}
                       </td>
                       <td>

@@ -42,13 +42,16 @@ test.describe("phone", () => {
     await page.getByRole("button", { name: /Ellis Hart/ }).click();
 
     const card = page.getByRole("button", { name: /8:00 AM/ });
-    await expect(card).toContainText("Levetiracetam 500 mg");
-    await expect(card).toContainText("Oral · Twice daily (BID)");
+    await expect(card).toContainText("Levetiracetam");
+    await expect(card).toContainText("Dose 500 mg tablet");
+    await expect(card).toContainText("Route Oral");
+    await expect(card).toContainText("Directions Twice daily (BID)");
     await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t746-pass-card.png`, fullPage: true });
     await card.click();
 
     const row = page.locator(".msh-med-main", { hasText: "Levetiracetam" });
-    await expect(row).toContainText("Oral · Twice daily (BID)");
+    await expect(row).toContainText("Route Oral");
+    await expect(row).toContainText("Directions Twice daily (BID)");
     // Opened from a scrolled list, the form still starts at the check.
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await row.click();

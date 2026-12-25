@@ -5,7 +5,7 @@
  *
  * This module is the ONE TypeScript statement of the geofence rules. The
  * hosted database enforces them in private.enforce_punch_geofence
- * (supabase/migrations/20261224120000_d71_gps_clock_lock.sql) — a BEFORE
+ * (supabase/migrations/20261224190000_d71_gps_clock_lock.sql) — a BEFORE
  * INSERT trigger on hr_punches the client cannot skip; the local (demo) store
  * calls evaluatePunchGeofence directly. Wording, thresholds and the decision
  * must stay identical in both — src/data/geofence.test.ts pins the SQL side.
@@ -34,6 +34,8 @@
  * Distance: plain haversine (mean Earth radius 6,371,008.8 m). At house scale
  * the error against an ellipsoid model is centimetres — no PostGIS needed.
  */
+
+import { plainText } from "./plainText";
 
 export const EARTH_RADIUS_M = 6_371_008.8;
 export const DEFAULT_GEOFENCE_RADIUS_M = 150;
@@ -126,10 +128,14 @@ export function describeDistance(meters: number | null | undefined): string {
   return `${roundHalfAway(miles)} miles`;
 }
 
+/** The house as a sentence names it: no formatting tags (T728), "the house" when there is no name. */
+export function houseWords(name: string | null | undefined): string {
+  return plainText(name ?? "").trim() || "the house";
+}
+
 /** The plain refusal (private.geofence_outside_message). */
 export function geofenceOutsideMessage(meters: number | null | undefined, houseName: string | null | undefined): string {
-  const house = houseName?.trim() ? houseName.trim() : "the house";
-  return `You look about ${describeDistance(meters)} from ${house}. Clock in when you arrive at the house.`;
+  return `You look about ${describeDistance(meters)} from ${houseWords(houseName)}. Clock in when you arrive at the house.`;
 }
 
 /**
@@ -145,7 +151,7 @@ export function punchLocationWords(
   const mock = flags.includes("mock_location") ? " (simulated location)" : "";
   if (flags.includes("no_location")) return `No location shared${mock}`;
   if (punch.distanceM == null) return mock ? "Simulated location" : null;
-  return `About ${describeDistance(punch.distanceM)} from ${houseName?.trim() || "the house"}${mock}`;
+  return `About ${describeDistance(punch.distanceM)} from ${houseWords(houseName)}${mock}`;
 }
 
 /** meters → "about 490 ft" for the radius control. */

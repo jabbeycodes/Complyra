@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createHrStore, SupabaseHrStore } from "./hrStore";
-import { ShiftOverlapError, publishGate, publishReadiness } from "./shiftSafeguards";
+import { PastShiftError, ShiftOverlapError, publishGate, publishReadiness } from "./shiftSafeguards";
 import { checkAssignment, planBulkRows } from "../features/coverage/scheduleChecks";
 import { DEFAULT_OVERTIME_LINES } from "./rules";
 
@@ -30,26 +30,31 @@ const base = {
   notes: null,
 };
 
-test("T585: the store refuses an overlapping shift for the same person unless a reason is recorded", async () => {
+test("the store refuses an overlapping shift for the same person, and no reason changes that", async () => {
   const store = freshStore();
   const first = await store.createShift({ ...base, staffId: "dsp-1", startsAt: futureAt(3, 8), endsAt: futureAt(3, 16) });
+  const clash = { ...base, siteId: "oak", staffId: "dsp-1", startsAt: futureAt(3, 12), endsAt: futureAt(3, 20) };
   await assert.rejects(
-    store.createShift({ ...base, siteId: "oak", staffId: "dsp-1", startsAt: futureAt(3, 12), endsAt: futureAt(3, 20) }),
+    store.createShift(clash),
     (err: unknown) => err instanceof ShiftOverlapError && err.conflicts[0]?.id === first.id,
   );
-  // Back to back is fine; another person is fine; a draft overlap counts too.
+  // An older client still sending a reason is refused the same way.
+  const withReason = { ...clash, overlapReason: "Covering a sick call until relief arrives" };
+  await assert.rejects(store.createShift(withReason), ShiftOverlapError);
+  await assert.rejects(store.createShift({ ...withReason, status: "scheduled" }), ShiftOverlapError);
+  // Back to back is fine; another person is fine.
   await store.createShift({ ...base, staffId: "dsp-1", startsAt: futureAt(3, 16), endsAt: futureAt(3, 22) });
   await store.createShift({ ...base, staffId: "dsp-2", startsAt: futureAt(3, 8), endsAt: futureAt(3, 16) });
-  const kept = await store.createShift({
-    ...base,
-    siteId: "oak",
-    staffId: "dsp-1",
-    startsAt: futureAt(3, 12),
-    endsAt: futureAt(3, 20),
-    overlapReason: "Covering a sick call until relief arrives",
-  });
-  assert.equal(kept.overlapReason, "Covering a sick call until relief arrives");
-  assert.match(kept.notes ?? "", /Overlap reason: Covering a sick call/);
+});
+
+test("reassigning or publishing onto a double booking is refused even with a reason", async () => {
+  const store = freshStore();
+  await store.createShift({ ...base, staffId: "dsp-1", startsAt: futureAt(3, 8), endsAt: futureAt(3, 16) });
+  const other = await store.createShift({ ...base, staffId: "dsp-2", startsAt: futureAt(3, 12), endsAt: futureAt(3, 20) });
+  const patch = { staffId: "dsp-1", overlapReason: "Short staffed", notes: "Published while NOT READY: Short staffed" };
+  await assert.rejects(store.updateShift(other.id, patch), ShiftOverlapError);
+  const cancelled = await store.updateShift(other.id, { status: "cancelled", staffId: "dsp-1" });
+  await assert.rejects(store.updateShift(cancelled.id, { status: "published", ...patch }), ShiftOverlapError);
 });
 
 test("T585: moving a shift onto the person's other shift is refused; cancelling never is", async () => {
@@ -152,31 +157,53 @@ test("T586 fails closed on the coverage board: unchecked needs a reason and bulk
   assert.equal(plan.skipped[0].why, "Sam's readiness is not checked yet");
 });
 
-test("T585: a stale overlap reason does not authorize a later move (time or house); a fresh one does", async () => {
+/* ---------------- Past shifts (sim 2026-12-23) ---------------- */
+
+test("a shift that has ended changes only as a correction, with the reason kept", async () => {
   const store = freshStore();
-  await store.createShift({ ...base, staffId: "dsp-1", startsAt: futureAt(7, 8), endsAt: futureAt(7, 16) });
-  const handOff = await store.createShift({
-    ...base,
-    siteId: "oak",
-    staffId: "dsp-1",
-    startsAt: futureAt(7, 15),
-    endsAt: futureAt(7, 17),
-    overlapReason: "Short hand-off",
+  const worked = await store.createShift({
+    ...base, notes: "Bring keys", staffId: "dsp-1", startsAt: futureAt(-3, 8), endsAt: futureAt(-3, 16), correctionReason: "Entered late",
   });
-  // Moved into a full double-booking: the old reason no longer covers it.
-  await assert.rejects(store.updateShift(handOff.id, { startsAt: futureAt(7, 9) }), ShiftOverlapError);
-  // Moved to another house: same.
-  await assert.rejects(store.updateShift(handOff.id, { siteId: "maple" }), ShiftOverlapError);
-  // A notes-only edit keeps the reason and is never re-judged.
-  const noted = await store.updateShift(handOff.id, { notes: "Bring keys" });
-  assert.equal(noted.overlapReason, "Short hand-off");
-  // A fresh reason with the move saves.
-  const moved = await store.updateShift(handOff.id, { startsAt: futureAt(7, 9), overlapReason: "Covering training" });
-  assert.equal(moved.overlapReason, "Covering training");
+  for (const patch of [
+    { staffId: "dsp-2" },
+    { startsAt: futureAt(-3, 9) },
+    { siteId: "oak" },
+    { status: "cancelled" as const },
+    { staffId: "dsp-2", correctionReason: "   " },
+  ]) {
+    await assert.rejects(store.updateShift(worked.id, patch), PastShiftError, JSON.stringify(patch));
+  }
+  await assert.rejects(store.deleteShift(worked.id), PastShiftError);
+  // Notes are not who, when or where: time-off coverage annotates past shifts.
+  await store.updateShift(worked.id, { notes: "Bring keys" });
+  const fixed = await store.updateShift(worked.id, { staffId: "dsp-2", correctionReason: " Riley covered this one " });
+  assert.equal(fixed.staffId, "dsp-2");
+  assert.equal(fixed.correctionReason, "Riley covered this one");
+  assert.equal(fixed.notes, "Bring keys · Past shift corrected: Riley covered this one");
+  // The reason covers one correction, not the next.
+  await assert.rejects(store.updateShift(worked.id, { staffId: "dsp-3" }), PastShiftError);
+});
+
+test("nobody is written onto a past shift, and a correction cannot double-book", async () => {
+  const store = freshStore();
+  const past = { ...base, staffId: "dsp-1", startsAt: futureAt(-2, 8), endsAt: futureAt(-2, 16) };
+  await assert.rejects(store.createShift(past), PastShiftError);
+  await store.createShift({ ...past, correctionReason: "Left off the schedule" });
+  await assert.rejects(store.createShift({ ...past, siteId: "oak", correctionReason: "Also here" }), ShiftOverlapError);
+  // A coming shift cannot be slid into the past either.
+  const next = await store.createShift({ ...base, staffId: "dsp-2", startsAt: futureAt(2, 8), endsAt: futureAt(2, 16) });
+  await assert.rejects(store.updateShift(next.id, { startsAt: futureAt(-2, 8), endsAt: futureAt(-2, 16) }), PastShiftError);
+});
+
+test("a shift under way can still be handed over without a correction", async () => {
+  const store = freshStore();
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const live = await store.createShift({ ...base, staffId: "dsp-1", startsAt: at(-2), endsAt: at(4) });
+  assert.equal((await store.updateShift(live.id, { staffId: "dsp-2" })).staffId, "dsp-2");
 });
 
 /** A hosted client that records writes to hr_shifts / hr_shift_swaps and RPC calls. */
-function recordingClient(rows: { shift?: Record<string, unknown>; swap?: Record<string, unknown> }) {
+function recordingClient(rows: { shift?: Record<string, unknown>; swap?: Record<string, unknown>; listed?: Array<Record<string, unknown>> }) {
   const writes: Array<{ table: string; values: Record<string, unknown> }> = [];
   const rpcs: Array<{ name: string; args: Record<string, unknown> }> = [];
   const from = (table: string) => {
@@ -191,7 +218,7 @@ function recordingClient(rows: { shift?: Record<string, unknown>; swap?: Record<
     };
     chain.single = async () => ({ data: wrote ? { ...row(), ...wrote } : row(), error: null });
     chain.maybeSingle = async () => ({ data: row(), error: null });
-    chain.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(ok);
+    chain.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: rows.listed ?? [], error: null }).then(ok);
     return chain;
   };
   const client = {
@@ -218,23 +245,31 @@ const HOSTED_SHIFT = {
   overlap_reason: "Old reason",
 };
 
-test("T585 hosted: a patch carrying only a fresh overlap reason is sent, stamped as new", async () => {
+test("hosted: a move never sends an overlap reason, and a clash is refused before the write", async () => {
   const { client, writes } = recordingClient({ shift: HOSTED_SHIFT });
   const store = new SupabaseHrStore(client, "ag-1", "hm-1");
-  await store.updateShift("s-1", { overlapReason: "Covering a sick call" });
+  const patch = { startsAt: futureAt(3, 9), endsAt: futureAt(3, 17), overlapReason: "Covering a sick call" };
+  await store.updateShift("s-1", patch);
   const sent = writes.find((w) => w.table === "hr_shifts")?.values ?? {};
-  assert.equal(sent.overlap_reason, "Covering a sick call");
-  assert.ok(typeof sent.overlap_reason_at === "string", "the fresh reason carries a new stamp");
-  assert.match(String(sent.notes), /Overlap reason: Covering a sick call/);
+  assert.ok(!("overlap_reason" in sent));
+  assert.doesNotMatch(String(sent.notes ?? ""), /Covering a sick call/);
+
+  const busy = recordingClient({ shift: HOSTED_SHIFT, listed: [{ ...HOSTED_SHIFT, id: "s-2" }] });
+  await assert.rejects(new SupabaseHrStore(busy.client, "ag-1", "hm-1").updateShift("s-1", patch), ShiftOverlapError);
+  assert.equal(busy.writes.length, 0);
 });
 
-test("T585 hosted: moving a shift drops the carried-over reason so the trigger re-checks it", async () => {
-  const { client, writes } = recordingClient({ shift: HOSTED_SHIFT });
+test("hosted: a past shift is refused without a reason; with one, the reason is sent for the audit log", async () => {
+  const past = { ...HOSTED_SHIFT, overlap_reason: null, starts_at: futureAt(-3, 8), ends_at: futureAt(-3, 16) };
+  const { client, writes } = recordingClient({ shift: past });
   const store = new SupabaseHrStore(client, "ag-1", "hm-1");
-  await store.updateShift("s-1", { startsAt: futureAt(3, 9), endsAt: futureAt(3, 17) });
-  const sent = writes.find((w) => w.table === "hr_shifts")?.values ?? {};
-  assert.ok("overlap_reason" in sent, "the write names the reason");
-  assert.equal(sent.overlap_reason, null);
+  await assert.rejects(store.updateShift("s-1", { staffId: "dsp-2" }), PastShiftError);
+  assert.equal(writes.length, 0);
+  await store.updateShift("s-1", { staffId: "dsp-2", correctionReason: "Riley covered" });
+  const sent = writes[0].values;
+  assert.equal(sent.correction_reason, "Riley covered");
+  assert.ok(typeof sent.correction_reason_at === "string");
+  assert.match(String(sent.notes), /Past shift corrected: Riley covered/);
 });
 
 test("Swap approval is one transactional RPC: no separate shift writes the client could leave half-done", async () => {

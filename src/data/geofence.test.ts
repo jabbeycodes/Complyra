@@ -1,6 +1,6 @@
 /**
  * D71 GPS clock-in — the geofence rules (TS statement), their parity with
- * the database half (20261224120000_d71_gps_clock_lock.sql), the local store
+ * the database half (20261224190000_d71_gps_clock_lock.sql), the local store
  * mirror, and the local API's pin admin. Generic fixtures, fake ids.
  *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/data/geofence.test.ts
@@ -29,12 +29,14 @@ import {
 } from "./hrStore";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { HostedApi } from "./hostedApi";
-import { LocalApi, MemoryStore } from "./localApi";
+import { LocalApi, MemoryStore, type ComplyraApi } from "./localApi";
+import { plainReads } from "./plainReads";
+import { describeTimeException } from "./timeExceptions";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
 
 const SQL = readFileSync(
-  new URL("../../supabase/migrations/20261224120000_d71_gps_clock_lock.sql", import.meta.url),
+  new URL("../../supabase/migrations/20261224190000_d71_gps_clock_lock.sql", import.meta.url),
   "utf8",
 );
 
@@ -215,6 +217,27 @@ describe("the hosted insert carries only the fix", () => {
     assert.throws(() => throwPunchRefusal({ code: "P0001", message: words }, "Could not clock in"), (e: Error) => e.message === words);
     assert.throws(() => throwPunchRefusal({ code: "42501", message: "rls" }, "Could not clock in"), /Could not clock in: rls/);
     assert.doesNotThrow(() => throwPunchRefusal(null, "x"));
+  });
+});
+
+describe("T728: a house name typed with tags reads plainly in every sentence", () => {
+  const tagged = "Maple <b>House</b>";
+  const words = "You look about 0.4 miles from Maple House. Clock in when you arrive at the house.";
+  test("the refusal, from the database and from the local store", async () => {
+    assert.equal(geofenceOutsideMessage(645, tagged), words);
+    assert.throws(
+      () => throwPunchRefusal({ code: "P0001", message: words.replace("Maple House", tagged) }, "Could not clock in"),
+      (e: Error) => e.message === words,
+    );
+  });
+  test("the manager's words and the exception queue", () => {
+    assert.equal(punchLocationWords({ exceptionFlags: [], distanceM: 60 }, tagged), "About 200 feet from Maple House");
+    const row = { kind: "away_from_house", punchAt: "2026-12-24T18:00:00Z", distanceM: 645, siteName: tagged } as Parameters<typeof describeTimeException>[0];
+    assert.match(describeTimeException(row), /about 0\.4 miles from Maple House\.$/);
+  });
+  test("the house pin list on Settings", async () => {
+    const api = plainReads({ listHouseGpsPins: async () => [{ siteId: "house-a", name: tagged }] } as unknown as ComplyraApi);
+    assert.equal((await api.listHouseGpsPins())[0].name, "Maple House");
   });
 });
 

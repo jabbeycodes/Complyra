@@ -28,6 +28,10 @@
 	<string>Take photos of documents and records to attach to Complyrer.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>ComplyRer checks your location only when you clock in or out, to confirm you are at the house.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Dictate your shift note. Speech is turned into text on this phone; the audio never leaves it.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn your dictated shift note into text on this phone. Only the text is sent to draft your note; the audio never leaves the phone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos of documents and records to attach to Complyrer.</string>
 	<key>LSRequiresIPhoneOS</key>

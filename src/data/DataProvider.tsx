@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
+import { plainReads } from "./plainReads";
 import { plainWorkspace } from "./plainWorkspace";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import { clearAllMessageDrafts } from "./messageDrafts";
@@ -53,7 +54,7 @@ function asErrorMessage(err: unknown, fallback: string) {
 }
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const api = useMemo(() => createApi(), []);
+  const api = useMemo(() => plainReads(createApi()), []);
   const usingHostedBackend = isSupabaseConfigured();
   const [session, setSession] = useState<SessionUser | null>(null);
   const [viewer, setViewer] = useState<ViewerHome | null>(null);

@@ -118,7 +118,7 @@
     border-color: var(--color-line);
     background: var(--color-sheet-soft);
     color: var(--color-muted);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
   }
   /* Focus: the capsule lifts a step and takes the house focus ring. */
@@ -371,7 +371,7 @@
   font-weight: 800;
 }
 .msh-nav-label {
-  font-size: 12px;
+  font-size: 13px;
 }
 .msh-nav-item:active {
   transform: scale(var(--press-scale));
@@ -419,6 +419,22 @@
   border-radius: 28px 28px 0 0;
   font-family: var(--font-display);
   font-size: 20px;
+}
+/* Sign out, pinned under the More list (T778). The sheet's bottom padding
+ * moves in here: a sticky foot stops at the padding, and rows showed below
+ * it. Keyboard focus stops above. */
+.msh-sheet-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 12px -16px 0;
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--color-paper);
+  border-top: 1px solid var(--color-line);
+}
+.msh-sheet:has(.msh-sheet-foot) {
+  padding-bottom: 0;
+  scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
 }
 /* Title with a visible Close (the More sheet). It sticks with the title, so
  * the way out stays on screen however long the list is. */
@@ -586,7 +602,7 @@
 /* No logo: the initials are a round chip like the avatar beside it. */
 .msh-brand .agency-mark:not(.has-logo) {
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: 13px;
 }
 .msh-brand-agency {
   font-family: var(--font-display);
@@ -744,21 +760,25 @@
  *     line at 390px, and every item stays a 48px+ target.
  * ---------------------------------------------------------------- */
 .msh-bottomnav[data-count="5"] {
-  padding-inline: 8px;
+  padding-inline: 6px;
 }
 .msh-bottomnav[data-count="5"] .msh-nav-bead {
-  --slot: calc((100% - 16px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
-  left: calc(8px + var(--nav-index) * (var(--slot) + 2px));
-  right: calc(8px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
+  --slot: calc((100% - 12px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
+  left: calc(6px + var(--nav-index) * (var(--slot) + 2px));
+  right: calc(6px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
 }
 .msh-bottomnav[data-count="5"] .msh-nav-item {
   min-width: 0;
   padding-inline: 0;
 }
 .msh-bottomnav[data-count="5"] .msh-nav-label {
-  font-size: 11px;
-  letter-spacing: 0;
+  font-size: 13px;
+  letter-spacing: -0.03em;
   white-space: nowrap;
+}
+/* The bead and ink mark the open tab; one weight keeps "Dashboard" inside it. */
+.msh-bottomnav[data-count="5"] .msh-nav-item.active .msh-nav-label {
+  font-weight: 700;
 }
 
 /* Forced colors drop backgrounds and shadows, so the selection shapes

@@ -1935,7 +1935,7 @@ function WorkspaceApp() {
           >
             <Avatar name={session.fullName} color="peach" />
             <span>
-              <strong>{session.fullName}</strong>
+              <strong>{plainText(session.fullName)}</strong>
               <small>{session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle)}</small>
             </span>
             <ChevronDown size={14} />
@@ -3304,7 +3304,7 @@ function WorkspaceApp() {
                                   </td>
                                   <td>
                                     <button
-                                      className="text-button"
+                                      className="button"
                                       onClick={() => openSheet(item)}
                                     >
                                       Open sheet <ArrowRight size={14} />
@@ -3555,7 +3555,7 @@ function WorkspaceApp() {
                         <div className="settings-row">
                           <span>
                             <strong>Profile and signature</strong>
-                            <small>Signed in as {session.fullName} ({session.username}).</small>
+                            <small>Signed in as {plainText(session.fullName)} ({session.username}).</small>
                           </span>
                           <button className="button" onClick={() => setModal("profile")}>
                             Open your account
@@ -4193,7 +4193,7 @@ function WorkspaceApp() {
               if (target.page === "Employee Hub") {
                 // D72: shift notices open My Schedule on that shift
                 // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
-                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
+                const hubSection = /^\/hub\/(candidates|binder|compliance|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
                 rememberShiftFocus(shiftIdFromLink(link));
               }
@@ -4269,7 +4269,7 @@ function WorkspaceApp() {
           <div className="profile-heading">
             <Avatar name={session.fullName} color="peach" />
             <div>
-              <h2>{session.fullName}</h2>
+              <h2>{plainText(session.fullName)}</h2>
               <p>
                 {session.jobTitle} · {session.username}
               </p>

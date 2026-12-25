@@ -48,7 +48,7 @@
  *   between the shift start and 60 minutes after its end; the latest start
  *   wins.
  *
- * D71 GPS clock-in (20261224120000) adds three NON-CRITICAL location kinds,
+ * D71 GPS clock-in (20261224190000) adds three NON-CRITICAL location kinds,
  * derived from the flags the database stamps on a phone / web punch
  * (private.enforce_punch_geofence; mirror: src/data/geofence.ts):
  *   - away_from_house  a clock-out taken outside the house's radius
@@ -60,7 +60,7 @@
  * Keys are "<kind>:<punch id>". A clock-in outside the radius never becomes
  * an exception: the database refuses it.
  */
-import { describeDistance } from "./geofence";
+import { describeDistance, houseWords } from "./geofence";
 import { MAX_HR_SHIFT_MINUTES, MISSED_PUNCH_GRACE_MINUTES } from "./hr";
 import type { HrMissedPunchReport, HrPunch, HrShift } from "./hr";
 
@@ -758,7 +758,7 @@ export function describeTimeException(ex: Pick<TimeException, "kind" | "punchAt"
     case "away_from_house":
       return ex.distanceM == null
         ? `Clocked out at ${clock(ex.punchAt)} away from the house.`
-        : `Clocked out at ${clock(ex.punchAt)}, about ${describeDistance(ex.distanceM)} from ${ex.siteName?.trim() || "the house"}.`;
+        : `Clocked out at ${clock(ex.punchAt)}, about ${describeDistance(ex.distanceM)} from ${houseWords(ex.siteName)}.`;
     case "no_location":
       return `${ex.punchKind === "in" ? "Clocked in" : ex.punchKind === "out" ? "Clocked out" : "Punched"} at ${clock(ex.punchAt)}. The phone did not share a location.`;
     case "mock_location":

@@ -1,3 +1,4 @@
+import { agencyDay } from "./agencyDay";
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
   GEOFENCE_PIN_REFUSED_MESSAGE,
@@ -63,8 +64,26 @@ import {
   type AiConnectionCheck,
   type OperatorAgencyAiInput,
   type OperatorAiSetup,
+  type OperatorNoteDraftingInput,
+  DEFAULT_DRAFTING_MODEL,
+  DEFAULT_MONTHLY_AI_CAP_CENTS,
 } from "./operatorAi";
+import {
+  AI_DRAFT_MESSAGES,
+  MIN_DRAFT_INPUT_WORDS,
+  deterministicRawDraft,
+  findNames,
+  planDraft,
+  pronounFromSexCode,
+  verifyDraft,
+  wordCount,
+  type DraftContext,
+  type NameEntry,
+  type NameRole,
+} from "./aiShiftNoteDraft";
+import { LOCAL_DEMO_MODEL, type DraftShiftNoteInput, type NoteDraftingStatus, type NoteNameCheckInput, type ShiftNoteDraft } from "./aiShiftNote";
 import type {
+  LocalAiNoteDraft,
   LocalAgencyAiSettings,
   LocalDocumentAuditEntry,
   LocalDocumentExtraction,
@@ -332,7 +351,9 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
   houseFullMessage,
+  assignedHouseIds,
   transferReasonProblem,
   transferSiteOption,
   type TransferInput,
@@ -603,6 +624,20 @@ import {
   findAllergyConflicts,
 } from "./medicationAllergy";
 import { medicationOrderReminders } from "./medicationOrderReminders";
+import {
+  ALREADY_ON_RECORD,
+  ALREADY_SENT,
+  OWN_CERTIFICATE,
+  fileSha256,
+  isSubmissionPath,
+  submissionPath,
+  validateDecision,
+  validateSubmission,
+  type CertificateFile,
+  type CertificateSubmission,
+  type DecideCertificateInput,
+  type SubmitCertificateInput,
+} from "./certificateSubmissions";
 import { latestCertificateReminders } from "./certificateReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
@@ -1203,9 +1238,24 @@ export interface ComplyraApi {
     summary: string;
     timeSpentMinutes: number | null;
     scores: { taskId: string; levelId: string; comment: string }[];
+    /** AI Phase 2: the draft this new note was written from. */
+    aiDraftId?: string;
   }): Promise<string>;
   /** Issue #80 — soft-delete a shift note. Same edit gate as saveShiftNote. */
   deleteShiftNote(noteId: string): Promise<void>;
+  /** AI Phase 2: whether shift-note drafting is on for this agency, and under its cap. */
+  getNoteDraftingStatus(): Promise<import("./aiShiftNote").NoteDraftingStatus>;
+  /**
+   * AI Phase 2: a checked shift-note draft from what the DSP said or typed.
+   * Saves nothing as a note — the DSP edits and signs through saveShiftNote.
+   */
+  draftShiftNote(input: import("./aiShiftNote").DraftShiftNoteInput): Promise<import("./aiShiftNote").ShiftNoteDraft>;
+  /**
+   * AI Phase 2: the kinds of people (role words, never names) that text the DSP
+   * is about to sign names, checked against the drafting scrubber's full name
+   * list for this Individual's agency. No AI, no spend.
+   */
+  checkNoteNames(input: import("./aiShiftNote").NoteNameCheckInput): Promise<import("./aiShiftNoteDraft").NameRole[]>;
   /**
    * Menu records — one Individual's food entries between two dates
    * (inclusive). Live entries only: voided entries stay in the record's
@@ -1860,6 +1910,13 @@ export interface ComplyraApi {
   deleteCertificate(id: string): Promise<void>;
   certificatesExpiringSoon(days: number): Promise<ExpiringCertificate[]>;
   certificateFileUrl(id: string): Promise<string>;
+  /** Staff send their own certificate; it changes no record until HR approves. */
+  submitCertificate(input: SubmitCertificateInput): Promise<void>;
+  listMyCertificateSubmissions(): Promise<CertificateSubmission[]>;
+  /** HR's queue: everything waiting, plus the 30 most recent decisions. */
+  listCertificateSubmissions(): Promise<CertificateSubmission[]>;
+  decideCertificateSubmission(input: DecideCertificateInput): Promise<void>;
+  certificateSubmissionFile(id: string): Promise<CertificateFile>;
   // ===== AUDIT-READINESS API (corrective actions) =====
   /** List the agency's corrective actions (any agency member may read). */
   /** Records behind the DMH readiness checks, limited to the viewer's homes (audit.read). */
@@ -2531,6 +2588,10 @@ export interface ComplyraApi {
   operatorSetAgencyAi(input: import("./operatorAi").OperatorAgencyAiInput): Promise<void>;
   /** Operator only: a one-word test call to the AI service. */
   operatorCheckAiConnection(): Promise<import("./operatorAi").AiConnectionCheck>;
+  /** Operator only: an agency's shift-note drafting switch and monthly cap. */
+  operatorSetAgencyNoteDrafting(input: import("./operatorAi").OperatorNoteDraftingInput): Promise<void>;
+  /** Operator only: the model shift-note drafting uses (Flash-Lite class). */
+  operatorSetDraftingModel(model: string): Promise<void>;
   /** Set the AI enabled flag + model only (roles.manage; no credential is ever stored). */
   setAgencyAiSettings(input: {
     enabled: boolean;
@@ -2715,6 +2776,12 @@ export interface WorkspaceView {
    */
   assignedIndividualIds?: string[];
   /**
+   * T773: who works at each house now (home house or a current house-level
+   * assignment), keyed by site id. Every count of a house's staff reads this
+   * through staffAtHouse, so the house and its people's charts agree.
+   */
+  houseStaffIds?: Record<string, string[]>;
+  /**
    * T456: discharged people the viewer may read (agency-wide readers and
    * holders of individuals.discharge). Never in `individuals`, house counts,
    * readiness or the scorecard; their charts open read-only.
@@ -2757,6 +2824,8 @@ export interface WorkspaceView {
     hiredOn: string | null;
     /** profiles.supervisor_id — who supervises this staff member. */
     supervisorId?: string | null;
+    /** Houses they are assigned to today besides their home house (rows the viewer may read). */
+    assignedSiteIds?: string[];
     /** T664: absent = active. "deactivated" only appears in deactivatedStaff. */
     accountStatus?: "active" | "not_started" | "deactivated";
   }[];
@@ -4723,6 +4792,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
               (s) => s.id === membership.siteId && s.agencyId === session.agencyId,
             )?.name ?? null)
           : null,
+        assignedSiteIds: assignedHouseIds(store.db.assignments, profile.id, today),
         email: profile.email,
         username: profile.username,
         appRole: membership.role,
@@ -4802,6 +4872,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     branding: { logoUrl: null },
     assignmentSiteIds,
     assignedIndividualIds: assignedIndividualIds.filter((id) => personIds.has(id)),
+    houseStaffIds: houseStaffIdsBySite(
+      sites.map((row) => row.id),
+      store.db.memberships.filter((row) => row.agencyId === session.agencyId),
+      store.db.assignments.filter((row) => row.agencyId === session.agencyId),
+      today,
+    ),
   };
 }
 
@@ -8305,6 +8381,23 @@ export class LocalApi implements ComplyraApi {
         updatedAt: now,
         deletedAt: null,
       };
+      // AI Phase 2: link the draft (mirrors shift_notes_ai_draft_guard).
+      if (input.aiDraftId) {
+        const draft = (this.store.db.aiNoteDrafts ?? []).find((d) => d.id === input.aiDraftId);
+        if (
+          !draft ||
+          draft.agencyId !== session.agencyId ||
+          draft.individualId !== input.individualId ||
+          draft.staffUserId !== session.userId ||
+          draft.noteId
+        ) {
+          throw new Error("This AI draft is not yours for this note.");
+        }
+        note.aiDraftId = draft.id;
+        draft.noteId = note.id;
+        draft.usedAt = now;
+        draft.finalSummary = note.summary;
+      }
       this.store.db.shiftNotes.unshift(note);
     }
     for (const score of cleanScores) {
@@ -10590,7 +10683,7 @@ export class LocalApi implements ComplyraApi {
         Date.parse(event.createdAt) >= weekAgo,
     ).length;
     if (uses >= rules.prnFrequencyReviewCount) {
-      const week = givenAt.slice(0, 10);
+      const week = agencyDay(givenAt);
       this.notifyRole({
         userId: null,
         roleKey: "nurse",
@@ -15068,7 +15161,9 @@ export class LocalApi implements ComplyraApi {
     const cert = this.findCertificate(session, id);
     const store = this.certificatesOf();
     store.splice(store.indexOf(cert), 1);
-    if (cert.filePath) this.store.files.delete(cert.filePath);
+    // A file the staff member sent stays with their submission.
+    if (cert.filePath && !isSubmissionPath(cert.filePath)) this.store.files.delete(cert.filePath);
+    for (const row of this.submissionsOf()) if (row.certificateId === cert.id) row.certificateId = null;
     log(
       this.store,
       session,
@@ -15107,6 +15202,171 @@ export class LocalApi implements ComplyraApi {
     const blob = await readStoredFile(this.store, cert.filePath);
     if (!blob || blob.size === 0) throw new Error("The certificate file is missing.");
     return URL.createObjectURL(blob);
+  }
+
+  // Staff-sent certificates. Mirrors submit_staff_certificate and
+  // decide_staff_certificate (20261224150000).
+  private submissionsOf() {
+    return (this.store.db.certificateSubmissions ??= []);
+  }
+
+  private certificateReviewers(agencyId: string, senderId: string): string[] {
+    const today = centralTodayIso();
+    const members = this.store.db.memberships
+      .filter((m) => m.agencyId === agencyId && m.userId !== senderId && (!m.expiresOn || m.expiresOn >= today))
+      .map((m) => ({
+        userId: m.userId,
+        roleKey: m.roleKey,
+        reviews: this.store.db.agencyRoles.find((r) => r.agencyId === agencyId && r.key === m.roleKey)
+          ?.permissions["certificates.manage"] === true,
+      }));
+    const reviewers = members.filter((m) => m.reviews);
+    return [...new Set((reviewers.length ? reviewers : members.filter((m) => m.roleKey === "administrator")).map((m) => m.userId))];
+  }
+
+  async submitCertificate(input: SubmitCertificateInput): Promise<void> {
+    const session = assertSession(this.store);
+    assertCan(session, "hub.access");
+    validateSubmission(input, centralTodayIso());
+    const certName = input.certName.trim();
+    const sha = await fileSha256(await input.file.arrayBuffer());
+    const same = (name: string) => name.trim().toLowerCase() === certName.toLowerCase();
+    const forSame = (requirementId?: string | null) => Boolean(input.requirementId) && requirementId === input.requirementId;
+    const rows = this.submissionsOf().filter((row) => row.agencyId === session.agencyId);
+    if (rows.some((row) => row.userId === session.userId
+      && (row.status === "pending" || (row.status === "approved" && row.certificateId))
+      && (row.fileSha256 === sha || (row.status === "pending" && row.issuedOn === input.issuedOn
+        && (same(row.certName) || forSame(row.requirementId)))))) {
+      throw new Error(ALREADY_SENT);
+    }
+    if (this.certificatesOf().some((cert) => cert.agencyId === session.agencyId && cert.userId === session.userId
+      && cert.issuedOn === input.issuedOn && (same(cert.certName) || forSame(cert.requirementId)))) {
+      throw new Error(ALREADY_ON_RECORD);
+    }
+    const id = crypto.randomUUID();
+    const filePath = submissionPath(session.agencyId, session.userId, id, input.file.name);
+    await persistFile(filePath, input.file);
+    this.store.files.set(filePath, {
+      mime: input.file.type || "application/pdf",
+      bytes: await input.file.arrayBuffer(),
+    });
+    this.submissionsOf().unshift({
+      id,
+      agencyId: session.agencyId,
+      userId: session.userId,
+      staffName: session.fullName,
+      status: "pending",
+      certName,
+      requirementId: input.requirementId,
+      typeLabel: input.typeLabel,
+      issuedOn: input.issuedOn,
+      expiresOn: input.expiresOn,
+      issuer: input.issuer?.trim() || null,
+      filePath,
+      fileName: input.file.name,
+      fileSha256: sha,
+      sameFileAsOther: rows.some((row) => row.userId !== session.userId && row.fileSha256 === sha),
+      submittedAt: new Date().toISOString(),
+      decidedBy: null,
+      decidedAt: null,
+      decisionReason: null,
+      certificateId: null,
+    });
+    log(this.store, session, "certificate.submitted", `${session.fullName} sent ${certName} for review.`, "certificate_submission", id);
+    for (const userId of this.certificateReviewers(session.agencyId, session.userId)) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId, userId, roleKey: null, type: "certificate.submitted",
+        title: "Certificate to review", body: `${session.fullName} sent ${certName}.`,
+        deepLink: "/certificates", entityType: "certificate_submission", entityId: id,
+        dedupeKey: `certificate.submitted:${id}:${userId}`,
+      });
+    }
+    await persistMeta(this.store);
+  }
+
+  async listMyCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = assertSession(this.store);
+    return structuredClone(this.submissionsOf()
+      .filter((row) => row.agencyId === session.agencyId && row.userId === session.userId));
+  }
+
+  async listCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = assertSession(this.store);
+    this.assertCertificateWrite(session);
+    const rows = this.submissionsOf().filter((row) => row.agencyId === session.agencyId);
+    return structuredClone([
+      ...rows.filter((row) => row.status === "pending").sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)),
+      ...rows.filter((row) => row.status !== "pending")
+        .sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).slice(0, 30),
+    ]);
+  }
+
+  async decideCertificateSubmission(input: DecideCertificateInput): Promise<void> {
+    const session = assertSession(this.store);
+    this.assertCertificateWrite(session);
+    const row = this.submissionsOf().find((s) => s.id === input.submissionId && s.agencyId === session.agencyId);
+    if (!row) throw new Error("You do not have permission to do that.");
+    if (row.userId === session.userId) throw new Error(OWN_CERTIFICATE);
+    if (row.status !== "pending") throw new Error("This certificate was already reviewed.");
+    validateDecision(input, centralTodayIso());
+    const decided = { decidedBy: session.userId, decidedAt: new Date().toISOString() };
+    const tell = (type: "certificate.approved" | "certificate.rejected", title: string, body: string) =>
+      this.pushRecognitionNotification({
+        agencyId: row.agencyId, userId: row.userId, roleKey: null, type, title, body,
+        deepLink: "/hub/compliance", entityType: "certificate_submission", entityId: row.id,
+        dedupeKey: `${type}:${row.id}`,
+      });
+    if (!input.approve) {
+      const reason = input.reason.trim();
+      Object.assign(row, decided, { status: "rejected", decisionReason: reason });
+      log(this.store, session, "certificate.rejected",
+        `${session.fullName} did not approve ${row.certName} for ${row.staffName}: ${reason}`, "certificate_submission", row.id);
+      tell("certificate.rejected", "Certificate not approved", `${row.certName}: ${reason}`);
+      await persistMeta(this.store);
+      return;
+    }
+    const certName = input.certName.trim();
+    const records = this.certificatesOf().filter((c) => c.agencyId === row.agencyId && c.userId === row.userId);
+    const old = input.replaceCertificateId ? records.find((c) => c.id === input.replaceCertificateId) : undefined;
+    if (input.replaceCertificateId && !old) throw new Error("The certificate to replace is no longer on the record.");
+    if (old && old.expiresOn > input.expiresOn) {
+      throw new Error("The certificate on record runs longer than this one, so it was not replaced.");
+    }
+    if (records.some((c) => c !== old && c.issuedOn === input.issuedOn && c.certName.trim().toLowerCase() === certName.toLowerCase())) {
+      throw new Error("This certificate is already on the record.");
+    }
+    const values = {
+      certName, issuedOn: input.issuedOn, expiresOn: input.expiresOn, issuer: input.issuer?.trim() || null,
+      requirementId: input.requirementId, filePath: row.filePath, fileName: row.fileName, enteredBy: session.userId,
+    };
+    const replaced = old ? { certName: old.certName, issuedOn: old.issuedOn, expiresOn: old.expiresOn } : null;
+    const certificateId = old?.id ?? crypto.randomUUID();
+    if (old) Object.assign(old, values);
+    else {
+      this.certificatesOf().unshift({
+        id: certificateId, agencyId: row.agencyId, userId: row.userId, createdAt: decided.decidedAt, ...values,
+      });
+    }
+    Object.assign(row, decided, { status: "approved", certificateId });
+    log(this.store, session, "certificate.approved",
+      `${session.fullName} approved ${certName} for ${row.staffName} (expires ${input.expiresOn}).`,
+      "certificate", certificateId, { submissionId: row.id, replaced });
+    tell("certificate.approved", "Certificate approved",
+      `${certName} is on your record. It is good until ${new Date(`${input.expiresOn}T00:00:00Z`)
+        .toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}.`);
+    await persistMeta(this.store);
+    notifyReadinessChanged();
+  }
+
+  async certificateSubmissionFile(id: string): Promise<CertificateFile> {
+    const session = assertSession(this.store);
+    const row = this.submissionsOf().find((s) => s.id === id && s.agencyId === session.agencyId);
+    if (!row || (row.userId !== session.userId && !hasPermission(session, "certificates.manage"))) {
+      throw new Error("You do not have permission to do that.");
+    }
+    const blob = await readStoredFile(this.store, row.filePath);
+    if (!blob || blob.size === 0) throw new Error("The certificate file is missing.");
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), contentType: blob.type || "application/pdf", fileName: row.fileName };
   }
 
   // ===== AUDIT-READINESS IMPL (corrective actions) =====
@@ -15290,6 +15550,17 @@ export class LocalApi implements ComplyraApi {
     const certificates: ReadinessRecord[] = !canCerts ? [] : this.certificatesOf()
       .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId))
       .map((row) => ({ userId: row.userId, recordKey: row.certName, recordedOn: row.issuedOn, expiresOn: row.expiresOn }));
+    // Certificates HR approved for a mapped requirement count under the name
+    // that mapping accepts, as public.readiness_evidence reports them.
+    const linked = (kind: "certificate" | "training"): ReadinessRecord[] =>
+      this.certificatesOf().flatMap((row) => {
+        const mapping = row.agencyId === session.agencyId && ids.has(row.userId)
+          ? requirements.find((r) => r.kind === kind && r.id === row.requirementId) : undefined;
+        return mapping
+          ? [{ userId: row.userId, recordKey: mapping.recordKeys[0] ?? mapping.key, recordedOn: row.issuedOn, expiresOn: row.expiresOn }]
+          : [];
+      });
+    if (canCerts) certificates.push(...linked("certificate"));
     const trainings: ReadinessRecord[] = !canTrainings ? [] : this.p2Collections().trainingRequirements
       .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId) && row.status !== "waived_na")
       .flatMap((row) => {
@@ -15298,6 +15569,7 @@ export class LocalApi implements ComplyraApi {
           ? [{ userId: row.userId, recordKey: row.topicId, recordedOn: signoff.signedOn, expiresOn: signoff.nextDueOn }]
           : [];
       });
+    if (canTrainings) trainings.push(...linked("training"));
     return {
       staff,
       requirements,
@@ -19752,7 +20024,7 @@ export class LocalApi implements ComplyraApi {
         const p = packetById.get(r.packetId);
         if (!p || !r.signedAt) return false;
         const dueDate = p.endsOn ?? addDays(p.startsOn, 14);
-        return r.signedAt.slice(0, 10) <= dueDate;
+        return agencyDay(r.signedAt) <= dueDate;
       }).length;
       const result = scoreDspWeek({
         trainingShare,
@@ -23259,6 +23531,7 @@ export class LocalApi implements ComplyraApi {
         lastCheckError: null,
         vertexProjectId: null,
         vertexLocation: null,
+        draftingModel: db.platformAiSettings?.draftingModel ?? DEFAULT_DRAFTING_MODEL,
       },
       agencies: [...db.agencies]
         .sort((a, b) => a.name.localeCompare(b.name))
@@ -23276,9 +23549,165 @@ export class LocalApi implements ComplyraApi {
             authorizationConfirmedByName: nameOf(row?.authorizationConfirmedBy),
             updatedAt: row?.updatedAt ?? null,
             updatedByName: nameOf(row?.updatedBy),
+            noteDraftingEnabled: row?.noteDraftingEnabled === true,
+            monthlyAiCapCents: row?.monthlyAiCapCents ?? DEFAULT_MONTHLY_AI_CAP_CENTS,
+            // The demo drafter is not an AI and costs nothing.
+            monthSpendMicroUsd: 0,
+            monthDrafts: (db.aiNoteDrafts ?? []).filter((d) => d.agencyId === agency.id).length,
+            monthDraftsSigned: (db.aiNoteDrafts ?? []).filter((d) => d.agencyId === agency.id && d.noteId).length,
           };
         }),
     };
+  }
+
+  async operatorSetAgencyNoteDrafting(input: OperatorNoteDraftingInput): Promise<void> {
+    const session = assertAiOperator(this.store);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    if (!db.agencies.some((a) => a.id === input.agencyId)) throw new Error("Agency not found.");
+    if (!Number.isFinite(input.monthlyCapCents) || input.monthlyCapCents < 0 || input.monthlyCapCents > 1_000_000) {
+      throw new Error("Enter a monthly cap between $0 and $10,000.");
+    }
+    const row = db.agencyAiSettings.find((s) => s.agencyId === input.agencyId);
+    if (input.enabled && !row?.aiProcessingEnabled) {
+      throw new Error("Turn AI on for this agency (Google Cloud BAA and agency authorization) before turning on note drafting.");
+    }
+    const target = row ?? this.ensureLocalAiRow(input.agencyId);
+    const from = { enabled: target.noteDraftingEnabled === true, cap: target.monthlyAiCapCents ?? DEFAULT_MONTHLY_AI_CAP_CENTS };
+    target.noteDraftingEnabled = input.enabled;
+    target.monthlyAiCapCents = Math.round(input.monthlyCapCents);
+    target.updatedAt = new Date().toISOString();
+    target.updatedBy = session.userId;
+    recordAiChange(this.store, session.userId, input.agencyId, {
+      note_drafting_enabled: { from: from.enabled, to: input.enabled },
+      monthly_ai_cap_cents: { from: from.cap, to: target.monthlyAiCapCents },
+    });
+    await persistMeta(this.store);
+  }
+
+  async operatorSetDraftingModel(model: string): Promise<void> {
+    const session = assertAiOperator(this.store);
+    const valid = validateAiModel(model);
+    if (!valid) throw new Error("Enter the drafting model.");
+    const db = this.store.db;
+    const from = db.platformAiSettings?.draftingModel ?? DEFAULT_DRAFTING_MODEL;
+    db.platformAiSettings = { defaultModel: localDefaultAiModel(db), draftingModel: valid };
+    recordAiChange(this.store, session.userId, null, { drafting_model: { from, to: valid } });
+    await persistMeta(this.store);
+  }
+
+  private ensureLocalAiRow(agencyId: string): LocalAgencyAiSettings {
+    const row: LocalAgencyAiSettings = {
+      agencyId,
+      aiProcessingEnabled: false,
+      model: localDefaultAiModel(this.store.db),
+      serviceAccountVerifiedAt: null,
+      vertexProjectId: null,
+    };
+    this.store.db.agencyAiSettings.push(row);
+    return row;
+  }
+
+  async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    const row = (this.store.db.agencyAiSettings ?? []).find((s) => s.agencyId === session.agencyId);
+    // The demo workspace drafts with the deterministic (no-AI) drafter unless
+    // the operator turned drafting off for the agency.
+    return { enabled: row?.noteDraftingEnabled !== false, capReached: false };
+  }
+
+  async draftShiftNote(input: DraftShiftNoteInput): Promise<ShiftNoteDraft> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) throw new Error(AI_DRAFT_MESSAGES.notAllowed);
+    const status = await this.getNoteDraftingStatus();
+    if (!status.enabled) throw new Error(AI_DRAFT_MESSAGES.off);
+    if (wordCount(input.inputText) < MIN_DRAFT_INPUT_WORDS) throw new Error(AI_DRAFT_MESSAGES.tooShort);
+    const person = accessibleIndividual(this.store, session, input.individualId);
+    // A discharged person's chart is read-only (mirrors the edge function and ai_reserve_note_draft).
+    if (isDischarged(person)) throw new Error(AI_DRAFT_MESSAGES.discharged);
+    const db = this.store.db;
+    const program = db.ispPrograms.find(
+      (row) => row.id === input.programId && row.agencyId === session.agencyId && row.individualId === input.individualId,
+    );
+    if (!program || !ispProgramVisibleToStaff(program)) {
+      throw new Error("Notes can only be drafted against an approved ISP program.");
+    }
+    const tasks = db.ispProgramTasks
+      .filter((task) => task.programId === program.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        instructions: task.instructions,
+        measureTarget: task.measureTarget,
+        levels: (db.ispScoringMethods.find((m) => m.id === (task.scoringMethodId || program.scoringMethodId))?.levels ?? [])
+          .slice()
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((level) => ({ id: level.id, caption: level.caption })),
+      }));
+    const names = this.localDraftNames(session.agencyId, person);
+    const ctx: DraftContext = {
+      inputMode: input.inputMode,
+      inputText: input.inputText,
+      goal: program.goalService ?? "",
+      tasks,
+      pronoun: pronounFromSexCode(person.profile?.sex),
+      names,
+    };
+    const plan = planDraft(ctx);
+    const result = verifyDraft(deterministicRawDraft(plan), plan, ctx);
+    const row: LocalAiNoteDraft = {
+      id: `aid-${crypto.randomUUID().slice(0, 8)}`,
+      agencyId: session.agencyId,
+      individualId: person.id,
+      programId: program.id,
+      staffUserId: session.userId,
+      status: "drafted",
+      inputMode: input.inputMode,
+      result,
+      createdAt: new Date().toISOString(),
+      noteId: null,
+      usedAt: null,
+      finalSummary: null,
+    };
+    db.aiNoteDrafts = [...(db.aiNoteDrafts ?? []), row];
+    return { ...result, draftId: row.id, model: LOCAL_DEMO_MODEL };
+  }
+
+  /**
+   * The drafting scrubber's name list (mirrors collectNames in the
+   * draft-shift-note edge function): this person and their cover page, every
+   * other individual of the agency with their goes-by name (same house →
+   * roommate, else peer), and every staff member.
+   */
+  private localDraftNames(agencyId: string, person: (typeof this.store.db.individuals)[number]): NameEntry[] {
+    const db = this.store.db;
+    const roleFor = (row: (typeof db.individuals)[number]) =>
+      row.id === person.id ? ("individual" as const) : person.siteId && row.siteId === person.siteId ? ("roommate" as const) : ("peer" as const);
+    return [
+      { name: person.fullName, role: "individual" as const },
+      ...(person.profile?.goesBy ? [{ name: person.profile.goesBy, role: "individual" as const }] : []),
+      ...(person.profile?.guardians ?? []).map((g) => ({ name: g.name, role: "family" as const })),
+      ...(person.profile?.serviceCoordinator ? [{ name: person.profile.serviceCoordinator, role: "contact" as const }] : []),
+      ...(person.profile?.providerContacts ?? []).map((c) => ({ name: c.name, role: "contact" as const })),
+      ...db.individuals
+        .filter((row) => row.agencyId === agencyId && row.id !== person.id)
+        .flatMap((row) => [
+          { name: row.fullName, role: roleFor(row) },
+          ...(row.profile?.goesBy ? [{ name: row.profile.goesBy, role: roleFor(row) }] : []),
+        ]),
+      ...db.memberships
+        .filter((m) => m.agencyId === agencyId)
+        .map((m) => ({ name: db.profiles.find((p) => p.id === m.userId)?.fullName ?? "", role: "staff" as const })),
+    ].filter((n) => n.name);
+  }
+
+  async checkNoteNames(input: NoteNameCheckInput): Promise<NameRole[]> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) return [];
+    const person = accessibleIndividual(this.store, session, input.individualId);
+    return findNames(input.text.slice(0, 8000), this.localDraftNames(session.agencyId, person));
   }
 
   async operatorSetPlatformAi(defaultModel: string): Promise<void> {
