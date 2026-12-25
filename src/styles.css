@@ -9672,7 +9672,8 @@ button.qa-row:hover {
     font-size: 16px;
   }
   /* The shift-note editor's save row stays reachable at the bottom of
-     the long form instead of scrolling away. */
+     the long form instead of scrolling away. (In the phone view it is a
+     .clear-of-nav row, above the bottom navigation.) */
   .individual-chart .overview-editor-actions {
     position: sticky;
     bottom: 0;
@@ -9756,7 +9757,7 @@ button.qa-row:hover {
 .app-shell.mobile-context .main-shell {
   margin-left: 0;
   /* Room for the floating bottom navigation: content never sits under it. */
-  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 22px);
 }
 /* T563: mobile view is a phone column at every window width, the same
    760px column the phone shell's own screens use. Before this, a desktop
@@ -9788,7 +9789,7 @@ button.qa-row:hover {
 }
 /* Jumps and keyboard focus land above the floating nav, never under it. */
 html:has(.app-shell.mobile-context) {
-  scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(var(--nav-room) + 22px);
 }
 /* While someone is typing in a field, the floating nav steps aside so it
    can never sit over the field or the on-screen keyboard's view of it.
@@ -11046,7 +11047,7 @@ html:has(.app-shell.mobile-context) {
   color: var(--red);
   font-weight: 600;
   /* Clear of the fixed bars when it is brought into view. */
-  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(var(--nav-room) + 10px);
 }
 .ai-draft-result {
   border-top: 1px solid var(--border);
