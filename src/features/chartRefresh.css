@@ -145,6 +145,18 @@ body:has(.individual-chart),
 .individual-chart h2[tabindex="-1"]:focus {
   outline: none;
 }
+/* T778: up to 720px the page also pads its scroll by the header's height
+   (styles.css), and the two added up: a jump stopped 120px below the bar with
+   the section before it still showing. On the chart the sections do the
+   clearing, and a control reached by keyboard clears the bar as well. */
+@media (max-width: 720px) {
+  html:has(.individual-chart) {
+    scroll-padding-top: 0;
+  }
+  .individual-chart .chart-archive-body :is(a, button, input, select, textarea, summary) {
+    scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 12px);
+  }
+}
 
 /* ---- Grid: cards keep their own height ---- */
 .individual-chart .chart-grid {
