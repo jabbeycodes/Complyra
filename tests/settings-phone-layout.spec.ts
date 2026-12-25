@@ -1,0 +1,110 @@
+import { test, expect, type Page } from "./fixtures";
+
+/**
+ * T781: Settings rows stack by the room the section has, not by the window.
+ * The phone layout is also a column of up to 760px on a wider window, where
+ * "Save due dates" shrank to a circle with its words outside it and the homes
+ * in the phone clock list were cut to one word a line.
+ */
+test.setTimeout(90_000);
+
+type View = "mobile" | "desktop";
+const PHONE_SIZES = [
+  { width: 320, height: 844 },
+  { width: 390, height: 844 },
+  { width: 760, height: 900 },
+  { width: 1280, height: 900 },
+];
+
+async function openSettings(page: Page, view: View) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript((mode) => localStorage.setItem("complyrer.viewMode", mode), view);
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toBeHidden({ timeout: 30_000 });
+  await expect(page.locator(".msh-shell, .app-shell, .mobile-house-picker").first()).toBeVisible();
+  await page.evaluate(() => void (location.hash = "#/settings"));
+  await expect(page.getByRole("button", { name: "Save due dates" })).toBeVisible({ timeout: 30_000 });
+  await expect(homes(page).getByRole("listitem").first()).toBeVisible();
+  await expect(page.locator(".app-shell.mobile-context")).toHaveCount(view === "mobile" ? 1 : 0);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+const homes = (page: Page) => page.getByRole("list", { name: "Clock in and out from the phone" });
+
+/** Anything in Settings whose content is wider than its own box. */
+const spills = (page: Page) =>
+  page.evaluate(() => {
+    const found = [...document.querySelectorAll<HTMLElement>(".agency-settings *")]
+      .filter((el) => el.clientWidth > 0 && !el.matches("input, select, textarea") && el.scrollWidth > el.clientWidth + 1)
+      .map((el) => `${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`);
+    const page = document.documentElement;
+    if (page.scrollWidth > page.clientWidth) found.push(`page ${page.scrollWidth}>${page.clientWidth}`);
+    return found;
+  });
+
+/** Buttons whose words reach past the button's own edges. */
+const wordsOutside = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".agency-settings .button")]
+      .filter((el) => el.getBoundingClientRect().width > 0)
+      .filter((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const [text, box] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+        return text.left < box.left || text.right > box.right;
+      })
+      .map((el) => el.innerText.trim()),
+  );
+
+/** How many lines each home's name takes. */
+const nameLines = (page: Page) =>
+  homes(page).locator("label > span").evaluateAll((spans) =>
+    spans.map((span) => {
+      const name = document.createRange();
+      name.selectNode(span.firstChild!);
+      return new Set([...name.getClientRects()].map((line) => Math.round(line.top))).size;
+    }),
+  );
+
+for (const viewport of PHONE_SIZES) {
+  test(`phone layout, ${viewport.width}px window: Settings rows stack and nothing spills`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await openSettings(page, "mobile");
+
+    expect.soft(await spills(page)).toEqual([]);
+    expect.soft(await wordsOutside(page)).toEqual([]);
+
+    // Each row's controls start under its words and use the row's width.
+    for (const [name, controls] of [
+      ["due dates", ".monthly-due-form"],
+      ["phone clock homes", ".house-phone-clock-controls"],
+      ["signature methods", ".signature-settings-controls"],
+    ]) {
+      const box = (await page.locator(controls).boundingBox())!;
+      const words = (await page.locator(`.settings-row:has(> ${controls}) > span`).boundingBox())!;
+      const row = (await page.locator(`.settings-row:has(> ${controls})`).boundingBox())!;
+      expect.soft(box.y, `${name}: under its words`).toBeGreaterThanOrEqual(words.y + words.height);
+      expect.soft(box.width, `${name}: width of the row`).toBeGreaterThanOrEqual(row.width - 1);
+    }
+    const save = (await page.getByRole("button", { name: "Save due dates" }).boundingBox())!;
+    expect.soft(save.height).toBeGreaterThanOrEqual(48);
+    for (const home of await homes(page).locator("label").all()) {
+      expect.soft((await home.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    }
+    expect.soft(await nameLines(page)).toEqual([1, 1]);
+  });
+}
+
+for (const width of [1000, 1280]) {
+  test(`desktop layout, ${width}px window: homes read on one line and nothing spills`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openSettings(page, "desktop");
+    expect.soft(await spills(page)).toEqual([]);
+    expect.soft(await wordsOutside(page)).toEqual([]);
+    expect.soft(await nameLines(page)).toEqual([1, 1]);
+  });
+}

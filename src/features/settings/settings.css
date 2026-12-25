@@ -13,11 +13,23 @@
 .settings-section .settings-row small { color: var(--muted); font-size: 0.875rem; line-height: 1.5; margin-top: 4px; }
 .settings-section .settings-row .button { min-height: 44px; flex: none; }
 .settings-section .rules { padding: 0; border: 0; box-shadow: none; background: none; }
-@media (max-width: 640px) {
+/* Rows stack by the room the section has, not by the window: the phone layout
+   is also a column on a wider window, where a side-by-side row squeezed the
+   controls until "Save due dates" was a circle (T781). */
+.settings-section { container: settings-section / inline-size; }
+@container settings-section (max-width: 700px) {
   .settings-section .settings-row { flex-direction: column; align-items: stretch; gap: 12px; }
 }
+/* On the narrowest phones a long section title needs the line to itself. */
+@container settings-section (max-width: 280px) {
+  .settings-section .disclosure-trigger { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; }
+  .settings-section .disclosure-summary { grid-column: 2; margin-left: 0; }
+}
+/* A list of homes is content, not one control: it takes the row's full width
+   under its words at every size, in as many columns as fit. */
+.settings-section .house-phone-clock { flex-direction: column; align-items: stretch; gap: 12px; }
 .house-phone-clock-controls { display: grid; gap: 4px; min-width: 0; }
-.house-phone-clock-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.house-phone-clock-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 2px 20px; }
 .house-phone-clock-list label { display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--text); font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
 .house-phone-clock-list input[type="checkbox"] { width: 24px; height: 24px; flex: none; }
 .house-phone-clock-list input[type="checkbox"]:disabled + span { color: var(--muted); }
