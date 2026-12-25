@@ -327,6 +327,13 @@
 .hub-page .hub-head-band p {
   color: var(--band-muted);
 }
+/* T188/T475: the link's own moss disappeared into the band. */
+.hub-page .hub-head-band .how-scored-link {
+  color: var(--band-ink);
+}
+.hub-page .hub-head-band .how-scored-link:focus-visible {
+  outline-color: var(--band-ink);
+}
 
 /* Switching sections fades the new one in; nothing moves on first paint
  * (.is-switching is set only after a tab tap). */
@@ -1779,7 +1786,7 @@
     color: #000;
     padding-inline: 0;
   }
-  .hub-page .hub-head-band :is(.eyebrow, h1, p) {
+  .hub-page .hub-head-band :is(.eyebrow, h1, p, .how-scored-link) {
     color: #000;
   }
   .hub-page :is(.hub-card, .hub-list-item, .hub-summary-box, .binder-stat, .binder-person-card, .hub-table, .hub-table th, .hub-table td) {
