@@ -618,20 +618,18 @@ export default function MobileScheduling({
                 notCovered.map((row) => {
                   const label = shiftTimeLabel(row.startsAt, row.endsAt);
                   return (
-                    <div key={row.startsAt} className="msh-sched-card">
-                      <strong>Not covered: {label}</strong>
-                      <small>Nobody is scheduled, and it has not been offered to staff.</small>
-                      <div className="msh-sched-actions">
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          aria-label={`Offer to staff: ${day.heading}, ${label}`}
-                          disabled={busy}
-                          onClick={() => void offerHours(row.startsAt, row.endsAt)}
-                        >
-                          Offer to staff
-                        </button>
-                      </div>
+                    // Hours, not a shift: a plain row, so it never reads as one more shift card.
+                    <div key={row.startsAt} className="msh-sched-gap">
+                      <span>Not covered: {label}</span>
+                      <button
+                        type="button"
+                        className="msh-chip-button"
+                        aria-label={`Offer to staff: ${day.heading}, ${label}`}
+                        disabled={busy}
+                        onClick={() => void offerHours(row.startsAt, row.endsAt)}
+                      >
+                        Offer to staff
+                      </button>
                     </div>
                   );
                 })}
