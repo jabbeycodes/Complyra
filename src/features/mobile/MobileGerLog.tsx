@@ -5,6 +5,8 @@ import {
   GER_EVENT_TYPES,
   GER_SEVERITIES,
   deriveGerResolutionDisplay,
+  gerMissingDetails,
+  gerOverdueText,
   validateGerDraft,
   type GerEventType,
   type GerReport,
@@ -137,6 +139,7 @@ export default function MobileGerLog({
                   <small className="msh-status-text">
                     {GER_STATUS_LABELS[report.status]} · Follow-up:{" "}
                     {RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
+                    {gerOverdueText(report)}
                   </small>
                 </span>
                 <span className="msh-chevron" aria-hidden="true">
@@ -250,6 +253,8 @@ function GerReportForm({
   const [notificationsText, setNotificationsText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const missing = gerMissingDetails({ ...draft, witnesses: draft.witnesses ?? "" });
 
   const set = (patch: Partial<GerReportDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -452,6 +457,11 @@ function GerReportForm({
             />
           </label>
         </div>
+        {missing.length > 0 && (
+          <p className="msh-section-note">
+            {`A Critical report needs ${missing.join(" and ")} before it is approved. Write "None" if there were none.`}
+          </p>
+        )}
         {error && (
           <p className="msh-alert" role="alert">
             {error}

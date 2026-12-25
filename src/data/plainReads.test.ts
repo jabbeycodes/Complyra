@@ -48,6 +48,19 @@ test("T728: Employee Hub records show plain names, and a signature stays as sign
   assert.equal((await store.listDocumentAcks())[0].signatureName, typed);
 });
 
+test("controlled counts show plain names, and what the counter wrote stays as written", async () => {
+  const line = { individualName: typed, outgoingName: typed, explanation: "Dropped <b>one</b>" };
+  const view = { siteName: "Cedar <b>House</b>", count: { outgoingName: typed, oncomingName: null, lines: [line] } };
+  const api = plainReads({ getControlledCount: async () => view } as unknown as ComplyraApi);
+  const plain = await api.getControlledCount("site");
+  assert.equal(plain.siteName, "Cedar House");
+  assert.equal(plain.count!.outgoingName, "Sample Bold Person");
+  assert.equal(plain.count!.oncomingName, null);
+  assert.equal(plain.count!.lines[0].individualName, "Sample Bold Person");
+  assert.equal(plain.count!.lines[0].explanation, "Dropped <b>one</b>");
+  assert.equal(view.count.outgoingName, typed, "the stored count is not changed");
+});
+
 test("T777: the admission owner card and the event report handoff show plain names", async () => {
   const card = { owner: { name: typed, assignedByName: typed }, candidates: [{ userId: "u1", name: typed }] };
   const plainCard = {

@@ -38,6 +38,7 @@ export type NotificationType =
   | "certificate.approved"
   | "certificate.rejected"
   | "med.low_stock"
+  | "med.count_discrepancy"
   | "med.refusal_review"
   | "med.prn_followup"
   | "med.prn_frequency"
@@ -123,6 +124,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "certificate.approved",
   "certificate.rejected",
   "med.low_stock",
+  "med.count_discrepancy",
   "med.refusal_review",
   "med.prn_followup",
   "med.prn_frequency",
@@ -283,6 +285,7 @@ export function notificationPage(link: string): string | null {
   if (/^\/certificates(?:\/|$)/.test(path)) return "Certificates";
   if (/^\/consents(?:\/|$)/.test(path)) return "Consents";
   if (/^\/meds(?:\/|$)/.test(path)) return "Supply forecast";
+  if (/^\/controlled-counts(?:\/|$)/.test(path)) return "Controlled counts";
   if (/^\/medication-orders(?:\/|$)/.test(path)) return "Medication orders";
   if (/^\/(?:checklists|weekly-checklist)(?:\/|$)/.test(path)) return "Weekly checklist";
   if (/^\/hub(?:\/|$)/.test(path)) return "Employee Hub";
@@ -308,6 +311,8 @@ export function notificationDestination(link: string): {
   hash: string | null;
   /** T591: the conversation a `/messages/<threadId>` link names. */
   threadId?: string | null;
+  /** The home a `/controlled-counts/<siteId>` link names. */
+  siteId?: string | null;
 } | null {
   const page = notificationPage(link);
   if (!page) return null;
@@ -334,6 +339,16 @@ export function notificationDestination(link: string): {
       threadId = null;
     }
     return { page, individualId, hash, threadId };
+  }
+  const count = /^\/controlled-counts\/([^/]+)$/.exec(path);
+  if (count) {
+    let siteId: string | null;
+    try {
+      siteId = decodeURIComponent(count[1]);
+    } catch {
+      siteId = null;
+    }
+    return { page, individualId, hash, siteId };
   }
   return { page, individualId, hash };
 }
@@ -435,6 +450,7 @@ export const NOTIFICATION_META: Record<
   "certificate.submitted": { status: "pending", label: "Certificate to review" },
   "certificate.approved": { status: "compliant", label: "Certificate approved" },
   "certificate.rejected": { status: "late", label: "Certificate not approved" },
+  "med.count_discrepancy": { status: "missing", label: "Count is off" },
   "med.low_stock": { status: "expiring", label: "Medication low stock" },
   "med.refusal_review": { status: "late", label: "Nurse review — refusals" },
   "med.prn_followup": { status: "pending", label: "PRN follow-up" },

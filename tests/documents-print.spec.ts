@@ -74,7 +74,7 @@ test("T675: a stored document previews, prints and downloads; a details-only rec
 
   await record.getByRole("button", { name: /^Preview / }).click();
   const preview = page.getByRole("dialog", { name: "Ellis Hart · PCSP 2026" });
-  await expect(preview.locator("iframe")).toHaveAttribute("src", /^blob:/);
+  await expect(preview.locator(".pdf-page canvas").first()).toBeVisible();
   await expect(preview.getByRole("button", { name: "Open full screen" })).toBeVisible();
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t675-preview.png` });
   await page.keyboard.press("Escape");

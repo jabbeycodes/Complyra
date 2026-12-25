@@ -19,6 +19,7 @@ import {
   candidateReason,
   describeOpenShiftWhen,
   isOpenForResponses,
+  nothingAvailableText,
   postedNotice,
   permanentWeeklyHours,
   shiftHours,
@@ -213,6 +214,12 @@ export function OpenShiftsTab({
     (s) => s.postedBy === session.userId || (s.audience === "agency" ? canPostAgency : canPostSite),
   );
 
+  const nothing = nothingAvailableText({
+    blocked: notYet.length,
+    ownOpen: shifts.filter((s) => s.postedBy === session.userId && isOpenForResponses(s, now)).length,
+    canPost: canPostSite,
+  });
+
   const run = async (fn: () => Promise<string | void>) => {
     setBusy(true);
     setError("");
@@ -313,9 +320,7 @@ export function OpenShiftsTab({
       {loading ? (
         <p>Loading…</p>
       ) : available.length === 0 ? (
-        <Empty title="No open shifts right now" text={notYet.length > 0
-          ? "Nothing you can take right now. The shifts below are open, with the reason you can't take each one."
-          : "When a manager posts coverage you can take, it shows here and you get a notification."} mark="quiet" />
+        <Empty title={nothing.title} text={nothing.text} mark="quiet" />
       ) : (
         <ul className="hub-list">
           {available.map((s) => {

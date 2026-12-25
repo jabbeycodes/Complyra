@@ -44,6 +44,8 @@ export interface Medication {
   strength: string;
   kind: MedicationKind;
   controlled: boolean;
+  /** When it was marked controlled; shift counts are owed from this moment. */
+  controlledSince?: string | null;
   pillsPerDay: number;
   remainingPills: number;
   lastDeliveryOn: string | null;

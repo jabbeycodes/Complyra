@@ -75,7 +75,8 @@ test("all notification types are known contract types", () => {
   // .rejected, written by the submit and decide functions.
   // 88: T777 adds admission.owner_assigned, written by the database when an
   // Individual's ISP admission owner is named.
-  assert.equal(NOTIFICATION_TYPES.length, 88);
+  // 89: med.count_discrepancy, written by the controlled count function.
+  assert.equal(NOTIFICATION_TYPES.length, 89);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

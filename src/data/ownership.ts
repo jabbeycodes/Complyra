@@ -7,7 +7,7 @@
  * that record and notify. This module is the same rules for the sample store,
  * plus the wording both screens share.
  */
-import { formatGerDue } from "./ger";
+import { GER_OWN_REPORT, formatGerDue, gerDeadlineNames, type GerDeadlineKind } from "./ger";
 import { ROLE_TEMPLATES } from "./permissions";
 import { roleLabel } from "./status";
 import type { Membership, StaffAssignment } from "./types";
@@ -66,8 +66,25 @@ export interface GerHandoffView {
     assignedAt: string;
     notifiedAt: string | null;
   }[];
-  notices: { reason: "submitted" | "overdue"; roleKey: string | null; name: string | null; sentAt: string }[];
+  notices: GerNotice[];
+  /** Everyone but the reporter who can approve, and who can close. */
+  approvers: OwnerCandidate[];
+  closers: OwnerCandidate[];
+  /** Whether this viewer may send the overdue notices now. */
+  canNotify: boolean;
 }
+
+export interface GerNotice {
+  reason: "submitted" | "overdue";
+  /** The missed deadline an overdue notice was about. */
+  kind: GerDeadlineKind | null;
+  roleKey: string | null;
+  name: string | null;
+  sentAt: string;
+}
+
+/** An overdue notice in a list of reports. */
+export type GerOverdueNotice = Omit<GerNotice, "reason"> & { gerId: string };
 
 // ───────────────────────────── Rules (sample store) ─────────────────────────
 
@@ -147,6 +164,9 @@ function audience(roleKey: string): string {
   return `All ${name}s`;
 }
 
+const noticeName = (n: Pick<GerNotice, "name" | "roleKey">) =>
+  n.name ?? (n.roleKey ? audience(n.roleKey) : "A staff member");
+
 /**
  * Who the app told about a report and when, oldest first. Notices of one kind
  * sent together read as one line.
@@ -155,7 +175,7 @@ export function gerNoticeLines(view: Pick<GerHandoffView, "assignments" | "notic
   const rows: { at: string; text: string; who: string | null }[] = [];
   for (const n of view.notices) {
     const what = n.reason === "overdue" ? "Overdue notice" : "Submitted";
-    const who = n.name ?? (n.roleKey ? audience(n.roleKey) : "A staff member");
+    const who = noticeName(n);
     const at = formatGerDue(n.sentAt);
     const same = rows.find((row) => row.who !== null && row.text === what && formatGerDue(row.at) === at);
     if (same) {
@@ -177,6 +197,58 @@ export function gerNoticeLines(view: Pick<GerHandoffView, "assignments" | "notic
   return rows
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
     .map((row) => (row.who === null ? row.text : `${row.text}: ${row.who} told ${formatGerDue(row.at)}`));
+}
+
+/** Why the reporter is not offered the decision, and who is. */
+export function gerSomeoneElseText(people: readonly OwnerCandidate[], action: "approve" | "close"): string {
+  return `${GER_OWN_REPORT[action]} ${gerWhoCanText(people, action)}`;
+}
+
+/** "Ann (Program Manager) or Bo (Nurse) can.", or what to do when nobody can. */
+export function gerWhoCanText(people: readonly OwnerCandidate[], action: "approve" | "close"): string {
+  if (people.length === 0) {
+    return `No one else here can ${action} it yet. An administrator can give another person the administrator or program manager role in Staff, under Manage access.`;
+  }
+  const names = people.map((p) => `${p.name} (${roleLabel(p.roleKey)})`);
+  return `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`} can.`;
+}
+
+/**
+ * Who was told about what is overdue now, and when. `complete` is false while
+ * any of it has not been told to anyone.
+ */
+export function gerToldText(
+  overdue: readonly GerDeadlineKind[],
+  notices: readonly Pick<GerNotice, "kind" | "name" | "roleKey" | "sentAt">[],
+): { complete: boolean; text: string } {
+  if (overdue.length === 0) return { complete: true, text: "" };
+  const about = notices.filter((n) => n.kind !== null && overdue.includes(n.kind));
+  if (about.length === 0) return { complete: false, text: "Nobody has been notified yet" };
+  const names = [...new Set(about.map(noticeName))];
+  const latest = about.reduce((a, b) => (Date.parse(b.sentAt) > Date.parse(a.sentAt) ? b : a)).sentAt;
+  const untold = overdue.filter((kind) => !about.some((n) => n.kind === kind));
+  return {
+    complete: untold.length === 0,
+    text: `Notified: ${names.join(", ")}, ${formatGerDue(latest)}` +
+      (untold.length ? `. Nobody has been notified yet about ${gerDeadlineNames(untold)}` : ""),
+  };
+}
+
+/** The app's words for a missed deadline. Mirrors private.notify_ger_deadline. */
+export function gerOverdueNotice(
+  personName: string,
+  report: { severity: string; eventType: string },
+  kind: GerDeadlineKind,
+  due: string,
+  stuck: boolean,
+) {
+  const verb = { approve: "approve it", followUp: "work it", close: "close it" }[kind];
+  const title = { approve: "Event approval overdue", followUp: "Event follow-up overdue", close: "Event not closed on time" }[kind];
+  return {
+    title: stuck ? `${title}: nobody else can ${verb}` : title,
+    body: `${personName}: the ${report.severity} event report (${report.eventType}) was due ${due}.` +
+      (stuck ? " Whoever reported an event cannot approve or close it. Give another person the administrator or program manager role so they can." : ""),
+  };
 }
 
 /** Who has a report, for a list row. A person who left counts as nobody. */
@@ -223,6 +295,18 @@ export function admissionOwnerFromRow(data: Json): AdmissionOwnerView {
   };
 }
 
+const KINDS: Record<string, GerDeadlineKind> = { approve: "approve", follow_up: "followUp", due_date: "followUp", close: "close" };
+
+export function gerOverdueNoticesFromRows(data: unknown): GerOverdueNotice[] {
+  return list(data).map((row) => ({
+    gerId: text(row.ger_id),
+    kind: KINDS[text(row.kind)] ?? null,
+    roleKey: orNull(row.role_key),
+    name: orNull(row.name),
+    sentAt: text(row.sent_at),
+  }));
+}
+
 export function gerHandoffFromRow(data: Json): GerHandoffView {
   const owner = data.admission_owner as Json | null;
   return {
@@ -237,9 +321,13 @@ export function gerHandoffFromRow(data: Json): GerHandoffView {
     })),
     notices: list(data.notices).map((row) => ({
       reason: row.reason === "overdue" ? "overdue" : "submitted",
+      kind: KINDS[text(row.kind)] ?? null,
       roleKey: orNull(row.role_key),
       name: orNull(row.name),
       sentAt: text(row.sent_at),
     })),
+    approvers: list(data.approvers).map(candidateFrom),
+    closers: list(data.closers).map(candidateFrom),
+    canNotify: data.can_notify === true,
   };
 }
