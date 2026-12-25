@@ -72,6 +72,8 @@ describe("staff certificate uploads", () => {
       "HTMLButtonElement", "HTMLAnchorElement", "HTMLSelectElement", "HTMLTextAreaElement", "HTMLFieldSetElement", "HTMLFormElement",
       "HTMLLabelElement", "HTMLOptionElement", "HTMLDataListElement", "MutationObserver", "CustomEvent", "Event", "MouseEvent",
       "KeyboardEvent", "FocusEvent", "NodeFilter"]) setGlobal(name, (dom.window as unknown as Record<string, unknown>)[name]);
+    // jsdom lays nothing out; the drawn pages are tested in tests/document-preview-close.spec.ts.
+    setGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     setGlobal("requestAnimationFrame", dom.window.requestAnimationFrame.bind(dom.window));
     setGlobal("cancelAnimationFrame", dom.window.cancelAnimationFrame.bind(dom.window));
     dom.window.Element.prototype.getAnimations = () => [];

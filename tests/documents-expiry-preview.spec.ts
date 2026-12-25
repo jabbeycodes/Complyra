@@ -74,17 +74,17 @@ for (const [name, view, viewport] of [
     // Escape closes it even after a click inside the document.
     await previewButton.click();
     await expect(preview.locator(".document-expiry")).toContainText("Expires Jun 30, 2035");
-    await expect(preview.locator("iframe")).toBeVisible();
+    const pages = preview.getByRole("region", { name: "Pages of Photo consent" });
+    await expect(pages.locator("canvas")).toBeVisible();
     await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t785-preview-${name}.png` });
-    await preview.locator("iframe").click();
-    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("IFRAME");
+    await pages.click();
     await page.keyboard.press("Escape");
     await expect(preview).toHaveCount(0);
     await expect(previewButton).toBeFocused();
 
     // So does the close button, and focus comes back to Preview.
     await previewButton.click();
-    await preview.locator("iframe").click();
+    await pages.click();
     await preview.getByRole("button", { name: "Close dialog" }).click();
     await expect(preview).toHaveCount(0);
     await expect(previewButton).toBeFocused();
