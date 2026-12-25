@@ -36,6 +36,7 @@ export default function PlatformBottomNav({
   currentTile,
   onTile,
   onSwitchHome,
+  onSettings,
   onDesktopView,
   onSignOut,
 }: {
@@ -46,9 +47,10 @@ export default function PlatformBottomNav({
   fromTasks?: boolean;
   onDestination: (id: Exclude<BottomNavId, "more">) => void;
   /** The More row for this page, read when the sheet opens. */
-  currentTile: () => MobileTileId | null;
+  currentTile: () => MobileTileId | "settings" | null;
   onTile: (id: MobileTileId) => void;
   onSwitchHome?: () => void;
+  onSettings: () => void;
   onDesktopView: () => void;
   onSignOut: () => void;
 }) {
@@ -84,6 +86,7 @@ export default function PlatformBottomNav({
           userName={plainText(session.fullName)}
           onTile={onTile}
           onSwitchHome={onSwitchHome}
+          onSettings={pageVisible(session, "Settings") ? onSettings : undefined}
           onDesktopView={onDesktopView}
           onSignOut={onSignOut}
           onClose={() => setMoreOpen(false)}

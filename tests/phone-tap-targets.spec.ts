@@ -4,7 +4,8 @@ import { test, expect, type Page } from "./fixtures";
  * Every control on a phone is at least 48px to the finger (--tap-min), the
  * rule for a reader of 80. The review of #568 named three groups still at
  * 44px: "About this workspace", the Scheduling week chips, and the Settings
- * and Help link lists. The walk at the end holds the rest of the pages.
+ * and Help link lists. (On a phone the closed Settings headings are that
+ * list since T661; the chips stay on a computer.) The walk at the end holds the rest of the pages.
  */
 test.setTimeout(120_000);
 const TAP = 48;
@@ -27,6 +28,12 @@ async function open(page: Page, slug: string) {
   await page.evaluate((to) => (location.hash = `#/${to}`), slug);
   await expect(page.locator(".app-shell.mobile-context .page-shell main")).toBeVisible();
   await expect(page.locator("main h1, main h2").first()).toBeVisible();
+}
+
+/** Settings starts closed on a phone (T661): open it all, so all of it is measured. */
+async function openEverySetting(page: Page) {
+  const closed = page.locator(".settings-section .disclosure-trigger[aria-expanded='false']");
+  while ((await closed.count()) > 0) await closed.first().click();
 }
 
 const sideways = (page: Page) =>
@@ -56,7 +63,7 @@ for (const width of [320, 360, 390]) {
     test("About this workspace, the week chips and the Settings and Help lists are 48px", async ({ page }) => {
       await signIn(page);
       await open(page, "settings");
-      await expectFingerSized(page, ".settings-jump button", 6);
+      await expectFingerSized(page, ".settings-section > .disclosure > .disclosure-trigger", 6);
       await expectFingerSized(page, ".demo-strip button", 1);
       await open(page, "help");
       await expectFingerSized(page, ".help-toc a", 6);
@@ -80,6 +87,12 @@ const PAGES = [
   "weekly-checklist", "mileage", "recognition", "settings", "help",
   "hub/schedule", "hub/binder", "hub/performance", "hub/payroll",
 ];
+
+const PHONE_SCREENS = [
+  ["health", "Health"], ["medications", "Medications"], ["tasks", "My Tasks"], ["notifications", "Notifications"],
+  ["time-clock", "Time clock"], ["people", "Individuals"], ["quick-log", "Quick log"], ["isp-data", "ISP Data"],
+  ["house-card", "House Card"], ["my-hub", "My Hub"],
+] as const;
 
 /** Visible controls whose touch area (own box, label or ::after) is short. */
 const small = (page: Page) =>
@@ -121,6 +134,18 @@ test.describe("every page", () => {
     await signIn(page);
     for (const slug of PAGES) {
       await open(page, slug);
+      if (slug === "settings") await openEverySetting(page);
+      await expect.soft.poll(() => small(page), { message: slug, timeout: 3_000 }).toEqual([]);
+      expect.soft(await sideways(page), slug).toBeLessThanOrEqual(0);
+    }
+  });
+
+  // T658: the phone's own screens, by the addresses they now have.
+  test("no control on a phone screen with its own address is under 48px", async ({ page }) => {
+    await signIn(page);
+    for (const [slug, title] of PHONE_SCREENS) {
+      await page.evaluate((to) => (location.hash = `#/${to}`), slug);
+      await expect(page.locator(".msh-subheader strong")).toHaveText(title);
       await expect.soft.poll(() => small(page), { message: slug, timeout: 3_000 }).toEqual([]);
       expect.soft(await sideways(page), slug).toBeLessThanOrEqual(0);
     }
