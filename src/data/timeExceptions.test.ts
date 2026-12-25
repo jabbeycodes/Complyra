@@ -296,10 +296,10 @@ describe("rules both stores and the database share", () => {
   });
 
   it("the database half carries the same kinds, keys and windows", () => {
-    // D71 (20261224190000) adds the location kinds on top of the #495 derivation.
+    // D71 (20261224200000) adds the location kinds on top of the #495 derivation.
     const sql =
       readFileSync(new URL("../../supabase/migrations/20261218213000_time_exception_system.sql", import.meta.url), "utf8") +
-      readFileSync(new URL("../../supabase/migrations/20261224190000_d71_gps_clock_lock.sql", import.meta.url), "utf8");
+      readFileSync(new URL("../../supabase/migrations/20261224200000_d71_gps_clock_lock.sql", import.meta.url), "utf8");
     for (const kind of Object.keys(TIME_EXCEPTION_KINDS)) assert.ok(sql.includes(`'${kind}'::text`), `${kind} derived in SQL`);
     for (const prefix of ["missed_out:", "missed_in:", "extra_in:", "late_in:", "early_out:", "offline:", "auto_clockout:", "over_schedule:", "report:"]) {
       assert.ok(sql.includes(`'${prefix}'`), `${prefix} key in SQL`);

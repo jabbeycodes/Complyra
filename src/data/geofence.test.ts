@@ -1,6 +1,6 @@
 /**
  * D71 GPS clock-in — the geofence rules (TS statement), their parity with
- * the database half (20261224190000_d71_gps_clock_lock.sql), the local store
+ * the database half (20261224200000_d71_gps_clock_lock.sql), the local store
  * mirror, and the local API's pin admin. Generic fixtures, fake ids.
  *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/data/geofence.test.ts
@@ -36,7 +36,7 @@ import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
 
 const SQL = readFileSync(
-  new URL("../../supabase/migrations/20261224190000_d71_gps_clock_lock.sql", import.meta.url),
+  new URL("../../supabase/migrations/20261224200000_d71_gps_clock_lock.sql", import.meta.url),
   "utf8",
 );
 

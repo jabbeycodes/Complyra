@@ -5,7 +5,7 @@
  *
  * This module is the ONE TypeScript statement of the geofence rules. The
  * hosted database enforces them in private.enforce_punch_geofence
- * (supabase/migrations/20261224190000_d71_gps_clock_lock.sql) — a BEFORE
+ * (supabase/migrations/20261224200000_d71_gps_clock_lock.sql) — a BEFORE
  * INSERT trigger on hr_punches the client cannot skip; the local (demo) store
  * calls evaluatePunchGeofence directly. Wording, thresholds and the decision
  * must stay identical in both — src/data/geofence.test.ts pins the SQL side.

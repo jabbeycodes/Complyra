@@ -48,7 +48,7 @@
  *   between the shift start and 60 minutes after its end; the latest start
  *   wins.
  *
- * D71 GPS clock-in (20261224190000) adds three NON-CRITICAL location kinds,
+ * D71 GPS clock-in (20261224200000) adds three NON-CRITICAL location kinds,
  * derived from the flags the database stamps on a phone / web punch
  * (private.enforce_punch_geofence; mirror: src/data/geofence.ts):
  *   - away_from_house  a clock-out taken outside the house's radius
