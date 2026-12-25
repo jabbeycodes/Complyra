@@ -5,8 +5,8 @@ import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
-import { createOpenShiftStore } from "../../data/openShiftStore";
-import { cancelPostingQuestion, describeOpenShiftWhen, slotsLeft, type HrOpenShift } from "../../data/openShifts";
+import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
+import { cancelPostingQuestion, describeOpenShiftWhen, offerHoursQuestion, slotsLeft, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
@@ -47,6 +47,7 @@ import {
   PICK_GROUP_LABELS,
   accountabilityLine,
   noOpenShiftsText,
+  offeredSummary,
   openWeek,
   shiftCountText,
   shiftTimeLabel,
@@ -116,6 +117,8 @@ export default function MobileScheduling({
 
   const canManage =
     canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule");
+  // Posting is the database's own rule: only a schedule manager may offer hours.
+  const canOffer = can(session, "hub.manage_schedule");
   const site = sites.find((row) => row.id === siteId) ?? null;
   const dates = useMemo(() => weekDates(weekStart), [weekStart]);
   const nameById = useMemo(
@@ -271,6 +274,32 @@ export default function MobileScheduling({
       await load(siteId, weekStart);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not cancel this posting.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Turn uncovered hours, or an unfilled row, into a posting staff can claim. */
+  async function offerHours(startsAt: string, endsAt: string, row?: HrShift) {
+    if (!siteId || busy) return;
+    if (!(await confirmDialog(offerHoursQuestion(shiftWhen(startsAt, endsAt), site?.name ?? "This house")))) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const said = await offerHoursToStaff({
+        store: openShiftStore,
+        hrStore: createHrStore({ agencyId: session.agencyId, userId: session.userId }),
+        siteId,
+        startsAt,
+        endsAt,
+        title: row?.title,
+        emptyRowId: row?.id,
+      });
+      setNotice(said);
+      await load(siteId, weekStart);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not offer this shift to staff.");
     } finally {
       setBusy(false);
     }
@@ -457,11 +486,13 @@ export default function MobileScheduling({
               ))}
             </div>
           )}
+          {offeredSummary(open) && <p className="msh-sched-none">{offeredSummary(open)}</p>}
           {open.notCovered.length > 0 && (
             <p className="msh-sched-none">
               <strong>Not covered: {shiftCountText(open.notCovered.length)}.</strong> These are usual hours this
-              week with nobody scheduled, and they have not been offered to staff.
-              {canManage && " To offer them, open Employee Hub, then Open Shifts."}
+              week with nobody scheduled. They have not been offered to staff, so they are not in Open Shifts and
+              nobody can claim them yet.
+              {canOffer && " To offer one, tap Offer to staff under its day below."}
             </p>
           )}
         </section>
@@ -469,20 +500,22 @@ export default function MobileScheduling({
 
       {!loaded ? (
         <p className="msh-empty">Loading this week's coverage…</p>
-      ) : emptyWeek ? null : (
+      ) : emptyWeek && !(canOffer && open.notCovered.length > 0) ? null : (
         days.map((day) => {
           const offered = (postings ?? []).filter((row) => shiftTouchesDate(row.startsAt!, row.endsAt!, day.date));
           const notCovered = open.notCovered.filter((row) => row.date === day.date);
+          // A week with nothing on it lists only the days there is something to offer.
+          if (emptyWeek && notCovered.length === 0) return null;
           return (
           <section key={day.date} className="msh-day-group">
             <h3 className="msh-day-heading">
               {day.heading}
               {day.isToday ? " · Today" : ""}
             </h3>
-            {day.rows.length === 0 && offered.length === 0 && (
+            {!emptyWeek && day.rows.length === 0 && offered.length === 0 && (
               <p className="msh-section-note">No shifts published.</p>
             )}
-            {notCovered.length > 0 && (
+            {!canOffer && notCovered.length > 0 && (
               <p className="msh-section-note">
                 Not covered: {notCovered.map((row) => shiftTimeLabel(row.startsAt, row.endsAt)).join("; ")}
               </p>
@@ -515,6 +548,16 @@ export default function MobileScheduling({
                     </button>
                     {canManage && (
                       <div className="msh-sched-actions">
+                        {canOffer && !shift.staffId && Date.parse(shift.startsAt) > now.getTime() && (
+                          <button
+                            type="button"
+                            className="msh-chip-button"
+                            disabled={busy}
+                            onClick={() => void offerHours(shift.startsAt, shift.endsAt, shift)}
+                          >
+                            Offer to staff
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="msh-chip-button"
@@ -571,6 +614,25 @@ export default function MobileScheduling({
                   )}
                 </div>
               ))}
+              {canOffer &&
+                notCovered.map((row) => {
+                  const label = shiftTimeLabel(row.startsAt, row.endsAt);
+                  return (
+                    // Hours, not a shift: a plain row, so it never reads as one more shift card.
+                    <div key={row.startsAt} className="msh-sched-gap">
+                      <span>Not covered: {label}</span>
+                      <button
+                        type="button"
+                        className="msh-chip-button"
+                        aria-label={`Offer to staff: ${day.heading}, ${label}`}
+                        disabled={busy}
+                        onClick={() => void offerHours(row.startsAt, row.endsAt)}
+                      >
+                        Offer to staff
+                      </button>
+                    </div>
+                  );
+                })}
             </div>
           </section>
           );
@@ -584,7 +646,9 @@ export default function MobileScheduling({
           assignee={detail.kind === "shift" ? nameOf(detail.shift) : null}
           acc={accountability.get(detail.id) ?? null}
           canManage={canManage}
+          canOffer={canOffer}
           busy={busy}
+          onOffer={(shift) => fromDetail(() => void offerHours(shift.startsAt, shift.endsAt, shift))}
           onAssign={(shift) => fromDetail(() => setAssignShift(shift))}
           onCancelShift={(shift) => fromDetail(() => setRemoving(shift))}
           onCancelPosting={(posting) => fromDetail(() => void cancelPosting(posting))}
@@ -669,7 +733,9 @@ function ShiftDetailSheet({
   assignee,
   acc,
   canManage,
+  canOffer,
   busy,
+  onOffer,
   onAssign,
   onCancelShift,
   onCancelPosting,
@@ -680,7 +746,9 @@ function ShiftDetailSheet({
   assignee: string | null;
   acc: ShiftAccountability | null;
   canManage: boolean;
+  canOffer: boolean;
   busy: boolean;
+  onOffer: (shift: HrShift) => void;
   onAssign: (shift: HrShift) => void;
   onCancelShift: (shift: HrShift) => void;
   onCancelPosting: (posting: HrOpenShift) => void;
@@ -733,6 +801,11 @@ function ShiftDetailSheet({
         <div className="msh-sched-actions">
           {shift && (
             <>
+              {canOffer && !shift.staffId && Date.parse(shift.startsAt) > Date.now() && (
+                <button type="button" className="msh-chip-button" disabled={busy} onClick={() => onOffer(shift)}>
+                  Offer to staff
+                </button>
+              )}
               <button type="button" className="msh-chip-button" disabled={busy} onClick={() => onAssign(shift)}>
                 {ended ? "Correct past shift" : assignee ? "Change who is on it" : "Assign someone"}
               </button>
