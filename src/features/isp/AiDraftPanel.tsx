@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert, CircleCheck, Mic, Sparkles, Square, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, Mic, RotateCw, Sparkles, Square, TriangleAlert } from "lucide-react";
 import type { ComplyraApi } from "../../data/localApi";
 import {
   CLAIM_FLAG_TEXT,
@@ -9,7 +9,7 @@ import {
   type DraftSource,
   type DraftTaskSuggestion,
 } from "../../data/aiShiftNoteDraft";
-import { confidenceLabel, type NoteDraftingStatus, type ShiftNoteDraft } from "../../data/aiShiftNote";
+import { confidenceLabel, noteDraftingNotice, type NoteDraftingCheck, type ShiftNoteDraft } from "../../data/aiShiftNote";
 import { dictationSupport, startDictation, type DictationSession, type DictationSupport } from "./dictation";
 
 /**
@@ -22,6 +22,10 @@ import { dictationSupport, startDictation, type DictationSession, type Dictation
  * to its draft until "Discard draft" takes the AI text back out
  * (useAiDraftLink). A note links to one draft: drafting again while AI text
  * is in the form is blocked unless the DSP takes that text out first.
+ *
+ * When drafting cannot be used (off for the agency, cap reached, not checked
+ * yet or the check failed) the panel says which, in the button's place. It
+ * never renders nothing.
  */
 
 export interface AiDraftPanelProps {
@@ -101,7 +105,9 @@ export default function AiDraftPanel({
   const mobile = variant === "mobile";
   const btn = (kind: "primary" | "secondary") =>
     mobile ? `msh-button ${kind}` : kind === "primary" ? "button primary" : "button";
-  const [status, setStatus] = useState<NoteDraftingStatus | null>(null);
+  const [status, setStatus] = useState<NoteDraftingCheck>("checking");
+  /** Goes up with each "Check again". */
+  const [checkRun, setCheckRun] = useState(0);
   const [open, setOpen] = useState(false);
   const [words, setWords] = useState("");
   /** What is in "Your words" right now, for dictation that starts or ends between renders. */
@@ -139,19 +145,19 @@ export default function AiDraftPanel({
 
   useEffect(() => {
     let cancelled = false;
-    // Promise.resolve().then: an API without drafting (older stubs) reads as off.
+    // Promise.resolve().then: anything thrown on the way in is a failed check too.
     void Promise.resolve()
       .then(() => api.getNoteDraftingStatus())
       .then((next) => {
         if (!cancelled) setStatus(next);
       })
       .catch(() => {
-        if (!cancelled) setStatus({ enabled: false, capReached: false });
+        if (!cancelled) setStatus("failed");
       });
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [api, checkRun]);
 
   useEffect(() => {
     if (!open || support) return;
@@ -173,12 +179,27 @@ export default function AiDraftPanel({
     [],
   );
 
-  if (!status?.enabled) return null;
-  if (status.capReached) {
+  const notice = noteDraftingNotice(status);
+  if (notice) {
     return (
-      <p className={mobile ? "msh-section-note" : "muted"} role="status">
-        Your agency reached this month&apos;s AI drafting limit. Type the note as usual — the limit resets on the 1st.
-      </p>
+      <div className="ai-draft-launch">
+        <p className="ai-draft-off" role="status">
+          {status === "failed" ? <CircleAlert size={20} aria-hidden="true" /> : <Info size={20} aria-hidden="true" />}
+          <span>{notice}</span>
+        </p>
+        {status === "failed" && (
+          <button
+            type="button"
+            className={btn("secondary")}
+            onClick={() => {
+              setStatus("checking");
+              setCheckRun((n) => n + 1);
+            }}
+          >
+            <RotateCw size={16} aria-hidden="true" /> Check again
+          </button>
+        )}
+      </div>
     );
   }
 
