@@ -651,7 +651,7 @@ export default function CourseCatalogPanel({
               <li key={course.id}>
                 <strong>{course.title}</strong> — {courseMeta(course)}
                 {course.archivedAt && (
-                  <span className="muted"> · archived {formatDate(course.archivedAt.slice(0, 10))}</span>
+                  <span className="muted"> · archived {formatDate(course.archivedAt)}</span>
                 )}
               </li>
             ))}

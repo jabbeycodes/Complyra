@@ -200,7 +200,7 @@ function ItemCard({
           <div>
             <strong>
               Disputed by {item.disputeRaisedByName ?? "staff"}
-              {item.disputeRaisedAt ? ` · ${formatDate(item.disputeRaisedAt.slice(0, 10))}` : ""}
+              {item.disputeRaisedAt ? ` · ${formatDate(item.disputeRaisedAt)}` : ""}
             </strong>
             <p>{item.disputeNote}</p>
             {item.disputePhotos.length > 0 && (
@@ -399,7 +399,7 @@ function ItemCard({
               {item.history.map((h, i) => (
                 <li key={i}>
                   <strong>{h.action.replaceAll("_", " ")}</strong> — {h.actorName}
-                  {h.at ? ` · ${formatDate(h.at.slice(0, 10))}` : ""}
+                  {h.at ? ` · ${formatDate(h.at)}` : ""}
                   {h.detail ? `: ${h.detail}` : ""}
                 </li>
               ))}
@@ -768,7 +768,7 @@ export default function QaAuditDetail({
           <h2>Finalized</h2>
           <p>
             Signed by {audit.auditorSignatureName ?? audit.auditorName ?? "auditor"}
-            {audit.signedAt ? ` on ${formatDate(audit.signedAt.slice(0, 10))}` : ""}.
+            {audit.signedAt ? ` on ${formatDate(audit.signedAt)}` : ""}.
             Disputes can still be raised on scored items; the score updates when the
             auditor resolves them.
           </p>

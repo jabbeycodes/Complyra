@@ -102,6 +102,56 @@ for (const { name, viewport, pick: picked } of SIZES) {
   });
 }
 
+// T765: the button names the open section in full. At 320px the longest words
+// ("Performance", "Compliance") ran out of their space towards "Sections".
+for (const width of [320, 360, 390]) {
+  test.describe(`hub sections at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test("T765: every section opens from the list and its name is never cut", async ({ page }) => {
+      await signIn(page);
+      await pick(page, "Binder Board");
+      const button = page.getByRole("navigation", { name: "Employee Hub sections" }).getByRole("button");
+      const rows = page.getByRole("dialog", { name: "Employee Hub sections" }).locator("li button");
+      await button.click();
+      await expect(rows.first()).toBeVisible();
+      const total = await rows.count();
+      expect(total).toBeGreaterThan(15);
+      const cut: string[] = [];
+      for (let i = 0; i < total; i += 1) {
+        if (i > 0) await button.click();
+        const row = rows.nth(i);
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeInViewport({ ratio: 1 });
+        await expect(row.locator(".section-picker-name svg")).toBeVisible();
+        const name = (await row.locator(".section-picker-name").evaluate((el) => el.childNodes[1].textContent))!;
+        await row.click();
+        await expect(rows).toHaveCount(0);
+        await expect(hubSection(page)).toHaveText(name);
+        const seen = await button.evaluate((el) => {
+          const label = el.querySelector(".section-picker-current strong")!;
+          const text = document.createRange();
+          text.selectNodeContents(label);
+          const words = text.getBoundingClientRect();
+          const all = el.querySelector(".section-picker-all")!.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return {
+            past: Math.round(words.right - label.getBoundingClientRect().right),
+            touches: words.right > all.left && words.bottom > all.top,
+            outside: words.right > box.right || all.right > box.right || all.left < box.left,
+            tap: all.height,
+            page: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        expect(seen.tap).toBeGreaterThanOrEqual(48);
+        expect(seen.page).toBeLessThanOrEqual(0);
+        if (seen.past > 0 || seen.touches || seen.outside) cut.push(`${name} (${seen.past}px past its space)`);
+      }
+      expect(cut).toEqual([]);
+    });
+  });
+}
+
 test.describe("rows picked over a page", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

@@ -79,6 +79,11 @@ export function useIndividualReadiness(version = 0): IndividualReadinessOf {
               // T455: only staff at the person's current house count, so the
               // item recomputes for the new house after a move.
               staffTraining: trainingAtCurrentHouse(stack.staffTraining ?? [], stack.currentHouseStaffIds),
+              // T774: the people the home's own page lists (a deactivated
+              // account is on neither).
+              staffAtHouse: stack.currentHouseStaffIds && workspace?.staff
+                ? workspace.staff.filter((row) => stack.currentHouseStaffIds!.includes(row.id)).length
+                : undefined,
             }
           : null,
       });

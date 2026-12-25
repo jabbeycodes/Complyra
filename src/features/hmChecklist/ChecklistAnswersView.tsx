@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { useEffect, useRef } from "react";
 import { Download, X } from "lucide-react";
 import type { HmWeeklyChecklist } from "../../data/types";
@@ -57,7 +58,7 @@ export default function ChecklistAnswersView({
             House manager: {hmName}
             {checklist.submittedAt
               ? ` · Signed by ${checklist.attestation?.signedBy ?? hmName} on ${formatShortDate(
-                  checklist.submittedAt.slice(0, 10),
+                  agencyDay(checklist.submittedAt),
                 )}`
               : " · Not signed yet"}
           </p>

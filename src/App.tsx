@@ -3351,7 +3351,7 @@ function WorkspaceApp() {
                                   </td>
                                   <td>
                                     <button
-                                      className="text-button"
+                                      className="button"
                                       onClick={() => openSheet(item)}
                                     >
                                       Open sheet <ArrowRight size={14} />
@@ -4239,7 +4239,7 @@ function WorkspaceApp() {
               if (target.page === "Employee Hub") {
                 // D72: shift notices open My Schedule on that shift
                 // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
-                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
+                const hubSection = /^\/hub\/(candidates|binder|compliance|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
                 rememberShiftFocus(shiftIdFromLink(link));
               }

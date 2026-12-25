@@ -25,6 +25,7 @@ import {
 } from "../personalCompliance/personalCompliance";
 import { usePersonalCompliance } from "../personalCompliance/usePersonalCompliance";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
+import { useMyCertificates } from "../certificates/MyCertificateUploads";
 import MobileTimeOff from "./MobileTimeOff";
 import MobileBinder from "./MobileBinder";
 import { PointsPanel } from "../employeeHub/PointsPanel";
@@ -365,6 +366,7 @@ function ComplianceDetail({
 }) {
   const state = usePersonalCompliance(session);
   const { loading, error, items, summary } = state;
+  const certificates = useMyCertificates(session, state.readiness);
   return (
     <div>
       <button type="button" className="msh-text-button" onClick={onBack}>
@@ -393,6 +395,7 @@ function ComplianceDetail({
           }
         />
       )}
+      {loading || error ? null : certificates.panel}
       {loading || error ? null : items.length === 0 ? (
         <p className="msh-empty">{NO_ITEMS_ASSIGNED_TEXT}</p>
       ) : (
@@ -415,6 +418,7 @@ function ComplianceDetail({
                     {item.dueOn ? ` · due ${formatDueDate(item.dueOn)}` : ""}
                   </small>
                   {item.evidenceNote && <small>{item.evidenceNote}</small>}
+                  {certificates.rowAction(item)}
                 </span>
               </div>
             ))}

@@ -5,6 +5,7 @@
  * mobile views render these rows and call the same API methods, so the
  * phone can never disagree with the chart about what a record says.
  */
+import { agencyDay } from "../../data/agencyDay";
 import {
   canAcknowledgeCare,
   type CarePlan,
@@ -191,7 +192,7 @@ export function rightsPacketSummary(
 export function rightsHistoryLine(packet: RightsPacket): string {
   return isCompletedRightsPacket(packet)
     ? `Packet date ${packet.packetOn} · signed by ${packet.signer?.printedName} (${packet.signer?.authority}) · ${packet.status}`
-    : `Started ${packet.createdAt.slice(0, 10)} · awaiting signature · expected signer ${packet.signerName}`;
+    : `Started ${agencyDay(packet.createdAt)} · awaiting signature · expected signer ${packet.signerName}`;
 }
 
 /* ------------------------------ Life events ----------------------------- */

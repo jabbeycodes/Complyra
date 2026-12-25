@@ -12,6 +12,7 @@
  *   - Manage (recognition.manage): agency-wide current ratings/reviews
  *     with expandable history, plus an idempotent "run weekly selection".
  */
+import { agencyDay } from "../../data/agencyDay";
 import { useEffect, useState } from "react";
 import { ChevronDown, Trophy } from "lucide-react";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
@@ -100,7 +101,7 @@ function HistoryList({ history }: { history: RatingHistoryEntry[] }) {
             </span>
           ) : (
             <span>
-              {formatShortDate(entry.createdAt.slice(0, 10))}:{" "}
+              {formatShortDate(agencyDay(entry.createdAt))}:{" "}
               <strong>{entry.oldRating}</strong> →{" "}
               <strong>{entry.newRating}</strong>
               {entry.changedByName ? ` by ${entry.changedByName}` : ""}
@@ -649,7 +650,7 @@ export default function RecognitionPage() {
                               {row.rating} · {ratingLabel(row.rating)}
                             </td>
                             <td>
-                              {formatShortDate(row.updatedAt.slice(0, 10))}
+                              {formatShortDate(agencyDay(row.updatedAt))}
                             </td>
                             <td>
                               <button

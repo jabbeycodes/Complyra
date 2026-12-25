@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "./seed";
 import { DEMO_PASSWORD } from "./types";
-import { AI_LIMITS, mapOperatorAiSetup, validateAiModel } from "./operatorAi";
+import {
+  AI_LIMITS,
+  DEFAULT_DRAFTING_MODEL,
+  DEFAULT_MONTHLY_AI_CAP_CENTS,
+  capCentsFromDollars,
+  mapOperatorAiSetup,
+  validateAiModel,
+} from "./operatorAi";
 import { MAX_EXTRACT_CHARS, MAX_UPLOAD_BYTES } from "../features/documents/extractText";
 
 async function operator() {
@@ -40,7 +47,36 @@ test("the hosted setup maps every agency, falling back to the platform model", (
     agencyId: "a", name: "A", agencyCode: "A-MO", enabled: true, model: null,
     effectiveModel: "gemini-2.5-flash", authorizationConfirmedAt: "2026-12-04T00:00:00Z",
     authorizationConfirmedByName: "Op", updatedAt: null, updatedByName: null,
+    // A database without the AI Phase 2 migration reads as drafting off.
+    noteDraftingEnabled: false, monthlyAiCapCents: DEFAULT_MONTHLY_AI_CAP_CENTS,
+    monthSpendMicroUsd: 0, monthDrafts: 0, monthDraftsSigned: 0,
   });
+  assert.equal(setup.platform.draftingModel, DEFAULT_DRAFTING_MODEL);
+});
+
+test("AI Phase 2: the hosted setup maps shift-note drafting, cap and this month's spend", () => {
+  const setup = mapOperatorAiSetup({
+    platform: { default_model: "gemini-2.5-flash", drafting_model: "gemini-2.5-flash-lite" },
+    agencies: [{ agency_id: "a", name: "A", agency_code: "A-MO", enabled: true, model: null,
+      effective_model: "gemini-2.5-flash", note_drafting_enabled: true, monthly_ai_cap_cents: 1000,
+      month_spend_microusd: 1_100_000, month_drafts: 3, month_drafts_signed: 2 }],
+  });
+  assert.equal(setup.platform.draftingModel, "gemini-2.5-flash-lite");
+  const row = setup.agencies[0];
+  assert.equal(row.noteDraftingEnabled, true);
+  assert.equal(row.monthlyAiCapCents, 1000);
+  assert.equal(row.monthSpendMicroUsd, 1_100_000);
+  assert.equal(row.monthDrafts, 3);
+  assert.equal(row.monthDraftsSigned, 2);
+});
+
+test("AI Phase 2: the monthly cap is typed in dollars and kept in range", () => {
+  assert.equal(capCentsFromDollars("25"), 2500);
+  assert.equal(capCentsFromDollars(" $12.50 "), 1250);
+  assert.equal(capCentsFromDollars("0"), 0);
+  assert.throws(() => capCentsFromDollars("-1"), /between \$0 and \$10,000/);
+  assert.throws(() => capCentsFromDollars("10001"), /between/);
+  assert.throws(() => capCentsFromDollars("lots"), /between/);
 });
 
 test("the operator turns AI on for another agency only after confirming the agreements", async () => {
