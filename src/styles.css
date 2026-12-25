@@ -10891,6 +10891,24 @@ html:has(.app-shell.mobile-context) {
   align-items: center;
   gap: 6px;
 }
+.ai-draft-launch .button,
+.ai-draft-launch .msh-button {
+  min-height: 48px;
+}
+/* Why there is no draft button: an icon and a sentence in the button's place. */
+.ai-draft-off {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--text);
+  line-height: 1.45;
+}
+.ai-draft-off svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
+}
 .ai-draft {
   border: 1px solid var(--border);
   border-radius: 12px;

@@ -2,7 +2,7 @@
  * AI shift-note drafting — the shapes the API and the note form share.
  * The drafting rules themselves live in aiShiftNoteDraft.ts.
  */
-import type { VerifiedDraft } from "./aiShiftNoteDraft";
+import { AI_DRAFT_MESSAGES, type VerifiedDraft } from "./aiShiftNoteDraft";
 
 /** A checked draft as the note form receives it. */
 export interface ShiftNoteDraft extends VerifiedDraft {
@@ -30,6 +30,30 @@ export interface NoteNameCheckInput {
 export interface NoteDraftingStatus {
   enabled: boolean;
   capReached: boolean;
+  /** Set when it is this person's role, not the agency's switch, that keeps drafting off. */
+  reason?: "role";
+}
+
+/**
+ * What the note form knows about drafting. A failed check is its own state:
+ * it must never read as "your agency has this off".
+ */
+export type NoteDraftingCheck = NoteDraftingStatus | "checking" | "failed";
+
+/**
+ * Why there is no "Draft with AI" button, in plain words — or null when there
+ * is one. Every state but "ready" has a sentence, so the button is never just
+ * missing.
+ */
+export function noteDraftingNotice(check: NoteDraftingCheck): string | null {
+  if (check === "checking") return "Checking AI drafting…";
+  if (check === "failed") return "We could not check whether AI drafting is on. Type the note as usual, or check again.";
+  if (check.reason === "role") return AI_DRAFT_MESSAGES.notAllowed;
+  if (!check.enabled) {
+    return "AI drafting is not turned on for your agency. Type the note as usual. An administrator can ask Complyrer to turn it on.";
+  }
+  if (check.capReached) return AI_DRAFT_MESSAGES.cap;
+  return null;
 }
 
 export const LOCAL_DEMO_MODEL = "local-demo";

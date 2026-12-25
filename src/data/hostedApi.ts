@@ -19727,10 +19727,13 @@ export class HostedApi implements ComplyraApi {
 
   async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
     const session = await this.requireSession();
-    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
     const { data, error } = await this.client.rpc("ai_note_drafting_status", { p_agency_id: session.agencyId });
-    // A database without this migration simply has drafting off.
-    if (error || !data) return { enabled: false, capReached: false };
+    // A database without this migration simply has drafting off. Any other
+    // failure is reported as one: "off" would be a wrong answer about the agency.
+    if (isMissingRpc(error)) return { enabled: false, capReached: false };
+    throwIf(error, "Could not check AI drafting.");
+    if (!data) throw new Error("Could not check AI drafting.");
     const row = data as { enabled?: unknown; cap_reached?: unknown };
     return { enabled: row.enabled === true, capReached: row.cap_reached === true };
   }
