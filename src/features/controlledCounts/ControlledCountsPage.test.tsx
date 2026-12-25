@@ -1,9 +1,13 @@
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import type { ComplyraApi } from "../../data/localApi";
 import { CountUnexplainedError, type ControlledCountView, type SubmitControlledCountInput } from "../../data/controlledCounts";
 import { ReauthRequiredError } from "../signatures/signatureUtils";
+
+// 2:30 PM Central, half an hour into the evening shift. The page prints the time
+// of the shift change, so a live clock can put the hidden figure (18) on screen.
+const NOW = Date.parse("2026-12-16T20:30:00Z");
 
 describe("Controlled counts page", () => {
   let dom: JSDOM;
@@ -34,6 +38,11 @@ describe("Controlled counts page", () => {
     ({ default: Page } = await import("./ControlledCountsPage"));
   });
   after(() => dom.window.close());
+  beforeEach(() => mock.timers.enable({ apis: ["Date"], now: NOW }));
+  afterEach(() => {
+    tl.cleanup();
+    mock.timers.reset();
+  });
 
   const line = {
     id: "l1", countId: "c1", medicationId: "m1", individualId: "i1", individualName: "Person One",
@@ -44,7 +53,7 @@ describe("Controlled counts page", () => {
   };
   const base: ControlledCountView = {
     siteId: "s1", siteName: "Home A", count: null, openDiscrepancies: [], missed: [], recent: [],
-    slot: { countDate: "2026-12-16", shiftBlock: "evening", changeAt: new Date().toISOString(), endsAt: new Date().toISOString(), staffed: true },
+    slot: { countDate: "2026-12-16", shiftBlock: "evening", changeAt: "2026-12-16T20:00:00Z", endsAt: "2026-12-17T04:00:00Z", staffed: true },
     medications: [{ medicationId: "m1", individualId: "i1", individualName: "Person One", name: "Clonazepam", strength: "0.5 mg", kind: "scheduled", discontinued: false }],
   };
   const waiting: ControlledCountView = {
