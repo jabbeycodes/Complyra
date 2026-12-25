@@ -463,7 +463,6 @@ export default function MobileMessages({
               </div>
             ),
           )}
-          <div ref={streamEndRef} />
         </div>
 
         <form
@@ -502,6 +501,10 @@ export default function MobileMessages({
             <Send size={18} aria-hidden="true" /> Send
           </button>
         </form>
+        {/* T662: after the composer, not before it. The composer is sticky
+            over the foot of the screen, so landing on the last message's own
+            edge left that message behind it. */}
+        <div ref={streamEndRef} />
 
         {addable.length > 0 && (
           <form
@@ -725,7 +728,7 @@ export default function MobileMessages({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search conversations and messages"
+            placeholder="Name or message words"
             aria-label="Search conversations and messages"
           />
         </label>

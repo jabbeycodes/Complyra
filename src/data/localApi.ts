@@ -772,6 +772,19 @@ import {
   type GerResolutionPatch,
 } from "./ger";
 import {
+  ADMISSION_OWNER_SECTION,
+  admissionOwnerNotice,
+  canChooseAdmissionOwner,
+  canOwnAdmission,
+  canOwnGer,
+  defaultAdmissionOwner,
+  gerAssignedNotice,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+  type OwnerCandidate,
+  type OwnershipAssignment,
+} from "./ownership";
+import {
   canManageBehaviorPlan,
   canViewBehavior,
   validateBehaviorPlanDraft,
@@ -1928,6 +1941,12 @@ export interface ComplyraApi {
     note?: string,
   ): Promise<GerReport>;
   updateGerResolution(id: string, patch: GerResolutionPatch): Promise<GerReport>;
+  /** T777: who can own the follow-up, who was told and when, and the admission owner. */
+  getGerHandoff(id: string): Promise<GerHandoffView>;
+  /** T777: the Individual's named ISP admission owner, and who may be chosen. */
+  getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView>;
+  /** T777: name the owner (program manager or administrator). Notified and logged. */
+  setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView>;
   deleteGerReport(id: string): Promise<void>;
   // ===== THERAP-CORE-GAPS-1 API (behavior supports) =====
   getBehaviorPlan(individualId: string): Promise<BehaviorPlan | null>;
@@ -11800,6 +11819,7 @@ export class LocalApi implements ComplyraApi {
     };
     person.profile = profileWithAdmission(person.profile, input.admission);
     this.store.db.individuals.push(person);
+    this.applyDefaultAdmissionOwner(session, person);
     if (duplicates.length > 0) {
       log(
         this.store,
@@ -12596,6 +12616,7 @@ export class LocalApi implements ComplyraApi {
       person.id,
       { discharge_id: dischargeId, site_id: to.id, site_name: to.name },
     );
+    this.applyDefaultAdmissionOwner(session, person);
     await persistMeta(this.store);
     return { dischargeId, individualId: person.id, siteId: to.id, siteName: to.name, note };
   }
@@ -16019,8 +16040,11 @@ export class LocalApi implements ComplyraApi {
     }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
-    if (patch.assignedManagerUserId) {
-      this.requireAgencyProfile(session, patch.assignedManagerUserId);
+    const reassigned =
+      patch.assignedManagerUserId !== undefined && patch.assignedManagerUserId !== report.assignedManagerUserId;
+    if (reassigned && patch.assignedManagerUserId &&
+        !this.gerOwnerCandidates(session, report.siteId).some((c) => c.userId === patch.assignedManagerUserId)) {
+      throw new Error("That person cannot own this follow-up. Choose a manager or nurse who covers this home.");
     }
     if (patch.resolutionStatus !== undefined) {
       report.resolutionStatus = patch.resolutionStatus;
@@ -16044,6 +16068,7 @@ export class LocalApi implements ComplyraApi {
     if (patch.closureNote !== undefined) {
       report.closureNote = patch.closureNote;
     }
+    if (reassigned) this.recordGerOwner(session, report);
     if (report.resolutionStatus === "resolved") {
       report.resolvedByUserId = session.userId;
       report.resolvedAt = new Date().toISOString();
@@ -16059,6 +16084,203 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
     return report;
+  }
+
+  // ----- T777: named owners (mirror of 20261224170000) -----
+
+  /** Members who can sign in today, with their names. */
+  private activeMembers(agencyId: string) {
+    return this.store.db.memberships.flatMap((member) => {
+      const profile = this.store.db.profiles.find((row) => row.id === member.userId);
+      return member.agencyId === agencyId && profile && !profile.deactivatedAt && !profile.deletedAt
+        ? [{ ...member, name: profile.fullName }]
+        : [];
+    });
+  }
+
+  private gerOwnerCandidates(session: SessionUser, siteId: string): OwnerCandidate[] {
+    return this.activeMembers(session.agencyId)
+      .filter((m) =>
+        canOwnGer(m, siteId, permissionsFor(this.store, m.agencyId, m.roleKey)["ger.resolve"] === true,
+          this.store.db.assignments, centralTodayIso()))
+      .map((m) => ({ userId: m.userId, name: m.name, roleKey: m.roleKey }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  private currentAdmissionOwner(individualId: string) {
+    return (this.store.db.ownershipAssignments ?? [])
+      .filter((row) => row.individualId === individualId && !row.gerReportId)
+      .at(-1);
+  }
+
+  private canActAsAdmissionOwner(agencyId: string, userId: string | null | undefined): boolean {
+    return this.activeMembers(agencyId).some((m) => m.userId === userId && canOwnAdmission(m, centralTodayIso()));
+  }
+
+  /** Adds the record both kinds share; returns it so the caller can send the notice. */
+  private pushOwnership(
+    session: SessionUser,
+    row: Pick<OwnershipAssignment, "individualId" | "gerReportId" | "ownerUserId" | "source">,
+  ): OwnershipAssignment {
+    const now = new Date().toISOString();
+    const saved: OwnershipAssignment = {
+      ...row,
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      ownerName: this.store.db.profiles.find((p) => p.id === row.ownerUserId)?.fullName ?? "",
+      assignedByUserId: session.userId,
+      assignedByName: session.fullName,
+      notifiedAt: row.ownerUserId && row.ownerUserId !== session.userId ? now : null,
+      createdAt: now,
+    };
+    (this.store.db.ownershipAssignments ??= []).push(saved);
+    return saved;
+  }
+
+  private recordAdmissionOwner(session: SessionUser, individualId: string, ownerUserId: string, source: "default" | "picked") {
+    const before = this.currentAdmissionOwner(individualId);
+    const saved = this.pushOwnership(session, { individualId, gerReportId: null, ownerUserId, source });
+    const name = this.individualName(individualId);
+    log(
+      this.store,
+      session,
+      "individual.admission_owner_set",
+      // The person is the target, never named: HR reads this feed (T535).
+      `${saved.ownerName} is now the ISP admission owner` +
+        (source === "default" ? " (set at admission: the only program manager for this home)" : "") +
+        (before?.ownerName ? `. Before: ${before.ownerName}` : "") + ".",
+      "individual",
+      individualId,
+    );
+    if (saved.notifiedAt) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId: ownerUserId,
+        roleKey: null,
+        type: "admission.owner_assigned",
+        ...admissionOwnerNotice(name),
+        deepLink: `/plans/${individualId}#${ADMISSION_OWNER_SECTION}`,
+        entityType: "individual",
+        entityId: individualId,
+        dedupeKey: `admission.owner_assigned:${saved.id}`,
+      });
+    }
+  }
+
+  /** At admission and re-admission. An owner who can still act is kept. */
+  private applyDefaultAdmissionOwner(session: SessionUser, person: Pick<IndividualRecord, "id" | "siteId">) {
+    if (this.canActAsAdmissionOwner(session.agencyId, this.currentAdmissionOwner(person.id)?.ownerUserId)) return;
+    const owner = defaultAdmissionOwner(
+      this.activeMembers(session.agencyId), person.siteId, this.store.db.assignments, centralTodayIso());
+    if (owner) this.recordAdmissionOwner(session, person.id, owner, "default");
+  }
+
+  private recordGerOwner(session: SessionUser, report: GerReport) {
+    const saved = this.pushOwnership(session, {
+      individualId: report.individualId, gerReportId: report.id, ownerUserId: report.assignedManagerUserId, source: "picked",
+    });
+    log(
+      this.store,
+      session,
+      saved.ownerUserId ? "ger.assigned" : "ger.unassigned",
+      saved.ownerUserId ? `Event follow-up assigned to ${saved.ownerName}` : "Event follow-up has no assigned manager",
+      "ger_report",
+      report.id,
+    );
+    if (saved.notifiedAt) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId: saved.ownerUserId,
+        roleKey: null,
+        ...gerAssignedNotice(this.individualName(report.individualId), report),
+        deepLink: `/plans/${report.individualId}`,
+        entityType: "ger_report",
+        entityId: report.id,
+        dedupeKey: `incident.assigned:${saved.id}`,
+      });
+    }
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    const session = assertSession(this.store);
+    const person = accessibleIndividual(this.store, session, individualId);
+    const row = this.currentAdmissionOwner(individualId);
+    const canAssign = person.status !== "discharged" && canChooseAdmissionOwner(session.roleKey);
+    const members = this.activeMembers(session.agencyId);
+    const today = centralTodayIso();
+    return {
+      owner: row
+        ? {
+            userId: row.ownerUserId,
+            name: row.ownerName,
+            roleKey: members.find((m) => m.userId === row.ownerUserId)?.roleKey ?? null,
+            canAct: this.canActAsAdmissionOwner(session.agencyId, row.ownerUserId),
+            source: row.source,
+            assignedByUserId: row.assignedByUserId,
+            assignedByName: row.assignedByName,
+            assignedAt: row.createdAt,
+            notifiedAt: row.notifiedAt,
+          }
+        : null,
+      canAssign,
+      suggestedUserId: canAssign ? defaultAdmissionOwner(members, person.siteId, this.store.db.assignments, today) : null,
+      candidates: canAssign
+        ? members
+            .filter((m) => canOwnAdmission(m, today))
+            .map((m) => ({ userId: m.userId, name: m.name, roleKey: m.roleKey }))
+            .sort((a, b) => b.roleKey.localeCompare(a.roleKey) || a.name.localeCompare(b.name))
+        : [],
+    };
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = assertSession(this.store);
+    const person = accessibleIndividual(this.store, session, individualId);
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    if (person.status === "discharged") {
+      throw new Error("This person is discharged. Re-admit them before choosing an owner.");
+    }
+    if (!this.canActAsAdmissionOwner(session.agencyId, ownerUserId)) {
+      throw new Error("Choose a current program manager or administrator in this agency.");
+    }
+    if (this.currentAdmissionOwner(individualId)?.ownerUserId !== ownerUserId) {
+      this.recordAdmissionOwner(session, individualId, ownerUserId, "picked");
+      await persistMeta(this.store);
+    }
+    return this.getAdmissionOwner(individualId);
+  }
+
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    const session = assertSession(this.store);
+    if (!canViewGerReports(session)) throw new Error("Event report not found.");
+    const report = this.findGerReport(session, id);
+    if (session.roleKey === "dsp" && report.createdByUserId !== session.userId) {
+      throw new Error("Event report not found.");
+    }
+    const owner = this.currentAdmissionOwner(report.individualId);
+    return {
+      candidates: session.permissions["ger.resolve"] === true ? this.gerOwnerCandidates(session, report.siteId) : [],
+      admissionOwner: owner?.ownerUserId && this.canActAsAdmissionOwner(session.agencyId, owner.ownerUserId)
+        ? { userId: owner.ownerUserId, name: owner.ownerName }
+        : null,
+      assignments: (this.store.db.ownershipAssignments ?? [])
+        .filter((row) => row.gerReportId === id)
+        .map((row) => ({
+          userId: row.ownerUserId, name: row.ownerName, assignedByName: row.assignedByName,
+          assignedAt: row.createdAt, notifiedAt: row.notifiedAt,
+        })),
+      notices: (this.store.db.notifications ?? [])
+        .filter((n) => n.entityType === "ger_report" && n.entityId === id &&
+          /^incident\.(followup:ger|deadline):/.test(n.dedupeKey))
+        .map((n) => ({
+          reason: /:overdue:|^incident\.deadline:/.test(n.dedupeKey) ? ("overdue" as const) : ("submitted" as const),
+          roleKey: n.roleKey,
+          name: this.store.db.profiles.find((p) => p.id === n.userId)?.fullName ?? null,
+          sentAt: n.createdAt,
+        })),
+    };
   }
 
   async deleteGerReport(id: string): Promise<void> {
@@ -23513,7 +23735,7 @@ export class LocalApi implements ComplyraApi {
 
   async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
     const session = assertSession(this.store);
-    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
     const row = (this.store.db.agencyAiSettings ?? []).find((s) => s.agencyId === session.agencyId);
     // The demo workspace drafts with the deterministic (no-AI) drafter unless
     // the operator turned drafting off for the agency.

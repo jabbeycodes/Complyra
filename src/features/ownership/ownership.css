@@ -1,0 +1,99 @@
+/* T777: named owners on the chart and the event report. */
+.admission-owner p {
+  margin: 0;
+}
+.admission-owner h3 {
+  margin: 8px 0 0;
+  font-size: 16px;
+}
+.owner-name {
+  font-size: 17px;
+}
+.admission-owner .owner-needed,
+.owner-missing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--color-h-8f5237);
+}
+.owner-form label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.owner-form select {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-h-b59a74);
+  border-radius: 12px;
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font: inherit;
+  font-weight: 400;
+}
+.admission-owner .button,
+.ger-handoff .button {
+  min-height: 48px;
+}
+.ger-handoff a.button {
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.owner-reports {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.owner-reports a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-h-b59a74);
+  border-radius: 12px;
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.owner-reports a > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.owner-reports a:hover {
+  border-color: var(--color-h-3f5c3b);
+}
+.ger-handoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-h-b59a74);
+  border-radius: 12px;
+}
+.ger-handoff p {
+  margin: 0;
+}
+.ger-notices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (max-width: 640px) {
+  .ger-resolution :is(select, input:not([type="checkbox"])),
+  .ger-detail .button,
+  .ger-filters .chip {
+    min-height: 48px;
+  }
+  .ger-resolution .checkbox-row {
+    min-height: 48px;
+  }
+}

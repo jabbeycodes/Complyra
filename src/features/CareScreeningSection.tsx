@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import { agencyDay } from "../data/agencyDay";
 import { everyStaff } from "../data/staffDeactivation";
 import { useCallback, useEffect, useState } from 'react';
@@ -87,7 +88,7 @@ export default function CareScreeningSection({
   const manage = canManageCare(session.roleKey);
   const active = data.plans.find(p => p.status === 'active');
   const hasDraft = data.plans.some(p => p.status === 'draft');
-  const names = (id: string) => session.userId === id ? session.fullName : everyStaff(workspace).find(s => s.id === id)?.name ?? 'Staff member';
+  const names = (id: string) => session.userId === id ? plainText(session.fullName) : everyStaff(workspace).find(s => s.id === id)?.name ?? 'Staff member';
   return <section className="chart-widget care-records" id="chart-care-plans" aria-label="Care plans and health screenings">
     <h2>Nursing care plans</h2>
     {error && <p className="form-error" role="alert">{error}</p>}

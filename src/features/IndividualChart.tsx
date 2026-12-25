@@ -4,6 +4,7 @@ import { trainingAtCurrentHouse } from "../data/individualTransfer";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
 import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
+import AdmissionOwnerCard, { carePlanOwnerText, useAdmissionOwner } from "./ownership/AdmissionOwnerCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ChartSectionNav from "./ChartSectionNav";
 import "./chartRefresh.css";
@@ -223,6 +224,7 @@ export default function IndividualChart({
   // the dashboard). Shown to roles that can read every source it counts.
   const readinessOf = useIndividualReadiness();
   const showReadiness = session !== null && canViewIndividualReadiness(session.roleKey);
+  const admissionOwner = useAdmissionOwner(individualId, showReadiness);
 
   // Med cluster: the board's headline count is the countdown figure (the
   // same baseline-and-burn-down number the mobile MAR shows), and the PRN
@@ -819,6 +821,7 @@ export default function IndividualChart({
         {showReadiness && (
           <IndividualReadinessPanel
             readiness={readinessOf(individualId)}
+            planOwner={carePlanOwnerText(admissionOwner.view)}
             canExclude={canEditCover(chartSession.roleKey)}
             onExclude={async (itemKey, reason) => {
               // Resolves only once the stored row is read back (T524). A
@@ -828,6 +831,9 @@ export default function IndividualChart({
               await refresh().catch(() => undefined);
             }}
           />
+        )}
+        {showReadiness && !archived && (
+          <AdmissionOwnerCard individualId={individualId} siteId={chartPerson.siteId} state={admissionOwner} />
         )}
         <CareScreeningSection key={individualId} individualId={individualId} pcspOnFile={Boolean(stack.carePlan)} />
         {!stack.carePlan && showReadiness && (

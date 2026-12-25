@@ -12,10 +12,16 @@
 .settings-section .settings-row strong { color: var(--text); font-size: 1rem; }
 .settings-section .settings-row small { color: var(--muted); font-size: 0.875rem; line-height: 1.5; margin-top: 4px; }
 .settings-section .settings-row .button { min-height: 44px; flex: none; }
+.agency-settings.phone { gap: 10px; }
+.agency-settings.phone .settings-section { padding-block: 0; }
+.agency-settings.phone .disclosure { margin: 0; padding: 0; }
+.agency-settings.phone .disclosure.is-open { padding-bottom: 16px; }
+.agency-settings.phone .disclosure-label { text-align: left; }
+.agency-settings.phone .disclosure-summary { white-space: nowrap; }
 .settings-section .rules { padding: 0; border: 0; box-shadow: none; background: none; }
-/* Rows stack by the room the section has, not by the window: the phone layout
-   is also a column on a wider window, where a side-by-side row squeezed the
-   controls until "Save due dates" was a circle (T781). */
+/* T661: stack a row by the room the section has, not the window: the phone
+   layout on a wide window is one narrow column, where the words beside the
+   home switches were squeezed to a word a line. */
 .settings-section { container: settings-section / inline-size; }
 @container settings-section (max-width: 700px) {
   .settings-section .settings-row { flex-direction: column; align-items: stretch; gap: 12px; }

@@ -64,8 +64,35 @@ const PAGE_BY_SLUG: Record<string, string> = Object.fromEntries(
   Object.entries(PAGE_SLUGS).map(([page, slug]) => [slug, page]),
 );
 
+/**
+ * T658: the phone shell's own screens. They used to share the landing
+ * page's address, so a link, a bookmark or a new tab could only ever open
+ * Home. Each slug is one no desktop page uses (#/hub stays the full Employee
+ * Hub; the phone's hub is #/my-hub). Such an address parses to the Overview
+ * page plus `shellView`; on a computer App opens the matching desktop page
+ * (features/mobile/phoneRoutes.ts).
+ */
+export const PHONE_VIEW_SLUGS: Record<string, string> = {
+  tasks: "tasks",
+  people: "people",
+  health: "health",
+  mar: "medications",
+  notifications: "notifications",
+  hub: "my-hub",
+  timeclock: "time-clock",
+  quicklog: "quick-log",
+  isp: "isp-data",
+  housecard: "house-card",
+};
+
+const PHONE_VIEW_BY_SLUG: Record<string, string> = Object.fromEntries(
+  Object.entries(PHONE_VIEW_SLUGS).map(([view, slug]) => [slug, view]),
+);
+
 export type Route = {
   page: string;
+  /** T658: the phone shell screen the address names (PHONE_VIEW_SLUGS). */
+  shellView?: string;
   individualId?: string;
   siteId?: string;
   /** An element id to scroll to once the page renders. */
@@ -115,6 +142,9 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Event report" && route.reportId) {
     return `#/event-reports/${encodeURIComponent(route.reportId)}`;
+  }
+  if (route.shellView && PHONE_VIEW_SLUGS[route.shellView]) {
+    return `#/${PHONE_VIEW_SLUGS[route.shellView]}`;
   }
   const slug = PAGE_SLUGS[route.page];
   return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
@@ -196,6 +226,8 @@ export function parseRouteHash(hash: string): Route | null {
     }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };
+    const shellView = PHONE_VIEW_BY_SLUG[path.slice(1)];
+    if (shellView) return { page: "Overview", shellView };
     // Older notification deep links (/meds, /audit, /corrective-actions…).
     const legacy = notificationDestination(raw);
     return legacy ? { page: legacy.page, anchor: legacy.hash?.slice(1) } : null;

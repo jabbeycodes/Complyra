@@ -13,13 +13,24 @@ import {
   deriveGerResolutionDisplay,
   formatGerDue,
   gerDeadlines,
+  gerNeedsFollowUp,
   gerOverdueText,
   GER_DEADLINE_STATE,
   type GerReport,
   type GerReportDraft,
   type GerSeverity,
 } from "../../data/ger";
+import {
+  ADMISSION_OWNER_SECTION,
+  gerNoticeLines,
+  gerOwnerText,
+  ownerOptionLabel,
+  type GerHandoffView,
+} from "../../data/ownership";
+import { everyStaff } from "../../data/staffDeactivation";
+import { routeHash } from "../../navigation/routes";
 import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
+import "../ownership/ownership.css";
 
 /**
  * Reporting tab (program site): event reports for the people at this home.
@@ -30,7 +41,6 @@ import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
  */
 
 type SitePerson = { id: string; name: string };
-type SiteStaffMember = { id: string; name: string; role: string; roleKey?: string };
 
 const RESOLUTION_LABELS: Record<string, string> = {
   unaddressed: "Unaddressed",
@@ -80,17 +90,13 @@ function reportToDraft(report: GerReport): GerReportDraft {
   };
 }
 
-function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtmlBrand): string {
+function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtmlBrand, appNotices: string[]): string {
   const esc = (value: string) =>
     value
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
-  const notifications = report.notificationsMade.length
-    ? report.notificationsMade
-        .map((n) => `${esc(n.party)} — ${esc(n.name)} (${esc(n.atTime)})`)
-        .join("<br>")
-    : "None recorded";
+  const notifications = notificationLines(report, appNotices).map(esc).join("<br>") || "None recorded";
   return brandedPrintHtml({
     brand,
     title: `Event report (GER) — ${individualName}`,
@@ -111,18 +117,21 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
   });
 }
 
+/** What the reporter wrote down, then what the app sent (T777). */
+function notificationLines(report: GerReport, appNotices: string[]): string[] {
+  return [...report.notificationsMade.map((n) => `${n.party} — ${n.name} (${n.atTime})`), ...appNotices];
+}
+
 export default function GerTab({
   siteId,
   siteName,
   individuals,
-  staff,
   reportId = null,
   onReportGone,
 }: {
   siteId: string;
   siteName: string;
   individuals: SitePerson[];
-  staff: SiteStaffMember[];
   /** T663: show only this report, without the home's list (EventReportPage). */
   reportId?: string | null;
   /** The shown report was deleted. */
@@ -132,7 +141,7 @@ export default function GerTab({
   const [reports, setReports] = useState<GerReport[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState<"all" | "review" | "followup" | "resolved">("all");
+  const [filter, setFilter] = useState<"all" | "review" | "followup" | "unassigned" | "resolved">("all");
   const [selectedId, setSelectedId] = useState<string | null>(reportId);
   const [draft, setDraft] = useState<GerReportDraft | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -189,6 +198,23 @@ export default function GerTab({
     }
   }, [selected]);
 
+  // T777: who can own the follow-up and who was told. Read again after every
+  // save (a new list), because saving an owner is what sends the notice.
+  const [handoff, setHandoff] = useState<{ id: string; view: GerHandoffView | null } | null>(null);
+  useEffect(() => {
+    if (!selected) return;
+    let live = true;
+    const id = selected.id;
+    api.getGerHandoff(id).then(
+      (view) => { if (live) setHandoff({ id, view }); },
+      () => { if (live) setHandoff({ id, view: null }); },
+    );
+    return () => { live = false; };
+  }, [api, selected, reports]);
+  const handoffView = handoff && handoff.id === selected?.id ? handoff.view : null;
+  const handoffFailed = handoff !== null && handoff.id === selected?.id && !handoff.view;
+  const appNotices = handoffView ? gerNoticeLines(handoffView) : [];
+
   // T663: opened from a notice or a link, the report itself takes focus, so
   // a screen reader starts at the event instead of the top of the app.
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -208,12 +234,14 @@ export default function GerTab({
             (r.status === "submitted" || r.status === "approved") &&
             r.resolutionStatus !== "resolved",
         );
+      case "unassigned":
+        return reports.filter((r) => gerNeedsFollowUp(r) && !gerOwnerText(r, workspace).assigned);
       case "resolved":
         return reports.filter((r) => r.resolutionStatus === "resolved");
       default:
         return reports;
     }
-  }, [reports, filter]);
+  }, [reports, filter, workspace]);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -307,6 +335,7 @@ export default function GerTab({
                   ["all", "All"],
                   ["review", "Awaiting review"],
                   ["followup", "Follow-up open"],
+                  ["unassigned", "Not assigned"],
                   ["resolved", "Resolved"],
                 ] as const
               ).map(([id, label]) => (
@@ -350,6 +379,9 @@ export default function GerTab({
                           · Follow-up: {RESOLUTION_LABELS[display]}
                           {gerOverdueText(report)}
                         </span>
+                        {gerNeedsFollowUp(report) && (
+                          <span className="muted">{` · ${gerOwnerText(report, workspace).text}`}</span>
+                        )}
                       </button>
                       <Badge status={`Severity: ${report.severity}`} />
                       <Badge status={GER_STATUS_LABELS[report.status]} />
@@ -578,7 +610,7 @@ export default function GerTab({
               onClick={() =>
                 void openPrintable(
                   `event-report-${selected.id}.html`,
-                  new Blob([gerPrintHtml(selected, nameOf(selected.individualId), { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null })], {
+                  new Blob([gerPrintHtml(selected, nameOf(selected.individualId), { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null }, appNotices)], {
                     type: "text/html",
                   }),
                   "print",
@@ -596,7 +628,27 @@ export default function GerTab({
                 <CircleAlert size={16} aria-hidden /> {overdueText}
               </span>
             )}
+            {gerNeedsFollowUp(selected) && !gerOwnerText(selected, workspace).assigned && (
+              <span className="ger-overdue">
+                <CircleAlert size={16} aria-hidden /> {gerOwnerText(selected, workspace).text}
+              </span>
+            )}
           </p>
+          <div className="ger-handoff">
+            <p>
+              {handoffView && (
+                <>
+                  ISP admission owner: <strong>{handoffView.admissionOwner?.name ?? "no one named yet"}</strong>
+                </>
+              )}
+            </p>
+            <a
+              className="button"
+              href={routeHash({ page: "Individual chart", individualId: selected.individualId, anchor: ADMISSION_OWNER_SECTION })}
+            >
+              {`Open chart: ${nameOf(selected.individualId)}`}
+            </a>
+          </div>
           <dl className="ger-fields">
             <dt>Severity</dt>
             <dd>{selected.severity}</dd>
@@ -611,11 +663,17 @@ export default function GerTab({
             <dd>{selected.immediateActions || "—"}</dd>
             <dt>Notifications</dt>
             <dd>
-              {selected.notificationsMade.length
-                ? selected.notificationsMade
-                    .map((n) => `${n.party} — ${n.name} (${n.atTime})`)
-                    .join("; ")
-                : "None recorded"}
+              {notificationLines(selected, appNotices).length > 0 ? (
+                <ul className="ger-notices">
+                  {notificationLines(selected, appNotices).map((line, index) => <li key={index}>{line}</li>)}
+                </ul>
+              ) : handoffFailed ? (
+                "Could not be loaded"
+              ) : handoffView ? (
+                "None recorded"
+              ) : (
+                "Loading…"
+              )}
             </dd>
             <dt>Witnesses</dt>
             <dd>{selected.witnesses || "—"}</dd>
@@ -786,12 +844,20 @@ export default function GerTab({
                         }
                       >
                         <option value="">Unassigned</option>
-                        {staff.map((member) => (
-                          <option key={member.id} value={member.id}>
-                            {member.name} — {member.role}
+                        {/* Someone who can no longer own it stays named until it is changed. */}
+                        {selected.assignedManagerUserId &&
+                          !handoffView?.candidates.some((c) => c.userId === selected.assignedManagerUserId) && (
+                          <option value={selected.assignedManagerUserId}>
+                            {everyStaff(workspace).find((row) => row.id === selected.assignedManagerUserId)?.name ?? "Current manager"}
+                          </option>
+                        )}
+                        {handoffView?.candidates.map((candidate) => (
+                          <option key={candidate.userId} value={candidate.userId}>
+                            {ownerOptionLabel(candidate, handoffView.admissionOwner?.userId)}
                           </option>
                         ))}
                       </select>
+                      {handoffFailed && <span role="alert">The list of managers could not be loaded. Open the report again.</span>}
                     </label>
                     <label>
                       Due date
@@ -850,9 +916,7 @@ export default function GerTab({
                 </form>
               ) : (
                 <p className="muted">
-                  {selected.assignedManagerUserId
-                    ? `Assigned to ${staff.find((s) => s.id === selected.assignedManagerUserId)?.name ?? "a manager"}`
-                    : "Not yet assigned"}
+                  {gerOwnerText(selected, workspace).text}
                   {selected.resolutionDueOn
                     ? ` · due ${formatDate(selected.resolutionDueOn)}`
                     : ""}

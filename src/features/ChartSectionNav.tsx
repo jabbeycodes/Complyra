@@ -11,27 +11,67 @@
  * a sheet listing every section as a full-width row, so any section (MAR
  * included) is two taps away. The bar sticks just below the header's
  * measured height instead of a guessed offset.
+ *
+ * T778: the name on that button is always the card lying under the bar,
+ * including cards with no row of their own, however the page was scrolled.
+ * A phone jump goes straight there, like opening a screen, and leaves a
+ * Back button that returns to the exact place the reader came from. (CSS
+ * scroll-target-group would do the tracking natively, but Safari has not
+ * shipped it.)
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import SectionPicker, { usePhoneLayout } from "../components/SectionPicker";
-import { activeSectionKey, CHART_SECTIONS, type ChartSectionDef } from "./chartSectionList";
+import {
+  activeSectionKey,
+  CHART_SECTIONS,
+  chartCards,
+  sectionsWithCurrent,
+  type ChartCard,
+  type ChartSectionDef,
+} from "./chartSectionList";
 
-const READING_LINE = 120;
+/**
+ * How far under the bar a card's top counts as reached. A jump leaves the
+ * card some 35 to 60px below the bar (scroll-margin-top in chartRefresh.css;
+ * the bar's height follows its name), so the section jumped to is the one
+ * named, and stays named through a small scroll.
+ */
+const REACH = 64;
+/** No scroll event for this long: a jump has landed. */
+const LANDED_MS = 150;
 
 function prefersReducedMotion() {
   return typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** The bar's height, for whatever keeps clear of it (chartRefresh.css). */
+function writeBarHeight(root: HTMLElement) {
+  const bar = root.querySelector(".chart-section-nav");
+  if (bar) root.style.setProperty("--chart-nav-height", `${Math.round(bar.getBoundingClientRect().height)}px`);
+}
+
 export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLElement | null> }) {
   const [present, setPresent] = useState<ChartSectionDef[]>([]);
+  const [cards, setCards] = useState<ChartCard[]>([]);
   const [active, setActive] = useState<string | null>(null);
+  /** Where the last phone jump left from: a card, and its top on screen. */
+  const [origin, setOrigin] = useState<{ label: string; el: Element; top: number } | null>(null);
   const frame = useRef(0);
   // The section last picked from the bar. Two sections side by side share
-  // a top, so the picked one stays marked until the reader scrolls on
-  // (wheel, touch or keys) — not by the jump's own smooth scroll.
-  const picked = useRef<string | null>(null);
+  // a top, so the picked one stays marked until the page moves on from where
+  // the jump landed, whatever moved it (T778: only wheel, touch and keys
+  // used to count, so a scrollbar or a screen reader left the name stale).
+  const picked = useRef<{ key: string; landedAt: number | null } | null>(null);
+  const landing = useRef(0);
+  const awaitLanding = () => {
+    window.clearTimeout(landing.current);
+    landing.current = window.setTimeout(() => {
+      if (picked.current) picked.current.landedAt = window.scrollY;
+    }, LANDED_MS);
+  };
   // T578: on a phone the bar is one sideways row. Chips past the edge used
   // to show cut mid-word ("Medicat") with nothing saying more were there.
   // Labelled step buttons now appear on whichever side has more sections.
@@ -82,8 +122,7 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     const root = rootRef.current;
     const bar = root?.querySelector<HTMLElement>(".chart-section-nav");
     if (!root || !bar) return;
-    const read = () =>
-      root.style.setProperty("--chart-nav-height", `${Math.round(bar.getBoundingClientRect().height)}px`);
+    const read = () => writeBarHeight(root);
     read();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(read) : null;
     observer?.observe(bar);
@@ -114,18 +153,29 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   useEffect(() => {
     const root = rootRef.current;
     if (!root || present.length === 0) return;
+    const bar = root.querySelector<HTMLElement>(".chart-section-nav");
     const update = () => {
       frame.current = 0;
-      const tops = present.flatMap((def) => {
-        const el = root.querySelector(def.selector);
-        return el ? [{ key: def.key, top: el.getBoundingClientRect().top }] : [];
+      const found = chartCards(root, present);
+      setCards((prev) =>
+        prev.length === found.length &&
+        prev.every((card, i) => card.key === found[i].key && card.label === found[i].label)
+          ? prev
+          : found.map(({ key, label, listed }) => ({ key, label, listed })),
+      );
+      const pick = picked.current;
+      if (pick && pick.landedAt !== null && Math.abs(window.scrollY - pick.landedAt) > 2) {
+        picked.current = null;
+      }
+      const line = (bar?.getBoundingClientRect().bottom ?? 0) + REACH;
+      const spots = found.flatMap(({ key, listed, el }) => {
+        const box = el.getBoundingClientRect();
+        return box.height > 0 ? [{ key, listed, top: box.top, bottom: box.bottom }] : [];
       });
-      // While a jump from the bar is in flight (or has landed beside a
-      // neighbour with the same top), the picked section stays marked.
-      const next = picked.current ?? activeSectionKey(tops, READING_LINE);
-      setActive(next);
+      setActive(picked.current?.key ?? activeSectionKey(spots, line));
     };
     const onScroll = () => {
+      if (picked.current?.landedAt === null) awaitLanding();
       if (!frame.current) frame.current = requestAnimationFrame(update);
     };
     // The reader scrolling on their own ends the pick.
@@ -141,7 +191,12 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     window.addEventListener("keydown", release);
     window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     window.addEventListener("resize", onScroll);
+    // A card filling in above or below moves the page under the bar too.
+    const sizes = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onScroll) : null;
+    sizes?.observe(root);
     return () => {
+      sizes?.disconnect();
+      window.clearTimeout(landing.current);
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("wheel", release);
@@ -149,7 +204,7 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
       window.removeEventListener("keydown", release);
       if (frame.current) cancelAnimationFrame(frame.current);
     };
-  }, [present, rootRef]);
+  }, [present, rootRef, compact]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -190,32 +245,70 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     });
   }
 
-  function jump(def: ChartSectionDef) {
-    const el = rootRef.current?.querySelector<HTMLElement>(def.selector);
-    if (!el) return;
-    el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
-    // Move focus with the view so keyboard and screen-reader users land
-    // in the section too, without a second scroll jump.
-    const heading = el.querySelector<HTMLElement>("h2") ?? el;
+  // Move focus with the view so keyboard and screen-reader users land
+  // in the section too, without a second scroll jump.
+  function focusHeading(el: Element) {
+    const heading = el.querySelector<HTMLElement>("h2") ?? (el as HTMLElement);
     if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
     heading.focus({ preventScroll: true });
-    picked.current = def.key;
-    setActive(def.key);
+  }
+
+  function jump(key: string) {
+    const root = rootRef.current;
+    const all = root ? chartCards(root, present) : [];
+    const target = all.find((card) => card.key === key);
+    if (!target) return;
+    const from = compact ? all.find((card) => card.key === active) : undefined;
+    const back = from && from.key !== key
+      ? { label: from.label, el: from.el, top: from.el.getBoundingClientRect().top }
+      : null;
+    // Name first, then scroll: a long name wraps the bar to a second row, and
+    // a bar that changed height after the scroll left the card under it.
+    flushSync(() => {
+      setOrigin(back);
+      setActive(key);
+    });
+    // The observer reports the new height only after this scroll: at 320px the
+    // first jump cleared the old, taller bar and stopped 50px short.
+    if (root) writeBarHeight(root);
+    // The chart is some 50,000px tall on a phone; gliding across it only blurs.
+    const instant = compact || prefersReducedMotion();
+    target.el.scrollIntoView({ behavior: instant ? "instant" : "smooth", block: "start" });
+    focusHeading(target.el);
+    picked.current = { key, landedAt: instant ? window.scrollY : null };
+    if (!instant) awaitLanding();
+  }
+
+  function goBack() {
+    if (!origin) return;
+    const root = rootRef.current;
+    const card = root && chartCards(root, present).find((row) => row.el === origin.el);
+    picked.current = null;
+    // As in jump: the bar takes its height for that name before the scroll.
+    flushSync(() => {
+      setOrigin(null);
+      if (card) setActive(card.key);
+    });
+    if (!card) return;
+    // From the card, not a page offset: cards above may have grown since.
+    window.scrollBy({
+      top: origin.el.getBoundingClientRect().top - origin.top,
+      behavior: "instant",
+    });
+    focusHeading(origin.el);
   }
 
   if (compact) {
-    const current = present.find((def) => def.key === active) ?? present[0];
+    const rows = sectionsWithCurrent(cards.length > 0 ? cards : present.map((def) => ({ ...def, listed: true })), active);
     return (
       <SectionPicker
         className="chart-section-nav is-compact"
         label="Chart sections"
-        sections={present}
-        currentKey={current.key}
-        onPick={(key) => {
-          const def = present.find((row) => row.key === key);
-          // Jump once the sheet has let go of scroll and focus.
-          if (def) window.setTimeout(() => jump(def), 60);
-        }}
+        sections={rows}
+        currentKey={active ?? rows[0].key}
+        back={origin ? { label: `Back to ${origin.label}`, onBack: goBack } : undefined}
+        // Jump once the sheet has let go of scroll and focus.
+        onPick={(key) => window.setTimeout(() => jump(key), 60)}
       />
     );
   }
@@ -245,7 +338,7 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
               type="button"
               className={def.key === active ? "chart-section-chip is-active" : "chart-section-chip"}
               aria-current={def.key === active ? "location" : undefined}
-              onClick={() => jump(def)}
+              onClick={() => jump(def.key)}
             >
               {def.label}
             </button>

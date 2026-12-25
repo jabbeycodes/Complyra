@@ -27,6 +27,10 @@ async function openSettings(page: Page, view: View) {
   await expect(page.getByLabel("Password", { exact: true })).toBeHidden({ timeout: 30_000 });
   await expect(page.locator(".msh-shell, .app-shell, .mobile-house-picker").first()).toBeVisible();
   await page.evaluate(() => void (location.hash = "#/settings"));
+  await expect(page.locator(".settings-section").first()).toBeVisible({ timeout: 30_000 });
+  // The phone starts with every section closed (T661): open them all, so all of it is measured.
+  const closed = page.locator(".settings-section .disclosure-trigger[aria-expanded='false']");
+  while ((await closed.count()) > 0) await closed.first().click();
   await expect(page.getByRole("button", { name: "Save due dates" })).toBeVisible({ timeout: 30_000 });
   await expect(homes(page).getByRole("listitem").first()).toBeVisible();
   await expect(page.locator(".app-shell.mobile-context")).toHaveCount(view === "mobile" ? 1 : 0);
@@ -35,11 +39,11 @@ async function openSettings(page: Page, view: View) {
 
 const homes = (page: Page) => page.getByRole("list", { name: "Clock in and out from the phone" });
 
-/** Anything in Settings whose content is wider than its own box. */
+/** Anything in Settings whose content is wider than its own box (words kept only for screen readers sit in a 1px box). */
 const spills = (page: Page) =>
   page.evaluate(() => {
     const found = [...document.querySelectorAll<HTMLElement>(".agency-settings *")]
-      .filter((el) => el.clientWidth > 0 && !el.matches("input, select, textarea") && el.scrollWidth > el.clientWidth + 1)
+      .filter((el) => el.clientWidth > 1 && !el.matches("input, select, textarea") && el.scrollWidth > el.clientWidth + 1)
       .map((el) => `${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`);
     const page = document.documentElement;
     if (page.scrollWidth > page.clientWidth) found.push(`page ${page.scrollWidth}>${page.clientWidth}`);

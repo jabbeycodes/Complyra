@@ -1130,7 +1130,6 @@ export default function SiteDetailPage({
             siteId={siteId}
             siteName={site.name}
             individuals={siteIndividuals}
-            staff={siteStaff}
           />
         )}
 
@@ -1359,7 +1358,7 @@ export default function SiteDetailPage({
                             <p>{log.detail}</p>
                             {(log.staffName || log.dateTime) && (
                               <span className="muted">
-                                {[log.staffName, log.dateTime ? formatDate(log.dateTime) : ""]
+                                {[plainText(log.staffName ?? ""), log.dateTime ? formatDate(log.dateTime) : ""]
                                   .filter(Boolean)
                                   .join(" · ")}
                               </span>

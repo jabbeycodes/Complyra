@@ -634,6 +634,13 @@ import {
   type GerResolutionPatch,
 } from "./ger";
 import {
+  admissionOwnerFromRow,
+  canChooseAdmissionOwner,
+  gerHandoffFromRow,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+} from "./ownership";
+import {
   behaviorPlanFromRow,
   buildBehaviorPlanRow,
   canManageBehaviorPlan,
@@ -14086,6 +14093,35 @@ export class HostedApi implements ComplyraApi {
     return updated;
   }
 
+  // T777: the database holds the rules, the record and the notices
+  // (20261224170000); its plain refusals are passed through as written.
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("ger_handoff", { p_ger_id: id });
+    throwIf(error, "Could not load who was told about this report.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("admission_owner", { p_individual_id: individualId });
+    throwIf(error, "Could not load the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = await this.requireSession();
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    const { data, error } = await this.client.rpc("set_admission_owner", {
+      p_individual_id: individualId,
+      p_owner_user_id: ownerUserId,
+    });
+    throwIf(error, "Could not save the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
   async deleteGerReport(id: string): Promise<void> {
     const session = await this.requireSession();
     this.requirePermission(session, "ger.create");
@@ -19727,10 +19763,13 @@ export class HostedApi implements ComplyraApi {
 
   async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
     const session = await this.requireSession();
-    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
     const { data, error } = await this.client.rpc("ai_note_drafting_status", { p_agency_id: session.agencyId });
-    // A database without this migration simply has drafting off.
-    if (error || !data) return { enabled: false, capReached: false };
+    // A database without this migration simply has drafting off. Any other
+    // failure is reported as one: "off" would be a wrong answer about the agency.
+    if (isMissingRpc(error)) return { enabled: false, capReached: false };
+    throwIf(error, "Could not check AI drafting.");
+    if (!data) throw new Error("Could not check AI drafting.");
     const row = data as { enabled?: unknown; cap_reached?: unknown };
     return { enabled: row.enabled === true, capReached: row.cap_reached === true };
   }

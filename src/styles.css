@@ -6643,7 +6643,14 @@ th {
   flex: 1 1 200px;
 }
 .mar-status-open {
-  color: var(--color-h-9a6b00);
+  /* T778: the due colour, 5.2:1 on Paper; the old amber was 3.5:1 there. */
+  color: var(--color-status-due);
+  font-weight: 600;
+}
+/* A dose's time and mark, and the day line: read at arm's length (T778). */
+.mar-row .muted:not(.mar-status-open),
+.mar-daynav-label .muted {
+  color: var(--color-muted);
 }
 .mar-actions {
   display: flex;
@@ -10883,6 +10890,24 @@ html:has(.app-shell.mobile-context) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.ai-draft-launch .button,
+.ai-draft-launch .msh-button {
+  min-height: 48px;
+}
+/* Why there is no draft button: an icon and a sentence in the button's place. */
+.ai-draft-off {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--text);
+  line-height: 1.45;
+}
+.ai-draft-off svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
 }
 .ai-draft {
   border: 1px solid var(--border);

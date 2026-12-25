@@ -420,6 +420,22 @@
   font-family: var(--font-display);
   font-size: 20px;
 }
+/* Sign out, pinned under the More list (T778). The sheet's bottom padding
+ * moves in here: a sticky foot stops at the padding, and rows showed below
+ * it. Keyboard focus stops above. */
+.msh-sheet-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 12px -16px 0;
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--color-paper);
+  border-top: 1px solid var(--color-line);
+}
+.msh-sheet:has(.msh-sheet-foot) {
+  padding-bottom: 0;
+  scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+}
 /* Title with a visible Close (the More sheet). It sticks with the title, so
  * the way out stays on screen however long the list is. */
 .msh-sheet-head {
