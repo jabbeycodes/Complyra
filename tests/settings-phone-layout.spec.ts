@@ -107,6 +107,9 @@ for (const width of [1000, 1280]) {
   test(`desktop layout, ${width}px window: homes read on one line and nothing spills`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await openSettings(page, "desktop");
+    const list = (await page.locator(".house-phone-clock-controls").boundingBox())!;
+    const row = (await page.locator(".house-phone-clock").boundingBox())!;
+    expect.soft(list.width, "the homes list has the row's full width").toBeGreaterThanOrEqual(row.width - 1);
     expect.soft(await spills(page)).toEqual([]);
     expect.soft(await wordsOutside(page)).toEqual([]);
     expect.soft(await nameLines(page)).toEqual([1, 1]);

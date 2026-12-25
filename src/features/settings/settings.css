@@ -17,7 +17,8 @@
 .agency-settings.phone .disclosure { margin: 0; padding: 0; }
 .agency-settings.phone .disclosure.is-open { padding-bottom: 16px; }
 .agency-settings.phone .disclosure-label { text-align: left; }
-.agency-settings.phone .disclosure-summary { white-space: nowrap; }
+/* A short summary stays on one line; a long one wraps instead of leaving the card. */
+.agency-settings.phone .disclosure-summary { flex: none; max-width: 50%; }
 .settings-section .rules { padding: 0; border: 0; box-shadow: none; background: none; }
 /* T661: stack a row by the room the section has, not the window: the phone
    layout on a wide window is one narrow column, where the words beside the
@@ -29,7 +30,7 @@
 /* On the narrowest phones a long section title needs the line to itself. */
 @container settings-section (max-width: 280px) {
   .settings-section .disclosure-trigger { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; }
-  .settings-section .disclosure-summary { grid-column: 2; margin-left: 0; }
+  .agency-settings .settings-section .disclosure-summary { grid-column: 2; margin-left: 0; max-width: none; }
 }
 /* A list of homes is content, not one control: it takes the row's full width
    under its words at every size, in as many columns as fit. */
