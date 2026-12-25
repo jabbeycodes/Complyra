@@ -1538,15 +1538,19 @@ export default function SiteDetailPage({
                     <strong>{medStatus.outCount}</strong>
                     <span>Out</span>
                   </div>
+                  <div>
+                    <strong>{medStatus.needsCount.length}</strong>
+                    <span>Needs a count</span>
+                  </div>
                 </div>
                 <p className="muted site-detail-note">
                   Checked {formatDate(medStatus.checkedOn)}
                   {medStatus.allClear ? " · everything stocked" : " · needs attention"}
                   {medStatus.summary ? ` · ${medStatus.summary}` : ""}
                 </p>
-                {!medStatus.allClear && medStatus.alerts.length > 0 && (
+                {medStatus.alerts.length + medStatus.needsCount.length > 0 && (
                   <ul className="record-list">
-                    {medStatus.alerts.map((alert) => {
+                    {[...medStatus.alerts, ...medStatus.needsCount].map((alert) => {
                       const person =
                         siteIndividuals.find((row) => row.id === alert.individualId)?.name ??
                         "Individual";
@@ -1558,12 +1562,16 @@ export default function SiteDetailPage({
                             </strong>
                             <span className="muted">
                               {" "}
-                              · {alert.strength} · {supplyAlertDetail(alert)}
+                              · {alert.strength} ·{" "}
+                              {alert.status === "unknown" && alert.lastCountedOn !== null
+                                ? "Needs a count · "
+                                : ""}
+                              {supplyAlertDetail(alert)}
                             </span>
                           </div>
                           <Badge
                             status={
-                              alert.status === "out" || alert.status === "critical"
+                              alert.status !== "low"
                                 ? "Needs attention"
                                 : "Due soon"
                             }

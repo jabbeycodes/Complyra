@@ -87,7 +87,7 @@ export function summarizePersonalCompliance<T extends ReadinessResult>(
 }
 
 export interface ComplianceSegment {
-  key: "current" | "dueSoon" | "missingOrExpired";
+  key: "current" | "dueSoon" | "missingOrExpired" | "needsCount";
   label: string;
   count: number;
   color: string;

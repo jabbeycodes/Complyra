@@ -47,7 +47,7 @@ export function scoreBand(score: number): ScoreBand {
 export type CertFact = "ok" | "expiring" | "expired" | "missing";
 export type ChecklistFact = "submitted" | "due" | "late" | "missed";
 export type TrainingFact = "complete" | "incomplete" | "overdue";
-export type MedFact = "ok" | "low" | "critical" | "out";
+export type MedFact = "ok" | "low" | "critical" | "out" | "unknown";
 export type RequirementFact = "ok" | "due" | "overdue";
 
 export interface ScoreFacts {

@@ -11,7 +11,10 @@ import "./chartRefresh.css";
 import { formatPillCount } from "./mobile/medcount";
 import {
   boardSupplyText,
+  countEntryExpected,
   countEntryPrefill,
+  countUnknownNote,
+  staleCountNote,
   lastRecordedCount,
   medOnHand,
   medSupplyClaim,
@@ -1157,7 +1160,7 @@ export default function IndividualChart({
                   // Wave 4C: THE on-hand figure (medOnHand) — headline,
                   // days left and the count-entry prefill all read it.
                   const onHand =
-                    view && display.kind === "counted"
+                    view && display.kind !== "loading" && display.kind !== "unavailable"
                       ? medOnHand(
                           view,
                           medMarksLoad === "ready" ? medMarks : null,
@@ -1232,6 +1235,11 @@ export default function IndividualChart({
                     forecast and the MAR lead with); the last manual
                     count sits beneath it, always labeled — never a
                     bare number a reader could take for the headline. */}
+                {view?.countUnknown && display.kind === "unknown" && (
+                  <p className="supply-uncharted-note" role="note">
+                    {countUnknownNote(view.countUnknown)}
+                  </p>
+                )}
                 {recorded && (
                   <p className="stack-help" style={{ marginTop: 2 }}>
                     {recordedCountLabel(recorded)}
@@ -1240,13 +1248,14 @@ export default function IndividualChart({
                 {view && onHand?.kind === "counted" && (() => {
                   // T549: same note the forecast card shows when doses
                   // since the count were never charted.
-                  const note = unchartedDosesNote(
-                    unchartedDosesSinceCount(
-                      view,
-                      medMarksLoad === "ready" ? medMarks : null,
-                      todayIso(),
-                    ),
+                  const uncharted = unchartedDosesSinceCount(
+                    view,
+                    medMarksLoad === "ready" ? medMarks : null,
+                    todayIso(),
                   );
+                  const note = onHand.stale
+                    ? staleCountNote(uncharted)
+                    : unchartedDosesNote(uncharted);
                   return note ? (
                     <p className="supply-uncharted-note" role="note">
                       {note}
@@ -1269,7 +1278,13 @@ export default function IndividualChart({
                     defaultRemaining={prefill}
                     defaultPerDay={med.pillsPerDay}
                     scheduled={med.kind === "scheduled"}
-                    expectedPills={prefill}
+                    expectedPills={onHand ? countEntryExpected(onHand) : null}
+                    onMarkUnknown={
+                      view?.countUnknown
+                        ? undefined
+                        : (reason) =>
+                            run(() => api.markMedCountUnknown({ medicationId: med.id, reason }))
+                    }
                     onSave={(remainingPills, pillsPerDay, varianceReason) =>
                       run(() =>
                         api.recordMedDelivery({

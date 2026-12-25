@@ -51,6 +51,14 @@ export interface Medication {
   lastDeliveryOn: string | null;
   lastCountdownOn: string | null;
   /**
+   * Set when staff mark the count unknown (markMedCountUnknown); the next
+   * recorded count clears all three. On hosted the database does both.
+   */
+  countUnknownAt?: string | null;
+  countUnknownBy?: string | null;
+  countUnknownByName?: string | null;
+  countUnknownReason?: string | null;
+  /**
    * The prescriber order this MAR medication derives from, when it was created
    * by activating a medication order. Null for legacy / seed medications that
    * predate the orders layer.
@@ -70,6 +78,10 @@ export interface Medication {
   route?: string | null;
   directions?: string | null;
 }
+
+/** A ± correction needs a figure to correct. */
+export const CORRECT_UNKNOWN_COUNT_MESSAGE =
+  "This count is marked unknown. Count the bottle and record the count instead.";
 
 export interface MedicationDelivery {
   id: string;

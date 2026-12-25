@@ -679,6 +679,7 @@ import {
   canLogDoseException,
   canLogPrnDose,
   canOverseeTraining,
+  CORRECT_UNKNOWN_COUNT_MESSAGE,
   canRecordDelivery,
   canRequestTrainingCorrection,
   canSeeMeds,
@@ -1545,6 +1546,8 @@ export interface ComplyraApi {
     /** Required when the count differs from the expected on-hand figure. */
     varianceReason?: string;
   }): Promise<void>;
+  /** The count cannot be relied on; the next recorded count clears this. */
+  markMedCountUnknown(input: { medicationId: string; reason: string }): Promise<void>;
   logPrnDose(
     medicationId: string,
     input: { pills?: number; reason: string; followUp?: string },
@@ -4133,6 +4136,13 @@ export function ispProgramOrphaned(
       Boolean(other.discardedAt) &&
       String(other.discardedAt) > program.createdAt,
   );
+}
+
+/** A real count answers "unknown". Hosted twin: the medication_deliveries trigger. */
+function clearCountUnknown(med: Medication) {
+  med.countUnknownAt = null;
+  med.countUnknownBy = null;
+  med.countUnknownReason = null;
 }
 
 function log(
@@ -9862,6 +9872,7 @@ export class LocalApi implements ComplyraApi {
       const med = this.store.db.medications.find((row) => row.id === medicationId)!;
       const countedOn = todayIso();
       med.remainingPills = initialCount;
+      clearCountUnknown(med);
       med.lastDeliveryOn = countedOn;
       med.lastCountdownOn = countedOn;
       this.store.db.medicationDeliveries.push({
@@ -10648,6 +10659,7 @@ export class LocalApi implements ComplyraApi {
       expected !== null &&
       Math.round(expected * 100) !== Math.round(input.remainingPills * 100);
     med.remainingPills = input.remainingPills;
+    clearCountUnknown(med);
     med.pillsPerDay = med.kind === "prn" ? 0 : input.pillsPerDay;
     med.lastDeliveryOn = countedOn;
     med.lastCountdownOn = countedOn;
@@ -10667,6 +10679,27 @@ export class LocalApi implements ComplyraApi {
       session,
       "medication.delivery",
       `${session.fullName} counted ${med.name} at ${med.remainingPills} pills`,
+      "medication",
+      med.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async markMedCountUnknown(input: { medicationId: string; reason: string }) {
+    const { session, med } = this.p6medicationOrThrow(input.medicationId);
+    if (!canRecordDelivery(session.roleKey)) {
+      throw new Error("House manager, RN, or PM marks a medication count unknown.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Say why the count is unknown.");
+    med.countUnknownAt = new Date().toISOString();
+    med.countUnknownBy = session.userId;
+    med.countUnknownReason = reason;
+    log(
+      this.store,
+      session,
+      "medication.count_unknown",
+      `${session.fullName} marked the ${med.name} count unknown: ${reason}`,
       "medication",
       med.id,
     );
@@ -17414,7 +17447,10 @@ export class LocalApi implements ComplyraApi {
       )
       .map((med) =>
         projectMedInventory({
-          med,
+          med: {
+            ...med,
+            countUnknownByName: nameByUserId.get(med.countUnknownBy ?? "") ?? null,
+          },
           inventory: rows.find((row) => row.medicationId === med.id) ?? null,
           deliveries: this.store.db.medicationDeliveries
             .filter((delivery) => delivery.medicationId === med.id)
@@ -17655,6 +17691,8 @@ export class LocalApi implements ComplyraApi {
       line.oncomingUserId = session.userId;
       line.oncomingName = session.fullName;
       const med = this.store.db.medications.find((row) => row.id === line.medicationId);
+      // Before the skips below: a matching count adds no supply row but is still a count.
+      if (med && (med.countUnknownAt ?? "") <= count.countedAt) clearCountUnknown(med);
       const deliveries = this.store.db.medicationDeliveries.filter((row) => row.medicationId === line.medicationId);
       if (!med || deliveries.some((row) => (row.countedAt ?? "") > count.countedAt)) continue;
       if (!line.isDiscrepancy && line.expected !== null && deliveries.length > 0) continue;
@@ -17774,6 +17812,7 @@ export class LocalApi implements ComplyraApi {
     if (!canRecordDelivery(session.roleKey)) {
       throw new Error("House manager, RN, or PM adjusts medication inventory.");
     }
+    if (med.countUnknownAt) throw new Error(CORRECT_UNKNOWN_COUNT_MESSAGE);
     const reason = input.reason.trim();
     if (!reason) throw new Error("Give a reason for the count correction.");
     if (!Number.isFinite(input.quantityDelta) || input.quantityDelta === 0) {
