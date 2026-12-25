@@ -5,7 +5,8 @@ import { test, expect, type Page } from "./fixtures";
  * (--nav-clear and .clear-of-nav): the row sits on the navigation, whether
  * that is the open bar or the slim one it collapses to. Never under it, and
  * never floating above it with the form cut off beneath. While its card is
- * only just coming in there is no room for it, so it is not shown yet.
+ * only just coming in there is no room for it, so it is not shown yet, and a
+ * row nobody can see takes no taps: they reach the heading or field in sight.
  */
 test.setTimeout(90_000);
 
@@ -38,6 +39,14 @@ const passes = (page: Page, row: string) =>
     const card = el.parentElement!;
     const wrong: string[] = [];
     const held = { open: 0, slim: 0 };
+    let unseen = 0;
+    // A finger lands anywhere on the row, so every button is tried near its edges and middle.
+    const takes = (top: number) =>
+      [...el.querySelectorAll("button")].map((button) => {
+        const b = button.getBoundingClientRect();
+        const spots = [0.1, 0.5, 0.9].flatMap((x) => [0.15, 0.5, 0.85].map((y) => [b.left + b.width * x, b.top + b.height * y]));
+        return spots.filter(([, y]) => y > 0 && y < top).map(([x, y]) => el.contains(document.elementFromPoint(x, y)));
+      }).flat();
     const from = Math.max(0, card.getBoundingClientRect().top + scrollY - innerHeight);
     const to = Math.min(card.getBoundingClientRect().bottom + scrollY, document.documentElement.scrollHeight - innerHeight);
     const stops: number[] = [];
@@ -59,6 +68,12 @@ const passes = (page: Page, row: string) =>
       const shown = parseFloat(getComputedStyle(el).opacity);
       // Its card has only just come in, so the row cannot be clear yet: it waits unseen, not cut in half.
       if (entering && off > 1 && box.top < top && shown > 0.05) wrong.push(`${Math.round(y)}: cut off by ${off}px on the way in`);
+      const taps = takes(top);
+      if (shown < 0.5 && taps.length) {
+        unseen += 1;
+        if (taps.some(Boolean)) wrong.push(`${Math.round(y)}: takes taps while unseen`);
+      }
+      if (shown === 1 && off <= 1 && box.top > innerHeight / 2 && taps.includes(false)) wrong.push(`${Math.round(y)}: shown but misses taps`);
       if (entering || box.bottom < 0) continue;
       if (off > 1) wrong.push(`${Math.round(y)}: ${off}px under`);
       else if (!home && off < -3) wrong.push(`${Math.round(y)}: floats ${-off}px above`);
@@ -66,7 +81,7 @@ const passes = (page: Page, row: string) =>
       else if (!home && shown === 1) held[slim ? "slim" : "open"] += 1;
     }
     const small = [...el.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().height < 48).length;
-    return { wrong, held, small, paint: getComputedStyle(el).backgroundColor };
+    return { wrong, held, unseen, small, paint: getComputedStyle(el).backgroundColor };
   }, row);
 
 async function expectOnTheBar(page: Page, row: string) {
@@ -89,6 +104,7 @@ for (const size of SIZES) {
       await expect(page.getByRole("heading", { name: "Post coverage" })).toBeVisible();
       const seen = await expectOnTheBar(page, ".hub-inline-form > .phone-form-actions");
       expect(seen.held.open, "held on the open bar").toBeGreaterThan(0);
+      expect(seen.unseen, "caught on its way in").toBeGreaterThan(0);
     });
 
     test("Save appointment sits on the navigation", async ({ page }) => {
@@ -134,7 +150,51 @@ for (const size of SIZES) {
       await page.locator(".report-card-actions").nth(2).evaluate((el) => el.setAttribute("data-row", ""));
       const seen = await passes(page, "[data-row]");
       expect(seen.wrong).toEqual([]);
+      expect(seen.unseen, "caught on its way in").toBeGreaterThan(0);
       expect(seen.small).toBe(0);
+    });
+
+    test("a row still coming in takes no taps, and the keyboard brings it into sight", async ({ page }) => {
+      await signIn(page);
+      await open(page, "#/hub/open-shifts");
+      const row = page.locator(".hub-inline-form > .phone-form-actions");
+      await expect(row).toBeAttached();
+      await row.evaluate((el) => el.addEventListener("click", () => el.setAttribute("data-tapped", ""), true));
+      const comeIn = async () => {
+        await row.evaluate((el) => {
+          const card = el.parentElement!;
+          scrollTo({ top: card.getBoundingClientRect().top + scrollY - innerHeight + 150, behavior: "instant" });
+        });
+        await expect(row).toHaveCSS("opacity", "0");
+      };
+
+      await comeIn();
+      const button = row.getByRole("button").first();
+      const box = (await button.boundingBox())!;
+      const clear = (await page.locator(".msh-bottomnav-remnant, .msh-bottomnav-dock").first().boundingBox())!.y;
+      expect(box.y + 8, "the tap is above the navigation").toBeLessThan(clear);
+      await page.mouse.click(box.x + box.width / 2, box.y + 8);
+      await expect(row).not.toHaveAttribute("data-tapped");
+
+      // Unseen is not gone: Tab from the field before it still reaches the row, and shows it.
+      await row.evaluate((el) => {
+        const before = [...el.parentElement!.querySelectorAll<HTMLElement>("input, select, textarea, button")].filter(
+          (node) => !el.contains(node) && node.offsetHeight && node.tabIndex >= 0 && !node.matches(":disabled"),
+        );
+        before.at(-1)!.focus({ preventScroll: true });
+      });
+      await comeIn();
+      await page.keyboard.press("Tab");
+      await expect(row.locator("button:focus")).toHaveCount(1);
+      await expect(row).toHaveCSS("opacity", "1");
+      await expect(row).toHaveCSS("pointer-events", "auto");
+      const under = await row.evaluate((el) => {
+        const bar = (document.querySelector(".msh-bottomnav-remnant") ?? document.querySelector(".msh-bottomnav-dock"))!;
+        return document.activeElement!.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
+      });
+      expect(under, "the focused button is clear of the navigation").toBeLessThanOrEqual(1);
+      await page.keyboard.press("Enter");
+      await expect(row).toHaveAttribute("data-tapped", "");
     });
 
     test("nothing shows around the platform owner's navigation", async ({ page }) => {
