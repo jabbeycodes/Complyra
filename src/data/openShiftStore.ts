@@ -26,6 +26,7 @@ import {
 } from "./openShifts";
 import { createHrStore } from "./hrStore";
 import { rememberClaimedShift } from "./localSchedule";
+import { PastShiftError, ShiftOverlapError } from "./shiftSafeguards";
 import { DEFAULT_OVERTIME_LINES, overtimeLinesFrom, type OvertimeLines } from "./rules";
 import { LocalRulesStore } from "./rulesStore";
 
@@ -373,7 +374,9 @@ export class LocalOpenShiftStore implements OpenShiftStore {
         createdBy: shift.postedBy,
       });
       rememberClaimedShift(shift.agencyId, created);
-    } catch {
+    } catch (err) {
+      // A double booking or a shift already over refuses the pick-up, as the database does.
+      if (err instanceof ShiftOverlapError || err instanceof PastShiftError) throw err;
       // The open-shift slot is already filled. The house can still assign the person by hand.
     }
   }

@@ -63,6 +63,7 @@ export function WeekPublishBanner({
 const HOLD_ICON = {
   not_ready: AlertTriangle,
   unchecked: ShieldQuestion,
+  outside: MapPin,
   overlap: CalendarClock,
   past: CircleSlash,
   unassigned: AlertTriangle,
@@ -142,7 +143,7 @@ export function PublishReviewDialog<T extends HrShift>({
               <AlertTriangle size={20} aria-hidden="true" /> Held back ({held.length})
             </h3>
             <p className="sched-muted">
-              These stay drafts, so staff cannot see them. Fix the reason, or tick a shift and write why it should publish anyway.
+              These stay drafts, so staff cannot see them. Fix the reason. Where there is a box to tick, you can write why the shift should publish anyway.
             </p>
             <ul className="sched-review-list">
               {held.map(({ shift, holds }) => {

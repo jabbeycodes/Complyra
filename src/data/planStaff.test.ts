@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { LocalApi, MemoryStore } from "./localApi";
 import { confirmingStaffIds, ispConfirmedLine, planForReadiness, planStaffLine, sheetForReadiness } from "./planStaff";
-import { houseStaffIdsBySite, staffAtHouse } from "./individualTransfer";
+import { assignedHouseIds, houseStaffIdsBySite, staffAtHouse } from "./individualTransfer";
 import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
 
@@ -176,4 +176,19 @@ test("T773: a person-level, ended or future assignment does not add anyone to th
     "2026-09-12",
   );
   assert.deepEqual(ids, { s1: ["now"], s2: [] });
+});
+
+test("a house's staff list and the shift picker agree on who is assigned there", () => {
+  const today = "2026-12-24";
+  const memberships = ["covers", "covers-one-person", "covered-before"].map((userId) => ({ userId, siteId: "home", expiresOn: null }));
+  const base = { siteId: "house", individualId: null, startsOn: "2026-01-01", endsOn: null };
+  const assignments = [
+    { ...base, userId: "covers" },
+    { ...base, userId: "covers-one-person", siteId: null, individualId: "person" },
+    { ...base, userId: "covered-before", endsOn: "2026-12-23" },
+  ];
+  const listed = houseStaffIdsBySite(["house"], memberships, assignments, today).house;
+  const offered = memberships.map((row) => row.userId).filter((id) => assignedHouseIds(assignments, id, today).includes("house"));
+  assert.deepEqual(listed, ["covers"]);
+  assert.deepEqual(offered, listed);
 });

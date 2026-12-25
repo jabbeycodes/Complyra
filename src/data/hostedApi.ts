@@ -248,6 +248,7 @@ import {
   cleanTransferReason,
   currentHouseStaffIds,
   houseStaffIdsBySite,
+  assignedHouseIds,
   transferReasonProblem,
   type HouseStaffAssignment,
   type HouseStaffMembership,
@@ -4280,6 +4281,7 @@ export class HostedApi implements ComplyraApi {
         siteName: membership.site_id
           ? (siteById[membership.site_id as string]?.name ?? null)
           : null,
+        assignedSiteIds: assignedHouseIds(houseStaff.assignments, membership.user_id as string, assignmentToday),
         expiresOn: membership.expires_on
           ? String(membership.expires_on).slice(0, 10)
           : null,
