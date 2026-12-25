@@ -79,7 +79,7 @@ import {
   type AppointmentDraft,
 } from "../data/appointments";
 import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
-import { openPrintable, printableWithin } from "../data/openFile";
+import { runPrintable, storedFile } from "../data/openFile";
 import { settleWithin } from "../data/settleWithin";
 import { planSignatureLine } from "../data/planSignatures";
 import { IMAGE_LIMIT_MS, imageDataUrlForPdf } from "../data/pdfImage";
@@ -463,12 +463,10 @@ export default function IndividualChart({
   // Overview content. Kept distinct from "Generate consultation", which is
   // appointment-scoped.
   async function printProfile(mode: "print" | "download" = "print") {
-    if (!workspace) return;
     printingHere();
-    const file = await printableWithin(makeProfile);
     // T600: report what really happened (printed or downloaded) so the
     // Overview can say so; a silent tap was the defect.
-    return openPrintable(file.name, file.blob, mode);
+    return (await runPrintable(mode, makeProfile, { toast: true }))?.outcome;
   }
 
   async function makeProfile() {
@@ -545,10 +543,14 @@ export default function IndividualChart({
     reportDescription: string,
     range: { from: string; to: string },
   ) {
-    if (!workspace || !isp.data) return;
     setError("");
+    await runPrintable(mode, () => makeShiftNotes(reportDescription, range), { toast: true });
+  }
+
+  async function makeShiftNotes(reportDescription: string, range: { from: string; to: string }) {
+    if (!workspace || !isp.data) return null;
     // T690: the chart holds the newest 30 notes; the printed range needs all of them.
-    const data = await printableWithin(() => api.getIspData(individualId, range));
+    const data = await api.getIspData(individualId, range);
     const generatedAt = new Date().toISOString();
     const printed = {
       from: range.from,
@@ -601,7 +603,7 @@ export default function IndividualChart({
       logoDataUrl: workspace.branding.logoUrl ?? null,
     });
     printingHere({ from, to });
-    await openPrintable(shiftNotesFileName(chartPerson.name, from, to), doc.output("blob") as Blob, mode);
+    return { name: shiftNotesFileName(chartPerson.name, from, to), blob: doc.output("blob") as Blob };
   }
 
   async function openFile(
@@ -610,9 +612,7 @@ export default function IndividualChart({
     mode: "download" | "print",
   ) {
     await run(async () => {
-      const file = await printableWithin(() => api.getChartFile({ type, id }));
-      if (!file) throw new Error("That file is not stored yet.");
-      await openPrintable(file.name, file.blob, mode);
+      await runPrintable(mode, () => api.getChartFile({ type, id }).then((file) => storedFile(file)), { toast: true });
     });
   }
 

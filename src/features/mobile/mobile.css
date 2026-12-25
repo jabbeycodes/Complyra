@@ -2068,7 +2068,8 @@ html:has(.msh-bottomnav-remnant) {
   margin-bottom: 8px;
 }
 
-.msh-msg-actions .msh-chip-button {
+.msh-msg-actions .msh-chip-button,
+.msh-row-actions .msh-chip-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
