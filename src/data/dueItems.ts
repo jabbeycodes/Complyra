@@ -413,7 +413,7 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
 }
 
 /** Alone-time hours that fall inside a block, mapped into the block timeline. */
-function aloneIntervalsInBlock(
+export function aloneIntervalsInBlock(
   windows: AloneTimeWindow[],
   blockStart: number,
   blockEnd: number,

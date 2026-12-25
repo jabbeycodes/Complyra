@@ -153,8 +153,12 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
-import { documentDateLabel, versionsOf } from "./features/documents/documentRecords";
-import DocumentFileActions, { EarlierNameNote } from "./features/documents/DocumentFileActions";
+import ExpiryNote from "./features/documents/ExpiryNote";
+import { readContentWarning } from "./features/documents/documentContent";
+import { FILED_DOCUMENT_KINDS } from "./data/documentFiling";
+import type { DocumentKind } from "./data/types";
+import { documentDateLabel, documentMatches, versionsOf } from "./features/documents/documentRecords";
+import DocumentFileActions, { ContentWarning, EarlierNameNote } from "./features/documents/DocumentFileActions";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
@@ -201,7 +205,7 @@ import SchedulingPage from "./features/scheduling/SchedulingPage";
 // MESSAGING: staff-to-staff internal messaging (auditors excluded by design).
 import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
-import { messageNoticeThreadId } from "./features/notifications/notify";
+import { messageNoticeThreadId, unreadBadgeText } from "./features/notifications/notify";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
@@ -1148,8 +1152,7 @@ function WorkspaceApp() {
     (p) =>
       (site === "All sites" || p.site === site) &&
       (status === "All statuses" || p.status === status) &&
-      // T572: the box says "Search documents or individuals", so both match.
-      `${p.name} ${p.person}`.toLowerCase().includes(query.toLowerCase()),
+      documentMatches(p, query, centralTodayIso()),
   );
   const selected = selectedId
     ? (data.requirements.find((r) => r.id === selectedId) ?? null)
@@ -1766,6 +1769,7 @@ function WorkspaceApp() {
           queueItems={personalItems}
           priorities={alertItems}
           notifications={notifications}
+          messageUnread={messageUnread}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
@@ -1915,7 +1919,10 @@ function WorkspaceApp() {
                       </span>
                     )}
                   {name === "Messages" && messageUnread > 0 && (
-                    <span className="nav-count">{messageUnread}</span>
+                    <span className="nav-count nav-count-unread">
+                      {unreadBadgeText(messageUnread)}
+                      <span className="sr-only"> unread</span>
+                    </span>
                   )}
                   {name === "Acknowledgments" &&
                     visiblePackets.some((p) =>
@@ -3039,7 +3046,7 @@ function WorkspaceApp() {
                         <Search size={17} />
                         <input
                           aria-label="Search documents"
-                          placeholder="Search documents or individuals…"
+                          placeholder="Search name, individual or expiry…"
                           value={query}
                           onChange={(e) => setQuery(e.target.value)}
                         />
@@ -3051,7 +3058,9 @@ function WorkspaceApp() {
                     {visiblePlans.length === 0 ? (
                       <Empty
                         title="No documents match your search"
-                        text="Try a different search, or clear the search and status filter to see every document."
+                        text={/expir/i.test(query)
+                          ? "Only documents with a recorded expiry date can be found this way. Clear the filters to see every document."
+                          : "Try a different search, or clear the search and status filter to see every document."}
                         mark="quiet"
                         actions={
                           <button
@@ -3077,6 +3086,7 @@ function WorkspaceApp() {
                             <th>Site</th>
                             <th>Version</th>
                             <th>Effective date</th>
+                            <th>Expiry date</th>
                             <th>Uploaded</th>
                             <th>Status</th>
                             <th />
@@ -3109,6 +3119,7 @@ function WorkspaceApp() {
                                   <span className="version">{p.version}</span>
                                 </td>
                                 <td>{documentDateLabel(p.effective)}</td>
+                                <td><ExpiryNote plan={p} /></td>
                                 <td>{documentDateLabel(p.uploadedAt)}</td>
                                 <td>
                                   <Badge status={p.status} />
@@ -3956,6 +3967,7 @@ function WorkspaceApp() {
             {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
             {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
+          <ExpiryNote plan={plan} />
           <EarlierNameNote plan={plan} />
           <DocumentFileActions key={plan.id} plan={plan} />
           {demoMode && !plan.hasFile && (
@@ -3978,7 +3990,10 @@ function WorkspaceApp() {
                 <div key={p.id}>
                   <span>
                     <strong>{p.version}</strong>
-                    <small>Effective {documentDateLabel(p.effective)}</small>
+                    <small>
+                      Effective {documentDateLabel(p.effective)}
+                      {p.expires ? ` · Expiry date ${documentDateLabel(p.expires)}` : ""}
+                    </small>
                   </span>
                   <Badge status={p.status} />
                 </div>
@@ -4051,6 +4066,9 @@ function WorkspaceApp() {
               await api.uploadDocument({
                 individualId: payload.individualId,
                 file: payload.file,
+                kind: payload.documentKind,
+                title: payload.documentTitle,
+                expiresOn: payload.expiresOn,
                 pageCount: payload.pageCount,
                 effectiveOn: payload.dueOn,
                 requirementTitle: payload.title,
@@ -4426,6 +4444,7 @@ function WorkspaceApp() {
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
+            messageCount={messageUnread}
             activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}
@@ -4468,6 +4487,9 @@ function CreateForm({
     dueOn: string;
     frequency: string;
     file?: File;
+    documentKind: DocumentKind;
+    documentTitle?: string;
+    expiresOn?: string;
     pageCount: number;
   }) => Promise<void>;
 }) {
@@ -4491,6 +4513,18 @@ function CreateForm({
   const [category, setCategory] = useState<Requirement["category"]>(
     "PCSP acknowledgments",
   );
+  // T785: every upload used to be filed as a PCSP whatever it was. The person says what it is.
+  const [documentKind, setDocumentKind] = useState<DocumentKind | "">("");
+  const [warning, setWarning] = useState<string | null>(null);
+  useEffect(() => {
+    setWarning(null);
+    if (!file || documentKind !== "pcsp") return;
+    let live = true;
+    void file.arrayBuffer()
+      .then((bytes) => readContentWarning({ kind: documentKind, name: "" }, new Uint8Array(bytes)))
+      .then((found) => { if (live) setWarning(found); });
+    return () => { live = false; };
+  }, [file, documentKind]);
   useEffect(() => {
     if (personId && !people.some((row) => row.id === personId)) {
       setPersonId(people[0]?.id ?? "");
@@ -4498,7 +4532,7 @@ function CreateForm({
   }, [personId, people]);
   return (
     <Modal
-      title={upload ? "Upload a PCSP" : "Create a requirement draft"}
+      title={upload ? "Add a document" : "Create a requirement draft"}
       onClose={onClose}
     >
       <p className="form-help">
@@ -4516,7 +4550,7 @@ function CreateForm({
           }
           const title = String(f.get("title")).trim();
           const source = upload
-            ? `${person?.name ?? ""} · PCSP upload`
+            ? `${person?.name ?? ""} · document upload`
             : String(f.get("source"));
           if (!siteName || !person) {
             setError("Choose a program site and an individual.");
@@ -4544,6 +4578,9 @@ function CreateForm({
               dueOn: String(f.get("due")),
               frequency: String(f.get("frequency")),
               file: file ?? undefined,
+              documentKind: documentKind || "other",
+              documentTitle: String(f.get("documentTitle") ?? "").trim() || undefined,
+              expiresOn: String(f.get("expires") ?? "") || undefined,
               pageCount,
             });
           } catch (err) {
@@ -4579,6 +4616,39 @@ function CreateForm({
               }}
             />
           </label>
+        )}
+        {upload && (
+          <label className="form-label">
+            What is this document?
+            <select
+              value={documentKind}
+              onChange={(e) => {
+                const kind = e.target.value as DocumentKind;
+                setDocumentKind(kind);
+                setCategory(kind === "pcsp" ? "PCSP acknowledgments" : "Required forms");
+              }}
+              required
+            >
+              <option value="">Choose…</option>
+              {FILED_DOCUMENT_KINDS.map((row) => (
+                <option key={row.value} value={row.value}>{row.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {upload && documentKind && documentKind !== "pcsp" && (
+          <label className="form-label">
+            Document name
+            <input name="documentTitle" required maxLength={180} placeholder="e.g. Photo consent" />
+          </label>
+        )}
+        {upload && warning && (
+          <>
+            <ContentWarning text={warning} />
+            <label className="document-content-confirm">
+              <input type="checkbox" required /> I checked. This file is the PCSP.
+            </label>
+          </>
         )}
         <div className="form-two">
           <label className="form-label">
@@ -4688,6 +4758,12 @@ function CreateForm({
             </select>
           </label>
         </div>
+        {upload && (
+          <label className="form-label">
+            Expiry date (leave blank if it has none)
+            <input type="date" name="expires" />
+          </label>
+        )}
         <div className="form-two">
           <label className="form-label">
             Source page

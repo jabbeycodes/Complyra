@@ -4,6 +4,7 @@ import { trainingAtCurrentHouse } from "../data/individualTransfer";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
 import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
+import AdmissionOwnerCard, { carePlanOwnerText, useAdmissionOwner } from "./ownership/AdmissionOwnerCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ChartSectionNav from "./ChartSectionNav";
 import "./chartRefresh.css";
@@ -223,6 +224,7 @@ export default function IndividualChart({
   // the dashboard). Shown to roles that can read every source it counts.
   const readinessOf = useIndividualReadiness();
   const showReadiness = session !== null && canViewIndividualReadiness(session.roleKey);
+  const admissionOwner = useAdmissionOwner(individualId, showReadiness);
 
   // Med cluster: the board's headline count is the countdown figure (the
   // same baseline-and-burn-down number the mobile MAR shows), and the PRN
@@ -344,6 +346,12 @@ export default function IndividualChart({
     const retry = window.setTimeout(() => scrollToSectionId(initialSection), 300);
     return () => window.clearTimeout(retry);
   }, [initialSection, individualId, stack, person]);
+  // "Add the goal" on the phone lands on an ISP section, and those only take
+  // their place once the plans are read.
+  const ispRead = isp.data !== null;
+  useEffect(() => {
+    if (ispRead && initialSection?.startsWith("chart-isp-")) scrollToSectionId(initialSection);
+  }, [ispRead, initialSection]);
 
   // T455: "Move to another house". After a move the chart reloads; if the
   // viewer no longer reads this person (their old house lost access), the
@@ -819,6 +827,7 @@ export default function IndividualChart({
         {showReadiness && (
           <IndividualReadinessPanel
             readiness={readinessOf(individualId)}
+            planOwner={carePlanOwnerText(admissionOwner.view)}
             canExclude={canEditCover(chartSession.roleKey)}
             onExclude={async (itemKey, reason) => {
               // Resolves only once the stored row is read back (T524). A
@@ -828,6 +837,9 @@ export default function IndividualChart({
               await refresh().catch(() => undefined);
             }}
           />
+        )}
+        {showReadiness && !archived && (
+          <AdmissionOwnerCard individualId={individualId} siteId={chartPerson.siteId} state={admissionOwner} />
         )}
         <CareScreeningSection key={individualId} individualId={individualId} pcspOnFile={Boolean(stack.carePlan)} />
         {!stack.carePlan && showReadiness && (
@@ -1519,8 +1531,7 @@ export default function IndividualChart({
             data={isp.data}
             api={api}
             runIsp={runIsp}
-            sessionUserId={chartSession.userId}
-            roleKey={chartSession.roleKey}
+            session={chartSession}
             canEnter={enterShiftNotes}
             canConfigure={configureIsp}
             canViewReadiness={
@@ -1534,6 +1545,7 @@ export default function IndividualChart({
                 overnightShiftStart: "22:00",
               },
             )}
+            staffed24h={workspace?.sites.find((site) => site.id === chartPerson.siteId)?.staffed24h !== false}
             defaultLocation={chartPerson.site}
             staffTitle={displayStaffTitle(chartSession.jobTitle, chartSession.roleKey)}
             staffName={chartSession.fullName}

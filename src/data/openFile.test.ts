@@ -217,6 +217,38 @@ describe("openFile print path (T29)", () => {
     }
   });
 
+  it("T785: a tab opened with the click shows it is preparing, then prints the file", () => {
+    let href = "about:blank";
+    const tab = { ...fakeTab(() => href), document: dom.window.document.implementation.createHTMLDocument(""), closed: false };
+    Object.defineProperty(tab, "location", { value: { get href() { return href; }, replace: (url: string) => { href = url; } } });
+    openResult = () => tab;
+    const early = mod.openPrintTab();
+    assert.deepEqual(opened, [""], "asked for while the click still counts");
+    assert.match(tab.document.body.textContent ?? "", /Preparing your document/);
+    Object.defineProperty(tab, "document", { value: { readyState: "complete" } });
+    assert.equal(mod.printBlob("Plan.pdf", pdf(), early), "print");
+    assert.equal(href, "blob:test/1");
+    assert.deepEqual(opened, [""], "no second tab");
+    mock.timers.tick(200);
+    assert.equal(frames().length, 0);
+  });
+
+  it("T785: a refused or closed print tab says so and never prints through a hidden frame", () => {
+    openResult = () => null;
+    assert.equal(mod.printBlob("Plan.pdf", pdf(), mod.openPrintTab()), "blocked");
+    assert.equal(mod.printBlob("Plan.pdf", pdf(), { closed: true } as Window), "closed");
+    assert.equal(frames().length, 0);
+    assert.deepEqual(created, []);
+    assert.match(mod.printableDoneMessage("print", "blocked"), /^Nothing was printed\. .*blocked.*Download/);
+    assert.match(mod.printableDoneMessage("print", "closed"), /^Nothing was printed\. .*closed/);
+  });
+
+  it("T785: no tab is opened where PDFs can only be downloaded", () => {
+    setPdfViewer(false);
+    assert.equal(mod.openPrintTab(), undefined);
+    assert.deepEqual(opened, []);
+  });
+
   it("says what really happened", () => {
     assert.equal(mod.printableDoneMessage("download", "download"), "Downloaded.");
     assert.match(mod.printableDoneMessage("print", "print"), /^Opened for printing\. If no print window appeared, print from the page that opened\.$/);

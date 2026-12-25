@@ -520,6 +520,14 @@ export default function IspConfigurationWorkspace({
   );
 }
 
+/** What a task's link is called in each section; staff see the same word. */
+const BELONGS_TO: Record<DraftTask["section"], { label: string; hint: string }> = {
+  outcome: { label: "Goal or outcome", hint: "What this task works toward" },
+  protocol: { label: "Protocol", hint: "The protocol this step is from" },
+  behavior: { label: "Behavior", hint: "The behavior being tracked" },
+  standing_order: { label: "Order", hint: "The order this task is from" },
+};
+
 function TaskRow({
   task,
   editable,
@@ -538,9 +546,13 @@ function TaskRow({
     return (
       <div className="isp-config-task" data-readonly="true">
         <div className="isp-config-task-title">
-          {task.groupTitle && <span className="doc-hint">{task.groupTitle} · </span>}
           <strong>{task.title}</strong>
         </div>
+        <p className="doc-hint">
+          {task.groupTitle.trim()
+            ? `${BELONGS_TO[task.section].label}: ${task.groupTitle}`
+            : "No goal recorded for this task"}
+        </p>
         <p className="doc-hint">
           {ISP_SCALES[task.scaleKey].name} · {ISP_FREQUENCY_LABELS[task.frequency]}
           {task.measureTarget ? ` · Target: ${task.measureTarget}` : ""}
@@ -555,11 +567,11 @@ function TaskRow({
       <legend className="sr-only">{label}</legend>
       <div className="isp-config-task-grid">
         <label>
-          Belongs to
+          {BELONGS_TO[task.section].label}
           <input
             value={task.groupTitle}
             onChange={(e) => onPatch({ groupTitle: e.target.value })}
-            placeholder="Outcome, protocol or behavior"
+            placeholder={BELONGS_TO[task.section].hint}
           />
         </label>
         <label className="isp-config-span">

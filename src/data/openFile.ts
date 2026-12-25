@@ -152,18 +152,45 @@ function printInFrame(url: string) {
 }
 
 /**
+ * T785: open the print tab while the click still counts. A browser refuses a
+ * tab asked for more than a few seconds after the click, so a file that was
+ * slow to fetch fell back to the hidden frame, which left the app stuck under
+ * a print dialog nobody could see. The tab says what it is waiting for.
+ * Returns null when the browser refused it, undefined where none is needed.
+ */
+export function openPrintTab(): Window | null | undefined {
+  if (isNativeApp() || navigator.pdfViewerEnabled === false) return undefined;
+  const tab = window.open("", "_blank");
+  if (tab) {
+    tab.document.title = "Preparing your document";
+    tab.document.body.textContent = "Preparing your document for printing…";
+    tab.document.body.style.cssText = "margin:3rem;font:1.25rem sans-serif;color:#241e18;background:#fff";
+  }
+  return tab;
+}
+
+/** What became of a print: "blocked" and "closed" mean there is no print tab, so nothing printed. */
+export type PrintOutcome = "print" | "download" | "blocked" | "closed";
+
+/**
  * Print a PDF without leaving the app's tab under the print dialog.
  * Returns "download" when the browser can only download PDFs (the file
  * was downloaded under its name for the person to print from there).
+ * Pass the tab from openPrintTab() when the file is made after the click.
  */
-export function printBlob(name: string, blob: Blob): "print" | "download" {
+export function printBlob(name: string, blob: Blob): "print" | "download";
+export function printBlob(name: string, blob: Blob, early: Window | null | undefined): PrintOutcome;
+export function printBlob(name: string, blob: Blob, early?: Window | null): PrintOutcome {
   endPrintSession();
+  if (early === null) return "blocked";
+  if (early?.closed) return "closed";
   if (typeof navigator !== "undefined" && navigator.pdfViewerEnabled === false) {
     downloadBlob(name, blob);
     return "download";
   }
   const url = URL.createObjectURL(blob);
-  const tab = window.open(url, "_blank");
+  early?.location.replace(url);
+  const tab = early ?? window.open(url, "_blank");
   if (tab) printInTab(tab, url);
   else printInFrame(url);
   return "print";
@@ -176,8 +203,14 @@ export async function pdfPageCount(blob: Blob): Promise<number | null> {
 }
 
 /** The confirmation line for a Download / Print button, by what really happened. */
-export function printableDoneMessage(mode: "download" | "print", outcome: "print" | "download") {
+export function printableDoneMessage(mode: "download" | "print", outcome: PrintOutcome) {
   if (mode === "download") return "Downloaded.";
+  if (outcome === "blocked") {
+    return "Nothing was printed. Your browser blocked the print page. Allow pop-ups for this site and press Print again, or press Download and print the saved file.";
+  }
+  if (outcome === "closed") {
+    return "Nothing was printed. The print page was closed before the document was ready. Press Print to try again.";
+  }
   return outcome === "print"
     ? "Opened for printing. If no print window appeared, print from the page that opened."
     : "Downloaded — this browser saves PDFs instead of showing them, so print it from the downloaded file.";
@@ -194,13 +227,16 @@ export function printableDoneMessage(mode: "download" | "print", outcome: "print
  * is thrown AND toasted — the caller's error line may be scrolled out of
  * view, and a Print tap must never look dead.
  */
+export function openPrintable(name: string, blob: Blob, mode: "download" | "print"): Promise<"print" | "download">;
+export function openPrintable(name: string, blob: Blob, mode: "download" | "print", early: Window | null | undefined): Promise<PrintOutcome>;
 export async function openPrintable(
   name: string,
   blob: Blob,
   mode: "download" | "print",
-): Promise<"print" | "download"> {
+  early?: Window | null,
+): Promise<PrintOutcome> {
   if (!isNativeApp()) {
-    if (mode === "print") return printBlob(name, blob);
+    if (mode === "print") return printBlob(name, blob, early);
     downloadBlob(name, blob);
     return "download";
   }

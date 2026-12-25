@@ -8,10 +8,12 @@
  * between the two surfaces. Pure functions so the wording and the
  * picker rules are unit-tested without rendering.
  */
-import type {
-  MessageContact,
-  MessageThreadDetail,
-  MessageThreadView,
+import {
+  unreadTotal,
+  unreadTotalText,
+  type MessageContact,
+  type MessageThreadDetail,
+  type MessageThreadView,
 } from "../../data/messaging";
 import { canSendText } from "../messaging/composer";
 
@@ -35,9 +37,7 @@ export function threadUnreadText(thread: MessageThreadView): string | null {
 
 /** Total unread across the visible threads (the list header summary). */
 export function totalUnreadText(threads: MessageThreadView[]): string | null {
-  const total = threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
-  if (total === 0) return null;
-  return `${total} unread message${total === 1 ? "" : "s"}`;
+  return unreadTotalText(unreadTotal(threads));
 }
 
 /** Person search for the compose picker: name or role, case-insensitive. */

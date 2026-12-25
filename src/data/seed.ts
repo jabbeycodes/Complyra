@@ -192,6 +192,9 @@ export interface LocalDatabase {
   // THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers —
   // all created through use after go-live.
   gerReports: GerReport[];
+  // T777: named ISP admission owners and event follow-up owners, append-only
+  // (mirror of public.ownership_assignments). Optional so older saves load.
+  ownershipAssignments?: import("./ownership").OwnershipAssignment[];
   behaviorPlans: BehaviorPlan[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];

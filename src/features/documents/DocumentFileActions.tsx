@@ -7,7 +7,7 @@
  * hosted). The stored PDF is handed over as it is, so it prints on white.
  */
 import { useState } from "react";
-import { Eye, FileText, Info } from "lucide-react";
+import { Eye, FileText, Info, TriangleAlert } from "lucide-react";
 import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import { useData } from "../../data/DataProvider";
 import { openBlob } from "../../data/openFile";
@@ -15,7 +15,9 @@ import { hasPermission } from "../../data/permissions";
 import type { Plan } from "../../domain";
 import { isNativeApp } from "../../mobile/native";
 import DocumentPreviewDialog, { watermarkText } from "../candidates/DocumentPreviewDialog";
+import { readContentWarning } from "./documentContent";
 import { documentFileName, earlierNameInTitle } from "./documentRecords";
+import ExpiryNote from "./ExpiryNote";
 import "./chartDocuments.css";
 
 export default function DocumentFileActions({ plan }: { plan: Plan }) {
@@ -36,7 +38,8 @@ export default function DocumentFileActions({ plan }: { plan: Plan }) {
   async function load() {
     const blob = await api.getDocumentFile(plan.id);
     if (!blob) throw new Error("This file could not be opened. Try again, or ask your administrator for access.");
-    return { name, blob };
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return { name, blob, bytes, note: await readContentWarning(plan, bytes) };
   }
 
   async function open() {
@@ -66,15 +69,26 @@ export default function DocumentFileActions({ plan }: { plan: Plan }) {
           watermark={preview}
           fullScreen
           onClose={() => setPreview(null)}
+          details={<ExpiryNote plan={plan} />}
           load={async () => {
-            const { blob } = await load();
+            const { blob, bytes, note } = await load();
             return {
-              bytes: new Uint8Array(await blob.arrayBuffer()), contentType: blob.type || "application/pdf", fileName: name,
+              bytes, contentType: blob.type || "application/pdf", fileName: name,
+              warning: note && <ContentWarning text={note} />,
             };
           }}
         />
       )}
     </div>
+  );
+}
+
+/** T785: the file does not read like the document it is filed as. */
+export function ContentWarning({ text }: { text: string }) {
+  return (
+    <p className="document-content-warning" role="alert">
+      <TriangleAlert size={20} aria-hidden="true" /> {text}
+    </p>
   );
 }
 

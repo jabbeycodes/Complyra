@@ -73,8 +73,10 @@ test("all notification types are known contract types", () => {
   // write, which used to show as their raw code.
   // 87: staff certificate uploads add certificate.submitted, .approved and
   // .rejected, written by the submit and decide functions.
-  // 89: the two leave carryover notices (your hours carried; HR, a run is due).
-  assert.equal(NOTIFICATION_TYPES.length, 89);
+  // 88: T777 adds admission.owner_assigned, written by the database when an
+  // Individual's ISP admission owner is named.
+  // 90: the two leave carryover notices (your hours carried; HR, a run is due).
+  assert.equal(NOTIFICATION_TYPES.length, 90);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

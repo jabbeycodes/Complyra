@@ -1,3 +1,4 @@
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -297,6 +298,8 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  unreadTotal,
+  validateGroupName,
   CONVERSATION_START_FAILED,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
@@ -633,6 +636,13 @@ import {
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import {
+  admissionOwnerFromRow,
+  canChooseAdmissionOwner,
+  gerHandoffFromRow,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+} from "./ownership";
 import {
   behaviorPlanFromRow,
   buildBehaviorPlanRow,
@@ -3160,6 +3170,18 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = await this.requireSession();
+    this.assertMessaging(session);
+    // T783: threads have no UPDATE policy; the RPC checks membership and the
+    // kind of group, and writes the note and the Activity entry with it.
+    const { error } = await this.client.rpc("rename_message_thread", {
+      p_thread_id: threadId,
+      p_name: validateGroupName(name),
+    });
+    throwMessagingIf(error, "Couldn't rename that group. Please try again.");
+  }
+
   async hideMessageThread(threadId: string) {
     const session = await this.requireSession();
     this.assertMessaging(session);
@@ -3215,8 +3237,7 @@ export class HostedApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
-    const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    return unreadTotal(await this.listMessageThreads());
   }
 
   /**
@@ -4379,6 +4400,8 @@ export class HostedApi implements ComplyraApi {
             individualId: individual.id,
             uploadedAt: version.createdAt ?? null,
             hasFile: Boolean(version.storagePath),
+            kind: document.kind,
+            ...planExpiry(version, document.kind, individualProfiles.get(individual.id)),
           } satisfies Plan,
         ];
       }),
@@ -4643,15 +4666,19 @@ export class HostedApi implements ComplyraApi {
       .eq("id", input.individualId)
       .single();
     throwIf(personError, "Individual not found.");
-    const title = input.title || `${individual!.full_name} · PCSP 2026`;
+    const filed = filedDocumentAs(input, individual!.full_name);
+    const title = filed.title;
+    const kind = hostedDocumentKind(filed.kind);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let documentId: string;
     const { data: existing } = await this.client
       .from("documents")
-      .select("id")
+      .select("id, title, kind")
       .eq("individual_id", individual!.id)
       .eq("title", title)
       .maybeSingle();
     if (existing?.id) {
+      assertSameKind(existing as Pick<DocumentRecord, "title" | "kind">, kind);
       documentId = existing.id;
     } else {
       const { data: created, error: createError } = await this.client
@@ -4660,7 +4687,7 @@ export class HostedApi implements ComplyraApi {
           agency_id: session.agencyId,
           individual_id: individual!.id,
           title,
-          kind: input.kind ?? "pcsp",
+          kind,
         })
         .select("id")
         .single();
@@ -14084,6 +14111,35 @@ export class HostedApi implements ComplyraApi {
       updated.id,
     );
     return updated;
+  }
+
+  // T777: the database holds the rules, the record and the notices
+  // (20261224170000); its plain refusals are passed through as written.
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("ger_handoff", { p_ger_id: id });
+    throwIf(error, "Could not load who was told about this report.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("admission_owner", { p_individual_id: individualId });
+    throwIf(error, "Could not load the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = await this.requireSession();
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    const { data, error } = await this.client.rpc("set_admission_owner", {
+      p_individual_id: individualId,
+      p_owner_user_id: ownerUserId,
+    });
+    throwIf(error, "Could not save the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
   }
 
   async deleteGerReport(id: string): Promise<void> {

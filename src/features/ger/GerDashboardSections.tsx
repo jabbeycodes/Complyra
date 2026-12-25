@@ -9,6 +9,7 @@ import {
   gerOverdueText,
   type GerReport,
 } from "../../data/ger";
+import { gerOwnerText } from "../../data/ownership";
 
 /**
  * Overview dashboard sections for event reports: what is waiting for a
@@ -61,6 +62,7 @@ export default function GerDashboardSections({
 
   const awaitingReview = scopedReports.filter((r) => r.status === "submitted");
   const followUp = scopedReports.filter((r) => gerNeedsFollowUp(r));
+  const unassigned = followUp.filter((r) => !gerOwnerText(r, workspace).assigned).length;
 
   if (awaitingReview.length === 0 && followUp.length === 0) return null;
 
@@ -95,7 +97,7 @@ export default function GerDashboardSections({
         <section className="panel ger-dashboard-panel">
           <div className="panel-heading">
             <h2>Event report (GER) follow-up</h2>
-            <span className="muted">{followUp.length} open</span>
+            <span className="muted">{`${followUp.length} open${unassigned ? ` · ${unassigned} not assigned` : ""}`}</span>
           </div>
           <ul className="record-list">
             {followUp.map((report) => {
@@ -113,6 +115,7 @@ export default function GerDashboardSections({
                         ? ` · due ${report.resolutionDueOn}`
                         : ""}
                       {gerOverdueText(report, undefined, ["followUp", "close"])}
+                      {` · ${gerOwnerText(report, workspace).text}`}
                     </span>
                   </EventReportSource>
                   <Badge

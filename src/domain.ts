@@ -58,6 +58,11 @@ export interface Plan {
   uploadedAt?: string | null;
   /** T675: whether the original file is stored with this version (some older records hold details only). */
   hasFile?: boolean;
+  /** T785: what the document was filed as. */
+  kind?: import("./data/types").DocumentKind;
+  /** T785: when it expires (ISO day), and whether that is its own date or the chart's plan end date. */
+  expires?: string | null;
+  expiresFrom?: "document" | "chart";
 }
 export const DEMO_DATE = "2026-09-11";
 export const categories: Category[] = [
