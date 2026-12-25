@@ -63,7 +63,7 @@ for (const width of [320, 360, 390]) {
     test("About this workspace, the week chips and the Settings and Help lists are 48px", async ({ page }) => {
       await signIn(page);
       await open(page, "settings");
-      await expectFingerSized(page, ".settings-section .disclosure-trigger", 6);
+      await expectFingerSized(page, ".settings-section > .disclosure > .disclosure-trigger", 6);
       await expectFingerSized(page, ".demo-strip button", 1);
       await open(page, "help");
       await expectFingerSized(page, ".help-toc a", 6);
