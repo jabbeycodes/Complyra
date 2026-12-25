@@ -5,8 +5,8 @@ import { useData } from "../../data/DataProvider";
 import { createHrStore } from "../../data/hrStore";
 import { hrShiftSpanProblem, type HrShift, type HrTimeOffRequest } from "../../data/hr";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
-import { createOpenShiftStore } from "../../data/openShiftStore";
-import { cancelPostingQuestion, postedNotice, type HrOpenShift } from "../../data/openShifts";
+import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
+import { cancelPostingQuestion, type HrOpenShift } from "../../data/openShifts";
 import { useOperatingRules, useOvertimeLines } from "../employeeHub/useOvertimeLines";
 import { Modal } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -484,23 +484,17 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     setError("");
     setNotice("");
     try {
-      const posted = openShiftStoreFor(session);
-      const id = await posted.postOpenShift({
-        siteId,
-        kind: "temporary",
-        audience: "site",
-        title: shift.title || "Coverage",
-        startsAt: shift.startsAt,
-        endsAt: shift.endsAt,
-        pickupMode: "first_come",
-        slots: 1,
-        notes: "Posted from the house dashboard.",
-      });
-      const reached = postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null);
-      // The posting now stands for these hours; the empty row would double it.
-      const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
-      const cleared = await store.updateShift(shift.id, { status: "cancelled" }).then(() => true, () => false);
-      setNotice(cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`);
+      setNotice(
+        await offerHoursToStaff({
+          store: openShiftStoreFor(session),
+          hrStore: createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }),
+          siteId,
+          startsAt: shift.startsAt,
+          endsAt: shift.endsAt,
+          title: shift.title,
+          emptyRowId: shift.id,
+        }),
+      );
       await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
     } catch (err) {
       setError((err as Error).message || "Could not post this shift.");
@@ -545,19 +539,15 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       const times = draftTimes;
       if (draft.staffId === "__open__") {
         if (draft.shiftId) throw new Error("Take this person off before posting the shift as open.");
-        const posted = openShiftStoreFor(session);
-        const id = await posted.postOpenShift({
-          siteId,
-          kind: "temporary",
-          audience: "site",
-          title: "Coverage",
-          startsAt: times.startsAt,
-          endsAt: times.endsAt,
-          pickupMode: "first_come",
-          slots: 1,
-          notes: "Posted from the house dashboard.",
-        });
-        setNotice(postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null));
+        setNotice(
+          await offerHoursToStaff({
+            store: openShiftStoreFor(session),
+            hrStore: createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }),
+            siteId,
+            startsAt: times.startsAt,
+            endsAt: times.endsAt,
+          }),
+        );
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
         const reason = draft.reason.trim();

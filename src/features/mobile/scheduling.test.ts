@@ -7,6 +7,7 @@ import {
   accountabilityLine,
   approvedTimeOffCovering,
   noOpenShiftsText,
+  offeredSummary,
   openWeek,
   pickYourShift,
   shiftCentralDateSpan,
@@ -435,4 +436,30 @@ test("with none open the line says so, and never claims it when postings were no
   const unread = week({ hours: HOURS, postings: null });
   assert.deepEqual(unread.notCovered, []);
   assert.match(say(unread, false), /could not check every open shift/);
+});
+
+test("open but never offered is told apart from open and claimable", () => {
+  assert.equal(offeredSummary(week({})), null);
+  assert.equal(
+    offeredSummary(week({ shifts: [shift({ id: "row" })] })),
+    "1 shift has not been offered to staff, so nobody can claim it yet.",
+  );
+  assert.equal(offeredSummary(week({ postings: [posting({})] })), "1 shift is offered to staff in Open Shifts.");
+  assert.equal(
+    offeredSummary(week({ shifts: [shift({ id: "a" }), shift({ id: "b" })], postings: [posting({})] })),
+    "1 shift is offered to staff in Open Shifts. 2 shifts have not been offered to staff, so nobody can claim them yet.",
+  );
+});
+
+test("offering uncovered hours moves them from not covered to a posting", () => {
+  const before = week({ hours: HOURS, shifts: [shift({ staffId: "p1" })] });
+  const gap = before.notCovered[0];
+  const after = week({
+    hours: HOURS,
+    shifts: [shift({ staffId: "p1" })],
+    postings: [posting({ startsAt: gap.startsAt, endsAt: gap.endsAt })],
+  });
+  assert.equal(before.items.length, 0);
+  assert.equal(after.items.length, 1);
+  assert.equal(after.notCovered.length, before.notCovered.length - 1);
 });

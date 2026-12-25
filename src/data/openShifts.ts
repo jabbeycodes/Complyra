@@ -134,6 +134,53 @@ export function postedNotice(candidates: OpenShiftCandidate[] | null): string {
     : `Posted. ${able} ${able === 1 ? "person" : "people"} can take it or bid on it from Open Shifts.`;
 }
 
+/**
+ * What the empty "Available to you" list says. Scheduling can show uncovered
+ * hours, unfilled rows and this person's own postings; none of them are
+ * theirs to take, so the empty list says which it is.
+ */
+export function nothingAvailableText(input: {
+  /** Postings a rule keeps this person from taking, listed below with why. */
+  blocked: number;
+  /** This person's own postings still open, listed under "Your postings". */
+  ownOpen: number;
+  canPost: boolean;
+}): { title: string; text: string } {
+  const { blocked, ownOpen, canPost } = input;
+  const title = blocked + ownOpen > 0 ? "Nothing you can take right now" : "No open shifts right now";
+  const parts: string[] = [];
+  if (ownOpen > 0) {
+    parts.push(
+      `You posted ${ownOpen} ${ownOpen === 1 ? "shift that is" : "shifts that are"} still open. Staff who can take ${ownOpen === 1 ? "it see it" : "them see them"} here; you see who answered under Your postings.`,
+    );
+  }
+  if (blocked > 0) parts.push("The shifts below are open, with the reason you can't take each one.");
+  if (parts.length === 0) {
+    parts.push(
+      canPost
+        ? "Hours that read “Not covered” or “Open, not offered to staff” on Scheduling appear here only after someone offers them."
+        : "When a manager posts coverage you can take, it shows here and you get a notification.",
+    );
+  }
+  return { title, text: parts.join(" ") };
+}
+
+/** What offering hours to staff does, for the confirmation before it happens. */
+export function offerHoursQuestion(when: string, siteName: string): {
+  title: string; body: string; points: string[]; confirmLabel: string; cancelLabel: string;
+} {
+  return {
+    title: "Offer this shift to staff?",
+    body: `${siteName}, ${when}`,
+    points: [
+      "Staff with the signed in-home training for this house are notified and can take it from Open Shifts.",
+      "The first person to take it gets it. Anyone it would put into overtime sends a bid for a manager to approve.",
+    ],
+    confirmLabel: "Yes, offer it",
+    cancelLabel: "Not now",
+  };
+}
+
 /** The same blocker said about someone else, for the manager's list. */
 export function candidateReason(row: Pick<OpenShiftCandidate, "blocker" | "wouldBeOvertime">): string {
   if (!row.blocker) return row.wouldBeOvertime ? "Can bid: would be overtime, so you approve it" : "Can take it";
