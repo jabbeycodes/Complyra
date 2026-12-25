@@ -370,7 +370,7 @@ test("Dec 23 unread, phone: searching and clearing keeps unread; opening clears 
   const row = page.locator(".msh-list .msh-row").filter({ hasText: UNREAD_TITLE });
   const stillUnread = async () => {
     await expect(row.getByText("Unread · 1", { exact: true })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText("1 unread message", { exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByText("1 unread message", { exact: true })).toBeVisible();
     await expect(threadTitle(page)).toHaveCount(0);
   };
   await stillUnread();
