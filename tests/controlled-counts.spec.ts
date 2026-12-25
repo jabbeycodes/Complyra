@@ -75,20 +75,19 @@ test("desktop: only the home with controlled medications shows counts owed", asy
   await page.evaluate((id) => { location.hash = `#/sites/${id}`; }, CEDAR);
   await expect(page.getByRole("heading", { name: "Cedar House" }).first()).toBeVisible();
   await expect(page.getByText(/controlled counts missed/).first()).toBeVisible();
-  await page.screenshot({ path: "test-results/desktop-cedar.png", fullPage: true });
 
   await page.evaluate((id) => { location.hash = `#/sites/${id}`; }, WILLOW);
   await expect(page.getByRole("heading", { name: "Willow House" }).first()).toBeVisible();
   await expect(page.getByText("Loading due items…")).toHaveCount(0);
-  await expect(page.getByText(/controlled (medication )?count/i)).toHaveCount(0);
-  await page.screenshot({ path: "test-results/desktop-willow.png", fullPage: true });
+  // Not the menu entry: the Due items and the flags on the page itself.
+  await expect(page.getByText(/controlled counts? missed|controlled medication count|count is off/i)).toHaveCount(0);
 
   // The address names the home, so the page opens on it and not on the first.
   await page.evaluate((id) => { location.hash = `#/controlled-counts/${id}`; }, WILLOW);
   await expect(page.getByText("Nothing to count")).toBeVisible();
-  await expect(page.getByLabel("Home", { exact: true })).toHaveValue(WILLOW);
+  await expect(page.getByRole("combobox", { name: "Home", exact: true })).toHaveValue(WILLOW);
   await expect(page.getByRole("heading", { name: /Missed/ })).toHaveCount(0);
-  await page.getByLabel("Home", { exact: true }).selectOption(CEDAR);
+  await page.getByRole("combobox", { name: "Home", exact: true }).selectOption(CEDAR);
   await expect(page).toHaveURL(new RegExp(`#/controlled-counts/${CEDAR}$`));
   await expect(page.getByRole("heading", { name: "Missed in the last 7 days" })).toBeVisible();
 });
@@ -110,7 +109,6 @@ test("phone: Up next asks for a count only at the home with controlled medicatio
   if (await homePickerShown(page)) await page.getByRole("button", { name: /Cedar House/ }).first().click();
   const upNext = page.locator(".msh-upnext");
   await expect(upNext.getByText(/controlled counts missed/)).toBeVisible();
-  await page.screenshot({ path: "test-results/phone-cedar.png", fullPage: true });
   await upNext.getByText(/controlled counts missed/).click();
   await expect(page).toHaveURL(new RegExp(`#/controlled-counts/${CEDAR}$`));
   await expect(page.getByRole("heading", { name: "Missed in the last 7 days" })).toBeVisible();
@@ -118,7 +116,6 @@ test("phone: Up next asks for a count only at the home with controlled medicatio
 
   await page.evaluate((id) => { location.hash = `#/controlled-counts/${id}`; }, WILLOW);
   await expect(page.getByText("Nothing to count")).toBeVisible();
-  await page.screenshot({ path: "test-results/phone-willow-count.png", fullPage: true });
 });
 
 test("phone: Up next at a home with no controlled medications has no count", async ({ page }) => {
@@ -130,7 +127,6 @@ test("phone: Up next at a home with no controlled medications has no count", asy
   // The home's own work has loaded, and none of it is a count.
   await expect(upNext.locator("button").nth(1)).toBeVisible();
   await expect(page.getByText(/controlled/i)).toHaveCount(0);
-  await page.screenshot({ path: "test-results/phone-willow.png", fullPage: true });
 });
 
 test("a discrepancy notice opens the home it is about, on a phone and at a desk", async ({ page }) => {
@@ -151,7 +147,7 @@ test("a discrepancy notice opens the home it is about, on a phone and at a desk"
   await page.locator(".notif-bell").click();
   await page.locator(".notif-list > li").filter({ hasText: "Controlled count is off" }).getByRole("button").first().click();
   await expect(page).toHaveURL(new RegExp(`#/controlled-counts/${WILLOW}$`));
-  await expect(page.getByLabel("Home", { exact: true })).toHaveValue(WILLOW);
+  await expect(page.getByRole("combobox", { name: "Home", exact: true })).toHaveValue(WILLOW);
   await expect(page.getByRole("heading", { name: "1 open discrepancy" })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -167,3 +167,15 @@
     flex: 1 1 100%;
   }
 }
+/* On the chart, beside the script line: same size and weight. */
+.cc-counted {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0;
+  font-weight: 500;
+}
+.cc-counted svg {
+  flex: none;
+  margin-top: 0.25em;
+}
