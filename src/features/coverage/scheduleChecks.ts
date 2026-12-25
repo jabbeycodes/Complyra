@@ -26,6 +26,13 @@
 import { addIsoDays, chicagoWallClock, sundayOnOrBefore } from "./coverageWeek";
 import { weeklyHoursStatus } from "../../data/hr";
 import type { OvertimeLines } from "../../data/rules";
+import {
+  CORRECTION_NOTE_LABEL,
+  NOT_READY_NOTE_LABEL,
+  OUTSIDE_NOTE_LABEL,
+  UNCHECKED_NOTE_LABEL,
+  shiftHasEnded,
+} from "../../data/shiftSafeguards";
 
 export interface CheckShift {
   id: string;
@@ -42,7 +49,7 @@ export interface ApprovedLeave {
   dates: string[];
 }
 
-export type CheckReasonKind = "overtime" | "uncleared" | "time_off" | "not_ready" | "unchecked";
+export type CheckReasonKind = "overtime" | "uncleared" | "time_off" | "not_ready" | "unchecked" | "outside" | "correction";
 
 export interface AssignmentCheck {
   /** Hard stops: the shift cannot be saved as is. */
@@ -60,6 +67,11 @@ export interface UnreadChecks {
   shifts: boolean;
   timeOff: boolean;
   clearance: boolean;
+  /**
+   * The shift has ended: only a double booking is checked on a correction
+   * (checkAssignment), so only the other shifts have to be read.
+   */
+  correction?: boolean;
 }
 
 /** The refusal when a check could not be read; null when all of them were. */
@@ -69,8 +81,8 @@ export function unreadChecksMessage(
 ): string | null {
   const names = [
     unread.shifts && "other shifts",
-    unread.timeOff && "approved time off",
-    unread.clearance && "training clearance",
+    !unread.correction && unread.timeOff && "approved time off",
+    !unread.correction && unread.clearance && "training clearance",
   ].filter((name): name is string => Boolean(name));
   if (names.length === 0) return null;
   const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
@@ -143,6 +155,10 @@ export function checkAssignment(input: {
    * manager's reason as NOT READY — it is never treated as READY.
    */
   notReady?: readonly string[] | null;
+  /** Why this person needs a reason to work at this house (outsideHouseNote); null = its own staff. */
+  outsideNote?: string | null;
+  /** The shift has ended: the one question is why the record changes. */
+  correction?: boolean;
 }): AssignmentCheck {
   const others = input.agencyShifts.filter((shift) => shift.id !== input.shiftId);
   const blockers: string[] = [];
@@ -174,6 +190,17 @@ export function checkAssignment(input: {
     );
   }
 
+  if (input.correction) {
+    return {
+      blockers,
+      needsReason: [
+        { kind: "correction", text: "This shift has already ended. Write why the record is being corrected. It is kept in the activity log." },
+      ],
+      warnings,
+      weekHours,
+    };
+  }
+
   const leave = input.approvedLeave.find((row) => row.staffId === input.staffId && row.dates.includes(date));
   if (leave) {
     needsReason.push({
@@ -187,6 +214,10 @@ export function checkAssignment(input: {
       kind: "uncleared",
       text: `${input.staffName} is not cleared to work alone yet. A manager's reason is required to schedule them.`,
     });
+  }
+
+  if (input.outsideNote) {
+    needsReason.push({ kind: "outside", text: `${input.staffName}: ${input.outsideNote}` });
   }
 
   if (input.notReady === null) {
@@ -210,8 +241,10 @@ const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
   overtime: "Overtime reason",
   uncleared: "Not-cleared override",
   time_off: "Working approved time off",
-  not_ready: "Published while NOT READY",
-  unchecked: "Published before readiness was checked",
+  not_ready: NOT_READY_NOTE_LABEL,
+  unchecked: UNCHECKED_NOTE_LABEL,
+  outside: OUTSIDE_NOTE_LABEL,
+  correction: CORRECTION_NOTE_LABEL,
 };
 
 /** What a shift's notes carry when a scheduler overrode a check. */
@@ -262,12 +295,23 @@ export function planBulkRows<T extends BulkRow>(input: {
    * floor by a bulk fill.
    */
   readinessOf?: (staffId: string) => readonly string[] | null;
+  /** Someone who would need a reason to work at this house is left out. */
+  outsideNoteOf?: (staffId: string) => string | null;
+  now?: Date;
 }): { keep: T[]; skipped: { row: T; why: string }[] } {
   const keep: T[] = [];
   const skipped: { row: T; why: string }[] = [];
   const placed: CheckShift[] = [...input.agencyShifts];
   for (const row of input.rows) {
     const name = input.nameOf(row.staffId);
+    if (shiftHasEnded(row.endsAt, input.now)) {
+      skipped.push({ row, why: "the shift has already ended" });
+      continue;
+    }
+    if (input.outsideNoteOf?.(row.staffId)) {
+      skipped.push({ row, why: `${name} is not assigned to this house` });
+      continue;
+    }
     if (input.unclearedIds.has(row.staffId)) {
       skipped.push({ row, why: `${name} is not cleared to work alone` });
       continue;

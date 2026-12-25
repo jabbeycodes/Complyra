@@ -12,7 +12,7 @@ const session = { userId: "u1", agencyId: "a1", roleKey: "dsp", siteId: "h1" } a
 describe("MobileTimeClock house phone clock", () => {
   it("shows the house kiosk message and no button when the home has it off", () => {
     const html = renderToStaticMarkup(
-      <MobileTimeClock store={store} session={session} onBack={() => {}} initialGrant="house_off" />,
+      <MobileTimeClock store={store} session={session} initialGrant="house_off" />,
     );
     assert.ok(html.includes("Phone clock-in is turned off for your home. Use the house kiosk."));
     assert.ok(!html.includes("msh-button block"), "no clock button");
@@ -20,7 +20,7 @@ describe("MobileTimeClock house phone clock", () => {
 
   it("keeps the clock button when phone clock-in is allowed", () => {
     const html = renderToStaticMarkup(
-      <MobileTimeClock store={store} session={session} onBack={() => {}} initialGrant="allowed" />,
+      <MobileTimeClock store={store} session={session} initialGrant="allowed" />,
     );
     assert.ok(html.includes("msh-button block"));
     assert.ok(!html.includes("Phone clock-in is turned off"));

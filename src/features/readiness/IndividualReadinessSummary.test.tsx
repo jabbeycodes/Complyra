@@ -34,14 +34,14 @@ test("compact card shows x of y, the percent, and the missing items by name", ()
   const r = result();
   const html = renderToStaticMarkup(<IndividualReadinessCompact readiness={r} limit={2} />);
   assert.match(html, new RegExp(`${r.completed} of ${r.required} · ${r.percent}%`));
-  assert.match(html, /Medication &amp; equipment orders \(annual\) — Overdue since 2026-01-01/);
+  assert.match(html, /Medication &amp; equipment orders \(annual\) — Overdue: since 2026-01-01/);
   assert.match(html, /\+\d+ more/);
   assert.match(html, /✕<\/span> Items overdue/);
 });
 
 test("the dashboard line carries the count and the first missing item", () => {
   const line = individualReadinessLine(result());
-  assert.match(line, /^Readiness 1 of \d+ \(\d+%\) · missing Medication & equipment orders \(annual\) \+\d+ more$/);
+  assert.match(line, /^Readiness 1 of \d+ \(\d+%\) · Overdue: Medication & equipment orders \(annual\) \+\d+ more$/);
 });
 
 test("the chart panel lists every missing item and every N/A with its reason", () => {
@@ -115,4 +115,37 @@ test("T526: readiness lines are single text nodes with their spaces intact", () 
   for (const line of lines) assert.doesNotMatch(line, /<!-- -->/, line.slice(0, 120));
   const compact = renderToString(<IndividualReadinessCompact readiness={r} />);
   assert.doesNotMatch(compact, /<!-- -->/);
+});
+
+test("T774: the card and the chart say the same words for every open item", () => {
+  const r = result();
+  const words = (html: string) =>
+    new Map([...html.matchAll(/data-item="([^"]+)"[^>]*>(.*?)<\/li>/g)].map(([, key, body]) => [
+      key,
+      body.replace(/<span class="individual-readiness-meta">.*/, "").replace(/<span aria-hidden="true">.*?<\/span>/, "").replace(/<[^>]+>/g, ""),
+    ]));
+  const card = words(renderToStaticMarkup(<IndividualReadinessCompact readiness={r} limit={50} />));
+  const chart = words(renderToStaticMarkup(<IndividualReadinessPanel readiness={r} canExclude={false} onExclude={async () => {}} />));
+  assert.equal(card.size, r.missing.length);
+  assert.deepEqual(card, chart);
+  for (const [key, text] of card) {
+    const state = r.missing.find((item) => item.key === key)!.state;
+    assert.match(text, state === "overdue" ? / — Overdue: / : / — Missing: /, key);
+    assert.doesNotMatch(text, /Overdue: Overdue/);
+  }
+});
+
+test("T774: the training-sheet item never says a staffed home has no staff", () => {
+  const detail = (staffAtHouse: number | undefined) =>
+    computeIndividualReadiness({
+      consents: { types, statusOf: () => "Active" },
+      rights: { kind: "never_signed", text: "Not yet signed", packet: null, renewal: null },
+      carePlan: false,
+      renewals: [],
+      exclusions: [],
+      setup: { diagnosis: true, allergies: "none", contacts: 1, physician: true, staffWithTraining: 0, staffAtHouse },
+    }).items.find((item) => item.key === "setup:staff")!.detail;
+  assert.equal(detail(0), "No staff assigned to this home yet");
+  assert.equal(detail(1), "The 1 staff member at this home has no training sheet for this person yet");
+  assert.equal(detail(10), "None of the 10 staff at this home has a training sheet for this person yet");
 });

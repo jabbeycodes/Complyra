@@ -36,7 +36,9 @@ import { isRawErrorText } from "./plainErrors";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
-import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
+import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup, type OperatorNoteDraftingInput } from "./operatorAi";
+import type { DraftShiftNoteInput, NoteDraftingStatus, NoteNameCheckInput, ShiftNoteDraft } from "./aiShiftNote";
+import { AI_DRAFT_MESSAGES, type NameRole } from "./aiShiftNoteDraft";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import {
@@ -247,6 +249,8 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
+  assignedHouseIds,
   transferReasonProblem,
   type HouseStaffAssignment,
   type HouseStaffMembership,
@@ -584,6 +588,17 @@ function mapPhysicianOrder(row: Record<string, unknown>): PhysicianOrderLine {
     createdAt: String(row.created_at ?? ""),
   };
 }
+import {
+  fileSha256,
+  isSubmissionPath,
+  submissionPath,
+  validateDecision,
+  validateSubmission,
+  type CertificateFile,
+  type CertificateSubmission,
+  type DecideCertificateInput,
+  type SubmitCertificateInput,
+} from "./certificateSubmissions";
 // LIFEPATH-P4 (certificates): expiry countdown + file validation helpers.
 import {
   daysRemaining,
@@ -1047,6 +1062,12 @@ function activityKind(action: string): Activity["kind"] {
   if (action.includes("review") || action.includes("approved")) return "review";
   if (action.includes("overdue")) return "alert";
   return "document";
+}
+
+/** PostgREST / Postgres "no such column" for shift_notes.ai_draft_id (pre-migration). */
+export function aiDraftColumnMissing(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (error.code === "PGRST204" || error.code === "42703") && /ai_draft_id/.test(error.message ?? "");
 }
 
 /**
@@ -4268,6 +4289,7 @@ export class HostedApi implements ComplyraApi {
         siteName: membership.site_id
           ? (siteById[membership.site_id as string]?.name ?? null)
           : null,
+        assignedSiteIds: assignedHouseIds(houseStaff.assignments, membership.user_id as string, assignmentToday),
         expiresOn: membership.expires_on
           ? String(membership.expires_on).slice(0, 10)
           : null,
@@ -4280,6 +4302,7 @@ export class HostedApi implements ComplyraApi {
       session,
       assignmentSiteIds,
       assignedIndividualIds,
+      houseStaffIds: houseStaffIdsBySite(sites.map((site) => site.id), houseStaff.memberships, houseStaff.assignments, todayIso()),
       sites: sites.map((site, i) => ({
         id: site.id,
         name: site.name,
@@ -5309,6 +5332,7 @@ export class HostedApi implements ComplyraApi {
           staffUserId: String(row.staff_user_id ?? ""),
           staffName: String(row.staff_name ?? ""),
           hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+          aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
           createdAt: String(row.created_at ?? ""),
           updatedAt: String(row.updated_at ?? ""),
           deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -5802,28 +5826,34 @@ export class HostedApi implements ComplyraApi {
         endTime,
         shift,
       });
-      const { data, error } = await this.client
-        .from("shift_notes")
-        .insert({
-          agency_id: session.agencyId,
-          individual_id: input.individualId,
-          program_id: program.id,
-          note_date: input.noteDate,
-          shift,
-          hr_shift_id: hrShiftId,
-          begin_time: beginTime,
-          end_time: endTime,
-          location,
-          staff_title: staffTitle,
-          waiver_service: waiverService,
-          signature_data_url: signatureDataUrl,
-          summary,
-          time_spent_minutes: timeSpent,
-          staff_user_id: session.userId,
-          staff_name: session.fullName,
-        })
-        .select("id")
-        .single();
+      const noteRow = {
+        agency_id: session.agencyId,
+        individual_id: input.individualId,
+        program_id: program.id,
+        note_date: input.noteDate,
+        shift,
+        hr_shift_id: hrShiftId,
+        begin_time: beginTime,
+        end_time: endTime,
+        location,
+        staff_title: staffTitle,
+        waiver_service: waiverService,
+        signature_data_url: signatureDataUrl,
+        summary,
+        time_spent_minutes: timeSpent,
+        staff_user_id: session.userId,
+        staff_name: session.fullName,
+      };
+      const insertNote = (row: Record<string, unknown>) =>
+        this.client.from("shift_notes").insert(row).select("id").single();
+      let { data, error } = await insertNote(
+        input.aiDraftId ? { ...noteRow, ai_draft_id: input.aiDraftId } : noteRow,
+      );
+      // AI Phase 2 deploy order: an app ahead of its migration has no
+      // ai_draft_id column yet. The note itself must still save.
+      if (error && input.aiDraftId && aiDraftColumnMissing(error)) {
+        ({ data, error } = await insertNote(noteRow));
+      }
       throwIf(error, "Could not save the shift note.");
       noteId = String((data as { id: string }).id);
     }
@@ -6176,6 +6206,7 @@ export class HostedApi implements ComplyraApi {
       staffUserId: String(row.staff_user_id ?? ""),
       staffName: String(row.staff_name ?? ""),
       hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+      aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
       createdAt: String(row.created_at ?? ""),
       updatedAt: String(row.updated_at ?? ""),
       deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -12983,6 +13014,8 @@ export class HostedApi implements ComplyraApi {
       fileName: (row.file_name as string) ?? null,
       enteredBy: row.entered_by as string,
       createdAt: row.created_at as string,
+      requirementId: (row.requirement_id as string) ?? null,
+      issuer: (row.issuer as string) ?? null,
     };
   }
 
@@ -13131,7 +13164,8 @@ export class HostedApi implements ComplyraApi {
     this.requireCertificateWrite(session);
     const row = await this.fetchCertificateRow(session, id);
     const cert = this.mapCertificate(row);
-    if (cert.filePath) {
+    // A file the staff member sent stays with their submission.
+    if (cert.filePath && !isSubmissionPath(cert.filePath)) {
       await this.client.storage.from("staff-certificates").remove([cert.filePath]);
     }
     const { error } = await this.client.from("staff_certificates").delete().eq("id", id);
@@ -13181,6 +13215,139 @@ export class HostedApi implements ComplyraApi {
       .createSignedUrl(cert.filePath, 300);
     throwIf(error, "Could not open the certificate file.");
     return data!.signedUrl;
+  }
+
+  // Staff-sent certificates (20261224150000). Both writes are one database
+  // call each: the record, its audit entry and its notices land together.
+  private mapSubmission(row: Record<string, unknown>): CertificateSubmission {
+    const text = (key: string) => (row[key] == null ? null : String(row[key]));
+    const day = (key: string) => text(key)?.slice(0, 10) ?? null;
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      staffName: (row.staff as { full_name?: string } | null)?.full_name ?? "Unknown staff",
+      status: row.status as CertificateSubmission["status"],
+      certName: String(row.cert_name),
+      requirementId: text("requirement_id"),
+      typeLabel: text("type_label"),
+      issuedOn: day("issued_on") ?? "",
+      expiresOn: day("expires_on"),
+      issuer: text("issuer"),
+      filePath: String(row.storage_path),
+      fileName: String(row.file_name),
+      fileSha256: String(row.file_sha256),
+      sameFileAsOther: row.same_file_as_other === true,
+      submittedAt: String(row.submitted_at),
+      decidedBy: text("decided_by"),
+      decidedAt: text("decided_at"),
+      decisionReason: text("decision_reason"),
+      certificateId: text("certificate_id"),
+    };
+  }
+
+  private submissionRows() {
+    return this.client
+      .from("staff_certificate_submissions")
+      .select("*, staff:profiles!staff_certificate_submissions_user_id_agency_id_fkey(full_name)");
+  }
+
+  async submitCertificate(input: SubmitCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "hub.access");
+    validateSubmission(input, centralTodayIso());
+    const id = crypto.randomUUID();
+    const path = submissionPath(session.agencyId, session.userId, id, input.file.name);
+    const sha = await fileSha256(await input.file.arrayBuffer());
+    const files = this.client.storage.from("staff-certificates");
+    const { error: uploadError } = await files.upload(path, input.file, {
+      contentType: input.file.type || "application/pdf",
+      upsert: false,
+    });
+    if (uploadError) throw new Error("Could not send the file. Check your connection and try again.");
+    const { error } = await this.client.rpc("submit_staff_certificate", {
+      p_id: id,
+      p_agency_id: session.agencyId,
+      p_cert_name: input.certName.trim(),
+      p_issued_on: input.issuedOn,
+      p_expires_on: input.expiresOn,
+      p_issuer: input.issuer,
+      p_requirement_id: input.requirementId,
+      p_type_label: input.typeLabel,
+      p_storage_path: path,
+      p_file_name: input.file.name.slice(-255),
+      p_file_sha256: sha,
+    });
+    if (error) {
+      // Refused (e.g. already sent). The database lets the sender remove only
+      // a file that never became a submission.
+      await files.remove([path]).catch(() => undefined);
+      throwIf(error, "Could not send the certificate.");
+    }
+  }
+
+  async listMyCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.submissionRows()
+      .eq("agency_id", session.agencyId)
+      .eq("user_id", session.userId)
+      .order("submitted_at", { ascending: false });
+    throwIf(error, "Could not load the certificates you sent.");
+    return (data ?? []).map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async listCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    const [waiting, decided] = await Promise.all([
+      this.submissionRows().eq("agency_id", session.agencyId).eq("status", "pending")
+        .order("submitted_at", { ascending: true }),
+      this.submissionRows().eq("agency_id", session.agencyId).neq("status", "pending")
+        .order("decided_at", { ascending: false }).limit(30),
+    ]);
+    throwIf(waiting.error ?? decided.error, "Could not load certificates to review.");
+    return [...(waiting.data ?? []), ...(decided.data ?? [])]
+      .map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async decideCertificateSubmission(input: DecideCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    validateDecision(input, centralTodayIso());
+    const { error } = await this.client.rpc("decide_staff_certificate", input.approve
+      ? {
+          p_id: input.submissionId,
+          p_approve: true,
+          p_cert_name: input.certName.trim(),
+          p_issued_on: input.issuedOn,
+          p_expires_on: input.expiresOn,
+          p_issuer: input.issuer,
+          p_requirement_id: input.requirementId,
+          p_replace_id: input.replaceCertificateId,
+        }
+      : { p_id: input.submissionId, p_approve: false, p_reason: input.reason.trim() });
+    throwIf(error, "Could not save your decision.");
+    notifyReadinessChanged();
+  }
+
+  async certificateSubmissionFile(id: string): Promise<CertificateFile> {
+    await this.requireSession();
+    const { data: row, error } = await this.client
+      .from("staff_certificate_submissions")
+      .select("storage_path, file_name")
+      .eq("id", id)
+      .maybeSingle();
+    throwIf(error, "Could not open the certificate file.");
+    if (!row) throw new Error("You do not have permission to do that.");
+    const file = row as { storage_path: string; file_name: string };
+    // Downloaded with the caller's own session: no shareable link is made.
+    const { data, error: fileError } = await this.client.storage.from("staff-certificates").download(file.storage_path);
+    if (fileError || !data) throw new Error("Could not open the certificate file.");
+    return {
+      bytes: new Uint8Array(await data.arrayBuffer()),
+      contentType: data.type || "application/pdf",
+      fileName: file.file_name,
+    };
   }
   // ===== AUDIT-READINESS HOSTED (corrective actions) =====
   // AUDIT-READINESS: corrective-action workflow (HostedApi, Supabase).
@@ -19538,6 +19705,61 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async operatorSetAgencyNoteDrafting(input: OperatorNoteDraftingInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { error } = await this.client.rpc("operator_set_agency_note_drafting", {
+      p_agency_id: input.agencyId,
+      p_enabled: input.enabled,
+      p_monthly_cap_cents: Math.round(input.monthlyCapCents),
+    });
+    throwIf(error, "Could not save the agency's note drafting settings.");
+  }
+
+  async operatorSetDraftingModel(model: string): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const valid = validateAiModel(model);
+    if (!valid) throw new Error("Enter the drafting model.");
+    const { error } = await this.client.rpc("operator_set_drafting_model", { p_model: valid });
+    throwIf(error, "Could not save the drafting model.");
+  }
+
+  async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    const { data, error } = await this.client.rpc("ai_note_drafting_status", { p_agency_id: session.agencyId });
+    // A database without this migration simply has drafting off.
+    if (error || !data) return { enabled: false, capReached: false };
+    const row = data as { enabled?: unknown; cap_reached?: unknown };
+    return { enabled: row.enabled === true, capReached: row.cap_reached === true };
+  }
+
+  async draftShiftNote(input: DraftShiftNoteInput): Promise<ShiftNoteDraft> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) throw new Error(AI_DRAFT_MESSAGES.notAllowed);
+    const result = await invokeEdgeFunction<{ ok?: boolean; draft?: ShiftNoteDraft }>(this.client, "draft-shift-note", {
+      individual_id: input.individualId,
+      program_id: input.programId,
+      input_text: input.inputText,
+      input_mode: input.inputMode,
+    });
+    if (!result?.draft) throw new Error(AI_DRAFT_MESSAGES.failed);
+    return result.draft;
+  }
+
+  async checkNoteNames(input: NoteNameCheckInput): Promise<NameRole[]> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return [];
+    const result = await invokeEdgeFunction<{ ok?: boolean; roles?: NameRole[] }>(this.client, "draft-shift-note", {
+      action: "name_check",
+      individual_id: input.individualId,
+      program_id: input.programId,
+      text: input.text.slice(0, 8000),
+    });
+    return Array.isArray(result?.roles) ? result.roles : [];
+  }
+
   async setAgencyAiSettings(input: {
     enabled: boolean;
     model: string;
@@ -19971,10 +20193,12 @@ async function signInErrorMessage(error: unknown): Promise<string> {
       if (body.code === "not_recognized" && body.error?.startsWith(LOGIN_FAILED_MESSAGE)) {
         return body.error;
       }
+      if (body.code === "not_recognized" || body.code === "invalid_input") return LOGIN_FAILED_MESSAGE;
     } catch {
-      /* fall through to the generic message */
+      /* fall through to the retry message */
     }
-    return LOGIN_FAILED_MESSAGE;
   }
+  // Anything else did not come from the function: the platform answers for it
+  // when it cannot start (BOOT_ERROR). That says nothing about the password.
   return LOGIN_RETRY_MESSAGE;
 }

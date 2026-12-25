@@ -98,6 +98,17 @@ test("signature sheets: from More to a sheet, its document, Back, a reload and a
   await expect(tab).toHaveURL(/#\/acknowledgments$/);
 });
 
+test("on a computer, a phone link followed over an open sheet closes the sheet", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  await page.evaluate(() => { location.hash = "#/acknowledgments"; });
+  await page.locator(".ack-list tbody tr", { hasText: "Ellis Hart" }).getByRole("button").first().click();
+  await expect(page.locator(".ack-count-line")).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/health"; });
+  await expect(page).toHaveURL(/#\/individuals$/);
+  await expect(page.locator(".ack-count-line")).toHaveCount(0);
+});
+
 test("signed out, a sheet's link opens that sheet after signing in", async ({ page }) => {
   await phoneHome(page);
   await fromMore(page, /Signature sheets/);

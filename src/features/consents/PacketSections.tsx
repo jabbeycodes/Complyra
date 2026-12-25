@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { AUTHORITY_OPTIONS, emptyDecisionSignature, emptyReceiptSignature, isReceipt, paperSigner, type DecisionSignature, type PacketChoices, type PacketSection, type PacketSignature, type PacketSnapshot, type ReceiptSignature } from '../../data/consentPackets';
 import { todayStamp } from '../../data/status';
 import PacketItem from './PacketItem';
@@ -57,17 +58,17 @@ export default function PacketSections({ snapshot, sections, choices, signer, on
 /** Who signed a filed packet, one line per section where sections were signed separately. */
 export function PacketSigners({ snapshot, signer }: { snapshot: PacketSnapshot; signer: PacketSignature }) {
     if (!snapshot.sections)
-        return <p>Signed by {signer.printedName}; authority {signer.authority} {signer.authorityOther}; witness {signer.witness}; date {signer.signedOn}.</p>;
+        return <p>Signed by {plainText(signer.printedName ?? "")}; authority {signer.authority} {signer.authorityOther}; witness {plainText(signer.witness ?? "")}; date {signer.signedOn}.</p>;
     return <ul className="packet-signers">{snapshot.sections.map(section => {
         const own = signer.sections?.[section.key];
         if (section.kind === 'receipt') {
             return <li key={section.key}><strong>{section.title}:</strong> {!isReceipt(own)
                 ? 'not collected through the secure link'
                 : own.outcome === 'unable'
-                    ? `unable to sign (${own.reason}); witness ${own.witness}; reviewed by ${own.reviewedBy}; ${own.signedOn}`
-                    : `signed by ${own.printedName}; reviewed by ${own.reviewedBy}; ${own.signedOn}`}</li>;
+                    ? `unable to sign (${own.reason}); witness ${plainText(own.witness ?? "")}; reviewed by ${plainText(own.reviewedBy ?? "")}; ${own.signedOn}`
+                    : `signed by ${plainText(own.printedName ?? "")}; reviewed by ${plainText(own.reviewedBy ?? "")}; ${own.signedOn}`}</li>;
         }
         const s = own && !isReceipt(own) ? own : signer;
-        return <li key={section.key}><strong>{section.title}:</strong> signed by {s.printedName}; {s.authority === 'Other' ? s.authorityOther : s.authority}; witness {s.witness}; {s.signedOn}</li>;
+        return <li key={section.key}><strong>{section.title}:</strong> signed by {plainText(s.printedName ?? "")}; {s.authority === 'Other' ? s.authorityOther : s.authority}; witness {plainText(s.witness ?? "")}; {s.signedOn}</li>;
     })}</ul>;
 }

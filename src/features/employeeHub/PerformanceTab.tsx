@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * Performance — Employee Hub tab (New Hire Binder build 3, 2026-10-30).
  *
@@ -354,7 +355,7 @@ export function PerformanceTab({
         </div>
         {review.state === "acknowledged" ? (
           <span className="hub-item-sub">
-            Acknowledged by {review.ackSignatureName} on{" "}
+            Acknowledged by {plainText(review.ackSignatureName ?? "")} on{" "}
             {fmtDateTime(review.ackAt)}.
           </span>
         ) : (
@@ -388,7 +389,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>
@@ -546,7 +547,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>
@@ -979,7 +980,7 @@ export function PerformanceTab({
               <p>{printEntry.review.goals}</p>
               {printEntry.review.state === "acknowledged" ? (
                 <p>
-                  Acknowledged by {printEntry.review.ackSignatureName} on{" "}
+                  Acknowledged by {plainText(printEntry.review.ackSignatureName ?? "")} on{" "}
                   {fmtDateTime(printEntry.review.ackAt)}.
                 </p>
               ) : (

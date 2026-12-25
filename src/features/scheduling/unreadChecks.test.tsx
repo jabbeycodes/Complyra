@@ -48,17 +48,22 @@ const existing = {
   id: "shift1", agencyId: "a1", siteId: "house", staffId: "other", title: "Coverage",
   ...chicagoShiftInstants(nextWeek, "06:00", "14:00"), status: "published", notes: null,
 } as unknown as HrShift;
+/** The same shift a week ago: over, so it can only be corrected. */
+const lastWeek = new Date(Date.parse(`${week}T12:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+const past = { ...existing, id: "past1", ...chicagoShiftInstants(lastWeek, "06:00", "14:00") } as HrShift;
 
+let shifts: HrShift[];
 let fail: { shifts: boolean; timeOff: boolean; list: boolean; profile: boolean };
 let saved: string[];
 beforeEach(() => {
   fail = { shifts: false, timeOff: false, list: false, profile: false };
   saved = [];
+  shifts = [existing];
   const proto = Object.getPrototypeOf(createHrStore({ agencyId: "a1", userId: "manager" })) as HrStore;
   const down = () => { throw new Error("network down"); };
   mock.method(proto, "listShifts", async (_from: string, _to: string, siteId?: string) =>
     // The desktop reads this house's own rows separately from every house's.
-    fail.shifts && !siteId ? down() : [existing]);
+    fail.shifts && !siteId ? down() : shifts);
   mock.method(proto, "listTimeOffRequests", async () => (fail.timeOff ? down() : []));
   mock.method(proto, "createShift", async () => { saved.push("create"); return existing; });
   mock.method(proto, "updateShift", async () => { saved.push("update"); });
@@ -292,6 +297,78 @@ for (const [name, surface, startLabel] of [
     assert.equal(field()!.value, "");
     await click(named(surface.save));
     assert.deepEqual(saved, [], "the old reason does not cover the new time");
+  });
+}
+
+// Correcting a shift that is over asks one question, and only a double booking
+// stops it, so only the other shifts have to be read.
+const corrections: [string, () => Promise<void>, Surface["pick"]][] = [
+  ["phone Assign a shift", async () => {
+    const { default: AddShiftSheet } = await import("../mobile/AddShiftSheet");
+    await render(
+      <AddShiftSheet api={api} session={session} site={site} facts={DEFAULT_SITE_FACTS} siteNames={[site]}
+        staff={staff} weekStart={lastWeek} todayIso={week} onClose={() => {}} onSaved={() => {}} />,
+      { api, session, workspace },
+    );
+  }, phoneAssign.pick],
+  ["phone Correct past shift", async () => {
+    const { default: MobileScheduling } = await import("../mobile/MobileScheduling");
+    await render(
+      <MobileScheduling {...({ api, session, sites: [site], staff, siteId: "house", onSiteChange: () => {} } as never as
+        Parameters<typeof MobileScheduling>[0])} />,
+      { api, session, workspace },
+    );
+    await click(named(/Prev(ious)? week/));
+    await settle();
+    await click(named("Correct past shift"));
+  }, phoneChange.pick],
+  ["desktop Correct past shift", async () => {
+    const { default: SiteCoverageBoard } = await import("../coverage/SiteCoverageBoard");
+    await render(<SiteCoverageBoard siteId="house" />, { api, session, workspace });
+    await click(named(/Prev(ious)? week/));
+    await settle();
+    await click(named("Correct past shift"));
+  }, desktop("Change").pick],
+];
+for (const [name, open, pick] of corrections) {
+  test(`${name}: a correction is saved when time off and clearance cannot be read`, async () => {
+    shifts = [past];
+    Object.assign(fail, { timeOff: true, list: true, profile: true });
+    await open();
+    await pick("Test DSP");
+    await giveReason();
+    assert.doesNotMatch(said(), /This shift cannot be saved/);
+    await click(named("Save correction"));
+    assert.equal(saved.length, 1);
+  });
+
+  // The phone's Correct past shift changes the person only, and it
+  // shows no cards at all when its first read of the shifts fails.
+  if (name === "phone Correct past shift") continue;
+  test(`${name}: the reason for a correction is kept when the time changes`, async () => {
+    shifts = name.startsWith("desktop") ? [past] : [];
+    await open();
+    await pick("Test DSP");
+    await giveReason();
+    await type(document.querySelectorAll('[role="dialog"] input[type="time"]')[0], "07:00");
+    assert.equal(document.querySelector("textarea")!.value, "Working beside senior staff");
+    await click(named("Save correction"));
+    assert.equal(saved.length, 1);
+  });
+  test(`${name}: a correction is refused while the other shifts cannot be read`, async () => {
+    shifts = [past];
+    Object.assign(fail, { shifts: true, timeOff: true });
+    await open();
+    await pick("Test DSP");
+    await giveReason();
+    assert.match(said(), /Other shifts could not be read\. This shift cannot be saved until they can be checked\./);
+    assert.equal(named("Save correction")!.disabled, true);
+    fail.shifts = false;
+    await click(named("Try again"));
+    await settle();
+    await giveReason();
+    await click(named("Save correction"));
+    assert.equal(saved.length, 1);
   });
 }
 

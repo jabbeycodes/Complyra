@@ -688,7 +688,7 @@
 }
 
 .msh-chip {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 18px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
@@ -974,6 +974,8 @@ button.msh-site-chip:active,
 }
 
 .msh-text-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
   background: none;
   border: 0;
   padding: 6px 0;
@@ -985,7 +987,7 @@ button.msh-site-chip:active,
 }
 
 .msh-chip-button {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 16px;
   border-radius: 999px;
   border: 1px solid var(--purple);
@@ -1736,6 +1738,55 @@ button.msh-site-chip:active,
 .msh-notif-error p {
   margin: 0;
 }
+/* T660: the exact count, search, unread filter and day headings. */
+.msh-notif-count {
+  display: block;
+  color: var(--text);
+  font-size: 17px;
+}
+.msh-notif-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.msh-notif-tools .msh-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.msh-notif-tools .msh-search input {
+  min-width: 0;
+}
+.msh-notif-unread {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+}
+.msh-notif-unread[aria-pressed="true"] {
+  background: var(--moss);
+  border-color: var(--moss);
+  color: var(--white);
+}
+.msh-notif-day h2 {
+  margin: 18px 0 8px;
+  font-size: 16px;
+  color: var(--text);
+}
+
+/* T659: the time now, with its zone, above the clock button. */
+.msh-clock-now {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: var(--muted);
+}
+.msh-clock-now strong {
+  color: var(--text);
+  font-size: 22px;
+}
+
 .msh-row.msh-row-unread {
   box-shadow: inset 4px 0 0 var(--color-status-due);
 }
@@ -2021,7 +2072,6 @@ html:has(.msh-bottomnav-remnant) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
 }
 
 .msh-msg-stream {
@@ -2262,6 +2312,67 @@ html:has(.msh-bottomnav-remnant) {
   color: var(--purple-dark);
 }
 
+/* The card's own words open its details; the actions sit below, apart. */
+.msh-sched-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 32px);
+  min-height: var(--tap-min);
+  margin: -14px -16px 0;
+  padding: 14px 16px 6px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msh-sched-open:last-child {
+  margin-bottom: -14px;
+  padding-bottom: 14px;
+}
+.msh-sched-none {
+  margin: 0 0 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--white);
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+.msh-list + .msh-sched-none {
+  margin-top: 10px;
+}
+.msh-sched-facts {
+  margin: 0 0 14px;
+}
+.msh-sched-facts > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.msh-sched-facts dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.msh-sched-facts dd {
+  margin: 2px 0 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.msh-sched-actions + .msh-day-heading {
+  margin-top: 18px;
+}
+.msh-sched-todo {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+
 .msh-sched-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2438,7 +2549,6 @@ html:has(.msh-bottomnav-remnant) {
 
 .mq-repeat {
   margin-top: 4px;
-  min-height: 32px;
   font-size: 13.5px;
 }
 

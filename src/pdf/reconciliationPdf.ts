@@ -1,3 +1,4 @@
+import { agencyDay } from "../data/agencyDay";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * reconciliationPdf.ts — a completed medication reconciliation as an
@@ -31,7 +32,7 @@ export function reconciliationFileName(
   individualName: string,
   generatedAt: string,
 ) {
-  const date = generatedAt.slice(0, 10);
+  const date = agencyDay(generatedAt);
   return `complyrer-medication-reconciliation-${slug(individualName) || "individual"}-${date}.pdf`;
 }
 
