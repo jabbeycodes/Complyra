@@ -22,6 +22,7 @@
 import { computePatternWeeklyHours, STAFFING_DAY_LABELS, workWeekStart, type HrShift } from "./hr";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 import { centralTodayIso } from "./menuRecords";
+import { shiftHasEnded } from "./shiftSafeguards";
 
 export type OpenShiftKind = "temporary" | "permanent";
 export type OpenShiftAudience = "site" | "agency";
@@ -165,6 +166,21 @@ export function nothingAvailableText(input: {
   return { title, text: parts.join(" ") };
 }
 
+/**
+ * Whether dated hours can still be offered: until they start. Staff can claim
+ * a posting only until its start (`isOpenForResponses`, and the database's
+ * post_open_shift and respond_open_shift), so nothing later is worth offering.
+ */
+export function canStillOffer(startsAt: string, now = new Date()): boolean {
+  return Date.parse(startsAt) > now.getTime();
+}
+
+/** What a dated row with nobody on it is called, on the phone and the desktop board. */
+export function unfilledRowLabel(row: { startsAt: string; endsAt: string }, now = new Date()): string {
+  if (canStillOffer(row.startsAt, now)) return "Open, not offered to staff";
+  return shiftHasEnded(row.endsAt, now) ? "Ended with nobody assigned" : "Open, already started";
+}
+
 /** What offering hours to staff does, for the confirmation before it happens. */
 export function offerHoursQuestion(when: string, siteName: string): {
   title: string; body: string; points: string[]; confirmLabel: string; cancelLabel: string;
@@ -225,7 +241,7 @@ export function validateOpenShiftInput(input: OpenShiftInput, now = new Date()):
     if (!Number.isFinite(start) || !Number.isFinite(end)) {
       problems.push("Set the shift's start and end.");
     } else {
-      if (start <= now.getTime()) problems.push("Temporary shifts must start in the future.");
+      if (!canStillOffer(input.startsAt!, now)) problems.push("Temporary shifts must start in the future.");
       if (end <= start) problems.push("The shift must end after it starts.");
       if (end - start > 24 * 60 * 60 * 1000) problems.push("A shift can't be longer than 24 hours.");
     }
@@ -253,7 +269,7 @@ export function shiftHours(startsAt: string, endsAt: string): number {
 /** Open for responses right now (not filled, cancelled, or already started). */
 export function isOpenForResponses(shift: HrOpenShift, now = new Date()): boolean {
   if (shift.status !== "open") return false;
-  if (shift.kind === "temporary" && shift.startsAt) return Date.parse(shift.startsAt) > now.getTime();
+  if (shift.kind === "temporary" && shift.startsAt) return canStillOffer(shift.startsAt, now);
   return true;
 }
 

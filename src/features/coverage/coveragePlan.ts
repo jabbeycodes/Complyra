@@ -8,6 +8,7 @@ import {
   type ShiftBlockDef,
   type ShiftBlockId,
 } from "../../data/dueItems";
+import { canStillOffer } from "../../data/openShifts";
 import { addIsoDays, chicagoShiftInstants, chicagoWallClock, shiftTouchesDate } from "./coverageWeek";
 
 export type PlanShift = {
@@ -138,7 +139,6 @@ export function openBlocksForDay(input: {
   existing: PlanShift[];
   now?: Date;
 }): Array<{ blockId: ShiftBlockId; start: string; end: string }> {
-  const now = (input.now ?? new Date()).getTime();
   return rowsToFill({
     dates: [input.date],
     blocks: input.blocks,
@@ -147,7 +147,7 @@ export function openBlocksForDay(input: {
     writers: [{ userId: "", name: "" }],
   }).flatMap((row) => {
     const blockId = SHIFT_BLOCK_ORDER.find((id) => row.title === `${input.blocks[id].label} coverage`);
-    if (!blockId || Date.parse(chicagoShiftInstants(row.date, row.start, row.end).startsAt) <= now) return [];
+    if (!blockId || !canStillOffer(chicagoShiftInstants(row.date, row.start, row.end).startsAt, input.now)) return [];
     return [{ blockId, start: row.start, end: row.end }];
   });
 }
