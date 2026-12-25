@@ -131,7 +131,7 @@ function ProgramForm({
           </select>
         </label>
       </div>
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         <button type="button" className="button" onClick={onNewMethod}>
           New scoring method
         </button>
@@ -206,7 +206,7 @@ function ScoringMethodForm({
           </label>
         </div>
       ))}
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         <button
           type="button"
           className="button"
@@ -362,7 +362,7 @@ function ProgramNarrative({
           rows={2}
         />
       </label>
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         <button type="submit" className="button">
           Save report header
         </button>

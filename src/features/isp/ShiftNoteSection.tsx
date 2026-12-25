@@ -391,7 +391,7 @@ function NoteForm({
       <p className="muted">
         End time may be the same as begin time, or earlier when the shift crosses midnight. A note does not replace another note that overlaps it.
       </p>
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         {onDone && (
           <button type="button" className="button" onClick={onDone}>
             Cancel

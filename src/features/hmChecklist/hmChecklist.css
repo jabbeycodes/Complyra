@@ -264,7 +264,7 @@
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--nav-clear) + 2px);
   z-index: 34;
   max-width: 728px;
   margin: 0 auto;

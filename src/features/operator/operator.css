@@ -21,7 +21,7 @@
   .operator .op-row-actions { justify-content: flex-start; }
 }
 /* Save messages sit above the bar, so they never block it. */
-body:has(.op-bottomnav) .toast-region { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+body:has(.op-bottomnav) .toast-region { bottom: calc(var(--nav-clear) + 2px); }
 .operator .op-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0 0 12px; }
 .operator .op-facts > div { min-width: 0; }
 .operator .op-facts dt { color: var(--muted); font-size: 0.875rem; }
