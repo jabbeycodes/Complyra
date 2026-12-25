@@ -10,6 +10,8 @@
     "test": "node scripts/run-unit-tests.mjs",
     "test:e2e": "playwright test",
     "seed:evergreen": "tsx scripts/seed-evergreen.ts",
+    "seed:evergreen-showcase": "tsx scripts/seed-evergreen-showcase.ts",
+    "verify:evergreen-scores": "node --import tsx --import ./src/testSupport/cssStub.mts scripts/evergreen-scores.ts",
     "seed:repair-operator": "tsx scripts/repair-platform-owner.ts",
     "seed:repair-roster": "tsx scripts/repair-demo-roster.ts",
     "supabase:link": "bash scripts/link-and-push.sh",
