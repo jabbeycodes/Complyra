@@ -226,6 +226,18 @@ test("the Employee Hub tab rides in the address (T171)", () => {
   assert.equal(routeHash({ page: "Settings", hubTab: "payroll" }), "#/settings");
 });
 
+test("F-541-1: one PCSP review and one signature sheet each have an address", () => {
+  for (const route of [
+    { page: "Extraction review", uploadId: "u-1" },
+    { page: "Acknowledgments", packetId: "s-1" },
+  ]) {
+    assert.deepEqual(parseRouteHash(routeHash(route)), route);
+  }
+  assert.equal(routeHash({ page: "Acknowledgments" }), "#/acknowledgments");
+  assert.equal(parseRouteHash("#/documents/extractions")?.uploadId, undefined);
+  assert.equal(parseRouteHash("#/acknowledgments/%E0%A4%A"), null);
+});
+
 test("T663: an event report has its own address and sits under its home", () => {
   const route = { page: "Event report", reportId: "ger 1/a" };
   assert.equal(routeHash(route), "#/event-reports/ger%201%2Fa");

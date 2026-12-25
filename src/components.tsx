@@ -1,3 +1,4 @@
+import { agencyDay } from "./data/agencyDay";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -249,13 +250,13 @@ export function RequirementTable({
   );
 }
 export function formatDate(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDay(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
   });
 }
 export function formatDateLong(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDay(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -263,7 +264,7 @@ export function formatDateLong(date: string) {
 }
 
 export function dateParts(date: string) {
-  const parsed = new Date(`${date.slice(0, 10)}T12:00:00`);
+  const parsed = new Date(`${agencyDay(date)}T12:00:00`);
   return {
     month: parsed.toLocaleDateString("en-US", { month: "short" }),
     day: String(parsed.getDate()),

@@ -165,6 +165,8 @@ export interface ReadinessSetupFacts {
   physician: boolean;
   /** Staff assigned to the home who have an in-home training sheet. */
   staffWithTraining: number;
+  /** Everyone who works at the home now; absent when that list is not in hand. */
+  staffAtHouse?: number;
 }
 
 export type ReadinessItemState = "complete" | "missing" | "overdue" | "excluded";
@@ -259,6 +261,14 @@ function carePlanState(
   return { state: "complete", detail: title };
 }
 
+/** T774: a home with staff never reads as a home with none. */
+function noTrainingSheetText(staffAtHouse: number | undefined): string {
+  if (staffAtHouse === undefined) return "No staff assigned to this home with a training sheet";
+  if (staffAtHouse === 0) return "No staff assigned to this home yet";
+  if (staffAtHouse === 1) return "The 1 staff member at this home has no training sheet for this person yet";
+  return `None of the ${staffAtHouse} staff at this home has a training sheet for this person yet`;
+}
+
 const STATE_RANK: Record<ReadinessItemState, number> = { overdue: 0, missing: 1, excluded: 2, complete: 3 };
 
 /** THE readiness computation. Pure; every surface calls this. */
@@ -343,7 +353,7 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
         : { state: "missing", detail: "No physician listed under Providers" },
       "setup:staff": setup.staffWithTraining > 0
         ? { state: "complete", detail: `${setup.staffWithTraining} staff with a training sheet` }
-        : { state: "missing", detail: "No staff assigned to this home with a training sheet" },
+        : { state: "missing", detail: noTrainingSheetText(setup.staffAtHouse) },
     };
     for (const def of READINESS_SETUP_ITEMS) {
       raw.push({ key: def.key, label: def.label, group: "setup", ...states[def.key] });
@@ -391,9 +401,11 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
     };
   }
   const countText = `${completed} of ${required}`;
+  const named = (state: ReadinessItemState) => missing.filter((item) => item.state === state).map((item) => item.label).join(", ");
   const summary =
     `${countText} required chart items complete (${percent}%).` +
-    (missing.length ? ` Missing: ${missing.map((item) => item.label).join(", ")}.` : "") +
+    (named("overdue") ? ` Overdue: ${named("overdue")}.` : "") +
+    (named("missing") ? ` Missing: ${named("missing")}.` : "") +
     (excluded.length ? ` Not applicable: ${excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join(", ")}.` : "");
   return { status: "ready", completed, required, percent, items, missing, excluded, countText, summary };
 }
@@ -449,6 +461,8 @@ export function individualReadinessFrom(input: {
 export interface ReadinessSetupInput {
   profile: Pick<IndividualProfile, "diagnosis" | "allergies" | "allergiesStamp" | "guardians" | "providerContacts"> & { enrolledOn?: string };
   staffTraining: readonly unknown[];
+  /** How many staff work at the person's home now, when known. */
+  staffAtHouse?: number;
 }
 
 /** Read the setup essentials from the profile and the plan stack. */
@@ -461,6 +475,7 @@ export function readinessSetupFacts(input: ReadinessSetupInput): ReadinessSetupF
     contacts: (profile.guardians ?? []).length,
     physician: (profile.providerContacts ?? []).some(isPhysicianContact),
     staffWithTraining: input.staffTraining.length,
+    staffAtHouse: input.staffAtHouse,
   };
 }
 

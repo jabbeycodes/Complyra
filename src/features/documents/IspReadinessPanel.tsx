@@ -9,15 +9,19 @@ import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
 import { formatDate } from "../../components";
 import type { IspReadiness } from "../../data/ispConfiguration";
 import type { ComplyraApi } from "../../data/localApi";
+import { ispConfirmedLine, planStaffLine, type PlanForReadiness } from "../../data/planStaff";
 
 export default function IspReadinessPanel({
   api,
   programId,
   version = 0,
+  planSignatures,
 }: {
   api: Pick<ComplyraApi, "getIspReadiness">;
   programId: string;
   version?: number;
+  /** The PCSP's signatures; absent = not known here. */
+  planSignatures?: PlanForReadiness;
 }) {
   const [readiness, setReadiness] = useState<IspReadiness | null>(null);
   const [error, setError] = useState("");
@@ -42,7 +46,9 @@ export default function IspReadinessPanel({
     <div className="isp-readiness" role="region" aria-labelledby={`isp-readiness-${programId}`}>
       <h3 id={`isp-readiness-${programId}`}>Staff readiness</h3>
       <p className="doc-hint">
-        Counts staff who confirm the published ISP data. The PCSP signature sheet is counted on its own.
+        {readiness && planSignatures
+          ? planStaffLine(planSignatures, readiness.rows.map((row) => row.userId))
+          : "Counts staff who confirm the published ISP data. The PCSP signature sheet is counted on its own."}
       </p>
       {error && (
         <p className="doc-error" role="alert">
@@ -53,7 +59,7 @@ export default function IspReadinessPanel({
         <>
           {readiness.rows.length > 0 && (
             <p className="isp-readiness-summary">
-              {readiness.acknowledgedCount} acknowledged · {readiness.pendingCount} still pending
+              {ispConfirmedLine(readiness.acknowledgedCount, readiness.rows.length)}
             </p>
           )}
           {readiness.blocking.map((reason) => (
@@ -81,7 +87,7 @@ export default function IspReadinessPanel({
                   <span className="isp-readiness-name">{row.name}</span>
                   <span className="isp-readiness-state">
                     {row.state === "acknowledged"
-                      ? `Acknowledged ${row.acknowledgedAt ? formatDate(row.acknowledgedAt.slice(0, 10)) : ""} — data entry open`
+                      ? `Acknowledged ${row.acknowledgedAt ? formatDate(row.acknowledgedAt) : ""} — data entry open`
                       : `Pending — ${row.blocking.join(" ")}`}
                   </span>
                 </li>

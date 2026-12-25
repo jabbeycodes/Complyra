@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
 import {
   buildRequestDays,
   LEAVE_TYPES,
   leaveTypeDebitsBalance,
+  overBalanceWarning,
   timeOffBalanceView,
   type HrAccrualLedgerEntry,
   type HrAccrualPolicy,
@@ -182,6 +183,7 @@ export default function MobileTimeOff({
                   );
                 }
                 setFormOpen(false);
+                setError("");
                 setNotice("Request submitted — your manager has been notified.");
                 load();
               }}
@@ -299,6 +301,14 @@ function RequestForm({
     ? timeOffBalanceView(ledger, mine, session.userId, kind, chosenHours)
     : null;
 
+  const overBalance = overBalanceWarning(preview, LEAVE_TYPE_LABELS[kind]);
+
+  // Submit is always on screen, so a refusal can land below it: bring it up.
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) refusal.current?.scrollIntoView({ block: "center" });
+  }, [error]);
+
   const submit = async () => {
     setBusy(true);
     setError("");
@@ -323,7 +333,7 @@ function RequestForm({
 
   return (
     <form
-      className="msh-record-card"
+      className="msh-record-card msh-time-off-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && chosenHours > 0) void submit();
@@ -390,13 +400,18 @@ function RequestForm({
             : ""}
         </p>
       )}
+      {overBalance && (
+        <p className="msh-sched-warn" role="status">
+          {overBalance}
+        </p>
+      )}
       <p className="msh-status-text">Total: {chosenHours}h</p>
       {error && (
-        <p className="msh-alert" role="alert">
+        <p ref={refusal} className="msh-alert" role="alert">
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onClose}>
           Cancel
         </button>

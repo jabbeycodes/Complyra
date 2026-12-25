@@ -1,3 +1,4 @@
+import { agencyDay } from "./agencyDay";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -5,6 +6,7 @@ import {
   type HousePhoneClock,
 } from "./housePhoneClock";
 import { chartCarePlan, chartCarePlanWaiting } from "./chartCarePlan";
+import { countSignatures, withSheetCounts } from "./planSignatures";
 import {
   intakeDraftSaveProblem,
   normalizeIntakeDraftFields,
@@ -320,6 +322,7 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
   houseFullMessage,
   transferReasonProblem,
   transferSiteOption,
@@ -591,6 +594,20 @@ import {
   findAllergyConflicts,
 } from "./medicationAllergy";
 import { medicationOrderReminders } from "./medicationOrderReminders";
+import {
+  ALREADY_ON_RECORD,
+  ALREADY_SENT,
+  OWN_CERTIFICATE,
+  fileSha256,
+  isSubmissionPath,
+  submissionPath,
+  validateDecision,
+  validateSubmission,
+  type CertificateFile,
+  type CertificateSubmission,
+  type DecideCertificateInput,
+  type SubmitCertificateInput,
+} from "./certificateSubmissions";
 import { latestCertificateReminders } from "./certificateReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
@@ -1838,6 +1855,13 @@ export interface ComplyraApi {
   deleteCertificate(id: string): Promise<void>;
   certificatesExpiringSoon(days: number): Promise<ExpiringCertificate[]>;
   certificateFileUrl(id: string): Promise<string>;
+  /** Staff send their own certificate; it changes no record until HR approves. */
+  submitCertificate(input: SubmitCertificateInput): Promise<void>;
+  listMyCertificateSubmissions(): Promise<CertificateSubmission[]>;
+  /** HR's queue: everything waiting, plus the 30 most recent decisions. */
+  listCertificateSubmissions(): Promise<CertificateSubmission[]>;
+  decideCertificateSubmission(input: DecideCertificateInput): Promise<void>;
+  certificateSubmissionFile(id: string): Promise<CertificateFile>;
   // ===== AUDIT-READINESS API (corrective actions) =====
   /** List the agency's corrective actions (any agency member may read). */
   /** Records behind the DMH readiness checks, limited to the viewer's homes (audit.read). */
@@ -2692,6 +2716,12 @@ export interface WorkspaceView {
    * by id (individualsInScope) — the person shows; the house does not.
    */
   assignedIndividualIds?: string[];
+  /**
+   * T773: who works at each house now (home house or a current house-level
+   * assignment), keyed by site id. Every count of a house's staff reads this
+   * through staffAtHouse, so the house and its people's charts agree.
+   */
+  houseStaffIds?: Record<string, string[]>;
   /**
    * T456: discharged people the viewer may read (agency-wide readers and
    * holders of individuals.discharge). Never in `individuals`, house counts,
@@ -3599,9 +3629,7 @@ function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecor
     currentHouseStaffIds(
       individual,
       store.db.memberships.filter((m) => m.agencyId === individual.agencyId),
-      store.db.assignments.filter(
-        (a) => a.agencyId === individual.agencyId && a.startsOn <= today && (!a.endsOn || a.endsOn >= today),
-      ),
+      store.db.assignments.filter((a) => a.agencyId === individual.agencyId),
       today,
     ),
   );
@@ -3618,7 +3646,7 @@ function localAcknowledgingStaff(store: MemoryStore, individual: IndividualRecor
     const membership = store.db.memberships.find(
       (m) => m.userId === userId && m.agencyId === individual.agencyId,
     );
-    if (!profile || profile.deletedAt) return [];
+    if (!profile || profile.deletedAt || profile.deactivatedAt) return [];
     return [{ userId, name: profile.fullName, roleKey: membership?.roleKey ?? membership?.role ?? "" }];
   });
 }
@@ -4267,12 +4295,10 @@ function mapPlanStack(
     const rows = store.db.obligationSignatures.filter(
       (row) => row.obligationId === item.id,
     );
-    return {
-      item,
-      mySignature: rows.find((row) => row.userId === session.userId) ?? null,
-      signedCount: rows.filter((row) => row.signedAt).length,
-      assignedCount: rows.length,
-    };
+    return withSheetCounts(
+      { item, mySignature: rows.find((row) => row.userId === session.userId) ?? null, ...countSignatures(rows) },
+      store.db,
+    );
   });
   const required = views.filter((view) => view.item.mode === "required");
   const checked = views.filter((view) => view.item.mode === "checked");
@@ -4375,7 +4401,10 @@ function syncPacketRoster(store: MemoryStore, packet: AcknowledgmentPacket): num
   const existing = new Set(
     store.db.rows.filter((r) => r.packetId === packet.id).map((r) => r.userId),
   );
-  for (const userId of assignedUserIds(store, individual)) {
+  // F-541-2: everyone Staff readiness counts is on the sheet, including staff
+  // whose home house this is without an assignment row.
+  const confirming = localAcknowledgingStaff(store, individual).map((row) => row.userId);
+  for (const userId of new Set([...assignedUserIds(store, individual), ...confirming])) {
     if (existing.has(userId)) continue;
     const profile = store.db.profiles.find((p) => p.id === userId)!;
     if (profile.deactivatedAt) continue;
@@ -4781,6 +4810,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     branding: { logoUrl: null },
     assignmentSiteIds,
     assignedIndividualIds: assignedIndividualIds.filter((id) => personIds.has(id)),
+    houseStaffIds: houseStaffIdsBySite(
+      sites.map((row) => row.id),
+      store.db.memberships.filter((row) => row.agencyId === session.agencyId),
+      store.db.assignments.filter((row) => row.agencyId === session.agencyId),
+      today,
+    ),
   };
 }
 
@@ -10078,6 +10113,23 @@ export class LocalApi implements ComplyraApi {
       "obligation_signature",
       row.id,
     );
+    // T742: the same plan has a signature sheet; one signature files on both.
+    if (item.kind === "pcsp") {
+      const sheet = this.store.db.packets.find(
+        (p) => p.documentVersionId === item.documentVersionId && p.status === "open",
+      );
+      const onSheet = this.store.db.rows.find((r) => r.packetId === sheet?.id && r.userId === session.userId && !r.signedAt);
+      if (sheet && onSheet) {
+        Object.assign(onSheet, {
+          openedAt: onSheet.openedAt ?? row.openedAt,
+          signatureName: row.signatureName,
+          signatureMark: row.signatureMark,
+          signedAt: row.signedAt,
+        });
+        log(this.store, session, "acknowledgment.signed",
+          `${session.fullName} signed ${sheet.whatAcknowledging} from the chart`, "acknowledgment_row", onSheet.id);
+      }
+    }
     await persistMeta(this.store);
   }
 
@@ -10552,7 +10604,7 @@ export class LocalApi implements ComplyraApi {
         Date.parse(event.createdAt) >= weekAgo,
     ).length;
     if (uses >= rules.prnFrequencyReviewCount) {
-      const week = givenAt.slice(0, 10);
+      const week = agencyDay(givenAt);
       this.notifyRole({
         userId: null,
         roleKey: "nurse",
@@ -14954,7 +15006,9 @@ export class LocalApi implements ComplyraApi {
     const cert = this.findCertificate(session, id);
     const store = this.certificatesOf();
     store.splice(store.indexOf(cert), 1);
-    if (cert.filePath) this.store.files.delete(cert.filePath);
+    // A file the staff member sent stays with their submission.
+    if (cert.filePath && !isSubmissionPath(cert.filePath)) this.store.files.delete(cert.filePath);
+    for (const row of this.submissionsOf()) if (row.certificateId === cert.id) row.certificateId = null;
     log(
       this.store,
       session,
@@ -14993,6 +15047,171 @@ export class LocalApi implements ComplyraApi {
     const blob = await readStoredFile(this.store, cert.filePath);
     if (!blob || blob.size === 0) throw new Error("The certificate file is missing.");
     return URL.createObjectURL(blob);
+  }
+
+  // Staff-sent certificates. Mirrors submit_staff_certificate and
+  // decide_staff_certificate (20261224150000).
+  private submissionsOf() {
+    return (this.store.db.certificateSubmissions ??= []);
+  }
+
+  private certificateReviewers(agencyId: string, senderId: string): string[] {
+    const today = centralTodayIso();
+    const members = this.store.db.memberships
+      .filter((m) => m.agencyId === agencyId && m.userId !== senderId && (!m.expiresOn || m.expiresOn >= today))
+      .map((m) => ({
+        userId: m.userId,
+        roleKey: m.roleKey,
+        reviews: this.store.db.agencyRoles.find((r) => r.agencyId === agencyId && r.key === m.roleKey)
+          ?.permissions["certificates.manage"] === true,
+      }));
+    const reviewers = members.filter((m) => m.reviews);
+    return [...new Set((reviewers.length ? reviewers : members.filter((m) => m.roleKey === "administrator")).map((m) => m.userId))];
+  }
+
+  async submitCertificate(input: SubmitCertificateInput): Promise<void> {
+    const session = assertSession(this.store);
+    assertCan(session, "hub.access");
+    validateSubmission(input, centralTodayIso());
+    const certName = input.certName.trim();
+    const sha = await fileSha256(await input.file.arrayBuffer());
+    const same = (name: string) => name.trim().toLowerCase() === certName.toLowerCase();
+    const forSame = (requirementId?: string | null) => Boolean(input.requirementId) && requirementId === input.requirementId;
+    const rows = this.submissionsOf().filter((row) => row.agencyId === session.agencyId);
+    if (rows.some((row) => row.userId === session.userId
+      && (row.status === "pending" || (row.status === "approved" && row.certificateId))
+      && (row.fileSha256 === sha || (row.status === "pending" && row.issuedOn === input.issuedOn
+        && (same(row.certName) || forSame(row.requirementId)))))) {
+      throw new Error(ALREADY_SENT);
+    }
+    if (this.certificatesOf().some((cert) => cert.agencyId === session.agencyId && cert.userId === session.userId
+      && cert.issuedOn === input.issuedOn && (same(cert.certName) || forSame(cert.requirementId)))) {
+      throw new Error(ALREADY_ON_RECORD);
+    }
+    const id = crypto.randomUUID();
+    const filePath = submissionPath(session.agencyId, session.userId, id, input.file.name);
+    await persistFile(filePath, input.file);
+    this.store.files.set(filePath, {
+      mime: input.file.type || "application/pdf",
+      bytes: await input.file.arrayBuffer(),
+    });
+    this.submissionsOf().unshift({
+      id,
+      agencyId: session.agencyId,
+      userId: session.userId,
+      staffName: session.fullName,
+      status: "pending",
+      certName,
+      requirementId: input.requirementId,
+      typeLabel: input.typeLabel,
+      issuedOn: input.issuedOn,
+      expiresOn: input.expiresOn,
+      issuer: input.issuer?.trim() || null,
+      filePath,
+      fileName: input.file.name,
+      fileSha256: sha,
+      sameFileAsOther: rows.some((row) => row.userId !== session.userId && row.fileSha256 === sha),
+      submittedAt: new Date().toISOString(),
+      decidedBy: null,
+      decidedAt: null,
+      decisionReason: null,
+      certificateId: null,
+    });
+    log(this.store, session, "certificate.submitted", `${session.fullName} sent ${certName} for review.`, "certificate_submission", id);
+    for (const userId of this.certificateReviewers(session.agencyId, session.userId)) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId, userId, roleKey: null, type: "certificate.submitted",
+        title: "Certificate to review", body: `${session.fullName} sent ${certName}.`,
+        deepLink: "/certificates", entityType: "certificate_submission", entityId: id,
+        dedupeKey: `certificate.submitted:${id}:${userId}`,
+      });
+    }
+    await persistMeta(this.store);
+  }
+
+  async listMyCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = assertSession(this.store);
+    return structuredClone(this.submissionsOf()
+      .filter((row) => row.agencyId === session.agencyId && row.userId === session.userId));
+  }
+
+  async listCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = assertSession(this.store);
+    this.assertCertificateWrite(session);
+    const rows = this.submissionsOf().filter((row) => row.agencyId === session.agencyId);
+    return structuredClone([
+      ...rows.filter((row) => row.status === "pending").sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)),
+      ...rows.filter((row) => row.status !== "pending")
+        .sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).slice(0, 30),
+    ]);
+  }
+
+  async decideCertificateSubmission(input: DecideCertificateInput): Promise<void> {
+    const session = assertSession(this.store);
+    this.assertCertificateWrite(session);
+    const row = this.submissionsOf().find((s) => s.id === input.submissionId && s.agencyId === session.agencyId);
+    if (!row) throw new Error("You do not have permission to do that.");
+    if (row.userId === session.userId) throw new Error(OWN_CERTIFICATE);
+    if (row.status !== "pending") throw new Error("This certificate was already reviewed.");
+    validateDecision(input, centralTodayIso());
+    const decided = { decidedBy: session.userId, decidedAt: new Date().toISOString() };
+    const tell = (type: "certificate.approved" | "certificate.rejected", title: string, body: string) =>
+      this.pushRecognitionNotification({
+        agencyId: row.agencyId, userId: row.userId, roleKey: null, type, title, body,
+        deepLink: "/hub/compliance", entityType: "certificate_submission", entityId: row.id,
+        dedupeKey: `${type}:${row.id}`,
+      });
+    if (!input.approve) {
+      const reason = input.reason.trim();
+      Object.assign(row, decided, { status: "rejected", decisionReason: reason });
+      log(this.store, session, "certificate.rejected",
+        `${session.fullName} did not approve ${row.certName} for ${row.staffName}: ${reason}`, "certificate_submission", row.id);
+      tell("certificate.rejected", "Certificate not approved", `${row.certName}: ${reason}`);
+      await persistMeta(this.store);
+      return;
+    }
+    const certName = input.certName.trim();
+    const records = this.certificatesOf().filter((c) => c.agencyId === row.agencyId && c.userId === row.userId);
+    const old = input.replaceCertificateId ? records.find((c) => c.id === input.replaceCertificateId) : undefined;
+    if (input.replaceCertificateId && !old) throw new Error("The certificate to replace is no longer on the record.");
+    if (old && old.expiresOn > input.expiresOn) {
+      throw new Error("The certificate on record runs longer than this one, so it was not replaced.");
+    }
+    if (records.some((c) => c !== old && c.issuedOn === input.issuedOn && c.certName.trim().toLowerCase() === certName.toLowerCase())) {
+      throw new Error("This certificate is already on the record.");
+    }
+    const values = {
+      certName, issuedOn: input.issuedOn, expiresOn: input.expiresOn, issuer: input.issuer?.trim() || null,
+      requirementId: input.requirementId, filePath: row.filePath, fileName: row.fileName, enteredBy: session.userId,
+    };
+    const replaced = old ? { certName: old.certName, issuedOn: old.issuedOn, expiresOn: old.expiresOn } : null;
+    const certificateId = old?.id ?? crypto.randomUUID();
+    if (old) Object.assign(old, values);
+    else {
+      this.certificatesOf().unshift({
+        id: certificateId, agencyId: row.agencyId, userId: row.userId, createdAt: decided.decidedAt, ...values,
+      });
+    }
+    Object.assign(row, decided, { status: "approved", certificateId });
+    log(this.store, session, "certificate.approved",
+      `${session.fullName} approved ${certName} for ${row.staffName} (expires ${input.expiresOn}).`,
+      "certificate", certificateId, { submissionId: row.id, replaced });
+    tell("certificate.approved", "Certificate approved",
+      `${certName} is on your record. It is good until ${new Date(`${input.expiresOn}T00:00:00Z`)
+        .toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}.`);
+    await persistMeta(this.store);
+    notifyReadinessChanged();
+  }
+
+  async certificateSubmissionFile(id: string): Promise<CertificateFile> {
+    const session = assertSession(this.store);
+    const row = this.submissionsOf().find((s) => s.id === id && s.agencyId === session.agencyId);
+    if (!row || (row.userId !== session.userId && !hasPermission(session, "certificates.manage"))) {
+      throw new Error("You do not have permission to do that.");
+    }
+    const blob = await readStoredFile(this.store, row.filePath);
+    if (!blob || blob.size === 0) throw new Error("The certificate file is missing.");
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), contentType: blob.type || "application/pdf", fileName: row.fileName };
   }
 
   // ===== AUDIT-READINESS IMPL (corrective actions) =====
@@ -15176,6 +15395,17 @@ export class LocalApi implements ComplyraApi {
     const certificates: ReadinessRecord[] = !canCerts ? [] : this.certificatesOf()
       .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId))
       .map((row) => ({ userId: row.userId, recordKey: row.certName, recordedOn: row.issuedOn, expiresOn: row.expiresOn }));
+    // Certificates HR approved for a mapped requirement count under the name
+    // that mapping accepts, as public.readiness_evidence reports them.
+    const linked = (kind: "certificate" | "training"): ReadinessRecord[] =>
+      this.certificatesOf().flatMap((row) => {
+        const mapping = row.agencyId === session.agencyId && ids.has(row.userId)
+          ? requirements.find((r) => r.kind === kind && r.id === row.requirementId) : undefined;
+        return mapping
+          ? [{ userId: row.userId, recordKey: mapping.recordKeys[0] ?? mapping.key, recordedOn: row.issuedOn, expiresOn: row.expiresOn }]
+          : [];
+      });
+    if (canCerts) certificates.push(...linked("certificate"));
     const trainings: ReadinessRecord[] = !canTrainings ? [] : this.p2Collections().trainingRequirements
       .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId) && row.status !== "waived_na")
       .flatMap((row) => {
@@ -15184,6 +15414,7 @@ export class LocalApi implements ComplyraApi {
           ? [{ userId: row.userId, recordKey: row.topicId, recordedOn: signoff.signedOn, expiresOn: signoff.nextDueOn }]
           : [];
       });
+    if (canTrainings) trainings.push(...linked("training"));
     return {
       staff,
       requirements,
@@ -19638,7 +19869,7 @@ export class LocalApi implements ComplyraApi {
         const p = packetById.get(r.packetId);
         if (!p || !r.signedAt) return false;
         const dueDate = p.endsOn ?? addDays(p.startsOn, 14);
-        return r.signedAt.slice(0, 10) <= dueDate;
+        return agencyDay(r.signedAt) <= dueDate;
       }).length;
       const result = scoreDspWeek({
         trainingShare,

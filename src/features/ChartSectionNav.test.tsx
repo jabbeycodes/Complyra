@@ -148,7 +148,7 @@ describe("ChartSectionNav phone form (T579)", () => {
     const nav = host.querySelector('nav[aria-label="Chart sections"]')!;
     assert.ok(nav.classList.contains("is-compact"), "phone form");
     assert.equal(nav.querySelectorAll(".chart-section-chip").length, 0, "no chip strip on a phone");
-    const picker = nav.querySelector<HTMLButtonElement>(".chart-section-picker")!;
+    const picker = nav.querySelector<HTMLButtonElement>(".section-picker")!;
     assert.match(picker.textContent ?? "", /Section\s*Overview/);
     assert.match(picker.textContent ?? "", /Sections/);
     assert.equal(picker.getAttribute("aria-haspopup"), "dialog");
@@ -157,7 +157,7 @@ describe("ChartSectionNav phone form (T579)", () => {
       picker.click();
       await settle();
     });
-    const rows = [...document.querySelectorAll<HTMLButtonElement>(".chart-section-row")];
+    const rows = [...document.querySelectorAll<HTMLButtonElement>(".section-picker-row")];
     assert.deepEqual(
       rows.map((row) => row.querySelector("span")!.textContent),
       ["Overview", "Medications", "Consents", "MAR"],
@@ -168,7 +168,7 @@ describe("ChartSectionNav phone form (T579)", () => {
       rows[3].click();
       await settle(200);
     });
-    assert.equal(document.querySelectorAll(".chart-section-row").length, 0, "sheet closed");
+    assert.equal(document.querySelectorAll(".section-picker-row").length, 0, "sheet closed");
     assert.deepEqual(jumped, ["mar-card"]);
     assert.match(picker.textContent ?? "", /MAR/);
     assert.equal(document.activeElement?.textContent, "Medication administration — today");

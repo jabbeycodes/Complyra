@@ -85,6 +85,34 @@ test("hours nobody is scheduled for are named as not covered, apart from open sh
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/not-covered-390.png`, fullPage: true });
 });
 
+test("a shift assigned from the button above takes its hours off the not-covered line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date("2026-09-06T12:00:00-05:00"));
+  await toShellHome(page);
+  await openMore(page, "Scheduling");
+  const monday = page.locator("section.msh-day-group", { has: page.getByRole("heading", { name: /^Mon, Sep 7/ }) });
+  const uncovered = async () => Number((await openSection(page).innerText()).match(/Not covered: (\d+) shift/)![1]);
+  await expect(monday).toContainText(/Not covered: .*10:00 PM – 6:00 AM/);
+  const before = await uncovered();
+
+  await page.getByRole("button", { name: "Assign a shift", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: /^Assign a shift/ });
+  await sheet.getByRole("combobox", { name: "Day" }).click();
+  await page.getByRole("option", { name: /^Mon, Sep 7/ }).click();
+  await sheet.getByRole("button", { name: "Use overnight hours" }).click();
+  await sheet.getByRole("combobox", { name: "Who is working" }).click();
+  await page.getByRole("option", { name: /Direct support/ }).first().click();
+  await expect(sheet.getByText(/this week with this shift/)).toBeVisible({ timeout: 30_000 });
+  const reason = sheet.getByLabel(/^Reason/);
+  if (await reason.isVisible()) await reason.fill("Working beside a senior staff member");
+  await sheet.getByRole("button", { name: "Save shift" }).click();
+
+  await expect(page.getByText(/^Saved and published:/)).toBeVisible();
+  await expect(monday).not.toContainText(/Not covered: .*10:00 PM – 6:00 AM/);
+  expect(await uncovered()).toBe(before - 1);
+  await expect(openSection(page).getByRole("heading")).toHaveText("Open shifts (1)");
+});
+
 for (const [name, viewport, pick] of [
   ["390px", { width: 390, height: 844 }, false],
   ["727px", { width: 727, height: 844 }, false],

@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopTargetFor, opensPageFromPhone, restoredShellView, scheduleAddress, shellOwnsRoute } from "./desktopSwitch";
+import { desktopTargetFor, opensPageFromPhone, restoredShellView, scheduleAddress, shellOwnsRoute, staysOpenInMobileView } from "./desktopSwitch";
 
 const allPages = () => true;
 const noPages = () => false;
@@ -130,4 +130,11 @@ test("the phone schedule carries its own address and gives it back on leaving (T
   // Any other screen's address is left alone.
   assert.equal(address("home", "#/overview"), null);
   assert.equal(address("messages", "#/messages/abc"), null);
+});
+
+test("F-541-1: Mobile view keeps the PCSP pages open, and only pages the phone has no screen for", () => {
+  for (const page of ["Extraction review", "Acknowledgments", "Documents", "Document upload"]) {
+    assert.equal(staysOpenInMobileView(page), true, page);
+  }
+  for (const page of ["Overview", "Scheduling", "Messages"]) assert.equal(staysOpenInMobileView(page), false, page);
 });

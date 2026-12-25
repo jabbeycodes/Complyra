@@ -170,6 +170,8 @@ export interface HouseStaffAssignment {
   userId: string;
   siteId: string | null;
   individualId: string | null;
+  startsOn: string;
+  endsOn: string | null;
 }
 
 /**
@@ -178,7 +180,8 @@ export interface HouseStaffAssignment {
  * person-level assignment to them (D68). The readiness item "Staff assigned
  * with a training sheet" counts only these, so after a move it recomputes
  * for the new house: the old house's training sheets stay on the chart as
- * history but no longer count.
+ * history but no longer count. An assignment counts from its first day to its
+ * last, the rule private.plan_confirming_staff() applies on hosted.
  */
 export function currentHouseStaffIds(
   person: { id: string; siteId: string | null | undefined },
@@ -195,10 +198,40 @@ export function currentHouseStaffIds(
   }
   for (const a of assignments) {
     if (!active.has(a.userId)) continue;
+    if (a.startsOn.slice(0, 10) > today || (a.endsOn && a.endsOn.slice(0, 10) < today)) continue;
     if (a.individualId === person.id) ids.add(a.userId);
     else if (!a.individualId && person.siteId && a.siteId === person.siteId) ids.add(a.userId);
   }
   return [...ids].sort();
+}
+
+/**
+ * T773: who works at each house now, by the same rule. A house's own page
+ * counted home houses only, so a person assigned there from another house was
+ * on the chart's staff list and missing from the house's count.
+ */
+export function houseStaffIdsBySite(
+  siteIds: readonly string[],
+  memberships: readonly HouseStaffMembership[],
+  assignments: readonly HouseStaffAssignment[],
+  today: string,
+): Record<string, string[]> {
+  const houseLevel = assignments.filter((row) => !row.individualId);
+  return Object.fromEntries(
+    siteIds.map((siteId) => [siteId, currentHouseStaffIds({ id: "", siteId }, memberships, houseLevel, today)]),
+  );
+}
+
+/** The staff rows for one house; home houses only when the list is not in hand. */
+export function staffAtHouse<T extends { id: string; siteId?: string | null }>(
+  staff: readonly T[],
+  siteId: string,
+  houseStaffIds: Readonly<Record<string, readonly string[]>> | undefined,
+): T[] {
+  const ids = houseStaffIds?.[siteId];
+  if (!ids) return staff.filter((row) => row.siteId === siteId);
+  const here = new Set(ids);
+  return staff.filter((row) => here.has(row.id));
 }
 
 /**

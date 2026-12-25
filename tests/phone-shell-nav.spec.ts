@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, hubSection, type Page } from "./fixtures";
 
 /**
  * T669–T672 (partner retest of #527, 2026-12-22): on the phone the floating
@@ -79,15 +79,14 @@ for (const [name, size] of [["390px", PHONE], ["phone view on a wide window", WI
       expect(save.height).toBeGreaterThanOrEqual(48);
     });
 
-    test("T669/T670: Post shift stays clear and the hub tabs keep one row", async ({ page }) => {
+    test("T669/T670: Post shift stays clear and the hub names its open section", async ({ page }) => {
       await signIn(page, wide);
       await page.evaluate(() => {
         window.location.hash = "#/hub/open-shifts";
       });
       await expect(page.getByRole("heading", { name: "Post coverage" })).toBeVisible();
       await expect(active(page)).toHaveAttribute("aria-label", "More");
-      const tops = await page.locator(".hub-tab").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
-      expect(new Set(tops).size).toBe(1);
+      await expect(hubSection(page)).toHaveText("Open Shifts");
       await expectNeverCovered(page, "Post shift");
     });
   });

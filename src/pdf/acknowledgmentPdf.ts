@@ -158,11 +158,6 @@ export function buildAcknowledgmentPdf(
   return doc;
 }
 
-/** T699: one wording for the count wherever a sheet is shown: "1 of 6 signed". */
-export function signatureCount(rows: readonly { signedAt: string | null }[]): string {
-  return rows.length === 0 ? "No staff on this sheet yet" : `${rows.filter((row) => row.signedAt).length} of ${rows.length} signed`;
-}
-
 export function packetFileName(detail: PacketDetail) {
   return `complyrer-acknowledgment-${detail.individual.fullName
     .toLowerCase()

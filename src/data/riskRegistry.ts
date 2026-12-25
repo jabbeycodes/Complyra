@@ -14,6 +14,7 @@
  * tables. Until then, the built-in delegation source yields nothing — the
  * registry never invents risks.
  */
+import { agencyDay } from "./agencyDay";
 
 export type RiskSeverity = "critical" | "warning" | "info";
 
@@ -170,7 +171,7 @@ const checklistsSource: RiskSource = {
         sourceLabel: "Weekly checklists",
         severity: "critical" as RiskSeverity,
         title: `Weekly checklist ${row.late ? "late" : "open"} — ${row.siteName}`,
-        detail: `Week of ${row.weekOf}${row.dueAt ? ` was due ${row.dueAt.slice(0, 10)}` : " has no due date set"}. Submit it to close the gap.`,
+        detail: `Week of ${row.weekOf}${row.dueAt ? ` was due ${agencyDay(row.dueAt)}` : " has no due date set"}. Submit it to close the gap.`,
         dueOn: row.dueAt,
         siteId: row.siteId,
         siteName: row.siteName,

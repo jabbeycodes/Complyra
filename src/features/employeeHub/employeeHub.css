@@ -13,6 +13,16 @@
   margin-bottom: 20px;
 }
 
+/* T754: the tabs' phone form (SectionPicker). */
+.hub-section-nav {
+  display: flex;
+  margin-bottom: 20px;
+  padding: 4px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card-lg);
+  background: var(--color-sheet);
+}
+
 .hub-tab {
   display: inline-flex;
   align-items: center;
@@ -64,7 +74,7 @@
   border-radius: 999px;
   background: var(--color-h-b56a4e);
   color: var(--color-h-fff);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -550,14 +560,6 @@
   .hub-card {
     padding-block: 18px;
     padding-inline: var(--panel-inline);
-  }
-  /* Tabs stay one sideways-scrolling row so labels never crush. */
-  .hub-tabs-wrap {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-  .hub-tab {
-    flex: none;
   }
   .hub-page .hub-head-band {
     padding: 18px var(--panel-inline);
@@ -1252,7 +1254,7 @@
   padding: 1px 8px;
   border: 1px solid var(--color-rule);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1580,7 +1582,7 @@
 }
 
 .binder-editor-section-note {
-  font-size: 12.5px;
+  font-size: 13px;
   opacity: 0.7;
   margin: 6px 0 10px;
 }
@@ -1633,7 +1635,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   flex: 1 1 240px;
   min-width: 0;
@@ -1731,7 +1733,7 @@
   body[data-performance-print="1"] .topbar,
   body[data-performance-print="1"] .demo-banner,
   body[data-performance-print="1"] .page-heading,
-  body[data-performance-print="1"] .hub-tabs-wrap,
+  body[data-performance-print="1"] :is(.hub-tabs-wrap, .hub-section-nav),
   body[data-performance-print="1"] .performance-screen {
     display: none !important;
   }
@@ -2230,15 +2232,7 @@ button.hub-chip:focus-visible {
 }
 
 /* T670: the mobile view is a phone column at every window width, so the
-   hub keeps its phone form there: one sideways row of tabs (it filled six
-   rows on a wide window) and 16px fields. */
-.app-shell.mobile-context .hub-tabs-wrap {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
-.app-shell.mobile-context .hub-tab {
-  flex: none;
-}
+   hub keeps its phone form there, with 16px fields. */
 .app-shell.mobile-context .hub-page :is(input, select, textarea) {
   font-size: 16px;
 }

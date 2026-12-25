@@ -43,6 +43,15 @@ export function chartAccessNotice(roleKey: string, page: string, canOpenCharts: 
   };
 }
 
+/** Why a signature sheet's address did not open. */
+export function sheetAccessNotice(): AccessNotice {
+  return {
+    page: "Acknowledgments",
+    title: "That signature sheet did not open",
+    message: "It is not in the sheets you can see. It may be for a person outside your access. The sheets you can open are listed here.",
+  };
+}
+
 /** Why a site address did not open, for this seat. */
 export function siteAccessNotice(roleKey: string, page: string): AccessNotice {
   return {

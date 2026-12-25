@@ -33,3 +33,10 @@ for (const path of ["/site", "/site.html", "/privacy", "/privacy.html", "/terms"
     assert.equal(cspFor(file, path), MARKETING_CSP);
   });
 }
+
+// D71 clock-in reads the phone's location and shift notes can be dictated.
+// "=()" blocks both for our own pages, which reads to staff as "denied".
+test("our own pages may ask for location and the microphone; nothing else is opened", () => {
+  const policy = /^\s+Permissions-Policy: (.*)$/m.exec(file)?.[1].split(", ") ?? [];
+  assert.deepEqual(policy, ["camera=()", "microphone=(self)", "geolocation=(self)", "payment=()", "usb=()"]);
+});

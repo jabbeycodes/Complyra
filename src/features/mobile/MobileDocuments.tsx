@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
@@ -118,7 +119,7 @@ export default function MobileDocuments({
                   {ack ? (
                     <small>
                       Acknowledged by {ack.signatureName} on{" "}
-                      {ack.ackedAt.slice(0, 10)}. Digital record generated
+                      {agencyDay(ack.ackedAt)}. Digital record generated
                       by Complyrer.
                     </small>
                   ) : doc.requiresAck ? (

@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { plainErrorMessage } from "../../data/plainErrors";
@@ -545,7 +546,7 @@ export default function HmWeeklyChecklistPage() {
                     </td>
                     <td>
                       {c.submittedAt
-                        ? formatShortDate(c.submittedAt.slice(0, 10))
+                        ? formatShortDate(agencyDay(c.submittedAt))
                         : "—"}
                     </td>
                     <td>

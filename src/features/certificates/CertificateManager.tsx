@@ -22,6 +22,7 @@ import type {
 } from "../../data/types";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import { certificatesByStaffCopy } from "./certificatesCopy";
+import CertificateReviewQueue from "./CertificateReviewQueue";
 
 // LIFEPATH-P4 (certificates): HR certificate management page — per-staff
 // certificate lists with the days-remaining countdown, file upload + manual
@@ -186,6 +187,15 @@ export default function CertificateManager() {
     <div data-tour="certificates">
       <PageHeading title="Certificates" />
       {error && <p className="form-error">{error}</p>}
+
+      {canManage && session && (
+        <CertificateReviewQueue
+          api={api}
+          session={session}
+          roleKeyOf={(userId) => staff.find((s) => s.id === userId)?.roleKey ?? "dsp"}
+          onApproved={() => void reload()}
+        />
+      )}
 
       <section className="panel cert-expiring-panel">
         <div className="panel-heading">

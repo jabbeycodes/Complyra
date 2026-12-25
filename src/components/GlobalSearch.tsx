@@ -109,6 +109,9 @@ export default function GlobalSearch({
   mobileView?: boolean;
 }) {
   const hitCount = directoryHits.length + requirementHits.length;
+  // "shown": each group is capped by the caller, so more may match.
+  const countLine =
+    hitCount === 0 ? "No matching records" : `${hitCount} ${hitCount === 1 ? "result" : "results"} shown`;
   const individuals = directoryHits.filter(
     (h): h is IndividualHit => h.kind === "individual",
   );
@@ -238,8 +241,19 @@ export default function GlobalSearch({
           <X size={20} aria-hidden="true" />
         </button>
       )}
+      {/* T744: said before the results, not after them. It stays mounted
+          while the panel comes and goes, so the change is announced; the
+          copy at the top of the panel is the one to look at. */}
+      <span className="sr-only" role="status">
+        {open && query.trim() ? countLine : ""}
+      </span>
       {open && query && (
         <div className="search-results">
+          {hasHits && (
+            <p className="search-count" aria-hidden="true">
+              {countLine}
+            </p>
+          )}
           <CommandList>
               {individuals.length > 0 && (
                 <CommandGroup>
@@ -349,20 +363,13 @@ export default function GlobalSearch({
           </CommandList>
           {!hasHits && (
             // Not CommandEmpty: its fixed role="status" would say this twice,
-            // once here and once from the status line below.
+            // once here and once from the status line above.
             <div data-slot="command-empty">
               No matching records. Try a name or site.
             </div>
           )}
         </div>
       )}
-      <span className="sr-only" role="status">
-        {open && query.trim()
-          ? hitCount === 0
-            ? "No matching records"
-            : `${hitCount} ${hitCount === 1 ? "result" : "results"}`
-          : ""}
-      </span>
     </Command>
     </>
   );

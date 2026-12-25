@@ -49,6 +49,7 @@ import {
 import { Empty, PageHeading } from "../../components";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
 import { AppSelect } from "../../components/AppSelect";
+import SectionPicker, { usePhoneLayout } from "../../components/SectionPicker";
 import { PersonFilter } from "../../components/PersonFilter";
 import { frequentPeople } from "../../components/personFilterMatch";
 import { ROLE_TEMPLATES } from "../../data/permissions";
@@ -89,6 +90,7 @@ import {
   LEAVE_TYPES,
   ledgerHistory,
   leaveTypeDebitsBalance,
+  overBalanceWarning,
   pendingTimeOffHours,
   TIME_OFF_NOTE_MAX,
   timeOffBalanceView,
@@ -110,6 +112,7 @@ import {
   releaseShiftsForApprovedTimeOff,
   restoreShiftsForCancelledTimeOff,
   shiftsForTimeOffRequest,
+  timeOffShiftWindow,
   type TimeOffCoverageOutcome,
 } from "../../data/timeOffCoverage";
 import {
@@ -209,6 +212,7 @@ import {
   StaffingPatternRow,
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
+import { useMyCertificates } from "../certificates/MyCertificateUploads";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import {
   NO_ITEMS_ASSIGNED_TEXT,
@@ -863,6 +867,12 @@ export function EmployeeHubShell({
   }, [tab, defaultTab]);
   // Sections fade in only after someone taps a tab, never on first paint.
   const [tabTouched, setTabTouched] = useState(false);
+  const pickTab = (next: string) => {
+    setTab(next);
+    setTabTouched(true);
+  };
+  // T754: twenty tabs in one sideways row were always cut by a phone's edge.
+  const phone = usePhoneLayout();
   /** The board's "Open binder" jump: which staff member's binder to open. */
   const [binderFocusId, setBinderFocusId] = useState<string | null>(focusStaffId ?? null);
   /** A candidate record's "Cover sheet" jump: whose sheet to open. */
@@ -979,7 +989,16 @@ export function EmployeeHubShell({
         setBinderFocusId(null);
         setTab("binder");
       }} />
-      <Tabs value={tab} onValueChange={(value) => { if (value !== null) { setTab(value); setTabTouched(true); } }}>
+      <Tabs value={tab} onValueChange={(value) => { if (value !== null) pickTab(value); }}>
+      {phone ? (
+        <SectionPicker
+          className="hub-section-nav"
+          label="Employee Hub sections"
+          sections={tabs.map((t) => ({ key: t.id, label: t.label, icon: t.icon, badge: tabBadges[t.id] }))}
+          currentKey={tab}
+          onPick={pickTab}
+        />
+      ) : (
       <TabsList className="hub-tabs-wrap" aria-label="Employee Hub sections">
         {tabs.map((t) => {
           const Icon = t.icon;
@@ -1001,8 +1020,13 @@ export function EmployeeHubShell({
           );
         })}
       </TabsList>
+      )}
 
-      <div className={tabTouched ? "hub-panel is-switching" : "hub-panel"}>
+      <div
+        className={tabTouched ? "hub-panel is-switching" : "hub-panel"}
+        role={phone ? "group" : undefined}
+        aria-label={phone ? tabs.find((t) => t.id === tab)?.label : undefined}
+      >
         <TabsPanel value="schedule"><MyScheduleTab session={session} store={store} sites={sites} staffList={staffList} swapPickerStaffList={swapPickerStaffList} /></TabsPanel>
         <TabsPanel value="staffing">
           <StaffingTab session={session} store={store} staffList={staffList} sites={sites} formStaffList={formStaffList} formSites={formSites} api={api} rowActionScope={rowActionScope} />
@@ -2582,6 +2606,7 @@ export function MyComplianceTab({
   // compliance card and the phone band draw their donut from — no second
   // scoring path, no extra fetch.
   const summary = summarizePersonalCompliance(items);
+  const certificates = useMyCertificates(session, own.readiness);
   // The donut renders wherever this tab renders its population: an empty
   // ring (not assessed) when the population is genuinely empty — never
   // silently absent beside a list.
@@ -2596,6 +2621,7 @@ export function MyComplianceTab({
         {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {!loading && evidence && certificates.panel}
       <div className={`hub-compliance-layout${showDonut ? " has-donut" : ""}`}>
         {!loading && evidence && (
           <div className="readiness-self hub-compliance-verdict" aria-label="My readiness">
@@ -2643,6 +2669,7 @@ export function MyComplianceTab({
                         {item.evidenceNote ? ` · ${item.evidenceNote}` : ""}
                         {item.dueOn ? ` · due ${fmtDate(item.dueOn)}` : ""}
                       </span>
+                      {certificates.rowAction(item)}
                     </div>
                     <span className={statusClass(item.status)}>{item.status.replace(/_/g, " ")}</span>
                   </li>
@@ -3140,6 +3167,7 @@ function TimeOffTab({
   const preview = debits
     ? timeOffBalanceView(ledger, mine, session.userId, kind, chosenHours)
     : null;
+  const overBalance = overBalanceWarning(preview, LEAVE_TYPE_LABELS[kind]);
   const myUsed = approvedTimeOffHours(mine, session.userId, kind);
   const myPending = pendingTimeOffHours(mine, session.userId, kind);
 
@@ -3195,10 +3223,8 @@ function TimeOffTab({
     setDecisionNote("");
     if (!impact[request.id]) {
       try {
-        const shifts = await store.listShifts(
-          `${request.startsOn}T00:00:00`,
-          `${request.endsOn}T23:59:59.999`,
-        );
+        const { from, to } = timeOffShiftWindow(request);
+        const shifts = await store.listShifts(from, to);
         setImpact((prev) => ({
           ...prev,
           [request.id]: shiftsForTimeOffRequest(shifts, request),
@@ -3589,12 +3615,9 @@ function TimeOffTab({
             )}
           </p>
         )}
-        {preview && preview.projectedHours < 0 && (
+        {overBalance && (
           <p className="hub-balance-line">
-            <span className="hub-balance-warn">
-              This is more than your available {LEAVE_TYPE_LABELS[kind]} — submitting will be
-              blocked unless a manager adjusts your balance first.
-            </span>
+            <span className="hub-balance-warn">{overBalance}</span>
           </p>
         )}
         <div className="hub-form-actions">

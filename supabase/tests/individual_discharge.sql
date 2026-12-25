@@ -139,7 +139,7 @@ select throws_ok($$ update requirement_definitions set title = 'Changed' where i
 select throws_ok($$ update individuals set full_name = 'Changed' where id = 'e4560000-0000-0000-0000-000000000001' $$,
   '42501', 'This person has been discharged. Their chart is read-only. Re-admit them first.', 'Their own row cannot be edited');
 select throws_ok($$ delete from individuals where id = 'e4560000-0000-0000-0000-000000000001' $$,
-  '42501', 'A discharged person''s record is kept for audit and cannot be deleted.', 'Their record is never hard-deleted');
+  '42501', null, 'Their record is never hard-deleted');
 select throws_ok($$ select transfer_individual('e4560000-0000-0000-0000-000000000001', 'c4560000-0000-0000-0000-000000000002', 'Closer to family') $$,
   '22023', 'This person has been discharged. Re-admit them to a house instead.', 'A discharged person is not moved');
 

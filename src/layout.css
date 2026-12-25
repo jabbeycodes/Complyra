@@ -231,7 +231,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   }
   table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
     content: attr(data-label);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     letter-spacing: normal;
     text-transform: none;
@@ -356,7 +356,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 }
 :where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
   content: attr(data-label);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: normal;
   text-transform: none;
@@ -427,12 +427,11 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 
 /* ---- 5. Tab strips ---- */
 /* One row that scrolls sideways; the page brings the selected tab into
-   view. Wrapped onto ten rows, the Hub's tabs filled a phone's first
-   screen and the chart's covered a third of it while reading. */
+   view. Wrapped, the chart's covered a third of the screen while reading.
+   (The Employee Hub's twenty tabs are a SectionPicker here, T754.) */
 @media (max-width: 900px) {
   .tabs,
-  .chart-section-nav ul,
-  .hub-page .hub-tabs-wrap {
+  .chart-section-nav ul {
     flex-wrap: nowrap;
     max-width: 100%;
     overflow-x: auto;
@@ -442,41 +441,16 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
     white-space: nowrap;
   }
   .tabs::-webkit-scrollbar,
-  .chart-section-nav ul::-webkit-scrollbar,
-  .hub-page .hub-tabs-wrap::-webkit-scrollbar {
+  .chart-section-nav ul::-webkit-scrollbar {
     display: none;
   }
   .tabs > button,
-  .chart-section-nav li,
-  .hub-page .hub-tab {
+  .chart-section-nav li {
     flex: none;
-  }
-  .hub-page .hub-tabs-wrap {
-    margin-inline: calc(-1 * var(--page-inline));
-    padding: 2px var(--page-inline);
-    max-width: none;
-  }
-  /* T724: a tab cut by the screen's edge read as a layout fault. It fades
-     out on whichever side still has more tabs, so the row reads as one that
-     continues. Without scroll-driven animations only the right side fades. */
-  .hub-page .hub-tabs-wrap {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 var(--tabs-more-left),
-      #000 calc(100% - var(--tabs-more-right)),
-      transparent
-    );
-  }
-  @supports (animation-timeline: scroll(self inline)) {
-    .hub-page .hub-tabs-wrap {
-      animation: tabs-more linear both;
-      animation-timeline: scroll(self inline);
-    }
   }
   .chart-section-nav {
     /* Measured by ChartSectionNav (T579); the old guess is the fallback. */
-    top: var(--chart-nav-top, calc(env(safe-area-inset-top, 0px) + 66px));
+    top: var(--chart-nav-top, calc(env(safe-area-inset-top, 0px) + 58px));
   }
   .chart-section-nav .chart-section-chip {
     min-height: 44px;
@@ -639,7 +613,11 @@ main .checkbox-row input[type="checkbox"],
   .hc-link-button::after {
     content: "";
     position: absolute;
-    inset: -11px 0;
+    left: 50%;
+    top: 50%;
+    width: max(100%, var(--tap-min));
+    height: max(100%, var(--tap-min));
+    transform: translate(-50%, -50%);
   }
 }
 
@@ -769,9 +747,19 @@ main .checkbox-row input[type="checkbox"],
    mobile view ("Staff training…" was cut off beside the badge). */
 .app-shell.mobile-context table[data-stack] .readiness-reasons-inline {
   max-width: none;
+  font-size: 14px;
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
+}
+/* A desktop table column is too narrow for the reason on one line; it wraps.
+   Stacked phone rows keep the single line (tests/narrow-layout.spec.ts). */
+@media (min-width: 721px) {
+  td .readiness-verdict-block.is-compact .readiness-reasons-inline {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }
 
 /* ---- 9. The mobile view keeps to its column (T737, T738) ---- */
@@ -820,7 +808,13 @@ main .checkbox-row input[type="checkbox"],
     .cover-grid,
     .menu-grid-row,
     .binder-charts,
-    .binder-cards
+    .binder-cards,
+    .people-grid,
+    .role-layout,
+    .cc-grid,
+    .audit-filters,
+    .mileage-form,
+    .monthly-due-form
   ) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -849,18 +843,43 @@ main .checkbox-row input[type="checkbox"],
   border-top: 1px dashed var(--color-h-e2ded7);
 }
 
-@property --tabs-more-left {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
+/* ---- 10. Finger-sized controls in the mobile view ----
+   Buttons, chips, pickers and fields that a feature sizes at 36 to 44px for a
+   mouse are the full --tap-min here. One rule, so a new page gets it too. */
+.app-shell.mobile-context .page-shell :is(.button, .dash-chip, .activity-link, .chip),
+.msh-shell :is(.button, .chip),
+.msh-shell :is(.hc-field, .ps-field) :is(input, select, .app-select-trigger),
+.app-shell.mobile-context .page-shell :is(.cw-segment, .tabs, [role="tablist"], .answer-segment) button,
+.app-shell.mobile-context .page-shell :is(.demo-strip, .settings-jump, .help-faq, .readiness-banner) button,
+.app-shell.mobile-context .page-shell :is(.help-toc, .overview-links) a,
+.app-shell.mobile-context .page-shell :is(.icon-button, .overview-quiet-link, .app-select-trigger, summary),
+.app-shell.mobile-context .sidebar-close,
+.app-shell.mobile-context .page-shell select,
+html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal :is(.button, .icon-button, summary, select, .app-select-trigger),
+:is(.app-shell.mobile-context .page-shell, html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal)
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]) {
+  min-height: var(--tap-min);
 }
-@property --tabs-more-right {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 40px;
+/* As wide as they are tall, where the label is a letter or an icon. */
+.app-shell.mobile-context .page-shell :is(.button, .icon-button, .chip),
+.app-shell.mobile-context .page-shell :is(.tabs, .answer-segment) button,
+.app-shell.mobile-context .sidebar-close,
+html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal :is(.button, .icon-button) {
+  min-width: var(--tap-min);
 }
-@keyframes tabs-more {
-  0% { --tabs-more-left: 0px; --tabs-more-right: 40px; }
-  4%, 96% { --tabs-more-left: 40px; --tabs-more-right: 40px; }
-  100% { --tabs-more-left: 40px; --tabs-more-right: 0px; }
+/* A tick box answers to its whole row. The words stay level with the box. */
+:is(.app-shell.mobile-context .page-shell, .msh-shell, html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal)
+  label:has(> input:is([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
+  align-content: center;
+}
+.app-shell.mobile-context .page-shell summary {
+  align-content: center;
+}
+.app-shell.mobile-context .page-shell :is(.overview-links a, .overview-quiet-link) {
+  display: inline-flex;
+  align-items: center;
+}
+.app-shell.mobile-context .overview-links {
+  row-gap: 0;
 }
