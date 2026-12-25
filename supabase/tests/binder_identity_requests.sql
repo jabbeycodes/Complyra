@@ -3,12 +3,12 @@
 -- manager in the same agency can ask; a request is for one active person and
 -- one identity item, expires, can be cancelled, and closes when the file
 -- arrives; the notice reaches only that person and carries no secret; the
--- records cannot be written around the functions; and deactivating someone
--- closes their private document links and open requests at once.
+-- records cannot be written around the functions; and deactivating someone,
+-- or their deleting the account, closes their private document links and open requests at once.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(42);
+select plan(47);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -158,6 +158,29 @@ select pg_temp.act_as('15'); set local role authenticated;
 select lives_ok($$select deactivate_staff('f7790000-0000-0000-0000-000000000011','Left',true)$$, 'The person asked is deactivated');
 reset role;
 select ok((select cancelled_at is not null from hr_binder_requests where id=current_setting('test.req4')::uuid), 'Their open request closes');
+
+-- 6. An account the person deleted, and a hire who has not started.
+insert into private.candidate_intake_links(id,agency_id,token_hash,configuration,expires_at,retention_days,submitted_at) values
+ ('f7790000-0000-0000-0000-0000000000c5','f7790000-0000-0000-0000-000000000001',extensions.digest(repeat('g',64),'sha256'),
+  '{"name":"required"}', now()+interval '3 days', 90, now());
+insert into private.candidate_applications(id,answers,status,employee_id) values
+ ('f7790000-0000-0000-0000-0000000000c5','{"name":"Not Started"}','hired','f7790000-0000-0000-0000-000000000016');
+select lives_ok($$insert into private.candidate_intake_links(agency_id,token_hash,configuration,expires_at,retention_days,application_id) values
+ ('f7790000-0000-0000-0000-000000000001',extensions.digest(repeat('e',64),'sha256'),'{"drivers_license":"required"}', now()+interval '3 days', 90, 'f7790000-0000-0000-0000-0000000000c5')$$,
+  'A hire who has not started yet still gets a link');
+insert into private.candidate_intake_links(agency_id,token_hash,configuration,expires_at,retention_days,application_id) values
+ ('f7790000-0000-0000-0000-000000000001',extensions.digest(repeat('f',64),'sha256'),'{"drivers_license":"required"}', now()+interval '3 days', 90, 'f7790000-0000-0000-0000-0000000000c1');
+select pg_temp.act_as('13'); set local role authenticated;
+select lives_ok($$select public.prepare_account_deletion()$$, 'Someone deletes their own account');
+reset role; set local role anon;
+select ok(candidate_intake_public(repeat('f',64)) is null, 'Their identity link is dead at once');
+reset role; select pg_temp.act_as('12'); set local role authenticated;
+select throws_ok($$select candidate_intake_manage('f7790000-0000-0000-0000-000000000001','request_documents','f7790000-0000-0000-0000-0000000000c1','{"fields":{"drivers_license":"required"}}')$$,
+  'P0001', 'This person deleted their account. Document links are closed.', 'And no new one can be made');
+reset role;
+-- One session cannot show two people acting at once, so this pins the lock.
+select ok(pg_get_functiondef('private.refuse_deactivated_document_link()'::regprocedure) ~* 'for share of p',
+  'Making a link waits for a deactivation in progress');
 
 select * from finish();
 rollback;

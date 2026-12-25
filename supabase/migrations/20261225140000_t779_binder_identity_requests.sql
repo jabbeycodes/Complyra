@@ -14,8 +14,8 @@
 --    notice opens the person's own binder, behind their own sign-in, so a
 --    forwarded or leaked notice gives nobody anything. Written only by the
 --    functions and triggers below.
--- 2. Deactivation closes the person's open document links and requests, and
---    no link can be made for them while they are deactivated.
+-- 2. Deactivating or deleting an account closes the person's open document
+--    links and requests, and no link can be made for them after that.
 --
 -- Additive and idempotent. Apply before the app ships.
 
@@ -250,10 +250,22 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_deactivated timestamptz;
+  v_deleted timestamptz;
 begin
-  if exists (select 1 from private.candidate_applications a
-    join public.profiles p on p.id = a.employee_id
-    where a.id = new.application_id and p.deactivated_at is not null) then
+  -- The lock makes a link and a deactivation of the same person take turns, so
+  -- neither can miss the other. A hire who has not started is inactive but
+  -- neither deactivated nor deleted, and still gets a link.
+  select p.deactivated_at, p.deleted_at into v_deactivated, v_deleted
+  from private.candidate_applications a
+  join public.profiles p on p.id = a.employee_id
+  where a.id = new.application_id
+  for share of p;
+  if v_deleted is not null then
+    raise exception 'This person deleted their account. Document links are closed.' using errcode = 'P0001';
+  end if;
+  if v_deactivated is not null then
     raise exception 'This person''s account is deactivated. Document links are closed.' using errcode = 'P0001';
   end if;
   return new;
@@ -266,10 +278,10 @@ before insert or update of token_hash on private.candidate_intake_links
 for each row when (new.application_id is not null and new.revoked_at is null)
 execute function private.refuse_deactivated_document_link();
 
--- Links already open for people deactivated before this migration.
+-- Links already open for people deactivated or deleted before this migration.
 update private.candidate_intake_links l set revoked_at = now()
 from private.candidate_applications a join public.profiles p on p.id = a.employee_id
-where l.application_id = a.id and p.deactivated_at is not null
+where l.application_id = a.id and (p.deactivated_at is not null or p.deleted_at is not null)
   and l.revoked_at is null and l.submitted_at is null;
 
 notify pgrst, 'reload schema';
