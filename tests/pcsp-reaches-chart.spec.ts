@@ -103,6 +103,6 @@ test("T700: a filed PCSP with blank pages says so instead of showing an empty sh
   await page.getByRole("dialog", { name: "Document record & history" }).getByRole("button", { name: /^Preview / }).click();
   const preview = page.getByRole("dialog", { name: "Ellis Hart · PCSP 2026" });
   await expect(preview.getByRole("status")).toContainText("every page in it is blank");
-  await expect(preview.locator("iframe")).toHaveCount(0);
+  await expect(preview.locator(".pdf-pages")).toHaveCount(0);
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t700-blank.png` });
 });
