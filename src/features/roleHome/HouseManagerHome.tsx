@@ -231,8 +231,9 @@ export default function HouseManagerHome({
         : { tone: "good", text: "No shift notes missing" },
   ];
 
-  const events = ger.state === "ready" ? gerTally(ger.value, siteIdSet, now) : { awaitingReview: 0, followUpOpen: 0 };
+  const events = ger.state === "ready" ? gerTally(ger.value, siteIdSet, now) : { awaitingReview: 0, followUpOpen: 0, overdue: 0 };
   const eventLines: StatusLine[] = [
+    ...(events.overdue ? [{ tone: "overdue" as const, text: `${events.overdue} past ${events.overdue === 1 ? "its" : "their"} deadline` }] : []),
     events.awaitingReview
       ? { tone: "due", text: `${events.awaitingReview} awaiting review` }
       : { tone: "good", text: "None awaiting review" },
