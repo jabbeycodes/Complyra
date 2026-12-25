@@ -33,6 +33,30 @@ export function onThreadRead(handler: (threadId: string) => void): () => void {
   return () => window.removeEventListener(MESSAGE_THREAD_READ_EVENT, listener);
 }
 
+/**
+ * T784 — the badge and an open inbox show one number. Each tells the other
+ * when it has fresher counts: the badge after its poll (so a message that
+ * arrives while the inbox is open marks its row too), the inbox after it
+ * loads its list (so the badge does not wait for the next poll).
+ */
+type UnreadSource = "badge" | "inbox";
+const MESSAGE_UNREAD_EVENT = "complyrer:message-unread-total";
+
+export function announceUnreadTotal(source: UnreadSource, total: number): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(MESSAGE_UNREAD_EVENT, { detail: { source, total } }));
+}
+
+export function onUnreadTotal(source: UnreadSource, handler: (total: number) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const listener = (event: Event) => {
+    const detail = (event as CustomEvent<{ source: UnreadSource; total: number }>).detail;
+    if (detail.source === source) handler(detail.total);
+  };
+  window.addEventListener(MESSAGE_UNREAD_EVENT, listener);
+  return () => window.removeEventListener(MESSAGE_UNREAD_EVENT, listener);
+}
+
 /** The unread bell rows that announce messages in this conversation. */
 export function unreadMessageNoticeIds(
   rows: ReadonlyArray<Pick<NotificationRow, "id" | "type" | "entity_type" | "entity_id" | "read_at">>,

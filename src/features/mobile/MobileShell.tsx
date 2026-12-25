@@ -211,6 +211,7 @@ export default function MobileShell({
   queueItems,
   priorities = [],
   notifications,
+  messageUnread = 0,
   onSignOut,
   onDesktopView,
   nav,
@@ -238,6 +239,8 @@ export default function MobileShell({
    * the phone list and badge cannot drift from the desktop's.
    */
   notifications: WorkspaceNotifications;
+  /** T784: unread messages (App's one useMessageUnread), for the badges. */
+  messageUnread?: number;
   onSignOut: () => void;
   /**
    * Switch to the desktop layout, preserving the current screen and
@@ -1093,6 +1096,12 @@ export default function MobileShell({
                     </span>
                     <strong>{tile.label}</strong>
                     <small>{tile.hint}</small>
+                    {tile.id === "messages" && messageUnread > 0 && (
+                      <span className="msh-badge">
+                        {unreadBadgeText(messageUnread)}
+                        <span className="sr-only"> unread</span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1614,6 +1623,7 @@ export default function MobileShell({
           items={navItems}
           activeId={activeNav}
           taskCount={queueItems.length}
+          messageCount={messageUnread}
           onSelect={goNav}
         />
       )}
@@ -1621,6 +1631,7 @@ export default function MobileShell({
       {sheetOpen && (
         <MoreSheet
           tiles={sheetTiles}
+          messageCount={messageUnread}
           currentTile={currentTile}
           userName={plainText(session.fullName)}
           onTile={openTile}
@@ -1642,6 +1653,7 @@ export default function MobileShell({
  */
 export function MoreSheet({
   tiles,
+  messageCount = 0,
   currentTile,
   userName,
   onTile,
@@ -1652,6 +1664,8 @@ export function MoreSheet({
   onClose,
 }: {
   tiles: MobileTile[];
+  /** Unread messages, said on the Messages row. */
+  messageCount?: number;
   /** The row for the screen underneath, marked "You are here". */
   currentTile: MobileTileId | "settings" | null;
   userName: string;
@@ -1687,6 +1701,9 @@ export function MoreSheet({
               <span className="msh-row-main">
                 <strong>{tile.label}</strong>
                 <small>{tile.hint}</small>
+                {tile.id === "messages" && messageCount > 0 && (
+                  <span className="msh-msg-unread">Unread · {messageCount}</span>
+                )}
               </span>
               {tile.id === currentTile && <span className="msh-current">You are here</span>}
               <span className="msh-chevron" aria-hidden="true">

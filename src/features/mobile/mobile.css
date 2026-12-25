@@ -2052,13 +2052,13 @@ html:has(.msh-bottomnav-remnant) {
 .msh-msg-unread {
   align-self: flex-start;
   display: inline-block;
-  border: 1px solid var(--text);
+  border: 1px solid var(--color-accent);
   border-radius: 999px;
   padding: 1px 9px;
   font-size: 13px;
   font-weight: 700;
-  color: var(--text);
-  background: var(--sand);
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
 }
 
 .msh-msg-actions {
