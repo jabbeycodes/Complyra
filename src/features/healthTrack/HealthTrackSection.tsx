@@ -4,13 +4,13 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "@ui-sdk/react/collapsible";
-import { CheckCircle2, History, Pencil, Printer, XCircle } from "lucide-react";
+import { CheckCircle2, History, Pencil, XCircle } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Badge, Empty, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { formatHealthDateTime } from "../../data/appointments";
 import { centralTodayIso } from "../../data/menuRecords";
-import { openPrintable } from "../../data/openFile";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import { brandedPrintHtml } from "../../data/printHtml";
 import {
   HEALTH_TRACK_KINDS,
@@ -246,7 +246,7 @@ export default function HealthTrackSection({
     setVoidReason("");
   };
 
-  const printKind = () => {
+  const printFile = async () => {
     const esc = (v: string) =>
       v.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const rows = entries
@@ -269,11 +269,7 @@ export default function HealthTrackSection({
       styles: `table{border-collapse:collapse;width:100%}td,th{border:1px solid #444;padding:5px 7px;text-align:left}`,
       bodyHtml: `<h1>${HEALTH_TRACK_KIND_LABELS[kind]} — ${esc(individualName)}</h1><table><tr><th>Date</th><th>Record</th><th>Details</th><th>Flag</th><th>Note</th><th>Recorded by</th></tr>${rows}</table>`,
     });
-    void openPrintable(
-      `health-${kind}-${individualId}.html`,
-      new Blob([html], { type: "text/html" }),
-      "print",
-    );
+    return { name: `health-${kind}-${individualId}.html`, blob: new Blob([html], { type: "text/html" }) };
   };
 
   const voidedForKind = audit.voided;
@@ -392,9 +388,7 @@ export default function HealthTrackSection({
             <button type="submit" className="button primary" disabled={busy}>
               {busy ? "Saving…" : "Add record"}
             </button>
-            <button type="button" className="button" onClick={printKind}>
-              <Printer size={15} aria-hidden /> Print
-            </button>
+            <PrintDownloadButtons key={kind} what={HEALTH_TRACK_KIND_LABELS[kind]} printOnly load={printFile} />
           </div>
         </form>
       )}

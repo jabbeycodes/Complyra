@@ -2094,7 +2094,8 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   margin-bottom: 8px;
 }
 
-.msh-msg-actions .msh-chip-button {
+.msh-msg-actions .msh-chip-button,
+.msh-row-actions .msh-chip-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
