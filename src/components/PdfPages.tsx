@@ -67,12 +67,8 @@ export default function PdfPages({ bytes, title }: { bytes: Uint8Array; title: s
 
   useEffect(() => {
     if (!scroller) return;
-    const measure = () => {
-      const { paddingLeft, paddingRight } = getComputedStyle(scroller);
-      setWidth(Math.floor(scroller.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)));
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
+    // The room inside the padding; told once on opening, then on every change.
+    const watch = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
     watch.observe(scroller);
     return () => watch.disconnect();
   }, [scroller]);
