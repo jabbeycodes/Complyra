@@ -140,6 +140,12 @@ import {
   type SaveConsultationFormInput,
 } from "./consultationForms";
 import {
+  GROUP_NAME_NEEDS_GROUP,
+  SITE_GROUP_NAME_MESSAGE,
+  canRenameThread,
+  threadRenamedBody,
+  unreadTotal,
+  validateGroupName,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
   assembleThreadView,
@@ -985,6 +991,8 @@ export interface ComplyraApi {
   sendMessage(threadId: string, body: string): Promise<import("./messaging").MessageView>;
   markThreadRead(threadId: string): Promise<void>;
   addThreadParticipant(threadId: string, userId: string): Promise<void>;
+  /** T783: name a staff-started group (blank = show people's names). */
+  renameMessageThread(threadId: string, name: string): Promise<void>;
   hideMessageThread(threadId: string): Promise<void>;
   listMessageContacts(): Promise<import("./messaging").MessageContact[]>;
   listIndividualMessageThreads(
@@ -6094,6 +6102,36 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = assertSession(this.store);
+    assertMessaging(session);
+    this.ensureMessaging();
+    await this.syncMessagingForSession(session);
+    const { thread } = this.requireParticipant(threadId, session);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_NAME_MESSAGE);
+    if (!canRenameThread({ ...thread, participants: this.threadParticipants(threadId) })) {
+      throw new Error(GROUP_NAME_NEEDS_GROUP);
+    }
+    const next = validateGroupName(name);
+    if (next === thread.subject) return;
+    thread.subject = next;
+    this.pushSystemNote(thread, threadRenamedBody(session.fullName, next));
+    // The names stay in the conversation: the log is read by people who are
+    // not in it (mirrors rename_message_thread).
+    this.store.db.audit.unshift({
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      actorId: session.userId,
+      action: "message_group.renamed",
+      targetType: "message_thread",
+      targetId: thread.id,
+      detail: `${session.fullName} renamed a staff group conversation.`,
+      createdAt: new Date().toISOString(),
+      metadata: { thread_id: thread.id, actor: "staff", source: "member_rename" },
+    });
+    await persistMeta(this.store);
+  }
+
   async hideMessageThread(threadId: string) {
     const session = assertSession(this.store);
     assertMessaging(session);
@@ -6131,8 +6169,7 @@ export class LocalApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
-    const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    return unreadTotal(await this.listMessageThreads());
   }
 
   async searchMessages(query: string) {

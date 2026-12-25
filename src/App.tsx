@@ -201,7 +201,7 @@ import SchedulingPage from "./features/scheduling/SchedulingPage";
 // MESSAGING: staff-to-staff internal messaging (auditors excluded by design).
 import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
-import { messageNoticeThreadId } from "./features/notifications/notify";
+import { messageNoticeThreadId, unreadBadgeText } from "./features/notifications/notify";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
@@ -1766,6 +1766,7 @@ function WorkspaceApp() {
           queueItems={personalItems}
           priorities={alertItems}
           notifications={notifications}
+          messageUnread={messageUnread}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
@@ -1915,7 +1916,10 @@ function WorkspaceApp() {
                       </span>
                     )}
                   {name === "Messages" && messageUnread > 0 && (
-                    <span className="nav-count">{messageUnread}</span>
+                    <span className="nav-count nav-count-unread">
+                      {unreadBadgeText(messageUnread)}
+                      <span className="sr-only"> unread</span>
+                    </span>
                   )}
                   {name === "Acknowledgments" &&
                     visiblePackets.some((p) =>
@@ -4426,6 +4430,7 @@ function WorkspaceApp() {
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
+            messageCount={messageUnread}
             activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}

@@ -297,6 +297,8 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  unreadTotal,
+  validateGroupName,
   CONVERSATION_START_FAILED,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
@@ -3160,6 +3162,18 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = await this.requireSession();
+    this.assertMessaging(session);
+    // T783: threads have no UPDATE policy; the RPC checks membership and the
+    // kind of group, and writes the note and the Activity entry with it.
+    const { error } = await this.client.rpc("rename_message_thread", {
+      p_thread_id: threadId,
+      p_name: validateGroupName(name),
+    });
+    throwMessagingIf(error, "Couldn't rename that group. Please try again.");
+  }
+
   async hideMessageThread(threadId: string) {
     const session = await this.requireSession();
     this.assertMessaging(session);
@@ -3215,8 +3229,7 @@ export class HostedApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
-    const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    return unreadTotal(await this.listMessageThreads());
   }
 
   /**

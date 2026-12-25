@@ -323,6 +323,16 @@ button:hover:not(:disabled) {
   padding: 2px 6px;
   font-size: 13px;
 }
+/* T784: unread messages. The plain count is the sidebar's own paper color, so
+   it did not read as a badge; this one is solid moss. */
+.nav-count.nav-count-unread {
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  min-width: 24px;
+  text-align: center;
+  font-weight: 700;
+}
 .nav-new {
   color: var(--color-h-4a4036);
   font-size: 13px;

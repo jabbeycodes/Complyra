@@ -26,7 +26,7 @@ test("T592/T594: a conversation has its own address, survives reload and Back", 
 
   // The demo seed leaves this administrator one unread message.
   const navButton = page.locator(".sidebar").getByRole("button", { name: /^Messages/ });
-  await expect(navButton).toHaveAccessibleName("Messages 1");
+  await expect(navButton).toHaveAccessibleName("Messages 1 unread");
   const firstRow = page.locator(".message-thread-row").filter({ hasText: "Unread ·" }).first();
   await expect(firstRow).toBeVisible({ timeout: 20_000 });
   const title = (await firstRow.locator("h3").textContent())!.trim();
@@ -324,7 +324,7 @@ test("Dec 23 unread, desktop: searching and clearing keeps unread; opening clear
   const row = page.locator(".message-thread-row").filter({ hasText: UNREAD_TITLE });
   const stillUnread = async () => {
     await expect(row.getByText("Unread · 1", { exact: true })).toBeVisible({ timeout: 20_000 });
-    await expect(nav).toHaveAccessibleName("Messages 1");
+    await expect(nav).toHaveAccessibleName("Messages 1 unread");
     await expect(page.locator("#thread-heading")).toHaveCount(0);
   };
   await stillUnread();
@@ -357,7 +357,7 @@ test("Dec 23 unread, desktop: searching and clearing keeps unread; opening clear
   await page.locator(".message-thread-row").filter({ hasText: "Saturday coverage" }).click();
   await expect(page.locator("#thread-heading")).toHaveText(/Saturday coverage/);
   await expect(row.getByText("Unread · 1", { exact: true })).toBeVisible();
-  await expect(nav).toHaveAccessibleName("Messages 1");
+  await expect(nav).toHaveAccessibleName("Messages 1 unread");
 
   await row.click();
   await expect(page.locator("#thread-heading")).toHaveText(UNREAD_TITLE);
@@ -395,4 +395,117 @@ test("Dec 23 unread, phone: searching and clearing keeps unread; opening clears 
   await expect(row).toBeVisible();
   await expect(row.getByText(/Unread/)).toHaveCount(0);
   await expect(page.getByText(/unread message/)).toHaveCount(0);
+});
+
+/**
+ * Dec 24 sim, T783: a group is named when it starts and renamed from its
+ * conversation. A house group keeps its house's name (D67) and says so.
+ */
+test("T783 desktop: name a group at the start, then rename it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signInDesktop(page);
+  await page.locator(".sidebar").getByRole("button", { name: /^Messages/ }).click();
+  await page.getByRole("button", { name: "New conversation" }).first().click();
+  const form = page.locator(".message-new-form");
+  await form.getByRole("checkbox").nth(0).check();
+  await expect(form.getByLabel("Subject (optional)")).toBeVisible();
+  await form.getByRole("checkbox").nth(1).check();
+  await form.getByLabel("Group name (optional)").fill("Weekend team");
+  await form.getByLabel("First message").fill("Who is on Saturday?");
+  await form.getByRole("button", { name: "Start conversation" }).click();
+  const heading = page.locator("#thread-heading");
+  await expect(heading).toHaveText("Weekend team");
+
+  await page.getByRole("button", { name: "Rename group" }).click();
+  const name = page.getByRole("textbox", { name: "Group name" });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Weekend team");
+  for (const target of [name, page.getByRole("button", { name: "Save name" })]) {
+    expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  }
+  await page.screenshot({ path: "test-results/t783-desktop-rename.png" });
+  await name.fill("Weekend cover");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(heading).toHaveText("Weekend cover");
+  await expect(page.locator(".message-stream").getByText(/renamed this group to “Weekend cover”/)).toBeVisible();
+  await expect(page.locator(".message-thread-row").filter({ hasText: "Weekend cover" })).toBeVisible();
+  await page.reload();
+  await expect(heading).toHaveText("Weekend cover", { timeout: 30_000 });
+});
+
+test("T783 phone: rename a group; the new name is in the list", async ({ page }) => {
+  await signInPhoneInbox(page);
+  await page.getByRole("button", { name: "New conversation" }).click();
+  const people = page.locator(".msh-list .msh-row");
+  await people.nth(0).click();
+  await people.nth(1).click();
+  await page.getByLabel("Group name (optional)").fill("Weekend team");
+  await page.getByLabel("First message").fill("Who is on Saturday?");
+  await page.getByRole("button", { name: "Start conversation" }).click();
+  await expect(threadTitle(page)).toHaveText("Weekend team");
+  const rename = page.getByRole("button", { name: "Rename group" });
+  expect((await rename.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await rename.click();
+  const name = page.getByRole("textbox", { name: "Group name" });
+  const save = page.getByRole("button", { name: "Save name" });
+  for (const target of [name, save, page.getByRole("button", { name: "Cancel" })]) {
+    const box = (await target.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(48);
+    expect(box.x + box.width, "inside the phone's width").toBeLessThanOrEqual(390);
+  }
+  await page.screenshot({ path: "test-results/t783-phone-rename.png" });
+  await name.fill("Weekend cover");
+  await save.click();
+  await expect(threadTitle(page)).toHaveText("Weekend cover");
+  await page.getByRole("button", { name: "‹ Conversations" }).click();
+  await expect(page.locator(".msh-list .msh-row").filter({ hasText: "Weekend cover" })).toBeVisible();
+});
+
+/**
+ * Dec 24 sim, T784: the unread count is on the way to Messages, not only
+ * inside it. On the phone that is the Home tile, More, and its Messages row.
+ */
+test("T784 phone: the count is on Home and More, survives a search, and clears on open", async ({ page }) => {
+  await signInPhoneInbox(page);
+  const bar = page.getByRole("navigation", { name: "Mobile" });
+  const more = bar.getByRole("button", { name: "More", exact: true });
+  await bar.getByRole("button", { name: "Home" }).click();
+  const tile = page.locator(".msh-launcher").getByRole("button", { name: /^Messages/ });
+  await expect(tile.locator(".msh-badge")).toHaveText("1 unread");
+  await expect(more).toHaveAccessibleDescription("1 unread message");
+  await page.screenshot({ path: "test-results/t784-phone-home.png" });
+  await more.click();
+  const row = page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Messages/ });
+  await expect(row).toContainText("Unread · 1");
+  await page.screenshot({ path: "test-results/t784-phone-more.png" });
+  await row.click();
+
+  const search = page.getByRole("searchbox", { name: "Search conversations and messages" });
+  await search.fill("Harper Soto");
+  await expect(page.getByText(/^1 conversation · \d+ messages?$/)).toBeVisible();
+  await expect(more).toHaveAccessibleDescription("1 unread message");
+  await search.fill("");
+  await expect(more).toHaveAccessibleDescription("1 unread message");
+  await page.screenshot({ path: "test-results/t784-phone-list.png" });
+
+  await page.locator(".msh-list .msh-row").filter({ hasText: UNREAD_TITLE }).click();
+  await expect(threadTitle(page)).toHaveText(UNREAD_TITLE);
+  await expect(more).toHaveAccessibleDescription("");
+  await bar.getByRole("button", { name: "Home" }).click();
+  await expect(tile).toBeVisible();
+  await expect(tile.locator(".msh-badge")).toHaveCount(0);
+});
+
+test("T784 desktop: the badge and the list say the count until the conversation is opened", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signInDesktop(page);
+  const nav = page.locator(".sidebar").getByRole("button", { name: /^Messages/ });
+  await expect(nav.locator(".nav-count-unread")).toBeVisible();
+  await nav.click();
+  await expect(page.locator(".message-unread-summary")).toHaveText("1 unread message");
+  await page.screenshot({ path: "test-results/t784-desktop-list.png" });
+  await page.locator(".message-thread-row.unread").click();
+  await expect(nav).toHaveAccessibleName("Messages");
+  await expect(page.locator(".message-unread-summary")).toHaveCount(0);
+  await expect(page.locator(".message-thread-row.unread")).toHaveCount(0);
 });
