@@ -635,6 +635,27 @@
 .dash-type-bar strong { grid-area: count; text-align: right; font-variant-numeric: tabular-nums; }
 .dash-type-bar small { grid-area: foot; font-size: 13px; color: var(--color-text-quiet); }
 
+/* A narrow card (any phone, or two cards across): the name and count share a
+   line and the bar takes the full width under them (T748). Beside the name it
+   had 26px at best, and nothing at all in the type chart. The card's own width
+   decides, not the page's. */
+.dash-chart { container: dash-chart / inline-size; }
+@container dash-chart (max-width: 420px) {
+  /* The panel is already padded; a second inset only shortens the bars. */
+  .dash-chart > :is(.dash-due, .dash-type-bars) { margin-inline: 0; }
+  .dash-due-bar,
+  .dash-type-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 4px 8px;
+    padding: 6px 4px;
+  }
+  .dash-due-bar { grid-template-areas: "label count" "track track"; }
+  .dash-type-bar { grid-template-areas: "label count" "track track" "foot foot"; }
+  .dash-due-track { grid-area: track; }
+  .dash-due-bar strong { grid-area: count; }
+}
+
 /* Completion trend */
 .dash-trend { display: grid; gap: 6px; }
 .dash-trend-columns { align-items: end; height: 120px; }
