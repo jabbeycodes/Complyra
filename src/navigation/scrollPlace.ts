@@ -8,21 +8,18 @@
  *
  *  - each scroll is noted against the entry on screen;
  *  - Back/Forward (and a reload) scroll to that entry's place, again each
- *    time the page grows, until it is reached and the page is quiet;
- *  - a touch, click, wheel or key hands the page back to the person at once.
+ *    time the page changes size, for as long as nobody has touched the page;
+ *  - a touch, click, wheel, key or any scroll not made here hands the
+ *    page back to the person at once.
+ *
+ * There is no time limit. A limit of 6 s lost the place whenever the rows took
+ * longer than that to arrive, and then noted the short page's top as the place.
  *
  * Entries are told apart by the Navigation API's key, which survives
- * replaceState (the shell rewrites addresses in place). A browser without
- * it falls back to address + shell screen: the last place on that screen.
+ * replaceState (the shell rewrites addresses in place). Safari before 26.2 has
+ * no Navigation API, so there each entry carries a key in its own state.
  */
 const STORE_KEY = "complyrer.scrollPlaces";
-const GIVE_UP_MS = 6000;
-/** T736: a reload fills the screen only once the workspace has loaded again.
- *  On a slow connection that is longer than 6 s, and My Tasks came up at its
- *  top. A touch, click, wheel or key still ends the wait at once. */
-const RELOAD_GIVE_UP_MS = 30_000;
-/** Longer than the gap between a screen's first rows and its slower ones. */
-const QUIET_MS = 1500;
 const MAX_ENTRIES = 60;
 
 /** A new place moves its entry to the end; the oldest entries drop off. */
@@ -48,18 +45,43 @@ export function readPlaces(stored: string | null): Map<string, number> {
   }
 }
 
-/** Identifies a history entry when the browser has no Navigation API. */
-export function fallbackEntryKey(hash: string, state: unknown): string {
-  const view =
-    state && typeof state === "object" ? (state as { mobileView?: unknown }).mobileView : undefined;
-  return `${hash}|${typeof view === "string" ? view : ""}`;
+const ENTRY_KEY = "placeKey";
+
+/** The key an entry carries in its state; its address when it has none. */
+export function stateEntryKey(hash: string, state: unknown): string {
+  const key =
+    state && typeof state === "object" ? (state as Record<string, unknown>)[ENTRY_KEY] : undefined;
+  return typeof key === "string" ? key : hash;
 }
 
-function entryKey(): string {
+/** A new entry gets a new key; an entry rewritten in place keeps its own. */
+export function keyEntries(history: History, newKey: () => string): void {
+  const withKey = (state: unknown, key: string) => ({
+    ...(state && typeof state === "object" ? state : {}),
+    [ENTRY_KEY]: key,
+  });
+  const currentKey = () => {
+    const state: unknown = history.state;
+    const key = state && typeof state === "object" ? (state as Record<string, unknown>)[ENTRY_KEY] : undefined;
+    return typeof key === "string" ? key : newKey();
+  };
+  const push = history.pushState.bind(history);
+  const replace = history.replaceState.bind(history);
+  history.pushState = (state, unused, url) => push(withKey(state, newKey()), unused, url);
+  history.replaceState = (state, unused, url) => replace(withKey(state, currentKey()), unused, url);
+  // The entry the page arrived on.
+  history.replaceState(history.state, "");
+}
+
+function navigationKey(): string | undefined {
   const { navigation } = window as unknown as {
     navigation?: { currentEntry?: { key?: string } | null };
   };
-  return navigation?.currentEntry?.key || fallbackEntryKey(window.location.hash, window.history.state);
+  return navigation?.currentEntry?.key || undefined;
+}
+
+function entryKey(): string {
+  return navigationKey() ?? stateEntryKey(window.location.hash, window.history.state);
 }
 
 let stopReturning: (() => void) | null = null;
@@ -77,32 +99,55 @@ export function startAtTop(): void {
   if (!returningToPlace()) window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-function returnTo(top: number, giveUpMs = GIVE_UP_MS): void {
+/**
+ * Who moved the page while it is being returned to a place? `expected` is
+ * where the app last put it. A page that got shorter is moved up to its new
+ * end by the browser; anything else is the person (a scrollbar, or a screen
+ * reader, which sends no touch or key).
+ */
+export function movedByPerson(y: number, expected: number, maxTop: number): boolean {
+  if (Math.abs(y - expected) <= 1) return false;
+  const shortened = y < expected && y >= maxTop - 1;
+  return !shortened;
+}
+
+function returnTo(top: number): void {
   stopReturning?.();
-  let quiet: number | undefined;
+  let expected = window.scrollY;
   const settle = () => {
     window.scrollTo({ top, behavior: "instant" });
-    window.clearTimeout(quiet);
-    // Reached: hold it until the page has stopped changing size.
-    if (Math.abs(window.scrollY - top) <= 1) quiet = window.setTimeout(stop, QUIET_MS);
+    expected = window.scrollY;
   };
-  const grown = new ResizeObserver(settle);
-  const giveUp = window.setTimeout(() => stop(), giveUpMs);
+  const onScroll = () => {
+    const maxTop = document.documentElement.scrollHeight - window.innerHeight;
+    if (movedByPerson(window.scrollY, expected, maxTop)) stop();
+  };
+  // Rows arriving above the view make the browser move the page itself (scroll
+  // anchoring), which would read as the person's scroll. Off until handed back.
+  const root = document.documentElement;
+  root.style.overflowAnchor = "none";
+  const resized = new ResizeObserver(settle);
   const stop = () => {
-    grown.disconnect();
-    window.clearTimeout(quiet);
-    window.clearTimeout(giveUp);
+    resized.disconnect();
+    root.style.overflowAnchor = "";
+    window.removeEventListener("scroll", onScroll, true);
     if (stopReturning === stop) stopReturning = null;
   };
   stopReturning = stop;
+  // Capture: runs before the listener that notes places, so the person's own
+  // scroll is noted from its first event.
+  window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   // Observing also reports the first size, after the new screen is laid out.
-  grown.observe(document.body);
+  resized.observe(document.body);
 }
 
 /** Installed once, before the app renders. */
 export function installScrollPlace(): void {
   if (!("scrollRestoration" in window.history) || typeof ResizeObserver === "undefined") return;
   window.history.scrollRestoration = "manual";
+  let made = 0;
+  const arrived = Date.now().toString(36);
+  if (!navigationKey()) keyEntries(window.history, () => `${arrived}-${(made += 1)}`);
   let places = new Map<string, number>();
   try {
     places = readPlaces(window.sessionStorage.getItem(STORE_KEY));
@@ -123,16 +168,21 @@ export function installScrollPlace(): void {
   for (const type of ["pointerdown", "wheel", "touchstart", "keydown", "click"]) {
     window.addEventListener(type, () => stopReturning?.(), { capture: true, passive: true });
   }
-  window.addEventListener("pagehide", () => {
+  const store = () => {
     try {
       window.sessionStorage.setItem(STORE_KEY, JSON.stringify([...places]));
     } catch {
       // Storage unavailable: the reload starts at the top.
     }
+  };
+  window.addEventListener("pagehide", store);
+  // A phone can drop a page in the background without a pagehide.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") store();
   });
 
   // "manual" also turns off the browser's place on a reload, so keep that too.
   const arrival = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const left = places.get(entryKey());
-  if (left && (arrival?.type === "reload" || arrival?.type === "back_forward")) returnTo(left, RELOAD_GIVE_UP_MS);
+  if (left && (arrival?.type === "reload" || arrival?.type === "back_forward")) returnTo(left);
 }

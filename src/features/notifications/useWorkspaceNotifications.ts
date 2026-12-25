@@ -1,66 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { onThreadRead, unreadMessageNoticeIds } from "../messaging/messageEvents";
+import { forgetUnread, rememberedUnread, rememberUnread } from "../../data/bellMemory";
 import { unreadCount, type NotificationRow } from "./notify";
+
+export { forgetUnread, rememberedUnread, rememberUnread };
 
 /** How often the full (swept) read runs while the app is open. */
 export const NOTIFICATION_SWEEP_INTERVAL_MS = 60_000;
-
-/**
- * T622 (PR #520 retest, 2026-12-21): on a reload the bell badge went blank
- * while the first read was in flight, then popped back. The last count
- * this tab settled on is remembered (a bare number, per agency + person,
- * in sessionStorage: this tab only, gone when it closes) and shown until
- * the first read of the new page settles. No notice text is stored.
- * PR #523 review: keyed by agency as well as person, so the same person in
- * a second agency never sees the first agency's count.
- */
-const BELL_COUNT_KEY = "complyrer.bellUnread:";
-
-function bellKey(agencyId: string | undefined, userId: string | undefined): string | null {
-  if (!agencyId || !userId) return null;
-  return `${BELL_COUNT_KEY}${encodeURIComponent(agencyId)}:${encodeURIComponent(userId)}`;
-}
-
-export function rememberedUnread(
-  agencyId: string | undefined,
-  userId: string | undefined,
-): number | null {
-  const key = bellKey(agencyId, userId);
-  if (!key) return null;
-  try {
-    const raw = window.sessionStorage.getItem(key);
-    const value = raw === null ? NaN : Number(raw);
-    return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function rememberUnread(
-  agencyId: string | undefined,
-  userId: string | undefined,
-  count: number,
-): void {
-  const key = bellKey(agencyId, userId);
-  if (!key) return;
-  try {
-    window.sessionStorage.setItem(key, String(Math.max(0, Math.floor(count))));
-  } catch {
-    // Storage unavailable: the badge simply waits for the read, as before.
-  }
-}
-
-/** Forgets the remembered count (a first read that failed). */
-export function forgetUnread(agencyId: string | undefined, userId: string | undefined): void {
-  const key = bellKey(agencyId, userId);
-  if (!key) return;
-  try {
-    window.sessionStorage.removeItem(key);
-  } catch {
-    // Nothing stored, nothing to forget.
-  }
-}
 
 /** The badge count: the settled list's count, or the remembered one until then. */
 export function badgeUnread(settled: boolean, listUnread: number, remembered: number | null): number {

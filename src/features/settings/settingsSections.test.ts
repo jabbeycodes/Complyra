@@ -22,3 +22,9 @@ test("each section says whose setting it is", () => {
   assert.equal(scope.homes, "Per site");
   assert.equal(scope.personal, "Only you");
 });
+
+test("T661: on a phone the person's own account comes first", () => {
+  const phone = settingsSections(session("administrator"), { phone: true }).map((x) => x.id);
+  assert.equal(phone[0], "personal");
+  assert.deepEqual([...phone].sort(), [...ids(session("administrator"))].sort(), "the same sections, none lost");
+});

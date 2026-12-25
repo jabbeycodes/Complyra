@@ -72,7 +72,7 @@
   border-radius: 999px;
   background: var(--color-h-e4d5b8);
   color: var(--color-h-4a4036);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: 0.02em;
 }
@@ -85,13 +85,13 @@
 }
 
 .location-faces-more {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6156);
 }
 
 .location-glance {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .location-open-hint {

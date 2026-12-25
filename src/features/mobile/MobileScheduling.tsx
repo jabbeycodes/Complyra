@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
 import { createOpenShiftStore } from "../../data/openShiftStore";
-import { cancelPostingQuestion, type HrOpenShift } from "../../data/openShifts";
+import { cancelPostingQuestion, describeOpenShiftWhen, slotsLeft, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
-import { canEditSiteReview } from "../../data/siteReview";
+import { canEditSiteReview, normalizeSiteFacts, type SiteFacts } from "../../data/siteReview";
 import {
   accountabilityStateLabel,
   type ShiftAccountability,
@@ -25,13 +26,17 @@ import {
   weekDates,
 } from "../coverage/coverageWeek";
 import { centralTodayIso, formatCentralTime } from "./mar";
+import AddShiftSheet from "./AddShiftSheet";
 import MobileSheet from "./MobileSheet";
-import { ConfirmShiftRemoval } from "../scheduling/ShiftSafeguards";
+import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
+import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import {
   notesWithPublishOverride,
   publishReadiness,
+  shiftHasEnded,
   shiftWhen,
   uncheckedReadinessMessage,
+  type OverlapShift,
   type PublishHoldKind,
 } from "../../data/shiftSafeguards";
 import { useStaffReadiness } from "../readiness/useStaffReadiness";
@@ -39,13 +44,17 @@ import { readinessReasonText } from "../../data/staffReadiness";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
+  PICK_GROUP_LABELS,
   accountabilityLine,
+  noOpenShiftsText,
+  openWeek,
   shiftCountText,
   shiftTimeLabel,
   staffPicksForShift,
   weekDayShifts,
   weekShiftsByHouse,
   yourShiftText,
+  type OpenWeekItem,
   type SchedStaffChoice,
 } from "./scheduling";
 
@@ -63,7 +72,7 @@ import {
  *
  * The staff picker adds the phone guard: a person with approved time
  * off overlapping the shift is not offered; a person already holding an
- * overlapping shift is offered with the clash stated in text.
+ * overlapping shift is listed with the clash in text and cannot be picked.
  */
 export default function MobileScheduling({
   api,
@@ -75,7 +84,8 @@ export default function MobileScheduling({
 }: {
   api: ComplyraApi;
   session: SessionUser;
-  sites: { id: string; name: string }[];
+  /** With each house's usual shift hours, to say which are not covered. */
+  sites: ({ id: string; name: string } & Partial<SiteFacts>)[];
   staff: SchedStaffChoice[];
   /** T672: the shell holds the picked house, so its header can name it. */
   siteId: string | null;
@@ -89,7 +99,7 @@ export default function MobileScheduling({
     Map<string, ShiftAccountability>
   >(new Map());
   // T653: the same postings the desktop board shows. Null = not read.
-  const [postings, setPostings] = useState<HrOpenShift[] | null>([]);
+  const [sitePostings, setSitePostings] = useState<HrOpenShift[] | null>([]);
   const [timeOff, setTimeOff] = useState<HrTimeOffRequest[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -98,6 +108,10 @@ export default function MobileScheduling({
   const [assignShift, setAssignShift] = useState<HrShift | null>(null);
   // T588: the shift waiting on "Yes, cancel the shift".
   const [removing, setRemoving] = useState<HrShift | null>(null);
+  /** The sheet that puts a new shift on this week. */
+  const [adding, setAdding] = useState(false);
+  // The shift or posting whose details are open.
+  const [detail, setDetail] = useState<OpenWeekItem | null>(null);
   const loadTicket = useRef(0);
 
   const canManage =
@@ -136,10 +150,8 @@ export default function MobileScheduling({
           openShiftStore.listOpenShifts().catch(() => null),
         ]);
         if (ticket !== loadTicket.current) return;
-        setPostings(
-          openings?.filter(
-            (row) => row.siteId === forSiteId && row.kind === "temporary" && row.status === "open" && row.startsAt && row.endsAt,
-          ) ?? null,
+        setSitePostings(
+          openings?.filter((row) => row.siteId === forSiteId && row.status === "open") ?? null,
         );
         setAllShifts(rows.filter((row) => row.status !== "cancelled"));
         // Accountability reads the same local coverage buckets the shift
@@ -179,6 +191,11 @@ export default function MobileScheduling({
     () => allShifts.filter((shift) => shift.siteId === siteId),
     [allShifts, siteId],
   );
+  // Dated postings go under their day; weekly ones only in "Open shifts".
+  const postings = useMemo(
+    () => sitePostings?.filter((row) => row.kind === "temporary" && row.startsAt && row.endsAt) ?? null,
+    [sitePostings],
+  );
   const { houses, noHouse } = useMemo(
     () => weekShiftsByHouse({ sites, shifts: allShifts, dates }),
     [sites, allShifts, dates],
@@ -195,7 +212,24 @@ export default function MobileScheduling({
   const emptyWeek =
     hereCount === 0 &&
     !(postings ?? []).some((row) => dates.some((date) => shiftTouchesDate(row.startsAt!, row.endsAt!, date)));
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const open = openWeek({
+    dates,
+    shifts,
+    postings: sitePostings,
+    hours: site ? normalizeSiteFacts(site) : null,
+    now,
+  });
+  const nameOf = (shift: HrShift) =>
+    shift.staffId
+      ? (nameById.get(shift.staffId) ?? accountability.get(shift.id)?.ownerName ?? "Staff")
+      : null;
+  /** Close the details first, so focus goes back to the card and not to a closed sheet. */
+  const fromDetail = (next: () => void) => {
+    flushSync(() => setDetail(null));
+    next();
+  };
 
   async function takeOff(shift: HrShift) {
     if (!siteId) return;
@@ -247,6 +281,7 @@ export default function MobileScheduling({
     staffId: string,
     override?: { kinds: PublishHoldKind[]; reason: string },
   ) {
+    const correcting = shiftHasEnded(shift.endsAt);
     if (!siteId) return;
     setBusy(true);
     setError("");
@@ -260,13 +295,17 @@ export default function MobileScheduling({
       // carries the manager's reason in the notes, as on the desktop.
       await store.updateShift(
         shift.id,
-        override
+        override && correcting
+          ? { staffId, correctionReason: override.reason }
+          : override
           ? { staffId, notes: notesWithPublishOverride(shift.notes, override.kinds, override.reason) }
           : { staffId },
       );
       setAssignShift(null);
       setNotice(
-        shift.status === "published"
+        correcting
+          ? `Past shift corrected: ${nameById.get(staffId) ?? "Staff member"} worked it. The reason is in the activity log.`
+          : shift.status === "published"
           ? `${nameById.get(staffId) ?? "Staff member"} is on the shift now and was notified just now.`
           : `${nameById.get(staffId) ?? "Staff member"} is on the shift now.`,
       );
@@ -331,6 +370,19 @@ export default function MobileScheduling({
         {dayHeading(dates[0])} to {dayHeading(dates[6])} · The person on a
         shift is accountable for everything due in its window.
       </p>
+      {canManage && site && (
+        <button
+          type="button"
+          className="msh-button primary block"
+          disabled={busy}
+          onClick={() => {
+            setNotice("");
+            setAdding(true);
+          }}
+        >
+          Assign a shift
+        </button>
+      )}
 
       {error && (
         <p className="msh-alert" role="alert">
@@ -377,11 +429,50 @@ export default function MobileScheduling({
         </div>
       )}
 
+      {loaded && !error && (
+        <section className="msh-day-group" aria-labelledby="msh-open-shifts">
+          <h3 id="msh-open-shifts" className="msh-day-heading">
+            Open shifts ({open.items.length})
+          </h3>
+          {open.items.length === 0 ? (
+            <p className="msh-sched-none">
+              {noOpenShiftsText({
+                week: open,
+                siteName: site?.name ?? "this house",
+                postingsRead: sitePostings !== null,
+              })}
+            </p>
+          ) : (
+            <div className="msh-list">
+              {open.items.map((item) => (
+                <button key={item.id} type="button" className="msh-row" onClick={() => setDetail(item)}>
+                  <span className="msh-row-main">
+                    <strong>{openItemTitle(item)}</strong>
+                    <small>{openItemWhen(item)}</small>
+                  </span>
+                  <span className="msh-chevron" aria-hidden="true">
+                    ›
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {open.notCovered.length > 0 && (
+            <p className="msh-sched-none">
+              <strong>Not covered: {shiftCountText(open.notCovered.length)}.</strong> These are usual hours this
+              week with nobody scheduled, and they have not been offered to staff.
+              {canManage && " To offer them, open Employee Hub, then Open Shifts."}
+            </p>
+          )}
+        </section>
+      )}
+
       {!loaded ? (
         <p className="msh-empty">Loading this week's coverage…</p>
       ) : emptyWeek ? null : (
         days.map((day) => {
           const offered = (postings ?? []).filter((row) => shiftTouchesDate(row.startsAt!, row.endsAt!, day.date));
+          const notCovered = open.notCovered.filter((row) => row.date === day.date);
           return (
           <section key={day.date} className="msh-day-group">
             <h3 className="msh-day-heading">
@@ -391,29 +482,37 @@ export default function MobileScheduling({
             {day.rows.length === 0 && offered.length === 0 && (
               <p className="msh-section-note">No shifts published.</p>
             )}
+            {notCovered.length > 0 && (
+              <p className="msh-section-note">
+                Not covered: {notCovered.map((row) => shiftTimeLabel(row.startsAt, row.endsAt)).join("; ")}
+              </p>
+            )}
             <div className="msh-list">
               {day.rows.map(({ shift, acc }) => {
-                const assignee = shift.staffId
-                  ? (nameById.get(shift.staffId) ?? acc?.ownerName ?? "Staff")
-                  : null;
+                const assignee = nameOf(shift);
                 return (
                   <div key={shift.id} className="msh-sched-card">
-                    <strong>{assignee ?? "Open, not offered to staff"}</strong>
-                    <small>
-                      {shift.title ? `${shift.title} · ` : ""}
-                      {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
-                    </small>
-                    {acc ? (
-                      <p className="msh-sched-acc">
-                        {accountabilityLine(acc, nowIso)}
-                      </p>
-                    ) : (
-                      <p className="msh-sched-acc">
-                        {assignee
-                          ? `${assignee} · Accountability unavailable for this shift`
-                          : "Unowned · Accountability unavailable for this shift"}
-                      </p>
-                    )}
+                    <button
+                      type="button"
+                      className="msh-sched-open"
+                      onClick={() => setDetail({ kind: "shift", id: shift.id, shift })}
+                    >
+                      <span className="msh-row-main">
+                        <strong>{assignee ?? "Open, not offered to staff"}</strong>
+                        <small>
+                          {shift.title ? `${shift.title} · ` : ""}
+                          {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
+                        </small>
+                        <span className="msh-sched-acc">
+                          {acc
+                            ? accountabilityLine(acc, nowIso)
+                            : `${assignee ?? "Unowned"} · Accountability unavailable for this shift`}
+                        </span>
+                      </span>
+                      <span className="msh-chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </button>
                     {canManage && (
                       <div className="msh-sched-actions">
                         <button
@@ -422,16 +521,18 @@ export default function MobileScheduling({
                           disabled={busy}
                           onClick={() => setAssignShift(shift)}
                         >
-                          {assignee ? "Change" : "Assign"}
+                          {shiftHasEnded(shift.endsAt) ? "Correct past shift" : assignee ? "Change" : "Assign"}
                         </button>
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          disabled={busy}
-                          onClick={() => setRemoving(shift)}
-                        >
-                          Cancel shift
-                        </button>
+                        {!shiftHasEnded(shift.endsAt) && (
+                          <button
+                            type="button"
+                            className="msh-chip-button"
+                            disabled={busy}
+                            onClick={() => setRemoving(shift)}
+                          >
+                            Cancel shift
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -439,14 +540,23 @@ export default function MobileScheduling({
               })}
               {offered.map((posting) => (
                 <div key={posting.id} className="msh-sched-card">
-                  <strong>Posted, waiting for someone</strong>
-                  <small>
-                    {posting.title ? `${posting.title} · ` : ""}
-                    {shiftTimeOnDate(posting.startsAt!, posting.endsAt!, day.date)}
-                  </small>
-                  <p className="msh-sched-acc">
-                    {posting.slots - posting.filledCount} of {posting.slots} {posting.slots === 1 ? "place" : "places"} still open
-                  </p>
+                  <button
+                    type="button"
+                    className="msh-sched-open"
+                    onClick={() => setDetail({ kind: "posting", id: posting.id, posting })}
+                  >
+                    <span className="msh-row-main">
+                      <strong>Posted, waiting for someone</strong>
+                      <small>
+                        {posting.title ? `${posting.title} · ` : ""}
+                        {shiftTimeOnDate(posting.startsAt!, posting.endsAt!, day.date)}
+                      </small>
+                      <span className="msh-sched-acc">{placesText(posting)}</span>
+                    </span>
+                    <span className="msh-chevron" aria-hidden="true">
+                      ›
+                    </span>
+                  </button>
                   {canManage && (
                     <div className="msh-sched-actions">
                       <button
@@ -467,6 +577,20 @@ export default function MobileScheduling({
         })
       )}
 
+      {detail && (
+        <ShiftDetailSheet
+          item={detail}
+          siteName={site?.name ?? ""}
+          assignee={detail.kind === "shift" ? nameOf(detail.shift) : null}
+          acc={accountability.get(detail.id) ?? null}
+          canManage={canManage}
+          busy={busy}
+          onAssign={(shift) => fromDetail(() => setAssignShift(shift))}
+          onCancelShift={(shift) => fromDetail(() => setRemoving(shift))}
+          onCancelPosting={(posting) => fromDetail(() => void cancelPosting(posting))}
+          onClose={() => setDetail(null)}
+        />
+      )}
       {removing && (
         <ConfirmShiftRemoval
           description={shiftWhen(removing.startsAt, removing.endsAt)}
@@ -477,6 +601,24 @@ export default function MobileScheduling({
           onClose={() => setRemoving(null)}
         />
       )}
+      {adding && site && (
+        <AddShiftSheet
+          api={api}
+          session={session}
+          site={site}
+          facts={normalizeSiteFacts(site)}
+          siteNames={sites}
+          staff={staff}
+          weekStart={weekStart}
+          todayIso={todayIso}
+          onClose={() => setAdding(false)}
+          onSaved={(message) => {
+            setAdding(false);
+            setNotice(message);
+            void load(site.id, weekStart);
+          }}
+        />
+      )}
       {assignShift && (
         <AssignSheet
           api={api}
@@ -485,7 +627,7 @@ export default function MobileScheduling({
           staff={staff}
           todayIso={todayIso}
           timeOff={timeOff}
-          allShifts={shifts}
+          allShifts={allShifts.map((row) => ({ ...row, siteName: sites.find((house) => house.id === row.siteId)?.name }))}
           busy={busy}
           currentName={
             assignShift.staffId
@@ -500,11 +642,145 @@ export default function MobileScheduling({
   );
 }
 
+function placesText(posting: HrOpenShift): string {
+  return `${slotsLeft(posting)} of ${posting.slots} ${posting.slots === 1 ? "place" : "places"} still open`;
+}
+
+function openItemTitle(item: OpenWeekItem): string {
+  return item.kind === "shift" ? "Open, not offered to staff" : "Posted, waiting for someone";
+}
+
+/** "Fri, Sep 11 · 3:00 PM – 11:00 PM · Evening shift", or the weekly pattern of a permanent posting. */
+function openItemWhen(item: OpenWeekItem): string {
+  const { startsAt, endsAt, title } = item.kind === "shift" ? item.shift : item.posting;
+  const when =
+    startsAt && endsAt
+      ? `${dayHeading(chicagoWallClock(startsAt).date)} · ${shiftTimeLabel(startsAt, endsAt)}`
+      : item.kind === "posting"
+        ? `Every week · ${describeOpenShiftWhen(item.posting)}`
+        : "";
+  return title ? `${when} · ${title}` : when;
+}
+
+/** Everything the board knows about one shift or posting, and what can be done with it. */
+function ShiftDetailSheet({
+  item,
+  siteName,
+  assignee,
+  acc,
+  canManage,
+  busy,
+  onAssign,
+  onCancelShift,
+  onCancelPosting,
+  onClose,
+}: {
+  item: OpenWeekItem;
+  siteName: string;
+  assignee: string | null;
+  acc: ShiftAccountability | null;
+  canManage: boolean;
+  busy: boolean;
+  onAssign: (shift: HrShift) => void;
+  onCancelShift: (shift: HrShift) => void;
+  onCancelPosting: (posting: HrOpenShift) => void;
+  onClose: () => void;
+}) {
+  const shift = item.kind === "shift" ? item.shift : null;
+  const posting = item.kind === "posting" ? item.posting : null;
+  // As on the card: a shift that is over is corrected, never cancelled.
+  const ended = shift !== null && shiftHasEnded(shift.endsAt);
+  const notes = canManage ? (shift ? shiftNotesForDisplay(shift.notes) : posting?.notes) : null;
+  const facts: [string, string][] = [
+    ["Who", assignee ?? openItemTitle(item)],
+    ["When", openItemWhen(item)],
+    ["House", siteName],
+  ];
+  if (shift) facts.push(["Status", shift.status === "published" ? "Published" : "Not published yet"]);
+  if (posting) {
+    facts.push(
+      ["Places", placesText(posting)],
+      [
+        "How staff take it",
+        posting.kind === "permanent" || posting.pickupMode === "approval"
+          ? "Staff ask for it and a manager approves"
+          : "First person to take it gets it",
+      ],
+      ["Posted by", posting.postedByName],
+    );
+  }
+  if (acc) {
+    facts.push([
+      "Work due",
+      acc.totalDue === 0 ? "Nothing due on this shift" : `${acc.doneCount} of ${acc.totalDue} done`,
+    ]);
+  }
+  if (notes) facts.push(["Notes", notes]);
+  return (
+    <MobileSheet title="Shift details" backdropLabel="Close shift details" closeButton onClose={onClose}>
+      <dl className="msh-sched-facts">
+        {facts
+          .filter(([, value]) => value)
+          .map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+      </dl>
+      {shift && <ShiftAckLine shift={shift} />}
+      {canManage && (
+        <div className="msh-sched-actions">
+          {shift && (
+            <>
+              <button type="button" className="msh-chip-button" disabled={busy} onClick={() => onAssign(shift)}>
+                {ended ? "Correct past shift" : assignee ? "Change who is on it" : "Assign someone"}
+              </button>
+              {!ended && (
+                <button type="button" className="msh-chip-button" disabled={busy} onClick={() => onCancelShift(shift)}>
+                  Cancel shift
+                </button>
+              )}
+            </>
+          )}
+          {posting && (
+            <button type="button" className="msh-chip-button" disabled={busy} onClick={() => onCancelPosting(posting)}>
+              Cancel posting
+            </button>
+          )}
+        </div>
+      )}
+      {acc && acc.missingItems.length > 0 && (
+        <>
+          <h4 className="msh-day-heading">
+            {Date.parse(acc.endsAt) <= Date.now() ? "Missing" : "Still to do"}
+          </h4>
+          <ul className="msh-sched-todo">
+            {acc.missingItems.map((entry) => (
+              <li key={entry.id}>
+                {entry.label}, due {formatCentralTime(entry.dueAt)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </MobileSheet>
+  );
+}
+
 /**
- * The staff picker for one shift: who may take it, with approved
- * time-off overlaps excluded and overlapping assignments flagged in
- * text (see scheduling.ts for the rules).
+ * The staff picker for one shift: who may take it, with approved time off
+ * left out and anyone already working then listed but not pickable (see
+ * data/shiftEligibility.ts). A shift that is over is corrected here, with a
+ * written reason.
  */
+const HOLD_REASON_LABELS: Partial<Record<PublishHoldKind, string>> = {
+  past: "Reason for the correction (kept with the shift)",
+  outside: "Reason for covering from outside this house (kept with the shift)",
+  unchecked: "Reason for publishing before readiness is checked (kept with the shift)",
+  not_ready: "Reason for publishing while NOT READY (kept with the shift)",
+};
+
 function AssignSheet({
   api,
   session,
@@ -524,16 +800,14 @@ function AssignSheet({
   staff: SchedStaffChoice[];
   todayIso: string;
   timeOff: HrTimeOffRequest[];
-  allShifts: HrShift[];
+  allShifts: OverlapShift[];
   busy: boolean;
   currentName: string | null;
   onClose: () => void;
   onSave: (staffId: string, override?: { kinds: PublishHoldKind[]; reason: string }) => void;
 }) {
-  const picks = useMemo(
-    () => staffPicksForShift({ staff, todayIso, shift, timeOff, allShifts }),
-    [staff, todayIso, shift, timeOff, allShifts],
-  );
+  const correcting = shiftHasEnded(shift.endsAt);
+  const picks = staffPicksForShift({ staff, todayIso, shift, timeOff, allShifts, correction: correcting });
   const [picked, setPicked] = useState<string>(shift.staffId ?? "");
   // Batch 59: warn (never block) when the picked staffer is a DSP who is
   // not training-cleared yet.
@@ -543,7 +817,7 @@ function AssignSheet({
   // T586: putting someone on an already-published shift publishes it to
   // them, so it passes the same readiness gate as a publish. No verdict yet
   // (loading, failed, never read) holds it exactly like NOT READY.
-  const gated = shift.status === "published" && Boolean(pickedStaff) && picked !== shift.staffId;
+  const gated = !correcting && shift.status === "published" && Boolean(pickedStaff) && picked !== shift.staffId;
   const readiness = useStaffReadiness(
     gated ? session : null,
     gated && pickedStaff?.roleKey ? [{ userId: pickedStaff.id, roleKey: pickedStaff.roleKey }] : [],
@@ -551,15 +825,20 @@ function AssignSheet({
   const pickedReadiness = gated && pickedStaff
     ? publishReadiness(readiness.byStaff, pickedStaff.id, readinessReasonText)
     : [];
-  const holdKinds: PublishHoldKind[] =
-    pickedReadiness === null ? ["unchecked"] : pickedReadiness.length > 0 ? ["not_ready"] : [];
+  const pick = picks.find((row) => row.id === picked);
+  const outsideNote = gated && pick?.group === "outside" ? pick.note : null;
+  const holdKinds: PublishHoldKind[] = [
+    ...(correcting && picked && picked !== shift.staffId ? (["past"] as const) : []),
+    ...(outsideNote ? (["outside"] as const) : []),
+    ...(pickedReadiness === null ? (["unchecked"] as const) : pickedReadiness.length > 0 ? (["not_ready"] as const) : []),
+  ];
   const [reason, setReason] = useState("");
   const checking = gated && readiness.loading;
   const needsReason = holdKinds.length > 0 && !reason.trim();
 
   return (
     <MobileSheet
-      title={currentName ? "Change who is on this shift" : "Assign this shift"}
+      title={correcting ? "Correct a past shift" : currentName ? "Change who is on this shift" : "Assign this shift"}
       backdropLabel="Close staff picker"
       onClose={onClose}
     >
@@ -569,6 +848,11 @@ function AssignSheet({
           <br />
           {currentName ? `Currently: ${currentName}` : "Currently open"}
         </p>
+        {correcting && (
+          <p className="msh-section-note">
+            This shift has already ended. Pick who really worked it and write why the record is being corrected.
+          </p>
+        )}
         {picks.length === 0 ? (
           <p className="msh-empty">
             Nobody can be offered this shift right now — everyone eligible
@@ -581,38 +865,43 @@ function AssignSheet({
             value={picked === "" ? null : picked}
             onValueChange={(v) => setPicked(v ?? "")}
           >
-            {picks.map((pick) => {
+            {picks.map((pick, index) => {
               const selected = picked === pick.id;
               return (
+                <Fragment key={pick.id}>
+                {pick.group !== picks[index - 1]?.group && (
+                  <p className="msh-day-heading">{PICK_GROUP_LABELS[pick.group]}</p>
+                )}
                 <Radio
-                  key={pick.id}
                   value={pick.id}
+                  disabled={pick.group === "unavailable"}
                   className={({ checked }) =>
                     `msh-row msh-sched-pick${checked ? " selected" : ""}`
                   }
                 >
                   <span className="msh-row-main">
                     <strong>{pick.label}</strong>
-                    {pick.overlapWarning && (
-                      <small className="msh-sched-warn">{pick.overlapWarning}</small>
-                    )}
+                    {pick.note && <small className="msh-sched-warn">{pick.note}</small>}
                   </span>
                   {selected && <span className="msh-current">Selected</span>}
                 </Radio>
+                </Fragment>
               );
             })}
           </RadioGroup>
         )}
-        <p className="msh-section-note">
-          Staff on approved time off for this shift are not listed.
-        </p>
-        {clearanceWarning && (
+        {!correcting && (
+          <p className="msh-section-note">
+            Staff on approved time off for this shift are not listed.
+          </p>
+        )}
+        {!correcting && clearanceWarning && (
           <p className="msh-sched-warn" role="alert">
             {clearanceWarning}
           </p>
         )}
         <AssigneeReadinessFlag
-          staffId={pickedStaff?.id ?? null}
+          staffId={correcting ? null : (pickedStaff?.id ?? null)}
           roleKey={pickedStaff?.roleKey ?? null}
           className="msh-sched-warn readiness-flag"
         />
@@ -623,16 +912,16 @@ function AssignSheet({
         )}
         {!checking && holdKinds.length > 0 && (
           <>
-            {holdKinds[0] === "unchecked" && (
+            {holdKinds.includes("unchecked") && (
               <p className="msh-sched-warn" role="alert">
                 {uncheckedReadinessMessage(pickedStaff?.name ?? "")}
               </p>
             )}
             <label className="msh-field">
               <span>
-                {holdKinds[0] === "unchecked"
-                  ? "Reason for publishing before readiness is checked (kept with the shift)"
-                  : "Reason for publishing while NOT READY (kept with the shift)"}
+                {holdKinds.length > 1
+                  ? "Reason for putting them on this shift (kept with the shift)"
+                  : HOLD_REASON_LABELS[holdKinds[0]]}
               </span>
               <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
             </label>
@@ -645,12 +934,12 @@ function AssignSheet({
           <button
             type="button"
             className="msh-button primary"
-            disabled={busy || !picked || picked === shift.staffId || checking || needsReason}
+            disabled={busy || !picked || picked === shift.staffId || pick?.group === "unavailable" || checking || needsReason}
             onClick={() =>
               onSave(picked, holdKinds.length > 0 ? { kinds: holdKinds, reason: reason.trim() } : undefined)
             }
           >
-            {busy ? "Saving…" : "Save assignment"}
+            {busy ? "Saving…" : correcting ? "Save correction" : "Save assignment"}
           </button>
         </div>
     </MobileSheet>

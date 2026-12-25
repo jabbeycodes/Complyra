@@ -24,6 +24,19 @@ export function watermarkText(input: { candidateName: string; viewerName: string
 const WATERMARK_REPEAT = 40;
 
 /**
+ * On a phone the browser's PDF viewer opens with its page pictures over the
+ * left half of the document. These are the viewer's own open settings: page
+ * pictures shut (`navpanes` in Chrome and Edge, `pagemode` in Firefox) and the
+ * page as wide as the frame. The viewer's menu button still shows them.
+ */
+export const PHONE_PDF_VIEW = "#navpanes=0&pagemode=none&view=FitH";
+
+/** The phone layout (layout.css caps dialogs on the same test), or a window that narrow. */
+function isPhoneLayout(): boolean {
+  return window.innerWidth <= 760 || document.querySelector(".msh-shell, .app-shell.mobile-context") !== null;
+}
+
+/**
  * Preview of one candidate document in the house Modal (a ui-sdk Dialog).
  * The file comes through the caller's `load`, which uses the gated preview
  * action (audit-logged as candidate.preview), and lives in an object URL that
@@ -82,7 +95,7 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark,
             : <div className="candidate-preview-frame">
               {loaded.contentType.startsWith("image/")
                 ? <img src={loaded.url} alt={title} />
-                : <iframe src={loaded.url} title={title} />}
+                : <iframe src={isPhoneLayout() ? `${loaded.url}${PHONE_PDF_VIEW}` : loaded.url} title={title} />}
               <div className="candidate-watermark" aria-hidden="true">
                 {Array.from({ length: WATERMARK_REPEAT }, (_, index) => <span key={index}>{watermark}</span>)}
               </div>

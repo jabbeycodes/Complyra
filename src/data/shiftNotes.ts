@@ -142,6 +142,8 @@ export interface ShiftNote {
   staffName: string;
   /** Staff shift this note was filed against, when the house had one published. */
   hrShiftId?: string | null;
+  /** AI Phase 2: the AI draft this note was written from (the note is the author's, signed by them). */
+  aiDraftId?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

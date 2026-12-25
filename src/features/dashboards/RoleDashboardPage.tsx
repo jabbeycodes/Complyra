@@ -182,7 +182,7 @@ export default function RoleDashboardPage({
   };
   const loading = data.loading;
   const groups = showManagers
-    ? managerGroups({ sites: focusSites, staff: staffRows, items: filtered, people: data.people, readinessOf: data.readinessOf })
+    ? managerGroups({ sites: focusSites, staff: staffRows, items: filtered, people: data.people, readinessOf: data.readinessOf, houseStaffIds: workspace?.houseStaffIds })
     : [];
   const houseNoun = `${sites.length} house${sites.length === 1 ? "" : "s"}`;
 

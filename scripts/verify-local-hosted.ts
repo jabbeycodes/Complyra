@@ -4,8 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
 import { HostedApi } from '../src/data/hostedApi';
 import { readEvergreenScores, standingProblems } from './evergreen-scores';
+import { waitForFunctions } from '../src/testSupport/functionReadiness';
 const config = JSON.parse(execFileSync('supabase', ['status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
 assert.match(config.API_URL, /^http:\/\/(127\.0\.0\.1|localhost):/, 'Only the disposable local backend may be tested');
+await waitForFunctions(config.API_URL, ['sign-in', 'invite-member', 'reset-member-password', 'password-recovery']);
 const usernames = ['sarah.mitchell', 'james.wilson', 'alex.morgan', 'cameron.price'];
 for (const username of usernames) {
   const client = createClient(config.API_URL, config.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });

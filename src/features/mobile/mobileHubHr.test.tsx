@@ -43,6 +43,7 @@ function renderHub(sessionUser: SessionUser): string {
       api: {} as ComplyraApi,
       session: sessionUser,
       onOpenFullHub: () => {},
+      onOpenTimeClock: () => {},
     }),
   );
 }
