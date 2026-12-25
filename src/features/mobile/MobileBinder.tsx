@@ -19,6 +19,8 @@ import {
 } from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
 import { hasPermission } from "../../data/permissions";
+import { BinderAsk, useBinderAsks } from "../newHireBinder/BinderAsk";
+import { walletCapableItem } from "../newHireBinder/binderIdentity";
 import BinderDonut from "../newHireBinder/BinderDonut";
 import { binderDonutSegments, binderStatusCounts } from "../newHireBinder/binderBoardStats";
 import PrintDownloadButtons from "../../components/PrintDownloadButtons";
@@ -77,6 +79,8 @@ export default function MobileBinder({
       session.roleKey === "administrator" ||
       session.roleKey === "hr");
   const canUpload = session.roleKey !== "auditor";
+  // T779: what HR asked this person for. Re-read whenever the binder is.
+  const asks = useBinderAsks(store, subjectId, derived);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -231,7 +235,9 @@ export default function MobileBinder({
                               " · On file — awaiting verification"}
                           </small>
                         )}
-                        {row.item.kind === "document" && (
+                        <BinderAsk row={row} asks={asks} mode="self" staffName={session.fullName} />
+                        {/* T779: the license row takes a copy here too, as on the desktop. */}
+                        {walletCapableItem(row.item) && (
                           <>
                             {row.item.withObtainedDate && (
                               <label className="msh-field">
@@ -253,7 +259,7 @@ export default function MobileBinder({
                               </label>
                             )}
                             <label className="msh-chip-button msh-upload-label">
-                              {doc ? "Replace document" : "Upload document"}
+                              {doc ? "Replace document" : row.item.kind === "certificate" ? "Upload a copy" : "Upload document"}
                               <input
                                 type="file"
                                 accept="application/pdf,image/png,image/jpeg"

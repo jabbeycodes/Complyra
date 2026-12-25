@@ -1600,6 +1600,9 @@ export default function MobileShell({
                       } else if (row.type === "certificate.approved" || row.type === "certificate.rejected") {
                         setHubStartSection("compliance");
                         setView("hub");
+                      } else if (row.type === "document.requested") {
+                        setHubStartSection("binder");
+                        setView("hub");
                       } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);

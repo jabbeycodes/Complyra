@@ -55,7 +55,7 @@
 .chart-documents-state.sent,
 .chart-documents-state.opened {
   background: var(--color-accent-wash);
-  color: var(--color-accent-ink);
+  color: var(--color-moss-deep);
 }
 
 .chart-documents .chart-documents-action {

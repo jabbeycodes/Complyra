@@ -353,7 +353,7 @@
 .candidate-stage.link_sent,
 .candidate-stage.packet_in_progress {
   background: var(--color-accent-wash);
-  color: var(--color-accent-ink);
+  color: var(--color-moss-deep);
 }
 
 .candidate-stage.expired,
@@ -418,10 +418,11 @@
   margin: 0;
 }
 
+/* T779: accent-ink is the cream for solid moss; on the wash it could not be read. */
 .candidate-request-state.waiting,
 .candidate-request-state.opened {
   background: var(--color-accent-wash);
-  color: var(--color-accent-ink);
+  color: var(--color-moss-deep);
 }
 
 .candidate-request-state.received {
@@ -961,6 +962,20 @@
 
 .binder-request button {
   min-height: var(--tap-min);
+}
+
+.binder-request > .hub-btn {
+  justify-self: start;
+}
+
+/* T779: a sentence, so the icon stays beside it when it wraps on a phone. */
+.binder-ask-state {
+  flex-wrap: nowrap;
+  border-radius: 16px;
+}
+
+.binder-ask-state svg {
+  flex: none;
 }
 
 /* T733: a preview is one screen. The heading and the buttons keep their size,

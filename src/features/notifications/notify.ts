@@ -105,6 +105,7 @@ export type NotificationType =
   | "document.extraction_ready"
   | "document.extraction_approved"
   | "document.item_activated"
+  | "document.requested"
   | "admission.owner_assigned";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
@@ -191,6 +192,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "document.extraction_ready",
   "document.extraction_approved",
   "document.item_activated",
+  "document.requested",
   "admission.owner_assigned",
 ];
 
@@ -523,6 +525,7 @@ export const NOTIFICATION_META: Record<
   "document.extraction_ready": { status: "pending", label: "Document ready to review" },
   "document.extraction_approved": { status: "compliant", label: "Document approved" },
   "document.item_activated": { status: "compliant", label: "Now being tracked" },
+  "document.requested": { status: "pending", label: "Document requested" },
   // T777: written by the database when someone is named, never by the browser.
   "admission.owner_assigned": { status: "pending", label: "ISP admission owner" },
 };
