@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Maximize2 } from "lucide-react";
 import { Modal } from "../../components";
 import { downloadBlob, openBlob } from "../../data/openFile";
@@ -9,6 +9,8 @@ export interface LoadedDocument {
   bytes: Uint8Array;
   contentType: string;
   fileName: string;
+  /** Said above the document: something to check about this file. */
+  warning?: ReactNode;
 }
 
 export const HEIC_PREVIEW_NOTE = "This HEIC photo cannot be previewed here. Download it to view it.";
@@ -46,15 +48,17 @@ function isPhoneLayout(): boolean {
  * note and keep the Download button. PDFs use an iframe: the app's security
  * policy blocks <object> (object-src 'none') and allows blob: frames.
  */
-export default function DocumentPreviewDialog({ title, load, onClose, watermark, fullScreen = false }: {
+export default function DocumentPreviewDialog({ title, details, load, onClose, watermark, fullScreen = false }: {
   title: string;
+  /** Facts about the document, under its file name. */
+  details?: ReactNode;
   load: () => Promise<LoadedDocument>;
   onClose: () => void;
   watermark: string;
   /** Offer the file in its own tab: phone browsers show only a PDF's first page inside a dialog. */
   fullScreen?: boolean;
 }) {
-  const [loaded, setLoaded] = useState<{ url: string; blob: Blob; contentType: string; fileName: string; blank: boolean } | null>(null);
+  const [loaded, setLoaded] = useState<{ url: string; blob: Blob; contentType: string; fileName: string; blank: boolean; warning?: ReactNode } | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -66,7 +70,7 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark,
       if (!live) return;
       const blob = new Blob([document.bytes as BlobPart], { type: document.contentType });
       url = URL.createObjectURL(blob);
-      setLoaded({ url, blob, contentType: document.contentType, fileName: document.fileName, blank });
+      setLoaded({ url, blob, contentType: document.contentType, fileName: document.fileName, blank, warning: document.warning });
     }).catch((failure: unknown) => {
       if (live) setError(failure instanceof Error ? failure.message : "Could not open this document.");
     });
@@ -78,6 +82,25 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // T785: the browser's PDF viewer keeps every key pressed inside it, so after
+  // one click on the document Escape no longer closed the preview. Focus comes
+  // back here; scrolling, zooming and selecting with the pointer still work.
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let timer = 0;
+    const takeBack = () => {
+      timer = window.setTimeout(() => {
+        const focused = document.activeElement;
+        if (focused?.tagName === "IFRAME" && body.current?.contains(focused)) body.current.focus();
+      });
+    };
+    window.addEventListener("blur", takeBack);
+    return () => {
+      window.removeEventListener("blur", takeBack);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   const noPdfViewer = loaded?.contentType === "application/pdf" && navigator.pdfViewerEnabled === false;
   const note = !loaded ? null
     : loaded.blank ? BLANK_PDF_NOTE
@@ -85,17 +108,19 @@ export default function DocumentPreviewDialog({ title, load, onClose, watermark,
     : loaded.contentType === "image/heic" ? HEIC_PREVIEW_NOTE : null;
   return (
     <Modal title={title} wide onClose={onClose}>
-      <div className="candidate-preview">
+      <div className="candidate-preview" ref={body} tabIndex={-1}>
         {error && <p role="alert">{error}</p>}
         {!loaded && !error && <p role="status">Opening document…</p>}
         {loaded && <>
           <p className="candidate-preview-name">{loaded.fileName}</p>
+          {details}
+          {loaded.warning}
           {note
             ? <p className="candidate-preview-note" role="status">{note}</p>
             : <div className="candidate-preview-frame">
               {loaded.contentType.startsWith("image/")
                 ? <img src={loaded.url} alt={title} />
-                : <iframe src={isPhoneLayout() ? `${loaded.url}${PHONE_PDF_VIEW}` : loaded.url} title={title} />}
+                : <iframe src={isPhoneLayout() ? `${loaded.url}${PHONE_PDF_VIEW}` : loaded.url} title={title} tabIndex={-1} />}
               <div className="candidate-watermark" aria-hidden="true">
                 {Array.from({ length: WATERMARK_REPEAT }, (_, index) => <span key={index}>{watermark}</span>)}
               </div>

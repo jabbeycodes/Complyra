@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Download, Printer } from "lucide-react";
-import { openPrintable, printableDoneMessage, printableWithin } from "../data/openFile";
+import { openPrintable, openPrintTab, printableDoneMessage, printableWithin } from "../data/openFile";
 import "./printDownload.css";
 
 /**
@@ -10,7 +10,8 @@ import "./printDownload.css";
 export default function PrintDownloadButtons({ what, load, className = "button", disabled = false }: {
   /** Names the printable for screen readers: "Print {what}". */
   what: string;
-  load: () => Promise<{ name: string; blob: Blob }>;
+  /** `note` is said beside the result: something to check about the file (T785). */
+  load: () => Promise<{ name: string; blob: Blob; note?: string | null }>;
   className?: string;
   disabled?: boolean;
 }) {
@@ -22,10 +23,16 @@ export default function PrintDownloadButtons({ what, load, className = "button",
     setBusy(true);
     setDone("");
     setError("");
+    const tab = mode === "print" ? openPrintTab() : undefined;
     try {
+      if (tab === null) throw new Error(printableDoneMessage(mode, "blocked"));
       const file = await printableWithin(load);
-      setDone(printableDoneMessage(mode, await openPrintable(file.name, file.blob, mode)));
+      const outcome = await openPrintable(file.name, file.blob, mode, tab);
+      const message = [printableDoneMessage(mode, outcome), file.note].filter(Boolean).join(" ");
+      if (outcome === "closed") setError(message);
+      else setDone(message);
     } catch (failure) {
+      tab?.close();
       setError(failure instanceof Error && failure.message ? failure.message : "That file could not be opened.");
     } finally {
       setBusy(false);
