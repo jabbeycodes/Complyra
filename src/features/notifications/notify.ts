@@ -103,7 +103,8 @@ export type NotificationType =
   | "cover_sheet.completed"
   | "document.extraction_ready"
   | "document.extraction_approved"
-  | "document.item_activated";
+  | "document.item_activated"
+  | "admission.owner_assigned";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "password_reset",
@@ -188,6 +189,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "document.extraction_ready",
   "document.extraction_approved",
   "document.item_activated",
+  "admission.owner_assigned",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -505,6 +507,8 @@ export const NOTIFICATION_META: Record<
   "document.extraction_ready": { status: "pending", label: "Document ready to review" },
   "document.extraction_approved": { status: "compliant", label: "Document approved" },
   "document.item_activated": { status: "compliant", label: "Now being tracked" },
+  // T777: written by the database when someone is named, never by the browser.
+  "admission.owner_assigned": { status: "pending", label: "ISP admission owner" },
 };
 
 /**
@@ -535,6 +539,7 @@ const CATEGORY_BY_PREFIX: Record<string, NotificationCategory> = {
   delegation: "training",
   consent: "records",
   care: "records",
+  admission: "records",
   screening: "records",
   isp: "records",
   incident: "records",

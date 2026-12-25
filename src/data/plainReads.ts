@@ -49,6 +49,10 @@ const DISPLAY_READS = new Set<keyof ComplyraApi>([
   "listStaffAssignmentOptions",
   "listQaAudits",
   "listDischargeHistory",
+  // T777. The set call answers with the card it just changed.
+  "getAdmissionOwner",
+  "setAdmissionOwner",
+  "getGerHandoff",
 ]);
 /** Every word in these is composed by the app from names, dates and titles. */
 const COMPOSED_READS = new Set<keyof ComplyraApi>([

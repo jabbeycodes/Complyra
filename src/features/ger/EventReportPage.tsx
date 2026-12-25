@@ -90,7 +90,6 @@ export default function EventReportPage({
           siteId={siteId}
           siteName={site?.name ?? "this home"}
           individuals={individualsAtSite(workspace?.individuals ?? [], site)}
-          staff={(workspace?.staff ?? []).filter((member) => member.siteId === siteId)}
         />
       )}
     </div>
