@@ -169,7 +169,9 @@ export function requirementsVisibleTo<T extends { owner: string }>(
   requirements: T[],
 ): T[] {
   if (session.roleKey !== "dsp") return requirements;
-  return requirements.filter((row) => row.owner === session.fullName);
+  // The workspace holds plain names, the session the stored one.
+  const mine = plainText(session.fullName);
+  return requirements.filter((row) => plainText(row.owner) === mine);
 }
 
 /**
@@ -276,7 +278,7 @@ export function personalQueue(input: {
   };
 
   for (const item of input.items) {
-    if (item.owner !== input.session.fullName) continue;
+    if (plainText(item.owner) !== plainText(input.session.fullName)) continue;
     if (item.status !== "Overdue" && item.status !== "Expired" && item.status !== "Due soon") {
       continue;
     }

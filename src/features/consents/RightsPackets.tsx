@@ -142,11 +142,11 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
       {(latest || awaiting) && <dl className="cx-facts">
         {latest && <>
           <dt>Packet date</dt><dd>{formatDateLong(latest.packetOn!)}{status.renewal && <> · renews {formatDateLong(status.renewal.renewalOn)}</>}</dd>
-          <dt>Signed by</dt><dd>{latest.signer?.printedName} ({latest.signer?.authority}{latest.signer?.authorityOther ? `: ${latest.signer.authorityOther}` : ''})</dd>
-          <dt>Reviewed by</dt><dd>{latest.reviewedBy}{latest.signer?.witness ? ` · witness ${latest.signer.witness}` : ''}</dd>
+          <dt>Signed by</dt><dd>{plainText(latest.signer?.printedName ?? "")} ({latest.signer?.authority}{latest.signer?.authorityOther ? `: ${latest.signer.authorityOther}` : ''})</dd>
+          <dt>Reviewed by</dt><dd>{plainText(latest.reviewedBy ?? "")}{latest.signer?.witness ? ` · witness ${plainText(latest.signer.witness)}` : ''}</dd>
           <dt>Evidence</dt><dd>{latest.status === 'filed' ? 'Signed paper copy filed' : 'Signed in Complyrer'}</dd>
         </>}
-        {awaiting && <><dt>Awaiting</dt><dd>{awaiting.signerName} · started {formatDateLong(awaiting.createdAt)}</dd></>}
+        {awaiting && <><dt>Awaiting</dt><dd>{plainText(awaiting.signerName)} · started {formatDateLong(awaiting.createdAt)}</dd></>}
       </dl>}
       <div className="cx-buttons">
         {manage && awaiting && <>

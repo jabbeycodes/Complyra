@@ -5769,7 +5769,7 @@ th {
   font-weight: 600;
 }
 /* F-541-1: 48px targets on the sheet, its list and the review list. */
-.ack-list :is(.table-title, .text-button),
+.ack-list :is(.table-title, .button),
 .ack-sheet .button,
 .ack-sheet :is(input, select),
 .doc-queue-row .button {
@@ -6643,7 +6643,14 @@ th {
   flex: 1 1 200px;
 }
 .mar-status-open {
-  color: var(--color-h-9a6b00);
+  /* T778: the due colour, 5.2:1 on Paper; the old amber was 3.5:1 there. */
+  color: var(--color-status-due);
+  font-weight: 600;
+}
+/* A dose's time and mark, and the day line: read at arm's length (T778). */
+.mar-row .muted:not(.mar-status-open),
+.mar-daynav-label .muted {
+  color: var(--color-muted);
 }
 .mar-actions {
   display: flex;
@@ -10870,6 +10877,159 @@ html:has(.app-shell.mobile-context) {
   text-overflow: clip;
   overflow-wrap: normal;
   line-height: 1.2;
+}
+
+/* AI Phase 2: "Draft this note from your words" (inside the shift-note form). */
+.ai-draft-launch {
+  margin: 10px 0;
+}
+.ai-draft-launch .button,
+.ai-draft-launch .msh-button,
+.ai-draft-actions .button,
+.ai-draft-actions .msh-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-draft {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 10px 0;
+  background: var(--white);
+}
+.ai-draft-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: var(--moss);
+}
+.ai-draft-help,
+.ai-draft-note,
+.ai-draft-footnote {
+  color: var(--muted);
+  margin: 4px 0 8px;
+  line-height: 1.45;
+}
+.ai-draft-words {
+  display: grid;
+  gap: 4px;
+}
+.ai-draft-words textarea {
+  width: 100%;
+  font: inherit;
+}
+.ai-draft-listening {
+  margin: 6px 0 0;
+  font-weight: 600;
+  color: var(--clay);
+}
+.ai-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.ai-draft-error {
+  color: var(--red);
+  font-weight: 600;
+  /* Clear of the fixed bars when it is brought into view. */
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
+}
+.ai-draft-result {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.ai-draft-confidence {
+  /* Status = icon + text, never colour alone. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--sand);
+}
+.ai-draft-confidence-high {
+  border-color: var(--green);
+  color: var(--green);
+  background: var(--white);
+}
+.ai-draft-confidence-low {
+  border-color: var(--red);
+  color: var(--red);
+  background: var(--white);
+}
+.ai-draft-reasons {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  color: var(--muted);
+}
+.ai-draft-block {
+  margin: 12px 0;
+}
+.ai-draft-block h5 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.ai-draft-sentences,
+.ai-draft-scores {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+}
+.ai-draft-scores {
+  list-style: none;
+  padding-left: 0;
+}
+.ai-draft-sentences li,
+.ai-draft-scores li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.ai-draft-sentences details,
+.ai-draft-scores details {
+  color: var(--muted);
+  font-size: 14px;
+}
+.ai-draft-sentences summary,
+.ai-draft-scores summary {
+  /* A full finger-sized row; padding keeps the browser's own open/close arrow. */
+  box-sizing: border-box;
+  min-height: var(--tap-min);
+  padding-block: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.ai-draft-sources {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+.ai-draft-source-key {
+  font-weight: 600;
+  color: var(--moss);
+}
+.ai-draft-untraced {
+  background: var(--sand);
+  color: inherit;
+  border-bottom: 2px solid var(--clay);
+  padding: 0 2px;
+}
+.ai-draft-flag {
+  font-size: 14px;
+  color: var(--clay);
+}
+.ai-draft-comment {
+  color: var(--muted);
+}
+.ai-draft-names {
+  color: var(--clay);
+  font-weight: 600;
 }
 
 /* Mobile remainders (retest of T578): on a phone the topbar row holds the

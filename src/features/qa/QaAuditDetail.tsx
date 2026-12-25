@@ -767,7 +767,7 @@ export default function QaAuditDetail({
         <div className="qa-finalize qa-finalize--done">
           <h2>Finalized</h2>
           <p>
-            Signed by {audit.auditorSignatureName ?? audit.auditorName ?? "auditor"}
+            Signed by {plainText(audit.auditorSignatureName ?? audit.auditorName ?? "auditor")}
             {audit.signedAt ? ` on ${formatDate(audit.signedAt)}` : ""}.
             Disputes can still be raised on scored items; the score updates when the
             auditor resolves them.

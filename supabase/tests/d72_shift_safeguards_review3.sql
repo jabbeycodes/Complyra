@@ -2,9 +2,8 @@
 --   * T585 concurrency: the guard takes a per-person advisory transaction
 --     lock before its overlap check, so two concurrent overlapping writes
 --     for one person cannot both pass;
---   * T585 stale reason: a reason covers the overlap it was written for —
---     moving the shift (time or house) needs a fresh reason, which is
---     audited again even when the words repeat; a notes-only edit keeps it;
+--   * a double booking saved with a reason under the older rule keeps its
+--     record, but no reason moves it into another overlap (20261224110000);
 --   * swap approval: approve_shift_swap moves both shifts and marks the swap
 --     approved in one transaction — a failure part-way leaves everything as
 --     it was and tells nobody; success sends each person one notice and no
@@ -12,7 +11,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(19);
+select plan(15);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -38,7 +37,7 @@ insert into memberships(agency_id,user_id,role,role_key,site_id) values
 -- ── T585 concurrency: the guard holds a per-person advisory lock ──
 insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
  ('f7300000-0000-0000-0000-000000000004','a7300000-0000-0000-0000-000000000001','c7300000-0000-0000-0000-000000000001',
-  'd7300000-0000-0000-0000-000000000001','Day','2027-02-10T14:00:00Z','2027-02-10T22:00:00Z','published','d7300000-0000-0000-0000-000000000005');
+  'd7300000-0000-0000-0000-000000000001','Day','2099-02-10T14:00:00Z','2099-02-10T22:00:00Z','published','d7300000-0000-0000-0000-000000000005');
 select ok(exists(
   select 1 from pg_locks
   where locktype = 'advisory' and pid = pg_backend_pid() and granted and objsubid = 1
@@ -46,49 +45,39 @@ select ok(exists(
       'hr_shift_guard:a7300000-0000-0000-0000-000000000001:d7300000-0000-0000-0000-000000000001', 0)
 ), 'A guarded write holds the per-person lock until commit, so a concurrent overlapping write waits and then sees it');
 
--- ── T585: a reason covers only the overlap it was written for ──
+-- ── A double booking saved before 20261224110000 ──
+-- Written with the guard off, as the older rule would have left it.
+alter table hr_shifts disable trigger hr_shifts_guard;
 insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by,overlap_reason) values
  ('f7300000-0000-0000-0000-000000000005','a7300000-0000-0000-0000-000000000001','c7300000-0000-0000-0000-000000000002',
-  'd7300000-0000-0000-0000-000000000001','Hand-off','2027-02-10T21:00:00Z','2027-02-10T22:30:00Z','published',
+  'd7300000-0000-0000-0000-000000000001','Hand-off','2099-02-10T21:00:00Z','2099-02-10T22:30:00Z','published',
   'd7300000-0000-0000-0000-000000000005','Short hand-off');
-select isnt((select overlap_reason_at from hr_shifts where id='f7300000-0000-0000-0000-000000000005'), null,
-  'The server stamps when the reason was given');
-select throws_ok(
-  $$update hr_shifts set starts_at='2027-02-10T15:00:00Z' where id='f7300000-0000-0000-0000-000000000005'$$,
-  '23P01', null,
-  'Moving the shift into a longer overlap needs a fresh reason: the old one does not carry');
-select throws_ok(
-  $$update hr_shifts set site_id='c7300000-0000-0000-0000-000000000001' where id='f7300000-0000-0000-0000-000000000005'$$,
-  '23P01', null,
-  'Moving the shift to another house needs a fresh reason too');
+alter table hr_shifts enable trigger hr_shifts_guard;
 select lives_ok(
-  $$update hr_shifts set notes='Bring keys' where id='f7300000-0000-0000-0000-000000000005'$$,
-  'A notes-only edit keeps the reason');
+  $$update hr_shifts set notes='Bring keys', overlap_reason=null where id='f7300000-0000-0000-0000-000000000005'$$,
+  'An older double booking can still be annotated');
 select is((select overlap_reason from hr_shifts where id='f7300000-0000-0000-0000-000000000005'), 'Short hand-off',
-  'The reason is still on the shift after a notes-only edit');
+  'What was recorded then stays on the record');
+select throws_ok(
+  $$update hr_shifts set starts_at='2099-02-10T15:00:00Z', overlap_reason='Covering training' where id='f7300000-0000-0000-0000-000000000005'$$,
+  '23P01', null,
+  'It cannot be moved into another overlap, even with a fresh reason');
 select lives_ok(
-  $$update hr_shifts set starts_at='2027-02-10T15:00:00Z', overlap_reason='Covering training' where id='f7300000-0000-0000-0000-000000000005'$$,
-  'A move with a fresh reason saves');
-select lives_ok(
-  $$update hr_shifts set ends_at='2027-02-10T22:45:00Z', overlap_reason='Covering training', overlap_reason_at=clock_timestamp()
-     where id='f7300000-0000-0000-0000-000000000005'$$,
-  'A move with the same words given again (new stamp) saves');
-select is((select count(*)::int from audit_events
-  where target_id='f7300000-0000-0000-0000-000000000005' and action='shift.overlap_override'), 3,
-  'Every freshly given reason is audited, including repeated words');
+  $$update hr_shifts set starts_at='2099-02-10T22:00:00Z' where id='f7300000-0000-0000-0000-000000000005'$$,
+  'Moving it clear of the overlap saves');
 
 -- ── Swap approval: one transaction ──
--- A and B trade same-time shifts at Home C. B also has a reasoned hand-off
--- at Home D that overlaps A's shift, so the last step of the trade fails.
+-- A and B trade shifts at Home C. B also has a later shift at Home D that
+-- overlaps A's shift but not B's own, so the last step of the trade fails.
 insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
  ('f7300000-0000-0000-0000-000000000001','a7300000-0000-0000-0000-000000000001','c7300000-0000-0000-0000-000000000001',
-  'd7300000-0000-0000-0000-000000000001','Swap A','2027-02-09T14:00:00Z','2027-02-09T22:00:00Z','published','d7300000-0000-0000-0000-000000000005'),
+  'd7300000-0000-0000-0000-000000000001','Swap A','2099-02-09T14:00:00Z','2099-02-09T22:00:00Z','published','d7300000-0000-0000-0000-000000000005'),
  ('f7300000-0000-0000-0000-000000000002','a7300000-0000-0000-0000-000000000001','c7300000-0000-0000-0000-000000000001',
-  'd7300000-0000-0000-0000-000000000002','Swap B','2027-02-09T14:00:00Z','2027-02-09T22:00:00Z','published','d7300000-0000-0000-0000-000000000005');
-insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by,overlap_reason) values
+  'd7300000-0000-0000-0000-000000000002','Swap B','2099-02-09T14:00:00Z','2099-02-09T20:00:00Z','published','d7300000-0000-0000-0000-000000000005');
+insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
  ('f7300000-0000-0000-0000-000000000003','a7300000-0000-0000-0000-000000000001','c7300000-0000-0000-0000-000000000002',
-  'd7300000-0000-0000-0000-000000000002','Late hand-off','2027-02-09T20:00:00Z','2027-02-09T23:00:00Z','published',
-  'd7300000-0000-0000-0000-000000000005','Late hand-off');
+  'd7300000-0000-0000-0000-000000000002','Late shift','2099-02-09T20:00:00Z','2099-02-09T23:00:00Z','published',
+  'd7300000-0000-0000-0000-000000000005');
 insert into hr_shift_swaps(id,agency_id,requester_id,offered_shift_id,requested_shift_id,target_staff_id,status) values
  ('e7300000-0000-0000-0000-000000000001','a7300000-0000-0000-0000-000000000001','d7300000-0000-0000-0000-000000000001',
   'f7300000-0000-0000-0000-000000000001','f7300000-0000-0000-0000-000000000002','d7300000-0000-0000-0000-000000000002','pending');

@@ -1,0 +1,182 @@
+/* Staff certificate uploads and HR's review of them. */
+.cert-send .form-label {
+  margin-bottom: 20px;
+  font-size: 1rem;
+}
+.cert-send .field-head label {
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.cert-send .form-label :is(input, select, textarea) {
+  min-height: var(--tap-min);
+  padding: 12px;
+  border-color: var(--color-rule);
+  border-radius: var(--radius-chip);
+  color: var(--color-ink);
+  font-size: 1rem;
+}
+.cert-send .form-label [aria-invalid="true"] {
+  border: 2px solid var(--color-status-missing);
+}
+.cert-send .form-help,
+.cert-send-note {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.cert-send input[type="file"]::file-selector-button {
+  min-height: 40px;
+  margin-right: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--moss);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--moss);
+  font: inherit;
+  font-weight: 700;
+}
+.cert-send-note,
+.cert-flag {
+  margin-bottom: 20px;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+}
+.cert-send-note[hidden] {
+  display: none;
+}
+.cert-flag {
+  margin-top: 0;
+  border: 1px solid var(--clay);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.cert-send-actions {
+  flex-wrap: wrap;
+}
+.cert-send-actions .button,
+.cert-check-file-actions .button,
+.cert-mine .button,
+.cert-review .button,
+.button.cert-row-upload {
+  min-height: var(--tap-min);
+  font-size: 1rem;
+}
+
+.cert-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.cert-check-file :is(img, iframe) {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-chip);
+}
+.cert-check-file iframe {
+  height: 60vh;
+}
+.cert-check-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.cert-compare {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.cert-compare .is-different {
+  color: var(--color-status-missing);
+  font-weight: 700;
+}
+
+.cert-mine {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  margin: 16px 0 24px;
+}
+.cert-mine > section {
+  width: 100%;
+}
+.cert-mine h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.cert-mine-list,
+.cert-review-list {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.cert-mine-list > li,
+.cert-review-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
+.cert-mine-main,
+.cert-review-list > li > div {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cert-mine-when,
+.cert-review-list small {
+  color: var(--color-ink-2);
+  font-size: 0.875rem;
+}
+.cert-mine-reason,
+.cert-review-own {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 1rem;
+}
+.cert-row-upload {
+  justify-self: start;
+  margin-top: 8px;
+}
+.cert-row-waiting {
+  margin-top: 4px;
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.cert-review-past summary {
+  min-height: var(--tap-min);
+  padding: 10px 0;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 760px) {
+  .cert-check {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cert-check-file iframe {
+    height: 45vh;
+  }
+  .cert-send-actions .button,
+  .cert-mine-open {
+    width: 100%;
+  }
+  .cert-send-actions {
+    flex-direction: column-reverse;
+  }
+}

@@ -71,8 +71,10 @@ test("all notification types are known contract types", () => {
   // the appointments trigger.
   // 84: T663 names the three document.* notices the document tables already
   // write, which used to show as their raw code.
-  // 85: med.count_discrepancy, written by the controlled count function.
-  assert.equal(NOTIFICATION_TYPES.length, 85);
+  // 87: staff certificate uploads add certificate.submitted, .approved and
+  // .rejected, written by the submit and decide functions.
+  // 88: med.count_discrepancy, written by the controlled count function.
+  assert.equal(NOTIFICATION_TYPES.length, 88);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

@@ -34,6 +34,9 @@ export type NotificationType =
   | "training.reopened"
   | "certificate.expiring"
   | "certificate.expired"
+  | "certificate.submitted"
+  | "certificate.approved"
+  | "certificate.rejected"
   | "med.low_stock"
   | "med.count_discrepancy"
   | "med.refusal_review"
@@ -116,6 +119,9 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "training.reopened",
   "certificate.expiring",
   "certificate.expired",
+  "certificate.submitted",
+  "certificate.approved",
+  "certificate.rejected",
   "med.low_stock",
   "med.count_discrepancy",
   "med.refusal_review",
@@ -427,6 +433,9 @@ export const NOTIFICATION_META: Record<
   "training.reopened": { status: "pending", label: "New training items assigned" },
   "certificate.expiring": { status: "expiring", label: "Certificate expiring" },
   "certificate.expired": { status: "expired", label: "Certificate expired" },
+  "certificate.submitted": { status: "pending", label: "Certificate to review" },
+  "certificate.approved": { status: "compliant", label: "Certificate approved" },
+  "certificate.rejected": { status: "late", label: "Certificate not approved" },
   "med.count_discrepancy": { status: "missing", label: "Count is off" },
   "med.low_stock": { status: "expiring", label: "Medication low stock" },
   "med.refusal_review": { status: "late", label: "Nurse review — refusals" },

@@ -688,7 +688,7 @@
 }
 
 .msh-chip {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 18px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
@@ -974,6 +974,8 @@ button.msh-site-chip:active,
 }
 
 .msh-text-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
   background: none;
   border: 0;
   padding: 6px 0;
@@ -985,7 +987,7 @@ button.msh-site-chip:active,
 }
 
 .msh-chip-button {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 16px;
   border-radius: 999px;
   border: 1px solid var(--purple);
@@ -2021,7 +2023,6 @@ html:has(.msh-bottomnav-remnant) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
 }
 
 .msh-msg-stream {
@@ -2438,7 +2439,6 @@ html:has(.msh-bottomnav-remnant) {
 
 .mq-repeat {
   margin-top: 4px;
-  min-height: 32px;
   font-size: 13.5px;
 }
 

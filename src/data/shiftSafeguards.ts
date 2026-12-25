@@ -6,13 +6,15 @@
  * supabase/migrations/20261221100000_d72_shift_safeguards_notify.sql.
  *
  *  - Overlap (T585): one person is never on two overlapping shifts
- *    (drafts included, cancelled excluded, at any house). Saving one
- *    anyway needs a written reason, kept on the shift (`overlap_reason`)
- *    and in the notes. The database refuses an overlap with no reason.
+ *    (drafts included, cancelled excluded, at any house). No written
+ *    reason changes that: the stores and the database refuse the write
+ *    (20261224110000_shift_overlap_block_past_corrections.sql).
+ *  - Past shifts: once a shift has ended, who, when, where and its status
+ *    change only as a correction with a reason, kept in the audit log.
  *  - Publish gate (T586): a NOT READY assignee, an overlap, or a shift in
  *    the past holds a shift back from publishing. Each hold names its
- *    reason in plain words; NOT READY and overlap can be overridden with a
- *    written reason, the past cannot.
+ *    reason in plain words; NOT READY and covering from outside the house
+ *    can be overridden with a written reason, an overlap or the past cannot.
  *  - Safe defaults (T587): a new shift starts as a draft (not visible to
  *    staff) on today or later, never on a past day.
  *  - Graded week status (T590): "3 of 7 shifts published · 4 drafts" —
@@ -112,16 +114,14 @@ export function overlapMessage(staffName: string, clash: OverlapShift): string {
   return `${staffName} is already on ${shiftWhen(clash.startsAt, clash.endsAt)}${where}${draft}.`;
 }
 
-export const OVERLAP_NOTE_LABEL = "Overlap reason";
-
-/** The error the stores throw for an overlap saved without a reason. */
+/** The error the stores throw for an overlap. Nothing overrides it. */
 export class ShiftOverlapError extends Error {
   readonly conflicts: OverlapShift[];
   constructor(conflicts: OverlapShift[], staffName = "This person") {
     const first = conflicts[0];
     super(
       `${first ? overlapMessage(staffName, first) : `${staffName} already has a shift then.`} ` +
-        "One person cannot work two shifts at once. Change the time or the person, or enter the reason for the overlap.",
+        "One person cannot work two shifts at once. Change the time or the person.",
     );
     this.name = "ShiftOverlapError";
     this.conflicts = conflicts;
@@ -133,12 +133,40 @@ export function isOverlapRefusal(message: string | null | undefined): boolean {
   return /overlap/i.test(message ?? "") && /shift/i.test(message ?? "");
 }
 
-/** Notes after an overlap override: the reason is kept with the shift. */
-export function notesWithOverlapReason(notes: string | null, reason: string): string {
-  const line = `${OVERLAP_NOTE_LABEL}: ${reason.trim()}`;
-  const kept = (notes ?? "").trim();
-  if (kept.includes(line)) return kept;
-  return kept ? `${kept} · ${line}` : line;
+/* ------------------------------------------------------------------ */
+/* Past shifts: corrected on the record, never silently edited         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A shift is past once it has ended. One that is under way can still be
+ * handed over: that is relief, not a rewrite of what happened.
+ */
+export function shiftHasEnded(endsAt: string, now: Date = new Date()): boolean {
+  return Date.parse(endsAt) <= now.getTime();
+}
+
+export const CORRECTION_NOTE_LABEL = "Past shift corrected";
+
+/** The refusal for changing who, when, where or the status of a past shift. */
+export class PastShiftError extends Error {
+  constructor() {
+    super("This shift has already ended. To correct the record, write the reason for the correction.");
+    this.name = "PastShiftError";
+  }
+}
+
+/** The database's wording of the same refusal. */
+export function isPastShiftRefusal(message: string | null | undefined): boolean {
+  return /shift has already ended/i.test(message ?? "");
+}
+
+export function notesWithCorrection(notes: string | null, reason: string): string {
+  return appendNoteLine((notes ?? "").trim(), `${CORRECTION_NOTE_LABEL}: ${reason.trim()}`);
+}
+
+function appendNoteLine(notes: string, line: string): string {
+  if (notes.includes(line)) return notes;
+  return notes ? `${notes} · ${line}` : line;
 }
 
 /* ------------------------------------------------------------------ */
@@ -166,7 +194,7 @@ export function shiftIsPast(startsAt: string, now: Date = new Date()): boolean {
 /* Publish gate (T586)                                                 */
 /* ------------------------------------------------------------------ */
 
-export type PublishHoldKind = "not_ready" | "unchecked" | "overlap" | "past" | "unassigned";
+export type PublishHoldKind = "not_ready" | "unchecked" | "outside" | "overlap" | "past" | "unassigned";
 
 export interface PublishHold {
   kind: PublishHoldKind;
@@ -200,6 +228,8 @@ export function publishGate<T extends GateShift>(input: {
   allShifts: readonly OverlapShift[];
   notReady: ReadonlyMap<string, readonly string[] | null>;
   nameOf: (staffId: string) => string;
+  /** Why this person needs a reason to work at this shift's house; null = the house's own staff. */
+  outsideNote?: (shift: T) => string | null;
   now?: Date;
 }): GateResult<T> {
   const now = input.now ?? new Date();
@@ -226,9 +256,11 @@ export function publishGate<T extends GateShift>(input: {
           overridable: true,
         });
       }
+      const outside = input.outsideNote?.(shift);
+      if (outside) holds.push({ kind: "outside", text: `${name}: ${outside}`, overridable: true });
       const clash = findShiftOverlaps(shift, input.allShifts)[0];
       if (clash) {
-        holds.push({ kind: "overlap", text: overlapMessage(name, clash), overridable: true });
+        holds.push({ kind: "overlap", text: overlapMessage(name, clash), overridable: false });
       }
     }
     if (holds.length) held.push({ shift, holds });
@@ -263,18 +295,20 @@ export const NOT_READY_NOTE_LABEL = "Published while NOT READY";
 /** Notes after publishing someone whose readiness was not checked. */
 export const UNCHECKED_NOTE_LABEL = "Published before readiness was checked";
 
+/** Notes after putting someone from outside the house on a shift. */
+export const OUTSIDE_NOTE_LABEL = "Covering from outside this house";
+
+const OVERRIDE_NOTE_LABELS: Partial<Record<PublishHoldKind, string>> = {
+  not_ready: NOT_READY_NOTE_LABEL,
+  unchecked: UNCHECKED_NOTE_LABEL,
+  outside: OUTSIDE_NOTE_LABEL,
+};
+
 export function notesWithPublishOverride(notes: string | null, kinds: readonly PublishHoldKind[], reason: string): string {
-  let out = (notes ?? "").trim();
-  if (kinds.includes("not_ready")) {
-    const line = `${NOT_READY_NOTE_LABEL}: ${reason.trim()}`;
-    if (!out.includes(line)) out = out ? `${out} · ${line}` : line;
-  }
-  if (kinds.includes("unchecked")) {
-    const line = `${UNCHECKED_NOTE_LABEL}: ${reason.trim()}`;
-    if (!out.includes(line)) out = out ? `${out} · ${line}` : line;
-  }
-  if (kinds.includes("overlap")) out = notesWithOverlapReason(out, reason);
-  return out;
+  return kinds.reduce((out, kind) => {
+    const label = OVERRIDE_NOTE_LABELS[kind];
+    return label ? appendNoteLine(out, `${label}: ${reason.trim()}`) : out;
+  }, (notes ?? "").trim());
 }
 
 /* ------------------------------------------------------------------ */

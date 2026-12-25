@@ -8,15 +8,25 @@
   min-width: 0;
   max-width: 100%;
   position: sticky;
-  /* --chart-nav-top: the sticky header's measured height + 8px, set by
-     ChartSectionNav (T579/T583); 8px when the header scrolls away. */
-  top: var(--chart-nav-top, 8px);
+  /* --chart-nav-top: the sticky header's measured height, set by
+     ChartSectionNav (T579/T583); 0 when the header scrolls away. */
+  top: var(--chart-nav-top, 0px);
   z-index: 20;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 0 0 14px;
-  padding: 6px;
+  margin: -8px 0 14px;
+  /* T776: the bar is solid page colour from the header down, with the card
+     drawn inside it. The 8px above the card used to be clear, and the
+     heading scrolling past showed there as a cut-off line of text. */
+  padding: 15px 7px 7px;
+  background: var(--color-paper);
+}
+.chart-section-nav::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 8px 0 0;
   background: var(--color-sheet);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-card-lg);
@@ -103,7 +113,7 @@
 
 /* ---- T579: the phone form — SectionPicker in the sticky bar ---- */
 .chart-section-nav.is-compact {
-  padding: 4px;
+  padding: 13px 5px 5px;
   gap: 0;
 }
 
@@ -128,11 +138,24 @@ body:has(.individual-chart),
 .individual-chart #chart-meds,
 .individual-chart #chart-shift-notes,
 .individual-chart #chart-appointments {
-  /* Room for the header and the bar, even when the bar wraps to two rows. */
-  scroll-margin-top: calc(var(--chart-nav-top, 8px) + 104px);
+  /* Room for the header and the bar. The bar can grow a row as the section
+     named in it changes, so there is always room for one more. */
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + max(112px, var(--chart-nav-height, 0px) + 40px));
 }
 .individual-chart h2[tabindex="-1"]:focus {
   outline: none;
+}
+/* T778: up to 720px the page also pads its scroll by the header's height
+   (styles.css), and the two added up: a jump stopped 120px below the bar with
+   the section before it still showing. On the chart the sections do the
+   clearing, and a control reached by keyboard clears the bar as well. */
+@media (max-width: 720px) {
+  html:has(.individual-chart) {
+    scroll-padding-top: 0;
+  }
+  .individual-chart .chart-archive-body :is(a, button, input, select, textarea, summary) {
+    scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 12px);
+  }
 }
 
 /* ---- Grid: cards keep their own height ---- */

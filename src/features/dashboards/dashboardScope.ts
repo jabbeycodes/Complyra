@@ -11,6 +11,7 @@
  *  - House manager / nurse: their visible houses (membership home plus
  *    active assignments).
  */
+import { staffAtHouse } from "../../data/individualTransfer";
 import type { StatusCounts } from "./dashboardFilters";
 import { statusCounts } from "./dashboardFilters";
 import type { WorkItem } from "./workItems";
@@ -67,6 +68,8 @@ export function managerGroups(input: {
   items: WorkItem[];
   people: { siteId: string }[];
   readinessOf: (userId: string) => string | null;
+  /** T773: who works at each house (WorkspaceView.houseStaffIds). */
+  houseStaffIds?: Record<string, string[]>;
 }): ManagerGroup[] {
   const { sites, staff, items, people } = input;
   const managers = houseManagerHouses(sites, staff);
@@ -75,7 +78,7 @@ export function managerGroups(input: {
     name: site.name,
     counts: statusCounts(items.filter((i) => i.siteId === site.id)) as StatusCounts,
     individuals: people.filter((p) => p.siteId === site.id).length,
-    staff: staff.filter((s) => s.siteId === site.id).length,
+    staff: staffAtHouse(staff, site.id, input.houseStaffIds).length,
   });
   const covered = new Set<string>();
   const groups: ManagerGroup[] = [];

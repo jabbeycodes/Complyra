@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * T269 — the training course catalog on the Training page.
  *
@@ -668,7 +669,7 @@ export default function CourseCatalogPanel({
                 <strong>{row.courseTitle}</strong> — {formatDate(row.completedOn)},{" "}
                 {formatCreditHours(row.hoursCredited)} hours
                 {row.hoursWithHm > 0 && ` (${formatCreditHours(row.hoursWithHm)} with the House Manager)`}
-                {row.trainerName ? ` · led by ${row.trainerName}` : " · self-paced"}
+                {row.trainerName ? ` · led by ${plainText(row.trainerName)}` : " · self-paced"}
                 {row.voidedAt && <span className="muted"> · voided: {row.voidReason} (not counted)</span>}
               </li>
             ))}
