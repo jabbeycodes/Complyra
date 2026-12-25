@@ -84,6 +84,8 @@ export type NotificationType =
   | "hr.time_off_requested"
   | "hr.time_off_decided"
   | "hr.time_off_cancelled"
+  | "hr.leave_carryover"
+  | "hr.leave_carryover_due"
   | "hr.open_shift_posted"
   | "hr.open_shift_bid"
   | "hr.open_shift_picked_up"
@@ -169,6 +171,8 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "hr.time_off_requested",
   "hr.time_off_decided",
   "hr.time_off_cancelled",
+  "hr.leave_carryover",
+  "hr.leave_carryover_due",
   "hr.open_shift_posted",
   "hr.open_shift_bid",
   "hr.open_shift_picked_up",
@@ -478,6 +482,8 @@ export const NOTIFICATION_META: Record<
   "hr.time_off_requested": { status: "pending", label: "Time off requested" },
   "hr.time_off_decided": { status: "compliant", label: "Time off decided" },
   "hr.time_off_cancelled": { status: "expired", label: "Time off cancelled" },
+  "hr.leave_carryover": { status: "compliant", label: "Leave carried over" },
+  "hr.leave_carryover_due": { status: "expiring", label: "Leave carryover due" },
   "hr.open_shift_posted": { status: "pending", label: "Open shift posted" },
   "hr.open_shift_bid": { status: "pending", label: "Bid on an open shift" },
   "hr.open_shift_picked_up": { status: "compliant", label: "Open shift picked up" },

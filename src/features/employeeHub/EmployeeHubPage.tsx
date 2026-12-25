@@ -212,6 +212,7 @@ import {
   StaffingConfigForm,
   StaffingPatternRow,
 } from "./StaffingBoard";
+import { LeaveCarryoverCard } from "./LeaveCarryoverCard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
 import { useMyCertificates } from "../certificates/MyCertificateUploads";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
@@ -6159,6 +6160,7 @@ function PaySettingsSection({
       <div className="hub-pay-grid">
         <OvertimeRulesCard store={store} />
         <AccrualPoliciesCard store={store} />
+        <LeaveCarryoverCard store={store} staffList={staffList} />
         <SitePayRatesCard store={store} staffList={staffList} sites={sites} />
         <EmployeeNumbersCard store={store} staffList={staffList} />
       </div>
