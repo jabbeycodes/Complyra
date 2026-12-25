@@ -6,7 +6,7 @@ import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
 import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
-import { cancelPostingQuestion, describeOpenShiftWhen, offerHoursQuestion, slotsLeft, type HrOpenShift } from "../../data/openShifts";
+import { canStillOffer, cancelPostingQuestion, describeOpenShiftWhen, offerHoursQuestion, slotsLeft, unfilledRowLabel, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
@@ -29,6 +29,7 @@ import { centralTodayIso, formatCentralTime } from "./mar";
 import AddShiftSheet from "./AddShiftSheet";
 import MobileSheet from "./MobileSheet";
 import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
+import { useMinuteClock } from "../scheduling/useMinuteClock";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import {
   notesWithPublishOverride,
@@ -215,7 +216,7 @@ export default function MobileScheduling({
   const emptyWeek =
     hereCount === 0 &&
     !(postings ?? []).some((row) => dates.some((date) => shiftTouchesDate(row.startsAt!, row.endsAt!, date)));
-  const now = new Date();
+  const now = useMinuteClock();
   const nowIso = now.toISOString();
   const open = openWeek({
     dates,
@@ -489,8 +490,8 @@ export default function MobileScheduling({
           {offeredSummary(open) && <p className="msh-sched-none">{offeredSummary(open)}</p>}
           {open.notCovered.length > 0 && (
             <p className="msh-sched-none">
-              <strong>Not covered: {shiftCountText(open.notCovered.length)}.</strong> These are usual hours this
-              week with nobody scheduled. They have not been offered to staff, so they are not in Open Shifts and
+              <strong>Not covered: {shiftCountText(open.notCovered.length)}.</strong> These are usual hours
+              still ahead this week with nobody scheduled. They have not been offered to staff, so they are not in Open Shifts and
               nobody can claim them yet.
               {canOffer && " To offer one, tap Offer to staff under its day below."}
             </p>
@@ -531,7 +532,7 @@ export default function MobileScheduling({
                       onClick={() => setDetail({ kind: "shift", id: shift.id, shift })}
                     >
                       <span className="msh-row-main">
-                        <strong>{assignee ?? "Open, not offered to staff"}</strong>
+                        <strong>{assignee ?? unfilledRowLabel(shift, now)}</strong>
                         <small>
                           {shift.title ? `${shift.title} · ` : ""}
                           {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
@@ -548,7 +549,7 @@ export default function MobileScheduling({
                     </button>
                     {canManage && (
                       <div className="msh-sched-actions">
-                        {canOffer && !shift.staffId && Date.parse(shift.startsAt) > now.getTime() && (
+                        {canOffer && !shift.staffId && canStillOffer(shift.startsAt, now) && (
                           <button
                             type="button"
                             className="msh-chip-button"
@@ -711,7 +712,7 @@ function placesText(posting: HrOpenShift): string {
 }
 
 function openItemTitle(item: OpenWeekItem): string {
-  return item.kind === "shift" ? "Open, not offered to staff" : "Posted, waiting for someone";
+  return item.kind === "shift" ? unfilledRowLabel(item.shift) : "Posted, waiting for someone";
 }
 
 /** "Fri, Sep 11 · 3:00 PM – 11:00 PM · Evening shift", or the weekly pattern of a permanent posting. */
@@ -801,7 +802,7 @@ function ShiftDetailSheet({
         <div className="msh-sched-actions">
           {shift && (
             <>
-              {canOffer && !shift.staffId && Date.parse(shift.startsAt) > Date.now() && (
+              {canOffer && !shift.staffId && canStillOffer(shift.startsAt) && (
                 <button type="button" className="msh-chip-button" disabled={busy} onClick={() => onOffer(shift)}>
                   Offer to staff
                 </button>

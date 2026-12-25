@@ -14,6 +14,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "./index";
 import {
+  canStillOffer,
   evaluatePickup,
   isOpenForResponses,
   permanentWeeklyHours,
@@ -49,7 +50,8 @@ export interface OpenShiftStore {
 /**
  * Offer one house's hours to staff, first come first served, and say who it
  * reached. The desktop board and the phone schedule both offer through here,
- * so what either one offers is what Open Shifts lists.
+ * so what either one offers is what Open Shifts lists. Hours that have started
+ * are refused here too: a page left open can still show their button.
  */
 export async function offerHoursToStaff(input: {
   store: OpenShiftStore;
@@ -60,7 +62,11 @@ export async function offerHoursToStaff(input: {
   title?: string;
   /** An unassigned schedule row these hours came from. The posting replaces it. */
   emptyRowId?: string;
+  now?: Date;
 }): Promise<string> {
+  if (!canStillOffer(input.startsAt, input.now)) {
+    throw new Error("These hours have already started, so they can no longer be offered to staff. You can still assign someone.");
+  }
   const id = await input.store.postOpenShift({
     siteId: input.siteId,
     kind: "temporary",

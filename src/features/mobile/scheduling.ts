@@ -37,7 +37,7 @@ import {
   accountabilityStateLabel,
   type ShiftAccountability,
 } from "../../data/shiftAccountability";
-import { isOpenForResponses, slotsLeft, type HrOpenShift } from "../../data/openShifts";
+import { canStillOffer, isOpenForResponses, slotsLeft, type HrOpenShift } from "../../data/openShifts";
 import { shiftBlocksForSite } from "../../data/dueItems";
 import { openBlocksForDay } from "../coverage/coveragePlan";
 import {
@@ -216,6 +216,8 @@ export type OpenWeekItem =
 export interface OpenWeek {
   /** Still to be worked with nobody on it, soonest first; weekly postings last. */
   items: OpenWeekItem[];
+  /** Of `items`: shifts under way with nobody on them. Too late to offer; someone can still be assigned. */
+  startedUnfilled: number;
   /** Shifts already over that nobody was put on. */
   endedUnfilled: number;
   /** The house's usual hours still ahead with no shift and no posting. */
@@ -270,6 +272,7 @@ export function openWeek(input: {
   const blocks = input.hours && input.postings ? shiftBlocksForSite(input.hours) : null;
   return {
     items,
+    startedUnfilled: ahead.filter((row) => !canStillOffer(row.startsAt, now)).length,
     endedUnfilled: nobody.length - ahead.length,
     notCovered: blocks
       ? dates.flatMap((date) =>
@@ -297,16 +300,21 @@ export function noOpenShiftsText(input: {
 }
 
 /**
- * How many of the open items staff can claim in Open Shifts, and how many are
- * only unfilled rows nobody was offered. Null when nothing is open.
+ * How many of the open items staff can claim in Open Shifts, how many are
+ * only unfilled rows nobody was offered, and how many have started and can no
+ * longer be offered. Null when nothing is open.
  */
 export function offeredSummary(week: OpenWeek): string | null {
   const offered = week.items.filter((item) => item.kind === "posting").length;
-  const waiting = week.items.length - offered;
+  const started = week.startedUnfilled;
+  const waiting = week.items.length - offered - started;
   const lines = [
     offered > 0 ? `${shiftCountText(offered)} ${offered === 1 ? "is" : "are"} offered to staff in Open Shifts.` : "",
     waiting > 0
       ? `${shiftCountText(waiting)} ${waiting === 1 ? "has" : "have"} not been offered to staff, so nobody can claim ${waiting === 1 ? "it" : "them"} yet.`
+      : "",
+    started > 0
+      ? `${shiftCountText(started)} ${started === 1 ? "has" : "have"} already started, so ${started === 1 ? "it" : "they"} can no longer be offered to staff.`
       : "",
   ].filter(Boolean);
   return lines.length ? lines.join(" ") : null;
