@@ -338,13 +338,75 @@ describe("AI draft panel in the shift-note form", () => {
     assert.match(container.textContent ?? "", /This note names someone/);
   });
 
-  it("is absent when drafting is off, and says so plainly at the cap", async () => {
-    const off = await render({ getNoteDraftingStatus: async () => ({ enabled: false, capReached: false }) });
-    assert.ok(!(off.container.textContent ?? "").includes("Draft with AI"));
-    const cap = await render({ getNoteDraftingStatus: async () => ({ enabled: true, capReached: true }) });
-    assert.match(cap.container.textContent ?? "", /reached this month's AI drafting limit/);
-    const older = await render({ getNoteDraftingStatus: undefined });
-    assert.ok(!(older.container.textContent ?? "").includes("Draft with AI"), "an API without drafting reads as off");
+  /** The panel by itself, as each of the two note forms shows it. */
+  async function renderPanel(variant: "desktop" | "mobile", getNoteDraftingStatus: unknown) {
+    const AiDraftPanel = (await import("./AiDraftPanel")).default;
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await React.act(async () => {
+      root.render(
+        React.createElement(AiDraftPanel, {
+          api: { getNoteDraftingStatus } as unknown as ComplyraApi,
+          individualId: "ind-1", programId: "prog-1", tasks: [], currentSummary: "", variant, inserted: false,
+          onUseSummary() {}, onUseScore() {}, onDraftUsed: () => true, onDiscardInserted() {},
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+    return { container, button };
+  }
+
+  const LAUNCH = "Draft with AI from your words";
+  const GATES: Array<{ name: string; status: () => Promise<unknown>; launch: boolean; says?: RegExp }> = [
+    { name: "on, under the cap", status: async () => ({ enabled: true, capReached: false }), launch: true },
+    { name: "off for the agency", status: async () => ({ enabled: false, capReached: false }), launch: false, says: /AI drafting is not turned on for your agency.*Type the note as usual.*administrator can ask Complyrer/ },
+    { name: "cap reached", status: async () => ({ enabled: true, capReached: true }), launch: false, says: /reached this month's AI drafting limit/ },
+    { name: "role cannot enter notes", status: async () => ({ enabled: false, capReached: false, reason: "role" }), launch: false, says: /Your role cannot enter shift notes/ },
+    { name: "status could not be read", status: async () => { throw new Error("Failed to fetch"); }, launch: false, says: /could not check.*AI drafting.*Type the note as usual/i },
+    { name: "still checking", status: () => new Promise(() => {}), launch: false, says: /Checking AI drafting/ },
+  ];
+  for (const variant of ["desktop", "mobile"] as const) {
+    for (const gate of GATES) {
+      it(`${variant}: ${gate.name} — the button or a plain reason, never nothing`, async () => {
+        const { container, button } = await renderPanel(variant, gate.status);
+        assert.equal(Boolean(button(LAUNCH)), gate.launch);
+        if (!gate.says) return;
+        const notice = container.querySelector('[role="status"]');
+        assert.match(notice?.textContent ?? "", gate.says);
+        assert.ok(notice?.querySelector("svg"), "an icon goes with the words");
+      });
+    }
+  }
+
+  it("a failed check can be tried again without leaving the note", async () => {
+    let calls = 0;
+    const { container, button } = await renderPanel("desktop", async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("Failed to fetch");
+      return { enabled: true, capReached: false };
+    });
+    await React.act(async () => {
+      button("Check again")!.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(calls, 2);
+    assert.ok(button(LAUNCH));
+    assert.doesNotMatch(container.textContent ?? "", /could not check/i);
+  });
+
+  it("with drafting off, the real note form explains it and the note still saves", async () => {
+    const { container, type, saves } = await render({ getNoteDraftingStatus: async () => ({ enabled: false, capReached: false }) });
+    assert.match(container.textContent ?? "", /AI drafting is not turned on for your agency/);
+    await type('textarea[aria-label="Progress note"]', "She set the table.");
+    await type('input[aria-label="Begin time"]', "00:00");
+    await React.act(async () => {
+      container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].aiDraftId, undefined);
   });
 
   it("dictating after typing keeps the typed words and sends the words as voice input", async () => {

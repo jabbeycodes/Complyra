@@ -23513,7 +23513,7 @@ export class LocalApi implements ComplyraApi {
 
   async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
     const session = assertSession(this.store);
-    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
     const row = (this.store.db.agencyAiSettings ?? []).find((s) => s.agencyId === session.agencyId);
     // The demo workspace drafts with the deterministic (no-AI) drafter unless
     // the operator turned drafting off for the agency.
