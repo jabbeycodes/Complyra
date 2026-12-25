@@ -68,6 +68,13 @@ test("with none open the schedule says so, and an assigned shift still opens", a
   const sheet = page.getByRole("dialog", { name: "Shift details" });
   await expect(sheet).toContainText("Alex Morgan");
   await expect(sheet).toContainText("8:00 AM – 4:00 PM");
+  // That shift is over: its details offer the correction, as its card does, and no way to cancel it.
+  await expect(sheet.getByRole("button", { name: "Cancel shift" })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Correct past shift" }).click();
+  const correction = page.getByRole("dialog", { name: "Correct a past shift" });
+  await expect(correction).toBeVisible();
+  await correction.getByRole("button", { name: "Cancel", exact: true }).click();
+  await card.getByRole("button", { name: /^Alex Morgan/ }).click();
   await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await expect(sheet).toHaveCount(0);
 });
