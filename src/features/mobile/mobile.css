@@ -2908,11 +2908,11 @@ html:has(.msh-bottomnav-remnant) {
   font-weight: 600;
   color: var(--clay);
 }
-.msh-ack-tasks {
-  margin: 0 0 12px;
-  padding-left: 18px;
-  font-size: 14.5px;
-  line-height: 1.45;
+.msh-task .isp-goal-line {
+  margin: 0 0 6px;
+}
+.msh-row-main small.isp-today-line {
+  margin-top: 4px;
 }
 .msh-error {
   color: var(--red);

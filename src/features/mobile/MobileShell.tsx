@@ -1174,6 +1174,7 @@ export default function MobileShell({
             people={people}
             siteId={scopedSite.id}
             siteName={scopedSite.name}
+            site={scopedSite}
             initialPersonId={ispPersonId}
             onOpenChart={nav.openPersonChart}
             onFormActiveChange={setIspFormActive}
@@ -1265,6 +1266,7 @@ export default function MobileShell({
             session={session}
             siteId={scopedSite.id}
             siteName={scopedSite.name}
+            site={scopedSite}
             people={people}
             drills={workspace.monthly.drills.filter(
               (drill) => drill.siteId === scopedSite.id,
