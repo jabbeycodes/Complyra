@@ -205,6 +205,20 @@ export function currentHouseStaffIds(
   return [...ids].sort();
 }
 
+/** The houses a person is assigned to today through a house-level assignment. */
+export function assignedHouseIds(
+  assignments: readonly HouseStaffAssignment[],
+  userId: string,
+  today: string,
+): string[] {
+  return [...new Set(assignments.flatMap((a) =>
+    a.userId === userId && !a.individualId && a.siteId &&
+      a.startsOn.slice(0, 10) <= today && (!a.endsOn || a.endsOn.slice(0, 10) >= today)
+      ? [a.siteId]
+      : [],
+  ))];
+}
+
 /**
  * T773: who works at each house now, by the same rule. A house's own page
  * counted home houses only, so a person assigned there from another house was

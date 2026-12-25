@@ -120,7 +120,9 @@ test("bids rank within-40-hours, trained, fewest hours, then earliest", () => {
   assert.deepEqual(ranked.map((r) => r.staffName), ["Light", "Busy", "New", "Over"]);
 });
 
-test("local store: post, pick up, the slot fills, and a second pickup is refused", async () => {
+test("local store: post, pick up, the slot fills, and a second pickup is refused", async (t) => {
+  // The schedule store reads the real clock; these shifts are upcoming only as of NOW.
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const clock = () => NOW;
   const hm = new LocalOpenShiftStore({ agencyId: "demo-a", userId: "hm", fullName: "Dana HM", canManageSchedule: true, canPostAgencyWide: false }, clock);
   const id = await hm.postOpenShift({
@@ -139,7 +141,9 @@ test("local store: post, pick up, the slot fills, and a second pickup is refused
   await assert.rejects(second.respond(id, "pick_up"), /no longer open/);
 });
 
-test("taking a claimed overnight shift off removes it from both days of local coverage", async () => {
+test("taking a claimed overnight shift off removes it from both days of local coverage", async (t) => {
+  // The schedule store reads the real clock; these shifts are upcoming only as of NOW.
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const agencyId = "overnight-claim";
   const manager = new LocalOpenShiftStore({
     agencyId, userId: "manager", fullName: "Test manager", canManageSchedule: true, canPostAgencyWide: false,

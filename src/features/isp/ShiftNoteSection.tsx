@@ -34,6 +34,9 @@ import { currentPlanYear, type IspChartData } from "./useIspData";
 import { ispEntryUnlocked, levelsForTask, ISP_FREQUENCY_LABELS } from "../../data/ispConfiguration";
 import type { IspScoringMethod } from "../../data/shiftNotes";
 import IspReadinessPanel from "../documents/IspReadinessPanel";
+import AiDraftPanel from "./AiDraftPanel";
+import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
+import { useAiDraftLink } from "./useAiDraftLink";
 
 /**
  * Issue #80 — staff shift-note entry against the active approved ISP program.
@@ -104,6 +107,25 @@ function NoteForm({
     }),
   );
   const [summary, setSummary] = useState(initial?.summary ?? "");
+  // AI Phase 2: the draft this new note is being written from. AI text and its
+  // link stay together; ISP notes use She / her roommate / staff, never names
+  // (a reminder, not a block), checked against the scrubber's full list.
+  const aiLink = useAiDraftLink({
+    api,
+    individualId,
+    programId: program.id,
+    summary,
+    setSummary,
+    scores,
+    setScores,
+    checkText: summary + " " + scores.map((s) => s.comment).join(" "),
+    knownNames: [
+      { name: legalName, role: "individual" },
+      { name: staffName, role: "staff" },
+    ],
+  });
+  const aiDraftId = aiLink.aiDraftId;
+  const namesInNote = aiLink.namesInNote;
   const duration = shiftDurationMinutes(beginTime, endTime);
   const goal = program.goalService?.trim() ?? "";
   const signed = Boolean(signatureUrl || initial?.signatureDataUrl);
@@ -160,6 +182,7 @@ function NoteForm({
               summary,
               timeSpentMinutes: duration,
               scores: scores.filter((s) => s.levelId.length > 0),
+              ...(aiDraftId && !initial ? { aiDraftId } : {}),
             })
             .then(() => undefined),
           // Close ONLY on success: runIsp resolves false when the save
@@ -272,6 +295,22 @@ function NoteForm({
           ? `PCSP goal: ${goal}`
           : "A program manager saves the goal or outcome from the current PCSP on this ISP before a progress note can be saved."}
       </p>
+      {!initial && (
+        <AiDraftPanel
+          api={api}
+          individualId={individualId}
+          programId={program.id}
+          tasks={program.tasks.map((task) => ({ id: task.id, title: task.title }))}
+          currentSummary={summary}
+          onUseSummary={(text, mode) => setSummary((prev) => mergeDraftIntoSummary(prev, text, mode))}
+          onUseScore={(taskId, levelId, comment) =>
+            setScore(taskId, { levelId, ...(comment ? { comment } : {}) })
+          }
+          onDraftUsed={aiLink.onDraftUsed}
+          onDiscardInserted={aiLink.discardInserted}
+          inserted={aiLink.hasInserted}
+        />
+      )}
       {program.tasks.map((task) => {
         const draft = scores.find((s) => s.taskId === task.id)!;
         const levels = levelsForTask(task, program, allMethods);
@@ -318,6 +357,11 @@ function NoteForm({
           placeholder="What the person did, and how you supported a goal in the current PCSP"
         />
       </label>
+      {namesInNote.length > 0 && (
+        <p className="ai-draft-names" role="status">
+          This note names someone. ISP notes use She, her roommate or staff — please take the name out before you save.
+        </p>
+      )}
       <div className="overview-form-grid">
         <p>
           Printed name

@@ -24,6 +24,9 @@ import { AppSelect } from "../../components/AppSelect";
 import { useIspData } from "../isp/useIspData";
 import { ISP_FREQUENCY_LABELS, ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
 import MobilePeopleList from "./MobilePeopleList";
+import AiDraftPanel from "../isp/AiDraftPanel";
+import { useAiDraftLink } from "../isp/useAiDraftLink";
+import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import MobileSiteNotes from "./MobileSiteNotes";
 import { PersonHeader } from "./MobileMar";
 import type { WorkspaceIndividual } from "./types";
@@ -208,6 +211,22 @@ function EntryForm({
     !goalMissing &&
     !busy;
 
+  // AI Phase 2: the draft this new entry is being written from (see useAiDraftLink).
+  const aiLink = useAiDraftLink({
+    api,
+    individualId: person.id,
+    programId: program.id,
+    summary,
+    setSummary,
+    scores,
+    setScores,
+    checkText: summary + " " + scores.map((score) => score.comment).join(" "),
+    knownNames: [
+      { name: person.name, role: "individual" },
+      { name: session.fullName, role: "staff" },
+    ],
+  });
+  const aiDraftId = aiLink.aiDraftId;
   const setScore = (
     taskId: string,
     patch: Partial<{ levelId: string; comment: string }>,
@@ -239,6 +258,7 @@ function EntryForm({
         summary,
         timeSpentMinutes: duration,
         scores: scores.filter((score) => score.levelId.length > 0),
+        ...(aiDraftId && isNew ? { aiDraftId } : {}),
       });
       onSaved();
     } catch (err) {
@@ -354,6 +374,24 @@ function EntryForm({
         </label>
       </section>
 
+      {isNew && (
+        <section className="msh-form-section">
+          <AiDraftPanel
+            api={api}
+            individualId={person.id}
+            programId={program.id}
+            tasks={program.tasks.map((task) => ({ id: task.id, title: task.title }))}
+            currentSummary={summary}
+            onUseSummary={(text, mode) => setSummary((prev) => mergeDraftIntoSummary(prev, text, mode))}
+            onUseScore={(taskId, levelId, comment) => setScore(taskId, { levelId, ...(comment ? { comment } : {}) })}
+            onDraftUsed={aiLink.onDraftUsed}
+            onDiscardInserted={aiLink.discardInserted}
+            inserted={aiLink.hasInserted}
+            variant="mobile"
+          />
+        </section>
+      )}
+
       <section className="msh-form-section">
         <h4>Task scores</h4>
         {program.tasks.length === 0 && (
@@ -411,6 +449,11 @@ function EntryForm({
             rows={4}
           />
         </label>
+        {aiLink.namesInNote.length > 0 && (
+            <p className="ai-draft-names" role="status">
+              This entry names someone. ISP notes use She, her roommate or staff — please take the name out before you save.
+            </p>
+          )}
       </section>
 
       <section className="msh-form-section">

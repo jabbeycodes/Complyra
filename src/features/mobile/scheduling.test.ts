@@ -187,8 +187,10 @@ test("an overlapping assignment warns in text; a touching one does not", () => {
   });
   const alex = picks.find((pick) => pick.id === "alex");
   const taylor = picks.find((pick) => pick.id === "taylor");
-  assert.match(alex?.overlapWarning ?? "", /Already assigned an overlapping shift/);
+  assert.match(alex?.overlapWarning ?? "", /Already on Fri, Oct 30, 1:00 PM to 9:00 PM/);
+  assert.equal(alex?.group, "unavailable", "a double booking cannot be picked");
   assert.equal(taylor?.overlapWarning, null);
+  assert.equal(taylor?.group, "here");
   // Being picked for the target shift itself never warns against itself.
   const selfPicks = staffPicksForShift({
     staff: [person({ id: "alex" })],
@@ -205,6 +207,8 @@ test("off-site staff are labeled with where they belong", () => {
     staff: [
       person({ id: "w1", name: "Casey Adams", siteId: WILLOW, site: "Willow House" }),
       person({ id: "a1", name: "Sam Agency", siteId: null, site: "" }),
+      person({ id: "aud", name: "Ann Auditor", roleKey: "auditor", role: "Auditor", siteId: null, site: "" }),
+      person({ id: "h1", name: "Zoe Here" }),
     ],
     todayIso: "2026-10-30",
     shift: shift({}),
@@ -213,6 +217,7 @@ test("off-site staff are labeled with where they belong", () => {
   });
   assert.equal(picks.find((p) => p.id === "w1")?.label, "Casey Adams, DSP, other house");
   assert.equal(picks.find((p) => p.id === "a1")?.label, "Sam Agency, DSP, agency");
+  assert.deepEqual(picks.map((p) => [p.id, p.group]), [["h1", "here"], ["w1", "outside"], ["a1", "outside"]]);
 });
 
 test("the accountability line carries owner, state, counts, and names", () => {

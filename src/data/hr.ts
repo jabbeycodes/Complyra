@@ -59,8 +59,8 @@ export interface HrShift {
    * the shift. Cleared whenever the time, house or person changes.
    */
   acknowledgedAt?: string | null;
-  /** T585: the scheduler's written reason for an overlapping assignment. */
-  overlapReason?: string | null;
+  /** Why this shift was corrected after it ended. */
+  correctionReason?: string | null;
 }
 
 /**

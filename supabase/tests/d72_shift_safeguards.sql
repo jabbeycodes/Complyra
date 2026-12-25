@@ -4,8 +4,8 @@
 --     "changed"; cancelling / taking it off them / deleting it notifies
 --     "cancelled";
 --   * T585: one person cannot hold two overlapping non-cancelled shifts
---     (drafts count, any house) unless a reason is recorded; the reason is
---     audited and does not carry to a different person;
+--     (drafts count, any house), and a written reason does not change that
+--     (20261224110000);
 --   * T604: only the person on a published shift can acknowledge it; a
 --     manager cannot forge it; a time change clears it; shift_site_names
 --     names a house the person cannot otherwise read when they work there;
@@ -90,19 +90,21 @@ select lives_ok(
     ('a7200000-0000-0000-0000-000000000001','c7200000-0000-0000-0000-000000000001','d7200000-0000-0000-0000-000000000001',
      'Back to back','2027-01-12T21:00:00Z','2027-01-13T03:00:00Z','scheduled','d7200000-0000-0000-0000-000000000005')$$,
   'Back-to-back shifts are not an overlap');
-select lives_ok(
+select throws_ok(
   $$insert into hr_shifts(id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by,overlap_reason) values
     ('f7200000-0000-0000-0000-000000000003','a7200000-0000-0000-0000-000000000001','c7200000-0000-0000-0000-000000000001',
      'd7200000-0000-0000-0000-000000000001','Hand-off','2027-01-12T20:00:00Z','2027-01-12T21:30:00Z','scheduled',
      'd7200000-0000-0000-0000-000000000005','Hand-off overlap with the next house')$$,
-  'An overlap with a recorded reason saves');
-select is((select count(*)::int from audit_events
-  where target_id='f7200000-0000-0000-0000-000000000003' and action='shift.overlap_override'), 1,
-  'The overlap reason is audited');
-select throws_ok(
-  $$update hr_shifts set staff_id='d7200000-0000-0000-0000-000000000002' where id='f7200000-0000-0000-0000-000000000003'$$,
   '23P01', null,
-  'A recorded reason does not carry to a different person');
+  'A written reason does not let an overlap through');
+select is((select count(*)::int from audit_events
+  where target_id='f7200000-0000-0000-0000-000000000003'), 0,
+  'The refused overlap leaves nothing behind');
+select throws_ok(
+  $$update hr_shifts set staff_id='d7200000-0000-0000-0000-000000000001', overlap_reason='Covering both'
+     where id='f7200000-0000-0000-0000-000000000002' and starts_at='2027-01-12T21:00:00Z'$$,
+  '23P01', null,
+  'Reassigning into an overlap is refused, reason or not');
 select lives_ok(
   $$insert into hr_shifts(agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
     ('a7200000-0000-0000-0000-000000000001','c7200000-0000-0000-0000-000000000001','d7200000-0000-0000-0000-000000000001',
