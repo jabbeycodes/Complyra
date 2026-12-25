@@ -24,6 +24,8 @@
 import type { Requirement } from "../../domain";
 import type { PlanStackView } from "../../data/planStack";
 import { delegationStatusForObligation } from "../../data/delegationStatus";
+import { gerDeadlines, gerNeedsFollowUp, gerOverdueKinds, gerOverdueText, type GerReport } from "../../data/ger";
+import { centralTodayIso } from "../../data/menuRecords";
 
 /** Status grammar shared by every list, chip and chart on the dashboards. */
 export type WorkStatus = "overdue" | "missing" | "dueSoon" | "upcoming" | "complete";
@@ -478,19 +480,10 @@ export function siteDueWorkItems(
 
 /** Event reports awaiting a decision, or approved with follow-up open. */
 export function eventWorkItems(input: {
-  reports: {
-    id: string;
-    siteId: string;
-    individualId: string;
-    eventType: string;
-    eventDate: string;
-    status: string;
-    resolutionDueOn: string | null;
-  }[];
-  needsFollowUp: (report: never) => boolean;
+  reports: GerReport[];
+  now?: Date;
   sites: { id: string; name: string }[];
   people: IndividualRef[];
-  today: string;
 }): WorkItem[] {
   const siteName = new Map(input.sites.map((s) => [s.id, s.name] as const));
   const person = new Map(input.people.map((p) => [p.id, p] as const));
@@ -498,21 +491,27 @@ export function eventWorkItems(input: {
   for (const report of input.reports) {
     if (!siteName.has(report.siteId)) continue;
     const awaiting = report.status === "submitted";
-    const followUp = input.needsFollowUp(report as never);
+    const followUp = gerNeedsFollowUp(report, input.now);
     if (!awaiting && !followUp) continue;
     const who = person.get(report.individualId);
-    const dueOn = followUp ? report.resolutionDueOn : null;
+    const picked = followUp ? report.resolutionDueOn : null;
+    const overdue = gerOverdueKinds(report, input.now).length > 0;
+    // Overdue: since the first deadline missed. Otherwise the picked date.
+    const missed = gerDeadlines(report, input.now)
+      .filter((d) => d.state === "overdue")
+      .map((d) => centralTodayIso(new Date(d.dueAt)));
+    const dueOn = [...missed, ...(picked ? [picked] : [])].sort()[0] ?? null;
     items.push({
       id: `ger:${report.id}`,
       type: "event",
       title: `${report.eventType} · ${report.eventDate}`,
-      detail: awaiting ? "Event report awaiting review" : "Follow-up still open",
+      detail: (awaiting ? "Event report awaiting review" : "Follow-up still open") + gerOverdueText(report, input.now),
       subject: who
         ? { kind: "individual", id: who.id, name: who.name }
         : { kind: "house", id: report.siteId, name: siteName.get(report.siteId) ?? "" },
       siteId: report.siteId,
       siteName: siteName.get(report.siteId) ?? "",
-      status: dueOn && dueOn < input.today ? "overdue" : "dueSoon",
+      status: overdue ? "overdue" : "dueSoon",
       dueOn,
       drill: { kind: "site", siteId: report.siteId },
     });

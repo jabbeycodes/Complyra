@@ -790,6 +790,11 @@ import {
   sortGerReports,
   validateGerDraft,
   validateGerResolution,
+  GER_OWN_REPORT,
+  gerDecisionRefusal,
+  gerOverdueKinds,
+  isGerReporter,
+  type GerDeadlineKind,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
@@ -803,8 +808,10 @@ import {
   canOwnGer,
   defaultAdmissionOwner,
   gerAssignedNotice,
+  gerOverdueNotice,
   type AdmissionOwnerView,
   type GerHandoffView,
+  type GerOverdueNotice,
   type OwnerCandidate,
   type OwnershipAssignment,
 } from "./ownership";
@@ -1969,6 +1976,10 @@ export interface ComplyraApi {
   updateGerResolution(id: string, patch: GerResolutionPatch): Promise<GerReport>;
   /** T777: who can own the follow-up, who was told and when, and the admission owner. */
   getGerHandoff(id: string): Promise<GerHandoffView>;
+  /** Overdue notices already sent about these reports; ones the caller cannot read are left out. */
+  getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]>;
+  /** Send the overdue notices for one report now. Nobody is told twice. */
+  notifyGerOverdue(id: string): Promise<GerHandoffView>;
   /** T777: the Individual's named ISP admission owner, and who may be chosen. */
   getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView>;
   /** T777: name the owner (program manager or administrator). Notified and logged. */
@@ -15826,29 +15837,37 @@ export class LocalApi implements ComplyraApi {
     );
   }
 
-  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline. */
+  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline per person. */
   private queueGerDeadlineNotifications(session: SessionUser, report: GerReport) {
     for (const deadline of gerDeadlines(report)) {
-      if (deadline.state !== "overdue") continue;
-      const title =
-        deadline.kind === "approve"
-          ? "Event approval overdue"
-          : deadline.kind === "followUp"
-            ? "Event follow-up overdue"
-            : "Event not closed on time";
-      for (const roleKey of ["program_manager", "administrator"]) {
-        this.queueFollowupAlert({
-          agencyId: session.agencyId,
-          userId: null,
-          roleKey,
-          title,
-          body: `${this.individualName(report.individualId)}: the ${report.severity} event report (${report.eventType}) was due ${formatGerDue(deadline.dueAt)}.`,
-          deepLink: `/plans/${report.individualId}`,
-          entityType: "ger_report",
-          entityId: report.id,
-          dedupeKey: `incident.deadline:${report.id}:${deadline.kind}:${roleKey}`,
-        });
-      }
+      if (deadline.state === "overdue") this.notifyGerDeadline(session, report, deadline.kind, formatGerDue(deadline.dueAt), `incident.deadline:${report.id}:${deadline.kind}:`);
+    }
+  }
+
+  /** Mirror of private.notify_ger_deadline: who is told, and what it says when nobody else can act. */
+  private notifyGerDeadline(session: SessionUser, report: GerReport, kind: GerDeadlineKind, due: string, keyPrefix: string) {
+    const permission = kind === "approve" ? "ger.review" : "ger.resolve";
+    const canAct = this.gerPeople(session, report.siteId, permission);
+    const allowed = kind === "followUp" ? canAct : canAct.filter((p) => p.userId !== report.createdByUserId);
+    const members = this.activeMembers(session.agencyId);
+    const placed = allowed.filter((p) => {
+      const member = members.find((m) => m.userId === p.userId);
+      return !member?.siteId || member.siteId === report.siteId || p.roleKey === "house_manager" || p.userId === report.assignedManagerUserId;
+    });
+    const stuck = allowed.length === 0;
+    const people = placed.length > 0 ? placed : stuck ? members.filter((m) => m.roleKey === "administrator") : allowed;
+    const notice = gerOverdueNotice(this.individualName(report.individualId), report, kind, due, stuck);
+    for (const { userId } of people) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        ...notice,
+        deepLink: `/plans/${report.individualId}`,
+        entityType: "ger_report",
+        entityId: report.id,
+        dedupeKey: keyPrefix + userId,
+      });
     }
   }
 
@@ -16082,6 +16101,8 @@ export class LocalApi implements ComplyraApi {
     if (!canDecideGerReport(report, session)) {
       throw new Error("Only a submitted report can be reviewed.");
     }
+    const refusal = gerDecisionRefusal(report, session, decision, note ?? "");
+    if (refusal) throw new Error(refusal);
     report.status = decision;
     report.reviewNote = (note ?? "").trim();
     report.reviewedByUserId = session.userId;
@@ -16108,6 +16129,9 @@ export class LocalApi implements ComplyraApi {
     const report = this.findGerReport(session, id);
     if (report.status !== "submitted" && report.status !== "approved") {
       throw new Error("Follow-up starts once a report is submitted.");
+    }
+    if (isGerReporter(report, session) && (patch.resolutionStatus ?? report.resolutionStatus) === "resolved") {
+      throw new Error(GER_OWN_REPORT.close);
     }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
@@ -16170,9 +16194,14 @@ export class LocalApi implements ComplyraApi {
   }
 
   private gerOwnerCandidates(session: SessionUser, siteId: string): OwnerCandidate[] {
+    return this.gerPeople(session, siteId, "ger.resolve");
+  }
+
+  /** Mirror of private.can_act_on_ger: who holds this permission for reports at this home. */
+  private gerPeople(session: SessionUser, siteId: string, permission: "ger.review" | "ger.resolve"): OwnerCandidate[] {
     return this.activeMembers(session.agencyId)
       .filter((m) =>
-        canOwnGer(m, siteId, permissionsFor(this.store, m.agencyId, m.roleKey)["ger.resolve"] === true,
+        canOwnGer(m, siteId, permissionsFor(this.store, m.agencyId, m.roleKey)[permission] === true,
           this.store.db.assignments, centralTodayIso()))
       .map((m) => ({ userId: m.userId, name: m.name, roleKey: m.roleKey }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -16323,13 +16352,74 @@ export class LocalApi implements ComplyraApi {
     return this.getAdmissionOwner(individualId);
   }
 
-  async getGerHandoff(id: string): Promise<GerHandoffView> {
-    const session = assertSession(this.store);
+  /** The report, if this person may read its handoff. A DSP reads only their own. */
+  private readableGerHandoff(session: SessionUser, id: string): GerReport {
     if (!canViewGerReports(session)) throw new Error("Event report not found.");
     const report = this.findGerReport(session, id);
     if (session.roleKey === "dsp" && report.createdByUserId !== session.userId) {
       throw new Error("Event report not found.");
     }
+    return report;
+  }
+
+  /** Mirror of private.ger_notices. */
+  private gerNotices(id: string): GerHandoffView["notices"] {
+    return (this.store.db.notifications ?? [])
+      .filter((n) => n.entityType === "ger_report" && n.entityId === id &&
+        /^incident\.(followup:ger|deadline):/.test(n.dedupeKey))
+      .map((n) => {
+        const [prefix, , kind] = n.dedupeKey.split(":");
+        const picked = /:overdue:/.test(n.dedupeKey);
+        const clock = prefix === "incident.deadline";
+        return {
+          reason: picked || clock ? ("overdue" as const) : ("submitted" as const),
+          kind: picked ? ("followUp" as const) : clock ? (kind as GerDeadlineKind) : null,
+          roleKey: n.roleKey,
+          name: this.store.db.profiles.find((p) => p.id === n.userId)?.fullName ?? null,
+          sentAt: n.createdAt,
+        };
+      });
+  }
+
+  async getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]> {
+    const session = assertSession(this.store);
+    return ids.flatMap((gerId) => {
+      try {
+        this.readableGerHandoff(session, gerId);
+      } catch {
+        return [];
+      }
+      return this.gerNotices(gerId)
+        .filter((n) => n.reason === "overdue")
+        .map(({ reason: _reason, ...n }) => ({ ...n, gerId }));
+    });
+  }
+
+  async notifyGerOverdue(id: string): Promise<GerHandoffView> {
+    const session = assertSession(this.store);
+    const report = this.readableGerHandoff(session, id);
+    if (session.permissions["ger.resolve"] !== true && session.permissions["ger.review"] !== true) {
+      throw new Error("Only a manager or nurse can send overdue notices.");
+    }
+    const before = this.gerNotices(id).length;
+    this.queueGerDeadlineNotifications(session, report);
+    if (report.resolutionDueOn && report.resolutionDueOn < centralTodayIso() && gerOverdueKinds(report).includes("followUp")) {
+      this.notifyGerDeadline(session, report, "followUp", report.resolutionDueOn,
+        `incident.followup:ger:${report.id}:overdue:${report.resolutionDueOn}:hm:`);
+    }
+    const sent = this.gerNotices(id).length - before;
+    if (sent > 0) {
+      log(this.store, session, "ger.overdue_notified", "Overdue event report: notices sent", "ger_report", id);
+      await persistMeta(this.store);
+    }
+    return this.getGerHandoff(id);
+  }
+
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    const session = assertSession(this.store);
+    const report = this.readableGerHandoff(session, id);
+    const others = (permission: "ger.review" | "ger.resolve") =>
+      this.gerPeople(session, report.siteId, permission).filter((p) => p.userId !== report.createdByUserId);
     const owner = this.currentAdmissionOwner(report.individualId);
     return {
       candidates: session.permissions["ger.resolve"] === true ? this.gerOwnerCandidates(session, report.siteId) : [],
@@ -16342,15 +16432,10 @@ export class LocalApi implements ComplyraApi {
           userId: row.ownerUserId, name: row.ownerName, assignedByName: row.assignedByName,
           assignedAt: row.createdAt, notifiedAt: row.notifiedAt,
         })),
-      notices: (this.store.db.notifications ?? [])
-        .filter((n) => n.entityType === "ger_report" && n.entityId === id &&
-          /^incident\.(followup:ger|deadline):/.test(n.dedupeKey))
-        .map((n) => ({
-          reason: /:overdue:|^incident\.deadline:/.test(n.dedupeKey) ? ("overdue" as const) : ("submitted" as const),
-          roleKey: n.roleKey,
-          name: this.store.db.profiles.find((p) => p.id === n.userId)?.fullName ?? null,
-          sentAt: n.createdAt,
-        })),
+      notices: this.gerNotices(id),
+      approvers: others("ger.review"),
+      closers: others("ger.resolve"),
+      canNotify: session.permissions["ger.resolve"] === true || session.permissions["ger.review"] === true,
     };
   }
 

@@ -638,6 +638,9 @@ import {
   sortGerReports,
   validateGerDraft,
   validateGerResolution,
+  GER_OWN_REPORT,
+  gerDecisionRefusal,
+  isGerReporter,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
@@ -647,8 +650,10 @@ import {
   admissionOwnerFromRow,
   canChooseAdmissionOwner,
   gerHandoffFromRow,
+  gerOverdueNoticesFromRows,
   type AdmissionOwnerView,
   type GerHandoffView,
+  type GerOverdueNotice,
 } from "./ownership";
 import {
   behaviorPlanFromRow,
@@ -14044,6 +14049,9 @@ export class HostedApi implements ComplyraApi {
     if (!canDecideGerReport(report, session)) {
       throw new Error("Only a submitted report can be reviewed.");
     }
+    // The database refuses these too; this only saves the round trip.
+    const refusal = gerDecisionRefusal(report, session, decision, note ?? "");
+    if (refusal) throw new Error(refusal);
     const now = new Date().toISOString();
     const { data, error } = await this.client
       .from("ger_reports")
@@ -14077,6 +14085,9 @@ export class HostedApi implements ComplyraApi {
     const report = await this.fetchGerReportRow(session, id);
     if (report.status !== "submitted" && report.status !== "approved") {
       throw new Error("Follow-up starts once a report is submitted.");
+    }
+    if (isGerReporter(report, session) && (patch.resolutionStatus ?? report.resolutionStatus) === "resolved") {
+      throw new Error(GER_OWN_REPORT.close);
     }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
@@ -14126,6 +14137,21 @@ export class HostedApi implements ComplyraApi {
     await this.requireSession();
     const { data, error } = await this.client.rpc("ger_handoff", { p_ger_id: id });
     throwIf(error, "Could not load who was told about this report.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]> {
+    await this.requireSession();
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.rpc("ger_overdue_notices", { p_ger_ids: ids });
+    throwIf(error, "Could not load who was told about overdue reports.");
+    return gerOverdueNoticesFromRows(data);
+  }
+
+  async notifyGerOverdue(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("notify_ger_overdue", { p_ger_id: id });
+    throwIf(error, "Could not send the overdue notices.");
     return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
   }
 

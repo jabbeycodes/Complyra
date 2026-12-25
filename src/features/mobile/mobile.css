@@ -2342,6 +2342,20 @@ html:has(.msh-bottomnav-remnant) {
   font-size: 15.5px;
   line-height: 1.45;
 }
+/* Hours nobody covers: a line and its one action, not a shift card. */
+.msh-sched-gap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 4px 16px;
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.4;
+}
+.msh-sched-gap .msh-chip-button {
+  flex: none;
+}
 .msh-list + .msh-sched-none {
   margin-top: 10px;
 }

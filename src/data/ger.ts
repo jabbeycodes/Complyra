@@ -265,6 +265,49 @@ export function canDecideGerReport(
   return report.status === "submitted" && canReviewGerReport(session.roleKey);
 }
 
+/**
+ * Whoever reported an event cannot approve or close it, whatever their role.
+ * They can still take it back to correct it, and work the follow-up. The
+ * database refuses the same (private.ger_reports_separation_guard).
+ */
+export function isGerReporter(
+  report: Pick<GerReport, "createdByUserId">,
+  session: Pick<SessionUser, "userId">,
+): boolean {
+  return report.createdByUserId === session.userId;
+}
+
+export const GER_OWN_REPORT = {
+  approve: "You reported this event, so someone else has to approve it.",
+  close: "You reported this event, so someone else has to close it.",
+} as const;
+
+/** What a Critical report must say before it is approved. "None" is an answer. */
+export function gerMissingDetails(
+  report: Pick<GerReport, "severity" | "immediateActions" | "witnesses">,
+): string[] {
+  if (report.severity !== "Critical") return [];
+  return [
+    ...(report.immediateActions.trim() ? [] : ["immediate actions"]),
+    ...(report.witnesses.trim() ? [] : ["witnesses"]),
+  ];
+}
+
+/** Why this decision is refused, or null. */
+export function gerDecisionRefusal(
+  report: Pick<GerReport, "createdByUserId" | "severity" | "immediateActions" | "witnesses">,
+  session: Pick<SessionUser, "userId">,
+  decision: "approved" | "returned",
+  note: string,
+): string | null {
+  if (decision !== "approved") return null;
+  if (isGerReporter(report, session)) return GER_OWN_REPORT.approve;
+  const missing = gerMissingDetails(report);
+  return missing.length > 0 && !note.trim()
+    ? `This Critical report is incomplete: ${missing.join(" and ")} are missing. Return it, or say in the review note why it can be approved.`
+    : null;
+}
+
 function daysBetweenIso(fromIso: string, toIso: string): number {
   const start = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
   return Math.round((start(toIso) - start(fromIso)) / 86400000);
@@ -346,17 +389,34 @@ export const GER_DEADLINE_STATE: Record<GerDeadlineView["state"], string> = {
   overdue: "overdue",
 };
 
-/** " · Approval and closing overdue" for a list row, or nothing. */
+/** What is late: the clocks, or the follow-up date a manager picked. */
+export function gerOverdueKinds(
+  report: GerFollowUpFields,
+  now: Date = new Date(),
+): GerDeadlineKind[] {
+  const late = new Set(gerDeadlines(report, now).filter((d) => d.state === "overdue").map((d) => d.kind));
+  if (
+    (report.status === "submitted" || report.status === "approved") &&
+    report.resolutionStatus !== "resolved" &&
+    report.resolutionDueOn &&
+    report.resolutionDueOn < centralTodayIso(now)
+  ) late.add("followUp");
+  return (["approve", "followUp", "close"] as const).filter((kind) => late.has(kind));
+}
+
+/** "approval, closing" */
+export function gerDeadlineNames(kinds: readonly GerDeadlineKind[]): string {
+  return kinds.map((kind) => GER_DEADLINE_LABELS[kind]).join(", ").toLowerCase();
+}
+
+/** " · Overdue: approval, closing" for a list row, or nothing. */
 export function gerOverdueText(
-  report: Partial<GerClockFields>,
+  report: GerFollowUpFields,
   now: Date = new Date(),
   kinds: GerDeadlineKind[] = ["approve", "followUp", "close"],
 ): string {
-  const names = gerDeadlines(report, now)
-    .filter((d) => d.state === "overdue" && kinds.includes(d.kind))
-    .map((d) => d.label);
-  if (names.length === 0) return "";
-  return ` · Overdue: ${names.join(", ").toLowerCase()}`;
+  const late = gerOverdueKinds(report, now).filter((kind) => kinds.includes(kind));
+  return late.length === 0 ? "" : ` · Overdue: ${gerDeadlineNames(late)}`;
 }
 
 /** Display status for the follow-up lifecycle at `now`. */
@@ -385,7 +445,6 @@ export function gerNeedsFollowUp(
   return deriveGerResolutionDisplay(report, now) !== "resolved";
 }
 
-/** Unaddressed first, then overdue, then in progress; newest events first. */
 /** One home's reports, or (T690) only one Individual's, in a range of event dates. */
 export interface GerReportFilter {
   siteId: string;
@@ -396,15 +455,18 @@ export interface GerReportFilter {
   to?: string;
 }
 
-export function sortGerReports<T extends GerReport>(reports: T[]): T[] {
+/** Anything overdue first, then unaddressed, then in progress; newest events first. */
+export function sortGerReports<T extends GerReport>(reports: T[], now: Date = new Date()): T[] {
   const rank: Record<GerResolutionDisplay, number> = {
-    unaddressed: 0,
-    overdue: 1,
+    overdue: 0,
+    unaddressed: 1,
     in_progress: 2,
     resolved: 3,
   };
+  const rankOf = (report: T) =>
+    gerOverdueKinds(report, now).length > 0 ? 0 : rank[deriveGerResolutionDisplay(report, now)];
   return [...reports].sort((a, b) => {
-    const r = rank[deriveGerResolutionDisplay(a)] - rank[deriveGerResolutionDisplay(b)];
+    const r = rankOf(a) - rankOf(b);
     if (r !== 0) return r;
     return a.eventDate < b.eventDate ? 1 : a.eventDate > b.eventDate ? -1 : 0;
   });

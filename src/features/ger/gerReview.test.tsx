@@ -1,0 +1,149 @@
+/**
+ * The event report screens: a reporter is not offered Approve or Resolved,
+ * an overdue report says who was told or that nobody was, and a Critical
+ * report with blanks says so before anyone approves it.
+ */
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import type { GerReport } from "../../data/ger";
+import type { GerHandoffView, GerOverdueNotice } from "../../data/ownership";
+
+const PAST = "2026-01-02T18:00:00Z";
+const person = (name: string, roleKey: string) => ({ userId: name, name, roleKey });
+const report = (patch: Partial<GerReport> = {}): GerReport => ({
+  id: "g1", agencyId: "a", siteId: "s", individualId: "p", linkedIndividualIds: [], eventDate: "2026-01-01", eventTime: "",
+  location: "", eventType: "Medication issue", severity: "Critical", description: "Wrong dose.", immediateActions: "",
+  notificationsMade: [], witnesses: "", reporterName: "R", reporterSignature: "R", reporterDate: "2026-01-01",
+  status: "submitted", reviewNote: "", reviewedByUserId: null, reviewedAt: null, resolutionStatus: "unaddressed",
+  investigationRequired: false, investigationNotes: "", assignedManagerUserId: null, resolutionDueOn: null, closureNote: "",
+  resolvedByUserId: null, resolvedAt: null, createdByUserId: "me", createdAt: PAST, updatedAt: PAST,
+  submittedAt: PAST, approveDueAt: PAST, followUpDueAt: PAST, closeDueAt: PAST, followUpStartedAt: null, ...patch,
+});
+const handoff = (patch: Partial<GerHandoffView> = {}): GerHandoffView => ({
+  candidates: [], admissionOwner: null, assignments: [], notices: [],
+  approvers: [person("Manager One", "program_manager")], closers: [person("House One", "house_manager")], canNotify: true, ...patch,
+});
+
+describe("event report review screens", () => {
+  let dom: JSDOM;
+  let React: typeof import("react");
+  let createRoot: typeof import("react-dom/client").createRoot;
+  let DataContext: typeof import("../../data/DataProvider").DataContext;
+  let GerTab: typeof import("./GerTab").default;
+  let GerDashboardSections: typeof import("./GerDashboardSections").default;
+
+  before(async () => {
+    dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+    const setGlobal = (name: string, value: unknown) =>
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    setGlobal("window", dom.window);
+    setGlobal("document", dom.window.document);
+    setGlobal("navigator", dom.window.navigator);
+    for (const name of ["HTMLElement", "Element", "Node", "ShadowRoot", "DocumentFragment", "HTMLInputElement",
+      "HTMLButtonElement", "HTMLSelectElement", "HTMLTextAreaElement", "HTMLFormElement", "MutationObserver", "Event",
+      "MouseEvent", "KeyboardEvent", "FocusEvent", "CustomEvent", "getComputedStyle"]) {
+      setGlobal(name, (dom.window as unknown as Record<string, unknown>)[name]);
+    }
+    setGlobal("requestAnimationFrame", dom.window.requestAnimationFrame.bind(dom.window));
+    setGlobal("cancelAnimationFrame", dom.window.cancelAnimationFrame.bind(dom.window));
+    setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    React = await import("react");
+    ({ createRoot } = await import("react-dom/client"));
+    ({ DataContext } = await import("../../data/DataProvider"));
+    ({ default: GerTab } = await import("./GerTab"));
+    ({ default: GerDashboardSections } = await import("./GerDashboardSections"));
+  });
+  after(() => dom.window.close());
+
+  async function render(
+    surface: "report" | "dashboard",
+    row: GerReport,
+    view: GerHandoffView,
+    told: GerOverdueNotice[] | Error = [],
+  ) {
+    const calls: string[] = [];
+    const api = {
+      listGerReports: async () => [row],
+      listAgencyGerReports: async () => [row],
+      getGerHandoff: async () => view,
+      getGerOverdueNotices: async () => { if (told instanceof Error) throw told; return told; },
+      notifyGerOverdue: async (id: string) => { calls.push(id); return view; },
+    };
+    const session = {
+      userId: "me", roleKey: "administrator", agencyId: "a", agencyName: "A",
+      permissions: { "ger.create": true, "ger.review": true, "ger.resolve": true, "individuals.view": true },
+    };
+    const workspace = { individuals: [{ id: "p", name: "Person One" }], staff: [], sites: [{ id: "s", name: "Home A" }], branding: {} };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const h = React.createElement;
+    await React.act(async () => {
+      root.render(h(DataContext.Provider, { value: { api, session, workspace } as never }, surface === "report"
+        ? h(GerTab, { siteId: "s", siteName: "Home A", individuals: [{ id: "p", name: "Person One" }], reportId: "g1" })
+        : h(GerDashboardSections, { onOpenPerson: () => {} })));
+    });
+    await React.act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+    return { container, calls, button, text: container.textContent ?? "", done: () => React.act(async () => root.unmount()) };
+  }
+
+  it("the reporter sees who can approve and close, and is offered neither", async () => {
+    const view = await render("report", report(), handoff());
+    assert.equal(view.button("Approve"), undefined);
+    assert.ok(view.button("Take back to correct"));
+    assert.match(view.text, /You reported this event, so someone else has to approve it\. Manager One \(Program Manager\) can\./);
+    assert.match(view.text, /so someone else has to close it\. House One \(House Manager\) can\./i);
+    assert.equal(view.container.querySelector<HTMLOptionElement>('option[value="resolved"]')?.disabled, true);
+    await view.done();
+  });
+
+  it("a sole administrator is told nobody else can, and what to do", async () => {
+    const view = await render("report", report(), handoff({ approvers: [], closers: [] }));
+    assert.equal(view.button("Approve"), undefined);
+    assert.match(view.text, /No one else here can approve it yet\. An administrator can give another person/);
+    await view.done();
+  });
+
+  it("someone else is offered Approve, with the missing details named first", async () => {
+    const view = await render("report", report({ createdByUserId: "other" }), handoff());
+    assert.ok(view.button("Approve"));
+    assert.match(view.text, /This Critical report has no immediate actions or witnesses\. Return it/);
+    assert.equal(view.container.querySelector<HTMLOptionElement>('option[value="resolved"]')?.disabled, false);
+    await view.done();
+  });
+
+  it("an overdue report nobody was told about says so and can be acted on", async () => {
+    const view = await render("report", report(), handoff());
+    assert.match(view.text, /Overdue: approval, follow-up, closing/);
+    assert.match(view.text, /Nobody has been notified yet\./);
+    await React.act(async () => view.button("Notify them now")!.click());
+    assert.deepEqual(view.calls, ["g1"]);
+    await view.done();
+  });
+
+  it("once people were told, it names them and offers no second notice", async () => {
+    const notices = (["approve", "followUp", "close"] as const).map((kind) =>
+      ({ reason: "overdue" as const, kind, name: "Manager One", roleKey: null, sentAt: "2026-01-03T15:30:00Z" }));
+    const view = await render("report", report(), handoff({ notices }));
+    assert.match(view.text, /Notified: Manager One, Jan 3, 9:30 AM\./);
+    assert.equal(view.button("Notify them now"), undefined);
+    await view.done();
+  });
+
+  it("the dashboard counts what is overdue and not notified, and flags blanks", async () => {
+    const view = await render("dashboard", report(), handoff());
+    assert.match(view.text, /1 waiting · 1 overdue · 1 not notified/);
+    assert.match(view.text, /Overdue: approval, follow-up, closing\. Nobody has been notified yet/);
+    assert.match(view.text, /Incomplete: no immediate actions or witnesses/);
+    await view.done();
+  });
+
+  it("a failed read never looks like nobody was told", async () => {
+    const view = await render("dashboard", report(), handoff(), new Error("offline"));
+    assert.match(view.text, /Who was notified could not be loaded/);
+    assert.doesNotMatch(view.text, /Nobody has been notified|not notified/);
+    await view.done();
+  });
+});

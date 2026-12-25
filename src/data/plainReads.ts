@@ -54,6 +54,8 @@ const DISPLAY_READS = new Set<keyof ComplyraApi>([
   "getAdmissionOwner",
   "setAdmissionOwner",
   "getGerHandoff",
+  "getGerOverdueNotices",
+  "notifyGerOverdue",
 ]);
 /** Every word in these is composed by the app from names, dates and titles. */
 const COMPOSED_READS = new Set<keyof ComplyraApi>([

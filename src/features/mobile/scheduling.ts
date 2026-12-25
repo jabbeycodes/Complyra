@@ -296,6 +296,22 @@ export function noOpenShiftsText(input: {
   }`;
 }
 
+/**
+ * How many of the open items staff can claim in Open Shifts, and how many are
+ * only unfilled rows nobody was offered. Null when nothing is open.
+ */
+export function offeredSummary(week: OpenWeek): string | null {
+  const offered = week.items.filter((item) => item.kind === "posting").length;
+  const waiting = week.items.length - offered;
+  const lines = [
+    offered > 0 ? `${shiftCountText(offered)} ${offered === 1 ? "is" : "are"} offered to staff in Open Shifts.` : "",
+    waiting > 0
+      ? `${shiftCountText(waiting)} ${waiting === 1 ? "has" : "have"} not been offered to staff, so nobody can claim ${waiting === 1 ? "it" : "them"} yet.`
+      : "",
+  ].filter(Boolean);
+  return lines.length ? lines.join(" ") : null;
+}
+
 /** "1 shift", "4 shifts". */
 export function shiftCountText(count: number): string {
   return `${count} ${count === 1 ? "shift" : "shifts"}`;
