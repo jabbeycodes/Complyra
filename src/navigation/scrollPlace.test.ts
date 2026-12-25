@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fallbackEntryKey, readPlaces, rememberPlace } from "./scrollPlace";
+import { keyEntries, movedByPerson, readPlaces, rememberPlace, stateEntryKey } from "./scrollPlace";
 
 test("T727: a place is kept per entry, newest last, and the oldest drop off", () => {
   const places = new Map<string, number>();
@@ -20,10 +20,32 @@ test("T727: places survive a reload and unreadable storage counts as none", () =
   for (const bad of [null, "", "{", "{}", '[["a"],["b","x"],3]']) assert.equal(readPlaces(bad).size, 0);
 });
 
-test("T727: without the Navigation API, shell screens sharing an address are told apart", () => {
-  assert.notEqual(
-    fallbackEntryKey("#/overview", { mobileView: "home" }),
-    fallbackEntryKey("#/overview", { mobileView: "tasks" }),
-  );
-  assert.equal(fallbackEntryKey("#/overview", null), "#/overview|");
+test("T727: without the Navigation API, each visit to a screen is its own entry", () => {
+  let made = 0;
+  // The part of History this uses, with one entry per push.
+  const entries: unknown[] = [{ mobileView: "home" }];
+  const history = {
+    get state() {
+      return entries.at(-1);
+    },
+    pushState: (state: unknown) => void entries.push(state),
+    replaceState: (state: unknown) => void entries.splice(-1, 1, state),
+  } as unknown as History;
+  keyEntries(history, () => `k${(made += 1)}`);
+  const key = () => stateEntryKey("#/overview", history.state);
+  const home = key();
+  history.pushState({ mobileView: "tasks" }, "");
+  history.pushState({ mobileView: "home" }, "");
+  assert.notEqual(key(), home, "Home opened again is not the Home that was left");
+  const again = key();
+  history.replaceState(null, "", "#/scheduling");
+  assert.equal(key(), again, "an address rewritten in place keeps its place");
+  assert.equal(stateEntryKey("#/overview", null), "#/overview");
+});
+
+test("T727: only a move the app or a shorter page did not make counts as the person's", () => {
+  assert.equal(movedByPerson(500, 500, 900), false, "where the app put it");
+  assert.equal(movedByPerson(14, 500, 14), false, "the rows are gone while they load again");
+  assert.equal(movedByPerson(300, 500, 900), true, "scrolled up");
+  assert.equal(movedByPerson(12, 0, 14), true, "scrolled down a page still loading");
 });

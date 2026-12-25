@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { agencyDay } from "../../data/agencyDay";
 import { publicAppOrigin } from "../../mobile/native";
 import { consentSigningLink } from "../../data/consentSigningLink";
@@ -204,13 +205,13 @@ export default function MobileConsents({
                     </small>
                     <small>
                       Rights reviewed with the signer by{" "}
-                      {rightsSummary.latest.reviewedBy}. Signed by{" "}
-                      {rightsSummary.latest.signer?.printedName}; authority{" "}
+                      {plainText(rightsSummary.latest.reviewedBy ?? "")}. Signed by{" "}
+                      {plainText(rightsSummary.latest.signer?.printedName ?? "")}; authority{" "}
                       {rightsSummary.latest.signer?.authority}
                       {rightsSummary.latest.signer?.authorityOther
                         ? `: ${rightsSummary.latest.signer.authorityOther}`
                         : ""}
-                      ; witness {rightsSummary.latest.signer?.witness}.
+                      ; witness {plainText(rightsSummary.latest.signer?.witness ?? "")}.
                     </small>
                     <small>
                       Status:{" "}
@@ -449,7 +450,7 @@ export default function MobileConsents({
                         <small>
                           Recorded by {record.createdBy};{" "}
                           {record.activatedAt
-                            ? `activated ${agencyDay(record.activatedAt)} by ${record.activatedBy ?? record.giverName}`
+                            ? `activated ${agencyDay(record.activatedAt)} by ${plainText(record.activatedBy ?? record.giverName ?? "")}`
                             : "Draft"}
                         </small>
                         {record.supersedesId && (

@@ -16,6 +16,7 @@
  * Entity types and pure logic (validateClockIn/validateClockOut, the punch
  * guards) come from ./hr, owned by the domain workstream.
  */
+import { plainHubReads } from "./plainReads";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
@@ -9442,13 +9443,13 @@ export function createHrStore(opts: {
 }): HrStore {
   const client = createSupabaseBrowserClient();
   if (client) {
-    return withReadinessSignal(
+    return plainHubReads(withReadinessSignal(
       new SupabaseHrStore(client, opts.agencyId, opts.userId, opts.roleKey, opts.swapScope),
-    );
+    ));
   }
-  return withReadinessSignal(
+  return plainHubReads(withReadinessSignal(
     new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope),
-  );
+  ));
 }
 
 /** CSV export is pure domain logic; re-exported here for page convenience. */

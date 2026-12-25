@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
@@ -72,7 +73,7 @@ export default function MobileCarePlans({
 
   const nameOf = (id: string | null) =>
     id === session.userId
-      ? session.fullName
+      ? plainText(session.fullName)
       : (staffNames.get(id ?? "") ?? "Staff member");
 
   const acknowledge = async (planId: string) => {
