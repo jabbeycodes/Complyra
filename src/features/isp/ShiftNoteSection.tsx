@@ -31,7 +31,11 @@ import {
 } from "../../data/shiftNotes";
 import { centralTodayIso } from "../../data/menuRecords";
 import { currentPlanYear, type IspChartData } from "./useIspData";
-import { ispEntryUnlocked, levelsForTask, ISP_FREQUENCY_LABELS } from "../../data/ispConfiguration";
+import { ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
+import { canAddPlanGoal, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
+import type { SessionUser } from "../../data/types";
+import { scrollToSectionId } from "../sectionLinks";
+import { PlanGoalList, PlanGoals, PlanToday, TaskGoalLine, usePlanDay } from "./IspPlanParts";
 import type { IspScoringMethod } from "../../data/shiftNotes";
 import IspReadinessPanel from "../documents/IspReadinessPanel";
 import AiDraftPanel from "./AiDraftPanel";
@@ -320,6 +324,7 @@ function NoteForm({
               {task.title}
               {task.instructions && <span className="muted"> — {task.instructions}</span>}
             </legend>
+            <TaskGoalLine task={task} program={program} />
             <div className="isp-score-group" role="radiogroup" aria-label={`Score for ${task.title}`}>
               {levels.map((level) => (
                 <label key={level.id} className="isp-score-option">
@@ -559,10 +564,12 @@ function PlanAcknowledgement({
   program,
   api,
   runIsp,
+  onAddGoal,
 }: {
   program: IspProgramView;
   api: ComplyraApi;
   runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
+  onAddGoal?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   return (
@@ -573,16 +580,7 @@ function PlanAcknowledgement({
       <p className="muted">
         Read this Individual&apos;s plan tasks below. Data entry opens for you once you acknowledge them.
       </p>
-      <ul className="isp-ack-tasks">
-        {program.tasks.map((task) => (
-          <li key={task.id}>
-            <strong>{task.title}</strong>
-            {task.frequency ? ` · ${ISP_FREQUENCY_LABELS[task.frequency]}` : ""}
-            {task.checkSchedule ? ` · ${task.checkSchedule}` : ""}
-            {task.instructions ? <span className="muted"> — {task.instructions}</span> : null}
-          </li>
-        ))}
-      </ul>
+      <PlanGoalList program={program} withInstructions onAddGoal={onAddGoal} />
       <div className="chart-actions">
         <button
           type="button"
@@ -609,11 +607,11 @@ export default function ShiftNoteSection({
   data,
   api,
   runIsp,
-  sessionUserId,
-  roleKey,
+  session,
   canEnter,
   canConfigure,
   shiftClock,
+  staffed24h,
   defaultLocation,
   staffTitle,
   staffName,
@@ -629,12 +627,13 @@ export default function ShiftNoteSection({
   data: IspChartData;
   api: ComplyraApi;
   runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
-  sessionUserId: string;
-  roleKey: string;
+  session: SessionUser;
   canEnter: boolean;
   canConfigure: boolean;
   /** This house's shift clock. Omitted houses use 6:00 a.m. / 2:00 p.m. / 10:00 p.m. */
   shiftClock?: ShiftStarts;
+  /** False when the house is not staffed around the clock. */
+  staffed24h?: boolean;
   defaultLocation: string;
   staffTitle: string;
   staffName: string;
@@ -653,6 +652,7 @@ export default function ShiftNoteSection({
     range: { from: string; to: string },
   ) => Promise<void>;
 }) {
+  const { userId: sessionUserId, roleKey } = session;
   const planYear = currentPlanYear();
   const program = activeIspProgram(data.programs, individualId, planYear);
   const shiftOptions = shiftNoteShiftOptions(shiftClock ?? {
@@ -664,6 +664,12 @@ export default function ShiftNoteSection({
     overnightEnd: "06:00",
   });
   const [showForm, setShowForm] = useState(false);
+  const dayOf = usePlanDay({ api, session, individualId, shiftClock, staffed24h });
+  const today = program ? dayOf(program, data.notes) : null;
+  const addGoal =
+    program && canAddPlanGoal(program, session)
+      ? () => scrollToSectionId(planGoalSectionId(program))
+      : undefined;
   // ISP workflow P1: a configuration published from a PCSP unlocks entry
   // only after this person acknowledged the plan and tasks (the database
   // refuses the note otherwise — this just says why up front).
@@ -699,8 +705,10 @@ export default function ShiftNoteSection({
       ) : (
         <>
           <p className="stack-help">
-            Noting against <strong>{program.name}</strong> (plan year {program.planYear}).
+            Noting against <strong>{program.name}</strong> (plan year {program.planYear}, {planPeriodText(program)}).
           </p>
+          {today && <PlanToday day={today} />}
+          {!(canEnter && !entryUnlocked) && <PlanGoals program={program} withInstructions onAddGoal={addGoal} />}
           {canViewReadiness && program.requiresAcknowledgement && (
             <IspReadinessPanel
               api={api}
@@ -710,7 +718,7 @@ export default function ShiftNoteSection({
             />
           )}
           {canEnter && !entryUnlocked && (
-            <PlanAcknowledgement program={program} api={api} runIsp={runIsp} />
+            <PlanAcknowledgement program={program} api={api} runIsp={runIsp} onAddGoal={addGoal} />
           )}
           {canEnter && entryUnlocked && !showForm && (
             <div className="chart-actions">

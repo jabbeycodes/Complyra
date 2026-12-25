@@ -2,6 +2,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import type { ComplyraApi } from "../../data/localApi";
+import type { SessionUser } from "../../data/types";
 import type { IspProgramView } from "../../data/shiftNotes";
 import type { IspChartData } from "./useIspData";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
@@ -106,6 +107,7 @@ describe("ShiftNoteSection submit gating", () => {
       }),
       getSignatureImageUrl: async () => PNG_1X1,
       saveShiftNote,
+      listAloneTime: async () => [],
     } as unknown as ComplyraApi;
     const data: IspChartData = {
       programs: [programFixture()],
@@ -122,8 +124,7 @@ describe("ShiftNoteSection submit gating", () => {
           data,
           api,
           runIsp,
-          sessionUserId: "user-1",
-          roleKey: "dsp",
+          session: { userId: "user-1", roleKey: "dsp", fullName: "Dee DSP", agencyId: "agency-1" } as SessionUser,
           canEnter: true,
           canConfigure: false,
           defaultLocation: "Maple House",

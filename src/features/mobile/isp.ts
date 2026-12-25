@@ -8,6 +8,7 @@
  * per-task scores — the same records the desktop chart writes.
  */
 import type { IspProgramView, ShiftNoteView } from "../../data/shiftNotes";
+import { formatPlanDate } from "../../data/ispPlanDay";
 import { formatIsoDay, isoDayDiff } from "./mar";
 
 export interface PlanStatus {
@@ -15,15 +16,6 @@ export interface PlanStatus {
   selectable: boolean;
   /** Status in words — never color alone. */
   text: string;
-}
-
-function formatPeriodDate(iso: string): string {
-  return formatIsoDay(iso.slice(0, 10));
-}
-
-/** Plan period line: "Jan 1 – Dec 31, 2026" style via day formatting. */
-export function planPeriodText(program: IspProgramView): string {
-  return `${formatPeriodDate(program.effectiveOn)} – ${formatPeriodDate(program.expiresOn)}`;
 }
 
 /**
@@ -47,10 +39,10 @@ export function planStatus(
   const starts = program.effectiveOn.slice(0, 10);
   const ends = program.expiresOn.slice(0, 10);
   if (todayIso < starts) {
-    return { selectable: false, text: `Starts ${formatPeriodDate(starts)}` };
+    return { selectable: false, text: `Starts ${formatPlanDate(starts)}` };
   }
   if (todayIso > ends) {
-    return { selectable: false, text: `Ended ${formatPeriodDate(ends)}` };
+    return { selectable: false, text: `Ended ${formatPlanDate(ends)}` };
   }
   return { selectable: true, text: "Active" };
 }

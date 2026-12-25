@@ -14,6 +14,9 @@ import {
   type IspSchedule,
   type IspScoringMethod,
 } from "../../data/shiftNotes";
+import { planPeriodText, taskGoal } from "../../data/ispPlanDay";
+import { scrollToSectionId } from "../sectionLinks";
+import { TaskGoalLine } from "./IspPlanParts";
 import { currentPlanYear, type IspChartData } from "./useIspData";
 
 /**
@@ -508,7 +511,7 @@ function ProgramCard({
       )}
       <CollapsiblePanel className="isp-program-body">
           <p className="muted">
-            {program.effectiveOn} → {program.expiresOn}
+            {planPeriodText(program)}
             {" · "}Scoring: {program.scoringMethod?.name ?? "—"}
             {program.scoringMethod &&
               ` (${program.scoringMethod.levels.map((l) => l.caption).join(" / ")})`}
@@ -524,10 +527,21 @@ function ProgramCard({
                 <li key={task.id}>
                   <strong>{task.title}</strong>
                   {task.instructions && <span className="muted"> — {task.instructions}</span>}
+                  <TaskGoalLine task={task} program={program} />
                 </li>
               ))}
             </ol>
           )}
+          {program.tasks.some((task) => !taskGoal(task, program)) &&
+            (program.sourceUploadId ? (
+              <div className="chart-actions">
+                <button type="button" className="button isp-goal-add" onClick={() => scrollToSectionId("chart-isp-data")}>
+                  Add the goal in ISP data
+                </button>
+              </div>
+            ) : (
+              <p className="muted">Write the goal in Goal / service below. It covers every task in this plan.</p>
+            ))}
           <ProgramNarrative
             program={program}
             onSave={(patch) => runIsp(() => api.updateIspProgram(program.id, patch)).then(() => undefined)}
@@ -565,7 +579,7 @@ export default function IspConfigSection({
   const [showMethodForm, setShowMethodForm] = useState(false);
   const [notice, setNotice] = useState("");
   return (
-    <section className="chart-widget" aria-labelledby="isp-config-heading">
+    <section className="chart-widget" id="chart-isp-tasks" aria-labelledby="isp-config-heading">
       <h2 id="isp-config-heading">ISP / PCSP tasks</h2>
       <p className="stack-help">
         ISP programs a DPM or administrator configures per plan year. Staff can
