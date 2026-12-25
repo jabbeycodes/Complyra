@@ -2,10 +2,9 @@ import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtu
 
 // A count nobody can take must read as unknown, not stocked, on the desktop
 // Supply forecast and the phone MAR, until a real count is recorded.
-test.setTimeout(120_000);
+test.setTimeout(60_000);
 
 async function signIn(page: Page) {
-  await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("james.wilson");
   await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
@@ -13,6 +12,7 @@ async function signIn(page: Page) {
 }
 
 test("desktop: marking a count unknown takes away the stocked claim; a count brings it back", async ({ page }) => {
+  await page.goto("/");
   await signIn(page);
   await page.getByRole("button", { name: "Supply forecast" }).first().click();
   const card = page.locator("article.med-card", { hasText: "Omeprazole" });
@@ -43,6 +43,13 @@ test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   test("the MAR shows the unknown count, still records doses, and a count clears it", async ({ page }) => {
+    // The demo charts the doses of the day it first signs in, so sign in again
+    // the next morning (the idle session has ended) to find one still open.
+    await page.goto("/");
+    await signIn(page);
+    await expect(page.getByText("Select your home").or(page.getByRole("heading", { name: /Today at/ })).first()).toBeVisible({ timeout: 30_000 });
+    await page.clock.setFixedTime(new Date("2026-09-13T08:30:00-05:00"));
+    await expect(page.getByLabel("Username")).toBeVisible({ timeout: 10_000 });
     await signIn(page);
     if (await homePickerShown(page)) {
       await page.getByRole("button", { name: /Willow House/ }).click();
@@ -50,7 +57,7 @@ test.describe("phone", () => {
     await openMobileMar(page);
     await page.getByRole("button", { name: /Reese Lang/ }).click();
     await page.getByRole("button", { name: /8:00 AM/ }).click();
-    await page.getByRole("button", { name: /30 pills left/ }).click();
+    await page.locator(".msh-med-row", { hasText: "Omeprazole" }).getByRole("button", { name: /\d+ pills left/ }).click();
     await page.getByRole("button", { name: "Count is unknown" }).click();
     const mark = page.getByRole("button", { name: "Mark count unknown" });
     await expect(mark).toBeDisabled();
@@ -60,7 +67,7 @@ test.describe("phone", () => {
 
     const line = page.getByRole("button", { name: /Count unknown, needs a count/ });
     await expect(line).toBeVisible();
-    await expect(page.getByText(/30 pills left/)).toHaveCount(0);
+    await expect(page.locator(".msh-med-row", { hasText: "Omeprazole" }).getByText(/pills left/)).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     // An unknown count never stands in the way of recording a dose.

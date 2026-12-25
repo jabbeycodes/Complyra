@@ -19,14 +19,14 @@ export function CountUnknownForm({
   const secondary = phone ? "msh-button secondary block" : "button";
   if (!open) {
     return (
-      <button type="button" className={secondary} onClick={() => setOpen(true)}>
+      <button type="button" className={`${secondary} count-unknown`} onClick={() => setOpen(true)}>
         <CircleHelp size={15} aria-hidden="true" /> Count is unknown
       </button>
     );
   }
   return (
     <form
-      className={phone ? undefined : "renewal-upload"}
+      className={`${phone ? "msh-form" : "renewal-upload"} count-unknown`}
       aria-label="Mark count unknown"
       onSubmit={(event) => {
         event.preventDefault();

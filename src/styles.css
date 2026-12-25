@@ -6013,6 +6013,10 @@ th {
   color: var(--color-h-8a5340);
   font-weight: 600;
 }
+/* "Count is unknown" sits apart from the count form's own save button. */
+.count-unknown {
+  margin-top: 16px;
+}
 .supply-uncharted-note {
   /* T549: an on-hand figure that has not moved because doses were never
      charted says so in words beside it (never colour alone). */
