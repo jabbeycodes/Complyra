@@ -1,3 +1,4 @@
+import { plainText } from "./plainText";
 /**
  * The MAR monthly grid — a pure projection of the records the daily MAR
  * already writes. No new storage: every cell is read from
@@ -415,7 +416,7 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
 
   const staff = new Map<string, string>();
   const noteStaff = (name: string) => {
-    const clean = name.trim();
+    const clean = plainText(name).trim();
     if (!clean) return "";
     const initials = staffInitials(clean);
     staff.set(clean, initials);

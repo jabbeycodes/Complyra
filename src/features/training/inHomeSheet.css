@@ -10,6 +10,15 @@
 .inhome-sheet h4 {
   margin: 0 0 6px;
 }
+.inhome-plan-counts {
+  margin: 0 0 12px;
+}
+.inhome-plan-counts :is(p, ul) {
+  margin: 0;
+}
+.inhome-plan-counts ul {
+  padding-left: 1.2em;
+}
 .inhome-sheet-head {
   display: flex;
   flex-wrap: wrap;
@@ -156,7 +165,7 @@ td .inhome-resource-links {
   min-width: 0;
 }
 .stat-row dt {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin: 0 0 4px;
 }

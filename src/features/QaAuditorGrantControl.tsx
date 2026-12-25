@@ -80,7 +80,7 @@ export default function QaAuditorGrantControl({
             <p className="qa-auditor-grant-status">
               <ClipboardCheck size={16} aria-hidden="true" />
               <span>
-                QA auditor · granted by {nameOf(active.grantedBy)} on {formatDate(active.grantedAt.slice(0, 10))}
+                QA auditor · granted by {nameOf(active.grantedBy)} on {formatDate(active.grantedAt)}
               </span>
             </p>
             <button type="button" className="button" disabled={busy} onClick={() => void change(false)}>
@@ -97,7 +97,7 @@ export default function QaAuditorGrantControl({
         <ul className="cell-sub qa-auditor-grant-history" aria-label="QA auditor history">
           {history.map((g) => (
             <li key={g.id}>
-              Granted {formatDate(g.grantedAt.slice(0, 10))} by {nameOf(g.grantedBy)} · revoked{" "}
+              Granted {formatDate(g.grantedAt)} by {nameOf(g.grantedBy)} · revoked{" "}
               {formatDate((g.revokedAt ?? "").slice(0, 10))} by {nameOf(g.revokedBy)}
             </li>
           ))}

@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { AppointmentReminderFields } from "./AppointmentReminders";
 import { AppointmentOverlapWarning } from "./AppointmentOverlapWarning";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -137,7 +138,7 @@ export default function AppointmentsPage({
   const staffOptions = [...new Map(
     caseload
       .filter((row) => row.createdBy && row.createdByName)
-      .map((row) => [row.createdBy, row.createdByName] as const),
+      .map((row) => [row.createdBy, plainText(row.createdByName)] as const),
   )].sort((a, b) => a[1].localeCompare(b[1]));
   // Secondary filters live in a collapsed "More filters" disclosure so the
   // toolbar shows Status + date range up front instead of a tall wall of

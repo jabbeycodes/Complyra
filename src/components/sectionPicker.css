@@ -52,6 +52,44 @@
   color: var(--band-ink);
   font: 700 0.9375rem var(--font-display);
 }
+/* T778: back to where the last jump left from. */
+.section-picker-back {
+  flex: none;
+  align-self: center;
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.section-picker-back:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.section-picker-back + .section-picker {
+  padding-left: 12px;
+}
+/* With Back beside it, a narrow phone keeps the bar on one row by showing the
+   list icon alone; the word stays for screen readers. */
+@media (max-width: 420px) {
+  .section-picker-back + .section-picker .section-picker-all {
+    padding: 0 14px;
+  }
+  .section-picker-back + .section-picker .section-picker-all span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .section-picker-list {
   margin: 0;
   padding: 0 0 8px;

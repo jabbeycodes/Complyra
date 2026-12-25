@@ -185,6 +185,8 @@ export interface LocalDatabase {
   siteReviews: SiteReview[];
   // LIFEPATH-P4 (certificates): per-staff certificate records for HR tracking.
   certificates: StaffCertificate[];
+  /** Certificates staff sent for HR to review; absent on older saved demos. */
+  certificateSubmissions?: import("./certificateSubmissions").CertificateSubmission[];
   // AUDIT-READINESS: corrective actions are created by managers after go-live.
   correctiveActions: CorrectiveAction[];
   // THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers —
@@ -226,6 +228,8 @@ export interface LocalDatabase {
   platformAiSettings?: LocalPlatformAiSettings;
   /** Operator AI changes (mirrors ai_settings_changes). */
   aiSettingsChanges?: LocalAiSettingsChange[];
+  /** AI Phase 2: shift-note drafts (mirrors ai_note_drafts). */
+  aiNoteDrafts?: LocalAiNoteDraft[];
   // INTAKE PHASE 1: standing physician order lines activated from documents
   // or added by a manager. Optional so older saved workspaces still load.
   physicianOrders?: import("./documents").PhysicianOrderLine[];
@@ -330,10 +334,30 @@ export interface LocalAgencyAiSettings {
   authorizationConfirmedBy?: string | null;
   updatedAt?: string | null;
   updatedBy?: string | null;
+  /** AI Phase 2: shift-note drafting switch (absent = demo default on). */
+  noteDraftingEnabled?: boolean;
+  monthlyAiCapCents?: number;
 }
 
 export interface LocalPlatformAiSettings {
   defaultModel: string;
+  draftingModel?: string;
+}
+
+/** AI Phase 2: a local demo draft (mirrors ai_note_drafts). */
+export interface LocalAiNoteDraft {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  programId: string;
+  staffUserId: string;
+  status: "drafted";
+  inputMode: "voice" | "typed";
+  result: import("./aiShiftNoteDraft").VerifiedDraft;
+  createdAt: string;
+  noteId: string | null;
+  usedAt: string | null;
+  finalSummary: string | null;
 }
 
 export interface LocalAiSettingsChange {

@@ -28,9 +28,10 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 8px;
-  background: var(--color-h-b56a4e);
+  /* White on clay was 4.1:1 (T778); this is 6.5:1. */
+  background: var(--color-overdue-text);
   color: var(--color-h-fff);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 18px;
   text-align: center;
@@ -243,7 +244,7 @@
   border-radius: 999px;
   background: var(--color-h-e8e3d5);
   color: var(--color-h-5f5145);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -257,7 +258,7 @@
   background: transparent;
   color: var(--color-h-5f5145);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -303,7 +304,7 @@
 }
 
 .notif-status {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -314,7 +315,7 @@
 }
 
 .notif-time {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   flex: none;
 }

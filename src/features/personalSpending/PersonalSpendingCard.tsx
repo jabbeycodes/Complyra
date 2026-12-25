@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * PERSONAL SPENDING — Individual chart section: one person's own money.
  *
@@ -583,7 +584,7 @@ export function PersonalSpendingSection({
             {close ? (
               <p className="ps-close-note">
                 <strong>{monthLabel(month)} is closed and signed</strong> by{" "}
-                {close.printedName} on {formatDate(close.signedAt.slice(0, 10))}
+                {close.printedName} on {formatDate(close.signedAt)}
                 . Closing balance at sign-off:{" "}
                 {formatCents(close.closingBalanceCents)}.{" "}
                 {signoffSummary(close, individualName)}
@@ -843,7 +844,7 @@ export function PersonalSpendingSection({
               <section className="ps-section" aria-label="Close the month">
                 <h3>Close {monthLabel(month)}</h3>
                 <p className="stack-help">
-                  Closing signs the month off as {session.fullName}, with{" "}
+                  Closing signs the month off as {plainText(session.fullName)}, with{" "}
                   {individualName}&rsquo;s sign-off recorded alongside.
                   After closing, only managers can record or void entries
                   in this month, and what they write is marked as a
@@ -855,7 +856,7 @@ export function PersonalSpendingSection({
                     <input
                       type="text"
                       value={signature}
-                      placeholder={session.fullName}
+                      placeholder={plainText(session.fullName)}
                       onChange={(e) => setSignature(e.target.value)}
                     />
                   </label>
@@ -1017,7 +1018,7 @@ export function PersonalSpendingSection({
                 <br />
                 Signature: {close.signatureText}
                 <br />
-                Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                Date signed: {formatDate(close.signedAt)}
               </p>
               {close.individualSignoff === "individual_signed" ? (
                 <p>
@@ -1025,7 +1026,7 @@ export function PersonalSpendingSection({
                   <br />
                   Sign-off: the Individual signed this statement.
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               ) : (
                 <p>
@@ -1037,7 +1038,7 @@ export function PersonalSpendingSection({
                   <br />
                   Signature: {close.secondStaffSignatureText ?? ""}
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               )}
             </>

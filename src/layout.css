@@ -231,7 +231,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   }
   table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
     content: attr(data-label);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     letter-spacing: normal;
     text-transform: none;
@@ -356,7 +356,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 }
 :where(.app-shell.mobile-context) table[data-stack] > :is(tbody, tfoot) > tr > [data-label]::before {
   content: attr(data-label);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: normal;
   text-transform: none;
@@ -450,7 +450,7 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
   }
   .chart-section-nav {
     /* Measured by ChartSectionNav (T579); the old guess is the fallback. */
-    top: var(--chart-nav-top, calc(env(safe-area-inset-top, 0px) + 66px));
+    top: var(--chart-nav-top, calc(env(safe-area-inset-top, 0px) + 58px));
   }
   .chart-section-nav .chart-section-chip {
     min-height: 44px;
@@ -613,10 +613,11 @@ main .checkbox-row input[type="checkbox"],
   .hc-link-button::after {
     content: "";
     position: absolute;
-    inset-inline: 0;
+    left: 50%;
     top: 50%;
+    width: max(100%, var(--tap-min));
     height: max(100%, var(--tap-min));
-    transform: translateY(-50%);
+    transform: translate(-50%, -50%);
   }
 }
 
@@ -746,9 +747,19 @@ main .checkbox-row input[type="checkbox"],
    mobile view ("Staff training…" was cut off beside the badge). */
 .app-shell.mobile-context table[data-stack] .readiness-reasons-inline {
   max-width: none;
+  font-size: 14px;
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
+}
+/* A desktop table column is too narrow for the reason on one line; it wraps.
+   Stacked phone rows keep the single line (tests/narrow-layout.spec.ts). */
+@media (min-width: 721px) {
+  td .readiness-verdict-block.is-compact .readiness-reasons-inline {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }
 
 /* ---- 9. The mobile view keeps to its column (T737, T738) ---- */
@@ -833,12 +844,42 @@ main .checkbox-row input[type="checkbox"],
 }
 
 /* ---- 10. Finger-sized controls in the mobile view ----
-   Buttons, chips and pickers that a feature sizes at 36 to 41px for a mouse
-   are the full --tap-min here. One rule, so a new page gets it too. */
-.app-shell.mobile-context .page-shell :is(.button, .dash-chip, .activity-link),
-.app-shell.mobile-context .page-shell :is(.cw-segment, .tabs, [role="tablist"]) button,
-.app-shell.mobile-context .page-shell .icon-button,
+   Buttons, chips, pickers and fields that a feature sizes at 36 to 44px for a
+   mouse are the full --tap-min here. One rule, so a new page gets it too. */
+.app-shell.mobile-context .page-shell :is(.button, .dash-chip, .activity-link, .chip),
+.msh-shell :is(.button, .chip),
+.msh-shell :is(.hc-field, .ps-field) :is(input, select, .app-select-trigger),
+.app-shell.mobile-context .page-shell :is(.cw-segment, .tabs, [role="tablist"], .answer-segment) button,
+.app-shell.mobile-context .page-shell :is(.demo-strip, .settings-jump, .help-faq, .readiness-banner) button,
+.app-shell.mobile-context .page-shell :is(.help-toc, .overview-links) a,
+.app-shell.mobile-context .page-shell :is(.icon-button, .overview-quiet-link, .app-select-trigger, summary),
 .app-shell.mobile-context .sidebar-close,
-.app-shell.mobile-context .page-shell select {
+.app-shell.mobile-context .page-shell select,
+html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal :is(.button, .icon-button, summary, select, .app-select-trigger),
+:is(.app-shell.mobile-context .page-shell, html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal)
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]) {
   min-height: var(--tap-min);
+}
+/* As wide as they are tall, where the label is a letter or an icon. */
+.app-shell.mobile-context .page-shell :is(.button, .icon-button, .chip),
+.app-shell.mobile-context .page-shell :is(.tabs, .answer-segment) button,
+.app-shell.mobile-context .sidebar-close,
+html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal :is(.button, .icon-button) {
+  min-width: var(--tap-min);
+}
+/* A tick box answers to its whole row. The words stay level with the box. */
+:is(.app-shell.mobile-context .page-shell, .msh-shell, html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal)
+  label:has(> input:is([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
+  align-content: center;
+}
+.app-shell.mobile-context .page-shell summary {
+  align-content: center;
+}
+.app-shell.mobile-context .page-shell :is(.overview-links a, .overview-quiet-link) {
+  display: inline-flex;
+  align-items: center;
+}
+.app-shell.mobile-context .overview-links {
+  row-gap: 0;
 }
