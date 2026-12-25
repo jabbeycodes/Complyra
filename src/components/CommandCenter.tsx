@@ -1,3 +1,4 @@
+import { agencyDay } from "../data/agencyDay";
 import ReadinessDonut from "../features/personalCompliance/ReadinessDonut";
 import { complianceScoreSlices, dmhReadinessSlices } from "./scoreSlices";
 import { Modal } from "../components";
@@ -424,9 +425,9 @@ export function CommandCenterView({
           id: status.packet.id,
           individualName: person.name,
           siteName: person.site,
-          dueOn: status.packet.createdAt.slice(0, 10),
+          dueOn: agencyDay(status.packet.createdAt),
           unsigned: true,
-          detail: `Not yet signed — awaiting signature since ${status.packet.createdAt.slice(0, 10)}`,
+          detail: `Not yet signed — awaiting signature since ${agencyDay(status.packet.createdAt)}`,
         }];
       }),
     }),
@@ -500,7 +501,7 @@ export function CommandCenterView({
       checklists: checklists.map((list) => ({
         siteName: siteNameById.get(list.siteId) ?? "Unknown site",
         checklistTitle: "Weekly checklist",
-        dueOn: list.dueAt ? list.dueAt.slice(0, 10) : todayIso(),
+        dueOn: list.dueAt ? agencyDay(list.dueAt) : todayIso(),
         submitted: list.status === "submitted",
       })),
     });
@@ -990,7 +991,7 @@ export function CommandCenterView({
                   r={4}
                   className="cc-chart-dot"
                 >
-                  <title>{`${snap.computedAt.slice(0, 10)}: ${snap.score}`}</title>
+                  <title>{`${agencyDay(snap.computedAt)}: ${snap.score}`}</title>
                 </circle>
               ))}
             </svg>

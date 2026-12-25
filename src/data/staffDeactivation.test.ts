@@ -158,7 +158,7 @@ test("the account view says when the person is at work now", async () => {
     // The demo week gives this person day shifts. Left in, this test's result
     // depended on the hour it ran: they overlap "now" for most of a workday.
     for (const shift of await hub.listShifts(at(-24 * 14), at(24 * 28))) {
-      if (shift.staffId === dsp.id) await hub.updateShift(shift.id, { status: "cancelled" });
+      if (shift.staffId === dsp.id) await hub.updateShift(shift.id, { status: "cancelled", correctionReason: "Clearing the demo week" });
     }
     const before = await api.getStaffAccountStatus(dsp.id);
     assert.deepEqual([before.clockedIn, before.shiftInProgress], [false, false]);

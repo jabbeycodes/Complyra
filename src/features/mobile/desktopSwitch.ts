@@ -28,6 +28,7 @@ export function desktopTargetFor(input: {
     case "messages":
       return named("Messages");
     case "hub":
+    case "timeclock":
     case "yourshift":
       return named("Employee Hub");
     case "reports":
@@ -120,10 +121,10 @@ export function scheduleAddress(input: {
  * Every shell screen is already a history entry (same address, the screen
  * in history.state.mobileView, NAV-AUDIT 2026-12-01), and the browser keeps
  * an entry's state across a reload. The shell only ever read its start
- * screen from App's intent, so a reload on My Hub came back to Home. The
- * screen is not put in the address: there, #/hub names the Employee Hub
- * PAGE, which opens over the shell (opensPageFromPhone); the shell's own
- * address stays the landing page, as #453 set it.
+ * screen from App's intent, so a reload on My Hub came back to Home. T658:
+ * most screens now also carry their own address (#/my-hub, #/health, …;
+ * #/hub still names the full Employee Hub page), which the shell reads
+ * first; this covers the ones that share the landing page's address.
  *
  * Only screens that stand on their own come back. Screens that need a
  * person picked in memory (spending, care plans, consents, life events)
@@ -142,6 +143,7 @@ const RESTORABLE_SHELL_VIEWS = new Set([
   "people",
   "housecard",
   "hub",
+  "timeclock",
   "reports",
   "qa",
   "notifications",

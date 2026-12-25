@@ -74,7 +74,7 @@
   border-radius: 999px;
   background: var(--color-h-b56a4e);
   color: var(--color-h-fff);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -326,6 +326,13 @@
 }
 .hub-page .hub-head-band p {
   color: var(--band-muted);
+}
+/* T188/T475: the link's own moss disappeared into the band. */
+.hub-page .hub-head-band .how-scored-link {
+  color: var(--band-ink);
+}
+.hub-page .hub-head-band .how-scored-link:focus-visible {
+  outline-color: var(--band-ink);
 }
 
 /* Switching sections fades the new one in; nothing moves on first paint
@@ -1247,7 +1254,7 @@
   padding: 1px 8px;
   border: 1px solid var(--color-rule);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1575,7 +1582,7 @@
 }
 
 .binder-editor-section-note {
-  font-size: 12.5px;
+  font-size: 13px;
   opacity: 0.7;
   margin: 6px 0 10px;
 }
@@ -1628,7 +1635,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   flex: 1 1 240px;
   min-width: 0;
@@ -1779,7 +1786,7 @@
     color: #000;
     padding-inline: 0;
   }
-  .hub-page .hub-head-band :is(.eyebrow, h1, p) {
+  .hub-page .hub-head-band :is(.eyebrow, h1, p, .how-scored-link) {
     color: #000;
   }
   .hub-page :is(.hub-card, .hub-list-item, .hub-summary-box, .binder-stat, .binder-person-card, .hub-table, .hub-table th, .hub-table td) {

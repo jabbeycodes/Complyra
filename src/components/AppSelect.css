@@ -39,7 +39,7 @@
 
 /* The FilterBar override: .filter-right select computes 12px. */
 .filter-right .app-select-trigger {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* Native select:focus ring, replacing the global button focus ring. */

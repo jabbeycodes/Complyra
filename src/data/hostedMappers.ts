@@ -1,3 +1,4 @@
+import { agencyDay } from "./agencyDay";
 import { normalizeReminders } from "./appointmentReminders";
 import type { Appointment } from "./appointments";
 import type {
@@ -224,7 +225,7 @@ export function mapChartFile(row: Row): ChartFile {
     renewalId: (row.renewal_id as string | null) ?? null,
     evidenceKind: (row.evidence_kind as string | null) ?? null,
     title: (row.title as string | null) ?? null,
-    uploadedOn: row.created_at ? str(row.created_at).slice(0, 10) : null,
+    uploadedOn: row.created_at ? agencyDay(str(row.created_at)) : null,
   };
 }
 

@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * T269 — catalog course completions on a staff member's training profile:
  * the hours each standing completion credits (and who led it), voided ones
@@ -45,7 +46,7 @@ export default function ProfileCourseCompletions({
           <li key={row.id} className={row.voidedAt ? "catalog-voided" : undefined}>
             <strong>{row.courseTitle}</strong> — {formatDate(row.completedOn)},{" "}
             {formatCreditHours(row.hoursCredited)} hours · {COURSE_DELIVERY_LABEL[row.deliveryType]}
-            {row.trainerName ? ` · led by ${row.trainerName}` : ""}
+            {row.trainerName ? ` · led by ${plainText(row.trainerName)}` : ""}
             {row.voidedAt ? (
               <span className="muted"> · voided: {row.voidReason} (not counted)</span>
             ) : (

@@ -57,6 +57,7 @@
  * client from the HrStore via ./kioskStoreAdapter.
  */
 
+import { initials } from "../../data/plainText";
 import { useCallback, useEffect, useState } from "react";
 import "./kiosk.css";
 import {
@@ -125,12 +126,6 @@ export const KIOSK_CREDENTIAL_MESSAGES = {
   offline:
     "This time clock can’t reach the server, so it can’t check your sign-in. Tell your manager the time you started or stopped so it can be added as a missed punch.",
 } as const;
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const letters = parts.length > 1 ? [parts[0][0], parts[parts.length - 1][0]] : [parts[0]?.[0] ?? "?"];
-  return letters.join("").toUpperCase();
-}
 
 function looksOffline(err: unknown): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
@@ -746,7 +741,7 @@ export default function KioskClockPage({ token }: { token: string }) {
                 />
               ) : (
                 <span className="kiosk-photo kiosk-photo-initials" role="img" aria-label={`No photo on file for ${session.displayName}`}>
-                  {initialsOf(session.displayName)}
+                  {initials(session.displayName)}
                 </span>
               )}
               <p className="kiosk-big">Welcome, {session.displayName}</p>

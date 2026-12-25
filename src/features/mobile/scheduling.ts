@@ -23,19 +23,25 @@
  * - The staff list follows the board's rule (active staff — an expired
  *   record drops off — sorted by name), narrowed by one phone-first
  *   guard the task adds: a person with APPROVED time off overlapping
- *   the shift is not offered at all. A person already assigned an
- *   overlapping shift is still offered, with the clash stated in text —
- *   the desktop board hard-blocks nothing here, so neither does this.
+ *   the shift is not offered at all. Who else is offered, and who is
+ *   listed but cannot be picked, is data/shiftEligibility.ts, as on the
+ *   desktop board.
  *
  * Wording: status always rides in text (never color alone); people in
  * care are "Individuals"; the note a shift owes is the "Shift note".
  */
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
+import { shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
+import type { OverlapShift } from "../../data/shiftSafeguards";
 import {
   accountabilityStateLabel,
   type ShiftAccountability,
 } from "../../data/shiftAccountability";
+import { isOpenForResponses, slotsLeft, type HrOpenShift } from "../../data/openShifts";
+import { shiftBlocksForSite } from "../../data/dueItems";
+import { openBlocksForDay } from "../coverage/coveragePlan";
 import {
+  chicagoShiftInstants,
   chicagoWallClock,
   dayHeading,
   shiftTouchesDate,
@@ -49,6 +55,8 @@ export interface SchedStaffChoice {
   role: string;
   roleKey?: string;
   siteId: string | null;
+  siteName?: string | null;
+  assignedSiteIds?: readonly string[];
   site: string;
   expiresOn: string | null;
 }
@@ -94,62 +102,59 @@ export function approvedTimeOffCovering(
   );
 }
 
-function overlaps(a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }): boolean {
-  return a.startsAt < b.endsAt && b.startsAt < a.endsAt;
-}
-
 export interface StaffPick {
   id: string;
   name: string;
   /** "Alex Morgan, DSP" — plus ", other house" / ", agency" off-site. */
   label: string;
-  /** Text warning when the person already holds an overlapping shift. */
+  /** "unavailable" is listed with the reason and cannot be picked. */
+  group: CandidateGroup;
+  /** What picking them needs, or why they cannot be picked. */
+  note: string | null;
+  /** The note, when it is that they already hold an overlapping shift. */
   overlapWarning: string | null;
 }
 
+/** The headings `staffPicksForShift` rows sit under, in its order. */
+export const PICK_GROUP_LABELS: Record<CandidateGroup, string> = {
+  here: "Staff at this house",
+  outside: "Not assigned to this house",
+  unavailable: "Already working then",
+};
+
 /**
- * Who may be put on `shift`, in the board's order. Staff with approved
- * time off overlapping the shift are excluded entirely; staff already
- * assigned an overlapping shift stay listed with a text warning.
+ * Who may be put on `shift`: the house's own staff, then people from outside
+ * it, then those already on an overlapping shift. Staff with approved time
+ * off are left out.
  */
 export function staffPicksForShift(input: {
   staff: readonly SchedStaffChoice[];
   todayIso: string;
   shift: Pick<HrShift, "id" | "siteId" | "startsAt" | "endsAt">;
   timeOff: readonly HrTimeOffRequest[];
-  allShifts: readonly HrShift[];
+  /** Every house's shifts around this one. */
+  allShifts: readonly OverlapShift[];
+  correction?: boolean;
 }): StaffPick[] {
-  const span = shiftCentralDateSpan(input.shift.startsAt, input.shift.endsAt);
-  return input.staff
-    .filter((person) => !person.expiresOn || person.expiresOn >= input.todayIso)
-    .filter(
-      (person) =>
-        !approvedTimeOffCovering(input.timeOff, person.id, span.from, span.to),
-    )
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((person) => {
-      const clash = input.allShifts.find(
-        (row) =>
-          row.id !== input.shift.id &&
-          row.staffId === person.id &&
-          row.status !== "cancelled" &&
-          overlaps(row, input.shift),
-      );
-      const where =
-        person.siteId === input.shift.siteId
-          ? ""
-          : person.siteId
-            ? ", other house"
-            : ", agency";
-      return {
-        id: person.id,
-        name: person.name,
-        label: `${person.name}, ${person.role}${where}`,
-        overlapWarning: clash
-          ? `Already assigned an overlapping shift (${shiftTimeLabel(clash.startsAt, clash.endsAt)})`
-          : null,
-      };
-    });
+  const { from, to } = shiftCentralDateSpan(input.shift.startsAt, input.shift.endsAt);
+  const byId = new Map(input.staff.map((person) => [person.id, person]));
+  return shiftCandidates({
+    staff: input.correction
+      ? input.staff
+      : input.staff.filter((person) => !approvedTimeOffCovering(input.timeOff, person.id, from, to)),
+    shift: input.shift,
+    todayIso: input.todayIso,
+    timeOff: [],
+    shifts: input.allShifts,
+  }).map((row) => {
+    const person = byId.get(row.id)!;
+    const where = person.siteId === input.shift.siteId ? "" : person.siteId ? ", other house" : ", agency";
+    return {
+      ...row,
+      label: `${person.name}, ${person.role}${where}`,
+      overlapWarning: row.group === "unavailable" ? row.note : null,
+    };
+  });
 }
 
 /**
@@ -201,6 +206,94 @@ export function weekShiftsByHouse(input: {
     })),
     noHouse: week.filter((shift) => !shift.siteId).length,
   };
+}
+
+/** One thing nobody has taken yet: a shift with no name on it, or a posting. */
+export type OpenWeekItem =
+  | { kind: "shift"; id: string; shift: HrShift }
+  | { kind: "posting"; id: string; posting: HrOpenShift };
+
+export interface OpenWeek {
+  /** Still to be worked with nobody on it, soonest first; weekly postings last. */
+  items: OpenWeekItem[];
+  /** Shifts already over that nobody was put on. */
+  endedUnfilled: number;
+  /** The house's usual hours still ahead with no shift and no posting. */
+  notCovered: { date: string; startsAt: string; endsAt: string }[];
+}
+
+/**
+ * What is open at one house in one week. Three different facts, kept apart:
+ * an open shift exists and has nobody on it; a posting is offered to staff;
+ * "not covered" hours are neither, so they are never counted as open shifts.
+ * `postings` null = not read, and then no hours are called uncovered.
+ */
+export function openWeek(input: {
+  dates: readonly string[];
+  shifts: readonly HrShift[];
+  postings: readonly HrOpenShift[] | null;
+  hours: Parameters<typeof shiftBlocksForSite>[0] | null;
+  now: Date;
+}): OpenWeek {
+  const { dates, now } = input;
+  const inWeek = (startsAt: string, endsAt: string) =>
+    dates.some((date) => shiftTouchesDate(startsAt, endsAt, date));
+  const live = input.shifts.filter((row) => row.status !== "cancelled" && inWeek(row.startsAt, row.endsAt));
+  const nobody = live.filter((row) => !row.staffId);
+  const ahead = nobody.filter((row) => Date.parse(row.endsAt) > now.getTime());
+  const postings = (input.postings ?? []).filter(
+    (row) =>
+      isOpenForResponses(row, now) &&
+      slotsLeft(row) > 0 &&
+      (row.kind === "permanent"
+        ? !row.effectiveFrom || row.effectiveFrom <= dates[dates.length - 1]
+        : Boolean(row.startsAt && row.endsAt) && inWeek(row.startsAt!, row.endsAt!)),
+  );
+  const startOf = (item: OpenWeekItem) =>
+    item.kind === "shift" ? Date.parse(item.shift.startsAt) : item.posting.startsAt ? Date.parse(item.posting.startsAt) : Infinity;
+  const items: OpenWeekItem[] = [
+    ...ahead.map((shift) => ({ kind: "shift" as const, id: shift.id, shift })),
+    ...postings.map((posting) => ({ kind: "posting" as const, id: posting.id, posting })),
+  ].sort((a, b) => {
+    const [x, y] = [startOf(a), startOf(b)];
+    return x === y ? 0 : x - y;
+  });
+
+  const existing = [
+    ...live.map((row) => ({ id: row.id, staffId: row.staffId, staffName: "", startsAt: row.startsAt, endsAt: row.endsAt })),
+    ...(input.postings ?? []).flatMap((row) =>
+      row.status === "open" && row.startsAt && row.endsAt
+        ? [{ id: row.id, staffId: null, staffName: "", startsAt: row.startsAt, endsAt: row.endsAt }]
+        : [],
+    ),
+  ];
+  const blocks = input.hours && input.postings ? shiftBlocksForSite(input.hours) : null;
+  return {
+    items,
+    endedUnfilled: nobody.length - ahead.length,
+    notCovered: blocks
+      ? dates.flatMap((date) =>
+          openBlocksForDay({ date, blocks, existing, now }).map((block) => ({
+            date,
+            ...chicagoShiftInstants(date, block.start, block.end),
+          })),
+        )
+      : [],
+  };
+}
+
+/** The line under "Open shifts" when there are none, so nobody has to guess. */
+export function noOpenShiftsText(input: {
+  week: OpenWeek;
+  siteName: string;
+  postingsRead: boolean;
+}): string {
+  const { week, siteName, postingsRead } = input;
+  if (!postingsRead) return "We could not check every open shift just now, so there may be some that are not listed.";
+  const ended = week.endedUnfilled;
+  return `No open shifts left at ${siteName} this week.${
+    ended > 0 ? ` ${shiftCountText(ended)} already ended with nobody assigned.` : ""
+  }`;
 }
 
 /** "1 shift", "4 shifts". */

@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { CarFront, Download, Pencil, Printer, Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -972,7 +973,7 @@ export default function MileagePage() {
                             <td key={person.id}>{shareById[person.id] ?? "—"}</td>
                           ))}
                           <td>{trip.reason}</td>
-                          <td>{trip.signatureName}</td>
+                          <td>{plainText(trip.signatureName)}</td>
                           <td className="mileage-row-actions mileage-no-print">
                             <button
                               className="icon-button"

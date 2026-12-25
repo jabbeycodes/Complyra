@@ -71,8 +71,10 @@ test("all notification types are known contract types", () => {
   // the appointments trigger.
   // 84: T663 names the three document.* notices the document tables already
   // write, which used to show as their raw code.
-  // 86: the two leave carryover notices (your hours carried; HR, a run is due).
-  assert.equal(NOTIFICATION_TYPES.length, 86);
+  // 87: staff certificate uploads add certificate.submitted, .approved and
+  // .rejected, written by the submit and decide functions.
+  // 89: the two leave carryover notices (your hours carried; HR, a run is due).
+  assert.equal(NOTIFICATION_TYPES.length, 89);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

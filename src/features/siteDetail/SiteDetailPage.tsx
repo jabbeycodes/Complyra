@@ -2,6 +2,7 @@ import { plainText } from "../../data/plainText";
 import { housePool } from "../overview/houseCompliance";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { staffAtHouse } from "../../data/individualTransfer";
 import SiteTrainingReadiness from "../training/SiteTrainingReadiness";
 import {
   ArrowLeft,
@@ -275,7 +276,8 @@ export default function SiteDetailPage({
     });
   }, [site, siteAddressLine]);
   const siteStaff = useMemo(
-    () => (workspace?.staff ?? []).filter((s) => s.siteId === siteId),
+    // T773: the rule the chart and the signature sheet use, so all three agree.
+    () => staffAtHouse(workspace?.staff ?? [], siteId, workspace?.houseStaffIds),
     [workspace, siteId],
   );
   const openRequirements = useMemo(
@@ -1357,7 +1359,7 @@ export default function SiteDetailPage({
                             <p>{log.detail}</p>
                             {(log.staffName || log.dateTime) && (
                               <span className="muted">
-                                {[log.staffName, log.dateTime ? formatDate(log.dateTime) : ""]
+                                {[plainText(log.staffName ?? ""), log.dateTime ? formatDate(log.dateTime) : ""]
                                   .filter(Boolean)
                                   .join(" · ")}
                               </span>
@@ -1382,6 +1384,10 @@ export default function SiteDetailPage({
                 siteName={siteName}
                 rows={trainingRows}
                 individualIds={siteIndividuals.map((person) => person.id)}
+                plans={siteIndividuals.flatMap((person) => {
+                  const plan = workspace?.planStacks.find((row) => row.individualId === person.id)?.carePlan;
+                  return plan ? [{ ...plan, individualId: person.id, name: plainText(person.name) }] : [];
+                })}
                 canAssign={!!session && can(session, "hr.view_staff")}
                 onChanged={(message) => {
                   setTrainingNotice(message);

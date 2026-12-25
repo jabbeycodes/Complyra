@@ -47,6 +47,7 @@
  * so a filtered number is always a true subset of the roll-up, and the
  * missing-items list is available at every level.
  */
+import { agencyDay } from "../../data/agencyDay";
 import { METER_COLORS } from "../../components/meterTones";
 import type { Requirement } from "../../domain";
 import type { ConsentScoreInput } from "../overview/consentCompliance";
@@ -527,7 +528,7 @@ export function buildScoreItems(inputs: ScoreInputs): ScoreItem[] {
           ? `Submitted${row.serviceLogs.length ? ` · ${row.serviceLogs.length} service log entr${row.serviceLogs.length === 1 ? "y" : "ies"}` : ""}`
           : "Not submitted by its deadline",
         state: submitted ? "met" : "missing",
-        due: row.dueAt ? row.dueAt.slice(0, 10) : row.weekOf,
+        due: row.dueAt ? agencyDay(row.dueAt) : row.weekOf,
         source: "checklists",
       });
     }

@@ -15,7 +15,11 @@ export interface SettingsSection {
 
 const section = (id: SettingsSectionId, title: string, hint: string, scope: SettingsScope): SettingsSection => ({ id, title, hint, scope });
 
-export function settingsSections(session: SessionUser): SettingsSection[] {
+/**
+ * T661: on a phone "Your account" leads. Everything else on the page is the
+ * agency's, and the one section every person needs was at the very bottom.
+ */
+export function settingsSections(session: SessionUser, options: { phone?: boolean } = {}): SettingsSection[] {
   const all: Array<[boolean, SettingsSection]> = [
     [true, section("organization", "Organization and branding", "Provider code and logo", "Whole agency")],
     [hasPermission(session, "roles.manage") || hasPermission(session, "members.invite"),
@@ -34,5 +38,7 @@ export function settingsSections(session: SessionUser): SettingsSection[] {
       section("homes", "Homes", "Shift times and home facts", "Per site")],
     [true, section("personal", "Your account", "Your signature and profile", "Only you")],
   ];
-  return all.filter(([show]) => show).map(([, s]) => s);
+  const shown = all.filter(([show]) => show).map(([, s]) => s);
+  if (!options.phone) return shown;
+  return [...shown.filter((s) => s.id === "personal"), ...shown.filter((s) => s.id !== "personal")];
 }
