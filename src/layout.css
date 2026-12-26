@@ -624,8 +624,10 @@ main .checkbox-row input[type="checkbox"],
 .hub-page .hub-day-chip.on {
   background: var(--color-moss-deep);
 }
+/* Not the open list: it sits inside the label but is placed on the screen, so
+   100% there is the whole screen and ran it off the right edge. */
 .hub-page .app-select-trigger,
-.hub-page .hub-form label > *,
+.hub-page .hub-form label > :not(:where(.app-select-popup)),
 .hub-page label:has(> .app-select-trigger) {
   min-width: 0;
   max-width: 100%;
