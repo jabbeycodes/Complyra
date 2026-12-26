@@ -105,7 +105,8 @@ function PdfPage({ file, number, width, scroller }: { file: PdfFile; number: num
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const watch = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { root: scroller, rootMargin: "100% 0px" });
+    // A busy browser can report several sightings at once, oldest first: the last is where the sheet is now.
+    const watch = new IntersectionObserver((sightings) => setNear(sightings.at(-1)!.isIntersecting), { root: scroller, rootMargin: "100% 0px" });
     watch.observe(sheet.current!);
     return () => watch.disconnect();
   }, [scroller]);
