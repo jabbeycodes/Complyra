@@ -52,6 +52,7 @@ import {
 } from "../../data/ispConfiguration";
 import { canConfigureIspData } from "../../data/permissions";
 import IspConfigurationWorkspace from "./IspConfigurationWorkspace";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import PlanChartStatus, { bulkResultText } from "./PlanChartStatus";
 import { isoDay } from "../../data/planPlacement";
 import { useData } from "../../data/DataProvider";
@@ -328,11 +329,19 @@ export function TrackableItemCard({
   const [dueDate, setDueDate] = useState(item.dueDate ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const returnFocus = useReturnFocus(saving);
+  const editButtonId = `review-item-${item.id}-edit`;
 
   function resetDraft() {
     setTitle(item.title);
     setFields(item.fields ?? {});
     setDueDate(item.dueDate ?? "");
+    setError("");
+  }
+
+  function closeEdit() {
+    returnFocus(editButtonId);
+    setEditing(false);
   }
 
   async function run(action: () => Promise<TrackableItem>, fallback: string) {
@@ -360,7 +369,7 @@ export function TrackableItemCard({
         }),
       "Could not save the item.",
     );
-    if (ok) setEditing(false);
+    if (ok) closeEdit();
   }
 
   async function undoPlacement() {
@@ -376,6 +385,16 @@ export function TrackableItemCard({
   }
 
   const placed = item.status === "activated" && item.distribution?.state === "placed";
+  const unsaved =
+    title !== item.title ||
+    dueDate !== (item.dueDate ?? "") ||
+    JSON.stringify(fields) !== JSON.stringify(item.fields ?? {});
+  const problem = error && (
+    <div className="doc-error" role="alert" style={{ marginTop: 8 }}>
+      <AlertTriangle size={16} />
+      <span>{error}</span>
+    </div>
+  );
 
   return (
     <div className="doc-item">
@@ -385,7 +404,14 @@ export function TrackableItemCard({
         <ConfidenceNote confidence={item.confidence} kind={item.kind} />
       </div>
       {editing ? (
-        <div className="doc-form" style={{ marginTop: 0 }}>
+        <OrderForm
+          className="doc-form"
+          label={`Edit ${item.title}`}
+          busy={saving}
+          unsaved={unsaved}
+          onSubmit={() => void save()}
+          onClose={closeEdit}
+        >
           <label>
             Title
             <input value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -402,7 +428,16 @@ export function TrackableItemCard({
             Due date
             <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           </label>
-        </div>
+          {problem}
+          <div className="doc-item-actions">
+            <button type="submit" className="button primary small" disabled={saving || !title.trim()}>
+              {saving ? "Saving…" : "Save changes"}
+            </button>
+            <button type="button" className="button small" onClick={closeEdit} disabled={saving}>
+              Cancel
+            </button>
+          </div>
+        </OrderForm>
       ) : (
         <>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{item.title}</div>
@@ -414,12 +449,7 @@ export function TrackableItemCard({
           )}
         </>
       )}
-      {error && (
-        <div className="doc-error" role="alert" style={{ marginTop: 8 }}>
-          <AlertTriangle size={16} />
-          <span>{error}</span>
-        </div>
-      )}
+      {!editing && problem}
       {item.status === "proposed" && !editing && ADD_DESTINATION[item.kind] && (
         <p className="doc-hint" style={{ marginTop: 6 }}>{ADD_DESTINATION[item.kind]}</p>
       )}
@@ -442,18 +472,13 @@ export function TrackableItemCard({
             >
               <XCircle size={14} aria-hidden /> Decline
             </button>
-            <button className="button small" onClick={() => setEditing(true)} disabled={saving}>
+            <button
+              id={editButtonId}
+              className="button small"
+              onClick={() => { resetDraft(); setEditing(true); }}
+              disabled={saving}
+            >
               Edit first
-            </button>
-          </>
-        )}
-        {editing && (
-          <>
-            <button className="button primary small" onClick={save} disabled={saving || !title.trim()}>
-              {saving ? "Saving…" : "Save changes"}
-            </button>
-            <button className="button small" onClick={() => { setEditing(false); resetDraft(); }} disabled={saving}>
-              Cancel
             </button>
           </>
         )}
@@ -589,6 +614,10 @@ function ItemFieldSummary({ specs, fields }: { specs: FieldSpec[]; fields: Recor
 /* Page                                                                */
 /* ------------------------------------------------------------------ */
 
+/** Ids focus returns to when the page's own forms close. */
+const ADD_ITEM_ID = "review-add-item";
+const REJECT_ID = "review-reject";
+
 export default function ExtractionReviewPage({
   initialUploadId,
   onSelectUpload,
@@ -615,6 +644,7 @@ export default function ExtractionReviewPage({
   const [error, setError] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
+  const [rejectError, setRejectError] = useState("");
   const [acting, setActing] = useState(false);
   const [configVersion, setConfigVersion] = useState(0);
   // Step 2 saved, published or discarded: only the chart panel re-reads, so an open edit is not reset.
@@ -626,6 +656,20 @@ export default function ExtractionReviewPage({
   const [newTitle, setNewTitle] = useState("");
   const [newDetail, setNewDetail] = useState("");
   const [newDueDate, setNewDueDate] = useState("");
+  const [newCategory, setNewCategory] = useState<PhysicianOrderCategory>("supply");
+  const returnFocus = useReturnFocus(acting);
+
+  function closeAdd() {
+    returnFocus(ADD_ITEM_ID);
+    setAdding(false);
+  }
+
+  function closeReject() {
+    returnFocus(REJECT_ID);
+    setRejecting(false);
+    setRejectReason("");
+    setRejectError("");
+  }
 
   const uploadId = initialUploadId;
 
@@ -733,11 +777,11 @@ export default function ExtractionReviewPage({
   async function reject() {
     if (!uploadId) return;
     if (!rejectReason.trim()) {
-      setError("Give a reason for the rejection so the uploader knows what to fix.");
+      setRejectError("Give a reason for the rejection so the uploader knows what to fix.");
       return;
     }
     setActing(true);
-    setError("");
+    setRejectError("");
     try {
       await docs.rejectUpload(uploadId, rejectReason.trim());
       setRejecting(false);
@@ -745,7 +789,7 @@ export default function ExtractionReviewPage({
       onSelectUpload(null);
       await loadQueue();
     } catch (err) {
-      setError((err as Error).message ?? "Could not reject the upload.");
+      setRejectError((err as Error).message ?? "Could not reject the upload.");
     } finally {
       setActing(false);
     }
@@ -1022,7 +1066,7 @@ export default function ExtractionReviewPage({
                 <p className="doc-hint">{removedCount} item{removedCount === 1 ? "" : "s"} declined.</p>
               )}
               {!adding ? (
-                <button className="button small" onClick={() => setAdding(true)} disabled={!canReviewDocuments(session)}>
+                <button id={ADD_ITEM_ID} className="button small" onClick={() => setAdding(true)} disabled={!canReviewDocuments(session)}>
                   <Plus size={14} /> Add item
                 </button>
               ) : (
@@ -1030,15 +1074,18 @@ export default function ExtractionReviewPage({
                   uploadId={uploadId}
                   onAdded={(item) => {
                     setExtraction((ex) => (ex ? { ...ex, items: [...ex.items, item] } : ex));
-                    setAdding(false);
+                    closeAdd();
                     setNewKind("review_task");
+                    setNewCategory("supply");
                     setNewTitle("");
                     setNewDetail("");
                     setNewDueDate("");
                   }}
-                  onCancel={() => setAdding(false)}
+                  onCancel={closeAdd}
                   kind={newKind}
                   setKind={setNewKind}
+                  category={newCategory}
+                  setCategory={setNewCategory}
                   title={newTitle}
                   setTitle={setNewTitle}
                   detail={newDetail}
@@ -1062,12 +1109,19 @@ export default function ExtractionReviewPage({
                   <button className="button primary" onClick={approve} disabled={acting}>
                     <CheckCircle2 size={16} /> {acting ? "Approving…" : "Approve extraction"}
                   </button>
-                  <button className="button danger" onClick={() => setRejecting(true)} disabled={acting}>
+                  <button id={REJECT_ID} className="button danger" onClick={() => setRejecting(true)} disabled={acting}>
                     <XCircle size={16} /> Reject
                   </button>
                 </div>
               ) : (
-                <div className="doc-form" style={{ marginTop: 0 }}>
+                <OrderForm
+                  className="doc-form"
+                  label="Reject this document"
+                  busy={acting}
+                  unsaved={rejectReason.trim() !== ""}
+                  onSubmit={() => void reject()}
+                  onClose={closeReject}
+                >
                   <label>
                     Rejection reason (the uploader will see this)
                     <textarea
@@ -1077,15 +1131,21 @@ export default function ExtractionReviewPage({
                       placeholder="What should the uploader fix and resubmit?"
                     />
                   </label>
+                  {rejectError && (
+                    <div className="doc-error" role="alert">
+                      <AlertTriangle size={16} />
+                      <span>{rejectError}</span>
+                    </div>
+                  )}
                   <div className="doc-item-actions">
-                    <button className="button danger" onClick={reject} disabled={acting || !rejectReason.trim()}>
+                    <button type="submit" className="button danger" disabled={acting || !rejectReason.trim()}>
                       {acting ? "Rejecting…" : "Confirm rejection"}
                     </button>
-                    <button className="button" onClick={() => { setRejecting(false); setRejectReason(""); }} disabled={acting}>
+                    <button type="button" className="button" onClick={closeReject} disabled={acting}>
                       Cancel
                     </button>
                   </div>
-                </div>
+                </OrderForm>
               )}
             </section>
           )}
@@ -1131,6 +1191,8 @@ function AddItemForm({
   onCancel,
   kind,
   setKind,
+  category,
+  setCategory,
   title,
   setTitle,
   detail,
@@ -1143,6 +1205,8 @@ function AddItemForm({
   onCancel: () => void;
   kind: TrackableItemKind;
   setKind: (k: TrackableItemKind) => void;
+  category: PhysicianOrderCategory;
+  setCategory: (c: PhysicianOrderCategory) => void;
   title: string;
   setTitle: (v: string) => void;
   detail: string;
@@ -1154,7 +1218,6 @@ function AddItemForm({
   const docs = useMemo(() => getDocumentsApi(api), [api]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [category, setCategory] = useState<PhysicianOrderCategory>("supply");
 
   async function add() {
     if (!title.trim()) {
@@ -1180,7 +1243,14 @@ function AddItemForm({
   }
 
   return (
-    <div className="doc-form" style={{ borderTop: "1px solid #eae8e4", paddingTop: 12 }}>
+    // Closing keeps what was typed (the page holds it), so Escape does not ask.
+    <OrderForm
+      className="doc-form doc-form-ruled"
+      label="Add an item"
+      busy={saving}
+      onSubmit={() => void add()}
+      onClose={onCancel}
+    >
       <label>
         Kind
         <select value={kind} onChange={(e) => setKind(e.target.value as TrackableItemKind)}>
@@ -1221,13 +1291,13 @@ function AddItemForm({
         </div>
       )}
       <div className="doc-item-actions">
-        <button className="button primary small" onClick={add} disabled={saving}>
+        <button type="submit" className="button primary small" disabled={saving}>
           {saving ? "Adding…" : "Add item"}
         </button>
-        <button className="button small" onClick={onCancel} disabled={saving}>
+        <button type="button" className="button small" onClick={onCancel} disabled={saving}>
           Cancel
         </button>
       </div>
-    </div>
+    </OrderForm>
   );
 }

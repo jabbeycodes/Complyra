@@ -9853,6 +9853,14 @@ html:has(.app-shell.mobile-context) {
   max-width: 680px;
   padding: 18px var(--panel-inline) 22px;
 }
+/* In an item's card the card already has the side padding. */
+.doc-item > .doc-form {
+  padding: 10px 0 0;
+}
+.doc-form-ruled {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-h-eae8e4);
+}
 .doc-form label {
   display: grid;
   gap: 6px;
@@ -10442,7 +10450,8 @@ html:has(.app-shell.mobile-context) {
   font-size: 13.5px;
   color: var(--muted);
 }
-.doc-check {
+.doc-check,
+.doc-form .doc-check {
   display: flex;
   align-items: center;
   gap: 10px;
