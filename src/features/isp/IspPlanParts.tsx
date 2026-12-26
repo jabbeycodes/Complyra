@@ -8,7 +8,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, CircleHelp, Clock3, Info, Tar
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import type { ComplyraApi } from "../../data/localApi";
 import { DEFAULT_SHIFT_STARTS, shiftBlocksFromStarts, type ShiftStarts } from "../../data/dueItems";
-import { ISP_FREQUENCY_LABELS } from "../../data/ispConfiguration";
+import { ISP_FREQUENCY_LABELS, planScales } from "../../data/ispConfiguration";
 import {
   formatPlanDate,
   planDay,
@@ -18,7 +18,7 @@ import {
   type PlanDayState,
 } from "../../data/ispPlanDay";
 import { centralTodayIso } from "../../data/menuRecords";
-import type { IspProgramTask, IspProgramView, ShiftNoteView } from "../../data/shiftNotes";
+import type { IspProgramTask, IspProgramView, IspScoringMethod, ShiftNoteView } from "../../data/shiftNotes";
 import type { AloneTimeWindow, SessionUser } from "../../data/types";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
@@ -98,6 +98,25 @@ export function PlanGoals(props: Parameters<typeof PlanGoalList>[0]) {
         <PlanGoalList {...props} />
       </CollapsiblePanel>
     </Collapsible>
+  );
+}
+
+/** The choices staff score with, scale by scale, readable before an entry is opened. */
+export function PlanScoring({ program, methods }: { program: IspProgramView; methods: IspScoringMethod[] }) {
+  const scales = planScales(program, methods);
+  if (scales.length === 0) return null;
+  return (
+    <section className="isp-scoring" aria-label="How tasks are scored">
+      <h4>How tasks are scored</h4>
+      <ul>
+        {scales.map(({ method, choices, taskCount }) => (
+          <li key={method.id}>
+            {method.name.replace(/\s/g, "") === choices.replace(/\s/g, "") ? <strong>{choices}</strong> : <><strong>{method.name}:</strong> {choices}</>}
+            {taskCount > 0 && ` · ${taskCount} task${taskCount === 1 ? "" : "s"}`}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

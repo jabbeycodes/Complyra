@@ -70,6 +70,7 @@ import {
   progressNoteName,
   waiverServiceNames,
 } from "../data/shiftNotes";
+import { planScaleNames } from "../data/ispConfiguration";
 import { SERVICE_TYPE_LABELS } from "../data/siteReview";
 import {
   canCompleteAppointments,
@@ -593,7 +594,7 @@ export default function IndividualChart({
       programStatus: program ? (program.status === "approved" ? "Approved" : program.status === "draft" ? "Draft" : "Superseded") : "",
       scheduleLabel: program ? clinicianScheduleLabel(program.schedule) : "",
       frequency: program?.maxEntriesPerDay ?? null,
-      scoringMethodName: program?.scoringMethod?.name ?? notes[0]?.scoringMethodName ?? "",
+      scoringMethodName: (program ? planScaleNames(program, data.scoringMethods) : "") || (notes[0]?.scoringMethodName ?? ""),
       goalService: program?.goalService,
       completionCriteria: program?.completionCriteria,
       scheduleComment: program?.scheduleComment,

@@ -929,17 +929,60 @@ export function groupConfigTasks<T extends Pick<IspProgramTask, "sortOrder"> & {
   }).filter((s) => s.groups.length > 0);
 }
 
-/** The levels staff score a task with: its own scale, else the program's. */
-export function levelsForTask(
+function methodForTask(
   task: Pick<IspProgramTask, "scoringMethodId">,
   program: Pick<IspProgram, "scoringMethodId">,
   methods: IspScoringMethod[],
-) {
-  const method =
+): IspScoringMethod | null {
+  return (
     methods.find((m) => m.id === task.scoringMethodId) ??
     methods.find((m) => m.id === program.scoringMethodId) ??
-    null;
-  return [...(method?.levels ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+    null
+  );
+}
+
+/** The levels staff score a task with: its own scale, else the program's. */
+export function levelsForTask(...args: Parameters<typeof methodForTask>) {
+  return [...(methodForTask(...args)?.levels ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+/**
+ * T792: the scales a plan's tasks are scored on, in task order. A PCSP plan
+ * sets a scale on each task; the plan's own method is only the default, so
+ * naming that one hides choices such as Partial assist. A plan with no tasks
+ * yet answers with its default.
+ */
+export function planScales(
+  program: Pick<IspProgramView, "scoringMethodId" | "scoringMethod" | "tasks">,
+  methods: IspScoringMethod[],
+): { method: IspScoringMethod; choices: string; taskCount: number }[] {
+  const all = program.scoringMethod ? [program.scoringMethod, ...methods] : methods;
+  const counts = new Map<IspScoringMethod, number>();
+  for (const task of [...program.tasks].sort((a, b) => a.sortOrder - b.sortOrder)) {
+    const method = methodForTask(task, program, all);
+    if (method) counts.set(method, (counts.get(method) ?? 0) + 1);
+  }
+  if (program.tasks.length === 0 && program.scoringMethod) counts.set(program.scoringMethod, 0);
+  return [...counts].map(([method, taskCount]) => ({
+    method,
+    taskCount,
+    choices: levelsForTask({ scoringMethodId: method.id }, program, all).map((level) => level.caption).join(" / "),
+  }));
+}
+
+/** The names of those scales, for one line of text. */
+export function planScaleNames(...args: Parameters<typeof planScales>): string {
+  return planScales(...args).map((scale) => scale.method.name).join(", ");
+}
+
+/** What a saved score says. The level can come from any task's scale, not only the plan's default. */
+export function scoreCaption(
+  levelId: string,
+  program: Pick<IspProgramView, "scoringMethod"> | null | undefined,
+  methods: IspScoringMethod[],
+): string {
+  return [...(program?.scoringMethod?.levels ?? []), ...methods.flatMap((method) => method.levels)]
+    .find((level) => level.id === levelId)?.caption ?? "Scored";
 }
 
 /** goalService line for a configuration: the outcomes it carries. */

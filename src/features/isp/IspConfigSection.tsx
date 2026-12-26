@@ -16,7 +16,7 @@ import {
 } from "../../data/shiftNotes";
 import { planPeriodText, taskGoal } from "../../data/ispPlanDay";
 import { scrollToSectionId } from "../sectionLinks";
-import { TaskGoalLine } from "./IspPlanParts";
+import { PlanScoring, TaskGoalLine } from "./IspPlanParts";
 import { currentPlanYear, type IspChartData } from "./useIspData";
 
 /**
@@ -378,6 +378,7 @@ export function canDiscardFromCard(program: IspProgramView): boolean {
 
 function ProgramCard({
   program,
+  methods,
   api,
   runIsp,
   pcspSeedTitles,
@@ -385,6 +386,7 @@ function ProgramCard({
   onDiscarded,
 }: {
   program: IspProgramView;
+  methods: IspScoringMethod[];
   api: ComplyraApi;
   runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
   pcspSeedTitles: string[];
@@ -512,13 +514,11 @@ function ProgramCard({
       <CollapsiblePanel className="isp-program-body">
           <p className="muted">
             {planPeriodText(program)}
-            {" · "}Scoring: {program.scoringMethod?.name ?? "—"}
-            {program.scoringMethod &&
-              ` (${program.scoringMethod.levels.map((l) => l.caption).join(" / ")})`}
             {program.status === "approved" && program.approvedByName && (
               <> · Approved by {program.approvedByName}</>
             )}
           </p>
+          <PlanScoring program={program} methods={methods} />
           {program.tasks.length === 0 ? (
             <p className="muted">No tasks yet — add tasks before approving.</p>
           ) : (
@@ -607,6 +607,7 @@ export default function IspConfigSection({
             <ProgramCard
               key={program.id}
               program={program}
+              methods={data.scoringMethods}
               api={api}
               runIsp={runIsp}
               pcspSeedTitles={pcspSeedTitles}
