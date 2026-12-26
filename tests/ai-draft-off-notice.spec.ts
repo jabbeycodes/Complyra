@@ -14,10 +14,14 @@ async function signInWithDraftingOff(page: Page) {
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("sarah.mitchell");
   await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
-  // The demo store saves itself on sign-in; edit what it saved, then load again.
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByLabel("Provider code")).toHaveCount(0);
-  await page.evaluate((key) => {
+  // The demo store has saved itself by now, and goes on saving its own copy for
+  // a moment after sign-in (messages, then each reminder sweep). An edit made
+  // from this page can be saved over before the reload, leaving drafting on.
+  // Make it as the next page starts instead: this one can no longer save, and
+  // the app has not read the store yet.
+  await page.addInitScript((key) => {
     const meta = JSON.parse(localStorage.getItem(key)!);
     const agencyId = meta.db.agencies.find((a: { agencyCode: string }) => a.agencyCode === "EVERGREEN-MO").id;
     meta.db.agencyAiSettings = [
