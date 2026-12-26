@@ -86,6 +86,7 @@ describe("MobileEventReports", () => {
     assert.deepEqual(asked, [{ siteId: "s1" }]);
     assert.match(screen.text(), /Event reports \(GER\) — Fixture Home/);
     assert.match(screen.text(), /Fall — Fixture Person/);
+    assert.match(screen.text(), /Sun, Dec 20 · 9:15 AM ·/);
     assert.match(screen.text(), /File an incident report/);
     assert.doesNotMatch(screen.text(), /Quick log/);
     await screen.close();

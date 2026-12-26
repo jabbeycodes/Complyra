@@ -1,4 +1,4 @@
-import type { AgencyIdentity } from "../data/agencyIdentity";
+import { agencyTimezoneLabel, type AgencyIdentity } from "../data/agencyIdentity";
 import { jsPDF } from "jspdf";
 import { imageFormatFromDataUrl } from "../data/branding";
 import { COMPLYRER_LOCKUP_PNG_DATA_URL } from "../brand/complyrerLockup";
@@ -136,7 +136,7 @@ export function drawBrandHeader(doc: jsPDF, brand: ReportBrand, margin: number, 
   const lines = [
     identity.address,
     [identity.phone, identity.email].filter(Boolean).join(" | "),
-    [identity.providerType, identity.licenseNumber && `DMH / license: ${identity.licenseNumber}`, identity.timezone]
+    [identity.providerType, identity.licenseNumber && `DMH / license: ${identity.licenseNumber}`, agencyTimezoneLabel(identity.timezone ?? "")]
       .filter(Boolean).join(" | "),
   ].filter((line): line is string => Boolean(line));
   if (!lines.length) return nextY;

@@ -134,6 +134,21 @@ describe("event report review screens", () => {
     await view.done();
   });
 
+  it("event dates and times read the way due times do, never as stored", async () => {
+    const row = report({ eventDate: "2026-12-19", eventTime: "14:30", resolutionDueOn: "2026-12-24", status: "approved" });
+    const page = await render("report", row, handoff());
+    assert.match(page.text, /Dec 19 at 2:30 PM/);
+    await page.done();
+    const board = await render("dashboard", row, handoff());
+    assert.match(board.text, /Home A · Dec 19 · due Dec 24/);
+    await React.act(async () => board.container.querySelector<HTMLButtonElement>(".record-row-main")!.click());
+    const all = document.body.textContent ?? "";
+    assert.match(all, /Dec 19, 2026 at 2:30 PM/);
+    assert.match(all, /due Dec 24, 2026/);
+    assert.doesNotMatch(all, /2026-12-|14:30/);
+    await board.done();
+  });
+
   it("every time on an overdue report is on the agency's clock", async () => {
     const sentAt = "2026-01-03T06:30:00Z";
     const notices = (["approve", "followUp", "close"] as const).map((kind) =>
