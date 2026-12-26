@@ -5,6 +5,7 @@
  * Pure. The hosted app does this in the database (20261203150000); the demo
  * uses these functions. Points are stored positive and shown as a minus.
  */
+import { agencyClockDay } from "./agencyClock";
 import { SHIFT_BLOCKS, blockForShiftLabel, type ShiftBlockDef, type ShiftBlockId } from "./dueItems";
 import type { CorrectiveActionLevel } from "./performanceRecords";
 import type { RolesCharged } from "./rules";
@@ -181,8 +182,9 @@ export function applyLatenessPoint(
   };
 }
 
-export function formatPointDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" });
+/** "Dec 26", on the agency's own calendar. */
+export function formatPointDate(iso: string, agencyTimezone: string | null | undefined): string {
+  return agencyClockDay(iso, agencyTimezone);
 }
 
 export function canDispute(entry: LatenessEntry, now: Date): boolean {

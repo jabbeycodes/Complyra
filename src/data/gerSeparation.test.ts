@@ -95,6 +95,22 @@ test("a sole administrator is refused, told why, and told what to do", async () 
   assert.equal(notice?.title, "Event approval overdue: nobody else can approve it");
 });
 
+test("a missed deadline's notice gives the agency's own time, and names any zone but Central", async () => {
+  for (const [zone, due] of [["America/Denver", "Dec 24, 11:30 PM Mountain time"], ["America/Chicago", "Dec 25, 12:30 AM"], ["", "Dec 25, 12:30 AM"]]) {
+    const { store, api, siteId } = await setup();
+    const report = await submit(store, api, siteId);
+    const agency = store.db.agencies.find((row) => row.id === report.agencyId)!;
+    agency.timezone = zone;
+    const row = store.db.gerReports.find((r) => r.id === report.id)!;
+    // Long past whenever this runs; only the approval is overdue.
+    Object.assign(row, { approveDueAt: "2025-12-25T06:30:00Z", followUpDueAt: "2099-01-01T00:00:00Z", closeDueAt: "2099-01-01T00:00:00Z" });
+    await api.listAgencyGerReports();
+    const sent = store.db.notifications!.filter((n) => n.dedupeKey?.startsWith(`incident.deadline:${report.id}:`));
+    assert.ok(sent.length > 0);
+    for (const n of sent) assert.ok(n.body.replaceAll("\u202f", " ").includes(`was due ${due}.`), n.body);
+  }
+});
+
 test("who can approve is named in a sentence", () => {
   const person = (name: string, roleKey: string) => ({ userId: name, name, roleKey });
   assert.equal(gerSomeoneElseText([person("Ann", "program_manager")], "approve"),
@@ -129,14 +145,14 @@ test("overdue kinds follow the clocks and the follow-up due date", () => {
 
 test("the told line names people and times, or says plainly that nobody was told", () => {
   const notice = (kind: "approve" | "followUp" | "close", name: string, sentAt = "2026-12-25T09:30:00Z") => ({ kind, name, roleKey: null, sentAt });
-  assert.deepEqual(gerToldText(["approve"], []), { complete: false, text: "Nobody has been notified yet" });
-  assert.deepEqual(gerToldText(["approve", "close"], [notice("approve", "Ann"), notice("approve", "Bo"), notice("close", "Ann")]),
+  assert.deepEqual(gerToldText(["approve"], [], null), { complete: false, text: "Nobody has been notified yet" });
+  assert.deepEqual(gerToldText(["approve", "close"], [notice("approve", "Ann"), notice("approve", "Bo"), notice("close", "Ann")], null),
     { complete: true, text: "Notified: Ann, Bo, Dec 25, 3:30 AM" });
-  assert.deepEqual(gerToldText(["approve", "close"], [notice("approve", "Ann")]),
+  assert.deepEqual(gerToldText(["approve", "close"], [notice("approve", "Ann")], null),
     { complete: false, text: "Notified: Ann, Dec 25, 3:30 AM. Nobody has been notified yet about closing" });
-  assert.deepEqual(gerToldText(["close"], [notice("approve", "Ann")]), { complete: false, text: "Nobody has been notified yet" },
+  assert.deepEqual(gerToldText(["close"], [notice("approve", "Ann")], null), { complete: false, text: "Nobody has been notified yet" },
     "a notice about something already done does not count");
-  assert.deepEqual(gerToldText([], []), { complete: true, text: "" });
+  assert.deepEqual(gerToldText([], [], null), { complete: true, text: "" });
 });
 
 test("notifying now tells the people who can act, once, and records it", async () => {

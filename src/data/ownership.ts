@@ -153,10 +153,10 @@ export function ownerOptionLabel(c: OwnerCandidate, admissionOwnerId?: string | 
 }
 
 /** "Told Dec 24, 5:21 AM." Someone who picks themself needs no notice. */
-export function toldText(row: { notifiedAt: string | null; assignedAt: string }): string {
+export function toldText(row: { notifiedAt: string | null; assignedAt: string }, agencyTimezone: string | null | undefined): string {
   return row.notifiedAt
-    ? `Told ${formatGerDue(row.notifiedAt)}.`
-    : `They took this on themself ${formatGerDue(row.assignedAt)}, so no notice was needed.`;
+    ? `Told ${formatGerDue(row.notifiedAt, agencyTimezone)}.`
+    : `They took this on themself ${formatGerDue(row.assignedAt, agencyTimezone)}, so no notice was needed.`;
 }
 
 function audience(roleKey: string): string {
@@ -171,13 +171,15 @@ const noticeName = (n: Pick<GerNotice, "name" | "roleKey">) =>
  * Who the app told about a report and when, oldest first. Notices of one kind
  * sent together read as one line.
  */
-export function gerNoticeLines(view: Pick<GerHandoffView, "assignments" | "notices">): string[] {
+export function gerNoticeLines(
+  view: Pick<GerHandoffView, "assignments" | "notices">, agencyTimezone: string | null | undefined,
+): string[] {
   const rows: { at: string; text: string; who: string | null }[] = [];
   for (const n of view.notices) {
     const what = n.reason === "overdue" ? "Overdue notice" : "Submitted";
     const who = noticeName(n);
-    const at = formatGerDue(n.sentAt);
-    const same = rows.find((row) => row.who !== null && row.text === what && formatGerDue(row.at) === at);
+    const at = formatGerDue(n.sentAt, agencyTimezone);
+    const same = rows.find((row) => row.who !== null && row.text === what && formatGerDue(row.at, agencyTimezone) === at);
     if (same) {
       if (!same.who!.split(", ").includes(who)) same.who += `, ${who}`;
     } else rows.push({ at: n.sentAt, text: what, who });
@@ -188,15 +190,15 @@ export function gerNoticeLines(view: Pick<GerHandoffView, "assignments" | "notic
       at: a.assignedAt,
       who: null,
       text: !a.name
-        ? `Put back to unassigned${by}, ${formatGerDue(a.assignedAt)}`
+        ? `Put back to unassigned${by}, ${formatGerDue(a.assignedAt, agencyTimezone)}`
         : a.notifiedAt
-          ? `Assigned${by}: ${a.name} told ${formatGerDue(a.notifiedAt)}`
-          : `${a.name} took the follow-up, ${formatGerDue(a.assignedAt)}`,
+          ? `Assigned${by}: ${a.name} told ${formatGerDue(a.notifiedAt, agencyTimezone)}`
+          : `${a.name} took the follow-up, ${formatGerDue(a.assignedAt, agencyTimezone)}`,
     });
   }
   return rows
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
-    .map((row) => (row.who === null ? row.text : `${row.text}: ${row.who} told ${formatGerDue(row.at)}`));
+    .map((row) => (row.who === null ? row.text : `${row.text}: ${row.who} told ${formatGerDue(row.at, agencyTimezone)}`));
 }
 
 /** Why the reporter is not offered the decision, and who is. */
@@ -220,6 +222,7 @@ export function gerWhoCanText(people: readonly OwnerCandidate[], action: "approv
 export function gerToldText(
   overdue: readonly GerDeadlineKind[],
   notices: readonly Pick<GerNotice, "kind" | "name" | "roleKey" | "sentAt">[],
+  agencyTimezone: string | null | undefined,
 ): { complete: boolean; text: string } {
   if (overdue.length === 0) return { complete: true, text: "" };
   const about = notices.filter((n) => n.kind !== null && overdue.includes(n.kind));
@@ -229,7 +232,7 @@ export function gerToldText(
   const untold = overdue.filter((kind) => !about.some((n) => n.kind === kind));
   return {
     complete: untold.length === 0,
-    text: `Notified: ${names.join(", ")}, ${formatGerDue(latest)}` +
+    text: `Notified: ${names.join(", ")}, ${formatGerDue(latest, agencyTimezone)}` +
       (untold.length ? `. Nobody has been notified yet about ${gerDeadlineNames(untold)}` : ""),
   };
 }

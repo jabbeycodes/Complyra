@@ -16,6 +16,7 @@
  * a text label, never by color alone.
  */
 
+import { agencyClockTime } from "./agencyClock";
 import { centralTodayIso } from "./menuRecords";
 import type { EventDeadlineRules, EventSeverityKey } from "./rules";
 import type { SessionUser } from "./types";
@@ -338,15 +339,9 @@ const GER_DEADLINE_LABELS: Record<GerDeadlineKind, string> = {
   close: "Closing",
 };
 
-/** "Dec 4, 8:40 AM", in the agencies' shared Central time. */
-export function formatGerDue(iso: string): string {
-  return new Date(iso).toLocaleString("en-US", {
-    timeZone: "America/Chicago",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+/** "Dec 4, 8:40 AM", on the agency's own clock; any zone but Central is named. */
+export function formatGerDue(iso: string, agencyTimezone?: string | null): string {
+  return agencyClockTime(iso, agencyTimezone);
 }
 
 /** The three clocks for a submitted report. Mirrors the database trigger. */
