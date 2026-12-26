@@ -1,6 +1,6 @@
 import EventReportSource from "./EventReportSource";
 import { useEffect, useState } from "react";
-import { Badge, Empty } from "../../components";
+import { Badge, Empty, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { canSeeGerDashboardRows } from "../../data/dashboard";
 import {
@@ -92,7 +92,7 @@ export default function GerDashboardSections({
                   </strong>
                   <span className="muted">
                     {" "}
-                    · {siteNameOf(report.siteId)} · {report.eventDate}
+                    · {siteNameOf(report.siteId)} · <span className="ger-when">{formatDate(report.eventDate)}</span>
                   </span>
                   <GerRowNotes report={report} told={toldAbout(report).text} />
                 </EventReportSource>
@@ -119,10 +119,10 @@ export default function GerDashboardSections({
                     </strong>
                     <span className="muted">
                       {" "}
-                      · {siteNameOf(report.siteId)} · {report.eventDate}
-                      {report.resolutionDueOn
-                        ? ` · due ${report.resolutionDueOn}`
-                        : ""}
+                      · {siteNameOf(report.siteId)} · <span className="ger-when">{formatDate(report.eventDate)}</span>
+                      {report.resolutionDueOn && (
+                        <> · <span className="ger-when">due {formatDate(report.resolutionDueOn)}</span></>
+                      )}
                       {` · ${gerOwnerText(report, workspace).text}`}
                     </span>
                     {/* A submitted report already says this in the list above. */}

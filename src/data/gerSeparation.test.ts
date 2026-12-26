@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gerMissingDetails, gerOverdueKinds, sortGerReports, type GerReport, type GerSeverity } from "./ger";
+import { formatGerDue, gerEventTime, gerMissingDetails, gerOverdueKinds, sortGerReports, type GerReport, type GerSeverity } from "./ger";
 import { LocalApi, MemoryStore } from "./localApi";
 import { gerHandoffFromRow, gerSomeoneElseText, gerToldText } from "./ownership";
 import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE, DEMO_DSP_USERNAME, DEMO_HM_USERNAME } from "./seed";
@@ -111,6 +111,28 @@ test("a missed deadline's notice gives the agency's own time, and names any zone
   }
 });
 
+test("Mountain, then Central, then none: the wording follows the setting and no deadline moves", async () => {
+  const { store, api, siteId } = await setup();
+  const report = await submit(store, api, siteId);
+  const row = store.db.gerReports.find((r) => r.id === report.id)!;
+  Object.assign(row, { approveDueAt: "2025-12-25T06:30:00Z", followUpDueAt: "2099-01-01T00:00:00Z", closeDueAt: "2099-01-01T00:00:00Z" });
+  const deadlines = () => [row.approveDueAt, row.followUpDueAt, row.closeDueAt];
+  const [before, overdue] = [deadlines(), gerOverdueKinds(row)];
+  for (const [zone, due] of [["America/Denver", "Dec 24, 11:30 PM Mountain time"], ["America/Chicago", "Dec 25, 12:30 AM"], ["", "Dec 25, 12:30 AM"]]) {
+    const identity = (await api.getSession())!.agencyIdentity!;
+    await api.updateAgencyIdentity({ ...identity, timezone: zone });
+    const saved = (await api.getSession())!.agencyIdentity!.timezone;
+    assert.equal(formatGerDue(row.approveDueAt!, saved).replaceAll("\u202f", " "), due);
+    assert.deepEqual(deadlines(), before);
+    assert.deepEqual(gerOverdueKinds(row), overdue);
+  }
+});
+
+test("an event's time reads as a clock, and one stored another way stays as written", () => {
+  assert.deepEqual(["09:15", "14:30", "00:05", "12:00", "", "about 3 PM"].map(gerEventTime),
+    ["9:15 AM", "2:30 PM", "12:05 AM", "12:00 PM", "", "about 3 PM"]);
+});
+
 test("who can approve is named in a sentence", () => {
   const person = (name: string, roleKey: string) => ({ userId: name, name, roleKey });
   assert.equal(gerSomeoneElseText([person("Ann", "program_manager")], "approve"),
@@ -192,6 +214,7 @@ test("overdue reports come first and count as overdue on the home tile and the w
   });
   assert.deepEqual(items.map((i) => [i.id, i.status, i.dueOn]), [["ger:fresh", "dueSoon", null], ["ger:late", "overdue", "2026-12-02"]]);
   assert.match(items[1].detail, /Overdue: approval/);
+  assert.ok(items[1].title.endsWith("· Dec 1"), items[1].title);
 });
 
 test("hosted rows read into the same shape", () => {

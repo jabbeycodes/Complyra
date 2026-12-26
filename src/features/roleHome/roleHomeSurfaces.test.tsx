@@ -168,8 +168,8 @@ function apiFixture(): ComplyraApi {
     listHealthTrackEntries: async () => [],
     getConsents: async () => ({ types: [], individuals: [], records: [] }),
     listAgencyGerReports: async () => [
-      { id: "g1", siteId: "site-mine", individualId: "ind-a", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
-      { id: "g2", siteId: "site-other", individualId: "ind-b", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
+      { id: "g1", siteId: "site-mine", individualId: "ind-a", eventDate: "2026-11-02", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
+      { id: "g2", siteId: "site-other", individualId: "ind-b", eventDate: "2026-11-02", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
     ],
   };
   return new Proxy({} as ComplyraApi, {

@@ -5,6 +5,7 @@ import {
   GER_EVENT_TYPES,
   GER_SEVERITIES,
   deriveGerResolutionDisplay,
+  gerEventTime,
   gerMissingDetails,
   gerOverdueText,
   validateGerDraft,
@@ -22,6 +23,7 @@ import {
 } from "./fieldLogs";
 import type { WorkspaceIndividual } from "./types";
 import FallPromptList from "../ger/FallPromptList";
+import "../ownership/ownership.css";
 
 /**
  * Mobile incident reports (GER) — file a general event report from the
@@ -141,8 +143,11 @@ export default function MobileGerLog({
                     {report.eventType} — {nameOf(report.individualId)}
                   </strong>
                   <small>
-                    {formatIsoDay(report.eventDate)}
-                    {report.eventTime ? ` · ${report.eventTime}` : ""} ·
+                    <span className="ger-when">
+                      {formatIsoDay(report.eventDate)}
+                      {report.eventTime ? ` · ${gerEventTime(report.eventTime)}` : ""}
+                    </span>{" "}
+                    ·
                     Severity: {report.severity}
                   </small>
                   <small className="msh-status-text">
@@ -202,7 +207,7 @@ function GerReportDetail({
           <h4>When</h4>
           <p>
             {formatIsoDay(report.eventDate)}
-            {report.eventTime ? ` at ${report.eventTime}` : ""}
+            {report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}
             {report.location ? ` · ${report.location}` : ""}
           </p>
         </div>

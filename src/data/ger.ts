@@ -17,6 +17,7 @@
  */
 
 import { agencyClockTime } from "./agencyClock";
+import { formatClock } from "./appointments";
 import { centralTodayIso } from "./menuRecords";
 import type { EventDeadlineRules, EventSeverityKey } from "./rules";
 import type { SessionUser } from "./types";
@@ -342,6 +343,11 @@ const GER_DEADLINE_LABELS: Record<GerDeadlineKind, string> = {
 /** "Dec 4, 8:40 AM", on the agency's own clock; any zone but Central is named. */
 export function formatGerDue(iso: string, agencyTimezone?: string | null): string {
   return agencyClockTime(iso, agencyTimezone);
+}
+
+/** "9:15 AM" for the stored "09:15", the way due times read. Anything else is shown as written. */
+export function gerEventTime(eventTime: string): string {
+  return /^\d{1,2}:\d{2}$/.test(eventTime) ? formatClock(eventTime) : eventTime;
 }
 
 /** The three clocks for a submitted report. Mirrors the database trigger. */

@@ -14,7 +14,7 @@
  *    removed, and in what words. Reminders after that are T652's.
  */
 import { appointmentSpan } from "./appointmentReminders";
-import { AGENCY_TIMEZONES } from "./agencyIdentity";
+import { agencyTimezoneLabel } from "./agencyIdentity";
 import { DEFAULT_APPOINTMENT_TIMEZONE, formatClock, type Appointment, type AppointmentDraft, type CaseloadAppointment } from "./appointments";
 import type { HrShift } from "./hr";
 import type { Membership, StaffAssignment } from "./types";
@@ -24,7 +24,7 @@ type VisitTimes = Pick<Appointment, "startsOn" | "startTime" | "endTime" | "time
 /** " Mountain time" for a time outside Central; Central is the everyday clock and goes unsaid. */
 export function zoneSuffix(timezone: string): string {
   if (!timezone || timezone === DEFAULT_APPOINTMENT_TIMEZONE) return "";
-  return ` ${AGENCY_TIMEZONES.find((zone) => zone.value === timezone)?.label ?? timezone}`;
+  return ` ${agencyTimezoneLabel(timezone)}`;
 }
 
 /** "Tue, Dec 22, 2026, 2:00 PM to 3:00 PM", on the visit's own clock. */
