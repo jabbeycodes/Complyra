@@ -802,10 +802,11 @@ import {
 } from "./ger";
 import {
   canDismissFallPrompt,
+  fallPromptDue,
   fallPromptOverdue,
+  noteFallParts,
   reportCoversFall,
   sameFallDay,
-  saysFallWithInjury,
   FALL_DISMISS_NEEDS_REASON,
   FALL_DISMISS_REASON_MAX,
   type FallPrompt,
@@ -8400,7 +8401,7 @@ export class LocalApi implements ComplyraApi {
     }
     const now = new Date().toISOString();
     let note: ShiftNote;
-    let summaryBefore: string | null = null;
+    let fallPartsBefore: string[] = [];
     if (input.noteId) {
       const existing = this.store.db.shiftNotes.find(
         (row) => row.id === input.noteId && row.agencyId === session.agencyId && !row.deletedAt,
@@ -8437,7 +8438,7 @@ export class LocalApi implements ComplyraApi {
           "Adopt your signature before saving a progress note. A printed name is not a signature.",
         );
       }
-      summaryBefore = existing.summary;
+      fallPartsBefore = this.noteFallPartsOf(existing);
       existing.noteDate = input.noteDate;
       existing.shift = shift;
       existing.beginTime = beginTime;
@@ -8532,11 +8533,7 @@ export class LocalApi implements ComplyraApi {
       noteDate: input.noteDate,
       shift,
     });
-    this.checkNoteForFall(
-      session,
-      note,
-      summaryBefore !== null && saysFallWithInjury(note.summary) && !saysFallWithInjury(summaryBefore),
-    );
+    this.checkNoteForFall(session, note, fallPartsBefore);
     await persistMeta(this.store);
     return note.id;
   }
@@ -15923,18 +15920,29 @@ export class LocalApi implements ComplyraApi {
   }
 
   // ----- T791: a fall with an injury in a shift note asks for a report -----
-  // Demo mirror of 20261225180000_t791_fall_report_prompts.sql.
+  // Demo mirror of 20261225180000_t791_fall_report_prompts.sql and
+  // 20261226100000_t791_fall_prompt_followups.sql.
 
   private fallPromptsOf() {
     return (this.store.db.fallPrompts ??= []);
   }
 
-  /** private.check_note_for_fall */
-  private checkNoteForFall(session: SessionUser, note: ShiftNote, newWording: boolean) {
-    const comments = this.store.db.shiftNoteScores.filter((s) => s.noteId === note.id).map((s) => s.comment);
-    if (!saysFallWithInjury([note.summary, ...comments].join("\n"))) return;
+  private noteFallPartsOf(note: Pick<ShiftNote, "id" | "summary">): string[] {
+    return noteFallParts(note.summary, this.store.db.shiftNoteScores.filter((s) => s.noteId === note.id));
+  }
+
+  /** private.forget_unsaid_falls, then private.check_note_for_fall */
+  private checkNoteForFall(session: SessionUser, note: ShiftNote, partsBefore: string[]) {
     const prompts = this.fallPromptsOf();
-    if (prompts.some((p) => p.noteId === note.id && (p.status !== "dismissed" || !newWording))) return;
+    const parts = this.noteFallPartsOf(note);
+    const own = prompts.filter((p) => p.noteId === note.id);
+    // Set aside by an older version of the demo: it answered what was there.
+    for (const p of own) {
+      if (p.status === "dismissed") p.saidWhenDismissed = (p.saidWhenDismissed ?? partsBefore).filter((part) => partsBefore.includes(part));
+    }
+    if (parts.length === 0 || own.some((p) => p.status !== "dismissed")) return;
+    const answered = own.flatMap((p) => p.saidWhenDismissed ?? []);
+    if (parts.every((part) => answered.includes(part))) return;
     const waiting = prompts.some(
       (p) => p.individualId === note.individualId && p.status === "open" && sameFallDay(p.noteDate, note.noteDate),
     );
@@ -15988,9 +15996,10 @@ export class LocalApi implements ComplyraApi {
           ...(kind === "overdue" && author ? [author.userId] : []),
         ];
     const day = new Date(`${prompt.noteDate.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const timezone = this.store.db.agencies.find((row) => row.id === prompt.agencyId)?.timezone;
     const [title, body] = {
       needed: ["Event report needed: a fall with an injury",
-        `a shift note for ${day} says this person fell and was hurt. File an event report by ${formatGerDue(prompt.dueAt)}, or say why one is not needed.`],
+        `a shift note for ${day} says this person fell and was hurt. File an event report by ${fallPromptDue(prompt.dueAt, timezone)}, or say why one is not needed.`],
       overdue: ["Event report overdue: a fall with an injury",
         `a shift note for ${day} says this person fell and was hurt. No event report has been submitted.`],
       dismissed: ["A fall was marked as not needing an event report",
@@ -16053,7 +16062,11 @@ export class LocalApi implements ComplyraApi {
     const text = reason.trim();
     if (!text) throw new Error(FALL_DISMISS_NEEDS_REASON);
     if (text.length > FALL_DISMISS_REASON_MAX) throw new Error(`Reasons are limited to ${FALL_DISMISS_REASON_MAX} characters.`);
-    Object.assign(prompt, { status: "dismissed", dismissReason: text, dismissedByName: session.fullName });
+    const note = this.store.db.shiftNotes.find((row) => row.id === prompt.noteId);
+    Object.assign(prompt, {
+      status: "dismissed", dismissReason: text, dismissedByName: session.fullName,
+      saidWhenDismissed: note ? this.noteFallPartsOf(note) : [],
+    });
     log(this.store, session, "fall_prompt.dismissed",
       "A fall in a shift note was marked as not needing an event report. The reason is on the reminder.",
       "fall_prompt", prompt.id);
