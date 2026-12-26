@@ -37,6 +37,14 @@ export function needsHomePicked(view: string): boolean {
   return !NOT_HOUSE_SCOPED.has(view);
 }
 
+/**
+ * Screens that ask for the home themselves, at their own address, so the
+ * home picker does not stand in front of them.
+ */
+export function asksForItsHome(view: string): boolean {
+  return view === "eventreports";
+}
+
 /** Where the subheader's back button goes. */
 export function phoneParentOf(view: string): "home" | "health" | "hub" {
   if (view === "mar") return "health";

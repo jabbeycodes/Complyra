@@ -75,7 +75,7 @@ import { centralNowHhmm } from "./mar";
 import { startAtTop } from "../../navigation/scrollPlace";
 import { taskHouseSuffix } from "./taskText";
 import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
-import { needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
+import { asksForItsHome, needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
 import { canSeeMeds } from "../../data/chart";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
@@ -86,6 +86,7 @@ import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
 import MobileEventReports from "./MobileEventReports";
+import MobileHomePicker from "./MobileHomePicker";
 import MobileMessages from "./MobileMessages";
 import { eventReportNoticeId, messageNoticeThreadId, notificationDestination } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
@@ -341,7 +342,7 @@ export default function MobileShell({
       ? "messages"
       : openOnSchedule
         ? "scheduling"
-        : arrivedAt && (!needsHomePicked(arrivedAt) || scopedSite)
+        : arrivedAt && (!needsHomePicked(arrivedAt) || asksForItsHome(arrivedAt) || scopedSite)
           ? arrivedAt
           : (sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
             ? "sites"
@@ -351,7 +352,6 @@ export default function MobileShell({
   const afterPick = useRef(view === "sites" ? arrivedAt : null);
   const homeReady = useRef(Boolean(scopedSite));
   homeReady.current = Boolean(scopedSite);
-  const [siteQuery, setSiteQuery] = useState("");
   const [ispPersonId, setIspPersonId] = useState<string | null>(null);
   const [spendingPersonId, setSpendingPersonId] = useState<string | null>(
     null,
@@ -486,7 +486,7 @@ export default function MobileShell({
       const named = parseRouteHash(hash)?.shellView;
       if (!named && hash !== homeHashRef.current) return;
       let next = readRoutedViewRef.current() ?? "home";
-      if (next !== "home" && needsHomePicked(next) && !homeReady.current) {
+      if (next !== "home" && needsHomePicked(next) && !asksForItsHome(next) && !homeReady.current) {
         afterPick.current = next;
         next = "sites";
       }
@@ -663,17 +663,7 @@ export default function MobileShell({
     { query: noticeQuery, unreadOnly },
   );
 
-  const filteredSites = useMemo(() => {
-    const q = siteQuery.trim().toLowerCase();
-    if (!q) return sites;
-    return sites.filter(
-      (site) =>
-        site.name.toLowerCase().includes(q) ||
-        session.agencyName.toLowerCase().includes(q),
-    );
-  }, [sites, siteQuery, session.agencyName]);
-
-  const pickSite = (id: string) => {
+  const rememberSite = (id: string) => {
     setSiteId(id);
     setSchedPickId(null);
     try {
@@ -681,6 +671,9 @@ export default function MobileShell({
     } catch {
       // Storage unavailable (private mode) — the pick still applies.
     }
+  };
+  const pickSite = (id: string) => {
+    rememberSite(id);
     setView(afterPick.current ?? "home");
   };
 
@@ -1125,45 +1118,12 @@ export default function MobileShell({
             <p className="msh-section-note">
               Everything in the mobile view is scoped to the home you pick.
             </p>
-            {sites.length > 6 && (
-              <label className="msh-search">
-                <Search size={18} aria-hidden="true" />
-                <input
-                  type="search"
-                  value={siteQuery}
-                  onChange={(event) => setSiteQuery(event.target.value)}
-                  placeholder="Search homes"
-                  aria-label="Search homes"
-                />
-              </label>
-            )}
-            <div className="msh-list">
-              {filteredSites.map((site) => (
-                <button
-                  key={site.id}
-                  type="button"
-                  className="msh-row"
-                  onClick={() => pickSite(site.id)}
-                >
-                  <span className="msh-tile-icon" aria-hidden="true">
-                    <House size={22} />
-                  </span>
-                  <span className="msh-row-main">
-                    <strong>{site.name}</strong>
-                    <small>
-                      {session.agencyName} · {site.program}
-                    </small>
-                    <small>{site.address}</small>
-                  </span>
-                  {scopedSite?.id === site.id && (
-                    <span className="msh-current">Current home</span>
-                  )}
-                </button>
-              ))}
-              {filteredSites.length === 0 && (
-                <p className="msh-empty">No homes match your search.</p>
-              )}
-            </div>
+            <MobileHomePicker
+              sites={sites}
+              agencyName={session.agencyName}
+              currentId={scopedSite?.id ?? null}
+              onPick={pickSite}
+            />
           </div>
         )}
 
@@ -1306,6 +1266,24 @@ export default function MobileShell({
             siteName={scopedSite.name}
             people={people}
           />
+        )}
+
+        {/* #604 follow-up: the same screen asks for the home when none is
+            picked, so its address, its name and its More row stay put. */}
+        {view === "eventreports" && !scopedSite && (
+          <div>
+            <h3 className="msh-pass-title">Pick a home to see its event reports</h3>
+            <MobileHomePicker
+              sites={sites}
+              agencyName={session.agencyName}
+              currentId={null}
+              onPick={(id) => {
+                rememberSite(id);
+                // The list may have been scrolled; the reports open at their top.
+                startAtTop();
+              }}
+            />
+          </div>
         )}
 
         {view === "messages" && (
