@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(18);
+select plan(25);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -37,6 +37,19 @@ insert into document_extractions(id,agency_id,upload_id,extracted_data) values
   '{"order_date":"2026-09-22","physician":{"name":"Dr. Test","signature_present":true}}'),
  ('a5000000-0000-0000-0000-0000000000a3','a0000000-0000-0000-0000-0000000000a1','a4000000-0000-0000-0000-0000000000a3',
   '{"order_date":"2026-09-22","physician":{"name":"Dr. Test","signature_present":false}}');
+-- Annual orders whose extraction carries no usable signature fact
+-- (PR #319: unknown must fail closed, never advance the renewal).
+insert into document_uploads(id,agency_id,individual_id,site_id,document_type,original_filename,storage_path,status) values
+ ('a4000000-0000-0000-0000-0000000000a4','a0000000-0000-0000-0000-0000000000a1','e0000000-0000-0000-0000-0000000000a1','c0000000-0000-0000-0000-0000000000a1','annual_physician_order','nofact.pdf','fixture/nofact.pdf','extracted'),
+ ('a4000000-0000-0000-0000-0000000000a5','a0000000-0000-0000-0000-0000000000a1','e0000000-0000-0000-0000-0000000000a1','c0000000-0000-0000-0000-0000000000a1','annual_physician_order','nullfact.pdf','fixture/nullfact.pdf','extracted'),
+ ('a4000000-0000-0000-0000-0000000000a6','a0000000-0000-0000-0000-0000000000a1','e0000000-0000-0000-0000-0000000000a1','c0000000-0000-0000-0000-0000000000a1','annual_physician_order','nophys.pdf','fixture/nophys.pdf','extracted');
+insert into document_extractions(id,agency_id,upload_id,extracted_data) values
+ ('a5000000-0000-0000-0000-0000000000a7','a0000000-0000-0000-0000-0000000000a1','a4000000-0000-0000-0000-0000000000a4',
+  '{"order_date":"2026-10-05","physician":{"name":"Dr. Test"}}'),
+ ('a5000000-0000-0000-0000-0000000000a8','a0000000-0000-0000-0000-0000000000a1','a4000000-0000-0000-0000-0000000000a5',
+  '{"order_date":"2026-10-05","physician":{"name":"Dr. Test","signature_present":null}}'),
+ ('a5000000-0000-0000-0000-0000000000a9','a0000000-0000-0000-0000-0000000000a1','a4000000-0000-0000-0000-0000000000a6',
+  '{"order_date":"2026-10-05"}');
 insert into document_trackable_items(id,agency_id,extraction_id,item_type,title,detail,status) values
  ('a6000000-0000-0000-0000-0000000000a1','a0000000-0000-0000-0000-0000000000a1','a5000000-0000-0000-0000-0000000000a1','physician_order','Wheelchair','{"description":"Wheelchair","category":"equipment"}','approved'),
  ('a6000000-0000-0000-0000-0000000000a2','a0000000-0000-0000-0000-0000000000a1','a5000000-0000-0000-0000-0000000000a1','physician_order','Vinyl gloves','{"description":"Vinyl gloves","category":"supply"}','approved'),
@@ -72,8 +85,19 @@ select is((select p.status || '/' || p.plan_year || '/' || t.frequency || '/' ||
 -- Approving a signed annual order advances the renewal; unsigned does not.
 select lives_ok($$select approve_extraction('a4000000-0000-0000-0000-0000000000a2')$$,'Signed annual order approves');
 select is((select last_uploaded_on::text || '/' || next_due_on::text from clinical_renewals where individual_id='e0000000-0000-0000-0000-0000000000a1' and kind='physician_orders'),'2026-09-22/2027-09-22','Signed order restarts the 12-month cycle from the order date');
+select is((select count(*)::int from clinical_renewals where individual_id='e0000000-0000-0000-0000-0000000000a2' and kind='physician_orders'),0,'Person A''s signed order does not touch Person B''s renewal');
 select lives_ok($$select approve_extraction('a4000000-0000-0000-0000-0000000000a3')$$,'Unsigned annual order approves');
 select is((select count(*)::int from clinical_renewals where individual_id='e0000000-0000-0000-0000-0000000000a2' and kind='physician_orders' and last_evidence_kind='physician_orders'),0,'Unsigned order does not advance the renewal');
+
+-- Unknown signature status fails closed (PR #319): an extractor that
+-- omits signature_present, reports it null, or omits the physician
+-- object entirely must leave the renewal exactly where it was.
+select lives_ok($$select approve_extraction('a4000000-0000-0000-0000-0000000000a4')$$,'Annual order with no signature fact approves');
+select is((select last_uploaded_on::text from clinical_renewals where individual_id='e0000000-0000-0000-0000-0000000000a1' and kind='physician_orders'),'2026-09-22','Absent signature_present does not advance the renewal');
+select lives_ok($$select approve_extraction('a4000000-0000-0000-0000-0000000000a5')$$,'Annual order with null signature fact approves');
+select is((select last_uploaded_on::text from clinical_renewals where individual_id='e0000000-0000-0000-0000-0000000000a1' and kind='physician_orders'),'2026-09-22','Null signature_present does not advance the renewal');
+select lives_ok($$select approve_extraction('a4000000-0000-0000-0000-0000000000a6')$$,'Annual order with no physician object approves');
+select is((select last_uploaded_on::text from clinical_renewals where individual_id='e0000000-0000-0000-0000-0000000000a1' and kind='physician_orders'),'2026-09-22','Missing physician object does not advance the renewal');
 
 -- Discontinuing an equipment order stops its monthly check.
 select lives_ok($$select discontinue_physician_order((select id from individual_physician_orders where description='Wheelchair'),'No longer used')$$,'Manager discontinues an order');

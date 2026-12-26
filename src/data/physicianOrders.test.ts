@@ -145,6 +145,40 @@ test("an unsigned annual order does not move the renewal", async () => {
   assert.deepEqual(after, before);
 });
 
+test("an annual order with no signature fact does not move the renewal", async () => {
+  const { s, api, individual, upload, extraction } = await setup("annual_physician_order");
+  const before = structuredClone(
+    s.db.clinicalRenewals.find((r) => r.individualId === individual.id && r.kind === "physician_orders"),
+  );
+  extraction.extractedData = {
+    order_date: "2026-09-22",
+    orders: [],
+    physician: { name: "Dr. Test" },
+  } as typeof extraction.extractedData;
+  await api.approveDocumentExtraction(upload.id);
+  const after = s.db.clinicalRenewals.find(
+    (r) => r.individualId === individual.id && r.kind === "physician_orders",
+  );
+  assert.deepEqual(after, before);
+});
+
+test("an annual order with a null signature fact does not move the renewal", async () => {
+  const { s, api, individual, upload, extraction } = await setup("annual_physician_order");
+  const before = structuredClone(
+    s.db.clinicalRenewals.find((r) => r.individualId === individual.id && r.kind === "physician_orders"),
+  );
+  extraction.extractedData = {
+    order_date: "2026-09-22",
+    orders: [],
+    physician: { name: "Dr. Test", signature_present: null },
+  };
+  await api.approveDocumentExtraction(upload.id);
+  const after = s.db.clinicalRenewals.find(
+    (r) => r.individualId === individual.id && r.kind === "physician_orders",
+  );
+  assert.deepEqual(after, before);
+});
+
 test("discontinuing an equipment order stops its monthly check", async () => {
   const { s, api, individual } = await setup();
   const line = await api.addPhysicianOrder({
