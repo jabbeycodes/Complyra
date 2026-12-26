@@ -121,6 +121,10 @@ for (const [name, view, viewport] of [
     await page.setViewportSize(viewport);
     const { dialog, document } = await preview(page, view, textPdf(6));
     await expect(dialog.getByText("6 pages")).toBeVisible();
+    // The label comes with the file; the sheets follow once the room for them
+    // is measured. Scrolled before that, there is nothing to scroll and the
+    // last page is never reached.
+    await expect(document.locator(".pdf-page")).toHaveCount(6);
     await document.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await expect(page.locator(".pdf-page").last()).toContainText("Sheet 6");
     await expect(page.locator(".pdf-page").last().locator("canvas")).toBeInViewport();

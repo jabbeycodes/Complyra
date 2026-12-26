@@ -151,7 +151,12 @@ test("a discrepancy notice opens the home it is about, on a phone and at a desk"
   await expect(page.getByRole("heading", { name: "1 open discrepancy" })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  // Let the phone shell come up first. It stamps the current history entry as
+  // it opens, and a goto() at that moment can return on that stamp instead of
+  // on its own address; the reload then came back to the count, not to Home.
+  await homePickerShown(page);
   await page.goto("/#/overview");
+  await expect(page).toHaveURL(/#\/overview$/);
   await page.reload();
   if (await homePickerShown(page)) await page.getByRole("button", { name: /Cedar House/ }).first().click();
   await page.getByRole("button", { name: /^Notifications/ }).first().click();
