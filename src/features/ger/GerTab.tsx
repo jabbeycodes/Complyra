@@ -151,6 +151,7 @@ export default function GerTab({
   onReportGone?: () => void;
 }) {
   const { api, session, workspace } = useData();
+  const agencyTimezone = session?.agencyIdentity?.timezone;
   const [reports, setReports] = useState<GerReport[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -227,7 +228,7 @@ export default function GerTab({
   const handoffView = handoff && handoff.id === selected?.id ? handoff.view : null;
   const handoffFailed = handoff !== null && handoff.id === selected?.id && !handoff.view;
   const toldAbout = useGerOverdueNotices(reports);
-  const appNotices = handoffView ? gerNoticeLines(handoffView) : [];
+  const appNotices = handoffView ? gerNoticeLines(handoffView, agencyTimezone) : [];
 
   // T663: opened from a notice or a link, the report itself takes focus, so
   // a screen reader starts at the event instead of the top of the app.
@@ -288,7 +289,7 @@ export default function GerTab({
   if (!session) return null;
 
   const overdue = selected ? gerOverdueKinds(selected) : [];
-  const told = handoffView ? gerToldText(overdue, handoffView.notices) : null;
+  const told = handoffView ? gerToldText(overdue, handoffView.notices, agencyTimezone) : null;
   const missing = selected && selected.status !== "approved" ? gerMissingDetails(selected) : [];
   // Whoever reported an event cannot approve or close it.
   const isReporter = selected !== null && isGerReporter(selected, session);
@@ -732,7 +733,7 @@ export default function GerTab({
             <dd>
               {GER_STATUS_LABELS[selected.status]}
               {selected.reviewedAt
-                ? `${reviewer ? ` by ${reviewer}` : ""}, ${formatGerDue(selected.reviewedAt)}`
+                ? `${reviewer ? ` by ${reviewer}` : ""}, ${formatGerDue(selected.reviewedAt, agencyTimezone)}`
                 : ""}
               {selected.reviewNote ? ` — ${selected.reviewNote}` : ""}
             </dd>
@@ -740,7 +741,7 @@ export default function GerTab({
               <Fragment key={deadline.kind}>
                 <dt>{deadline.label} due</dt>
                 <dd>
-                  {formatGerDue(deadline.dueAt)} · {GER_DEADLINE_STATE[deadline.state]}
+                  {formatGerDue(deadline.dueAt, agencyTimezone)} · {GER_DEADLINE_STATE[deadline.state]}
                 </dd>
               </Fragment>
             ))}

@@ -15860,10 +15860,14 @@ export class LocalApi implements ComplyraApi {
     );
   }
 
+  private agencyTimezone(agencyId: string): string | undefined {
+    return this.store.db.agencies.find((row) => row.id === agencyId)?.timezone;
+  }
+
   /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline per person. */
   private queueGerDeadlineNotifications(session: SessionUser, report: GerReport) {
     for (const deadline of gerDeadlines(report)) {
-      if (deadline.state === "overdue") this.notifyGerDeadline(session, report, deadline.kind, formatGerDue(deadline.dueAt), `incident.deadline:${report.id}:${deadline.kind}:`);
+      if (deadline.state === "overdue") this.notifyGerDeadline(session, report, deadline.kind, formatGerDue(deadline.dueAt, this.agencyTimezone(report.agencyId)), `incident.deadline:${report.id}:${deadline.kind}:`);
     }
   }
 
@@ -19956,7 +19960,7 @@ export class LocalApi implements ComplyraApi {
     if (!result.added) return;
     this.saveLatenessBook(agencyId, book);
     const dispute =
-      rules.disputeWindowDays > 0 ? ` You can dispute it until ${formatPointDate(result.disputeUntil)}.` : "";
+      rules.disputeWindowDays > 0 ? ` You can dispute it until ${formatPointDate(result.disputeUntil, this.agencyTimezone(agencyId))}.` : "";
     this.notifyLateness(
       agencyId,
       input.userId,

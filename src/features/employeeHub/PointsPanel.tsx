@@ -218,6 +218,7 @@ export function PointsPanel({
   }
 
   const me = session.userId;
+  const agencyTimezone = session.agencyIdentity?.timezone;
   const isAuditor = session.roleKey === "auditor";
   const nameOf = (userId: string) =>
     ledger.balances.find((row) => row.userId === userId)?.name ?? staffNames?.get(userId) ?? "Staff member";
@@ -266,10 +267,10 @@ export function PointsPanel({
             </span>
           </span>
           <span className="hub-item-sub">
-            {formatPointDate(entry.occurredAt)}
+            {formatPointDate(entry.occurredAt, agencyTimezone)}
             {state ? ` · ${state}` : ""}
             {entry.userId === me && canDispute(entry, new Date())
-              ? ` · Dispute by ${formatPointDate(entry.disputeUntil)}`
+              ? ` · Dispute by ${formatPointDate(entry.disputeUntil, agencyTimezone)}`
               : ""}
           </span>
           {open === `dispute:${entry.id}` && (
@@ -310,7 +311,7 @@ export function PointsPanel({
         <div className="hub-item-main">
           <span className="hub-item-title">{nameOf(row.userId)} · Write-up due</span>
           <span className="hub-item-sub">
-            Reached {signed(row.balance)} on {formatPointDate(row.flaggedAt)} · Next level: {suggested}
+            Reached {signed(row.balance)} on {formatPointDate(row.flaggedAt, agencyTimezone)} · Next level: {suggested}
             {disputed ? " · Has an open dispute" : ""}
           </span>
           {open === `issue:${row.id}` && (

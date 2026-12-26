@@ -21,8 +21,8 @@ import type { Membership, StaffAssignment } from "./types";
 
 type VisitTimes = Pick<Appointment, "startsOn" | "startTime" | "endTime" | "timezone">;
 
-/** " Mountain time" for a visit outside Central; Central is the everyday clock and goes unsaid. */
-function zoneSuffix(timezone: string): string {
+/** " Mountain time" for a time outside Central; Central is the everyday clock and goes unsaid. */
+export function zoneSuffix(timezone: string): string {
   if (!timezone || timezone === DEFAULT_APPOINTMENT_TIMEZONE) return "";
   return ` ${AGENCY_TIMEZONES.find((zone) => zone.value === timezone)?.label ?? timezone}`;
 }

@@ -156,11 +156,11 @@ test("the report offers program managers, records who was told, and refuses peop
   await api.updateGerResolution(report.id, { assignedManagerUserId: pm.userId, investigationNotes: "Started." });
   const told = store.db.notifications!.filter((n) => n.entityId === report.id && n.title === "Event follow-up assigned to you");
   assert.deepEqual(told.map((n) => n.userId), [pm.userId], "told once, not on every save");
-  const lines = gerNoticeLines(await api.getGerHandoff(report.id));
+  const lines = gerNoticeLines(await api.getGerHandoff(report.id), null);
   assert.ok(lines.some((line) => /^Assigned by .+: Melissa Grant told /.test(line)), lines.join(" | "));
 
   await api.updateGerResolution(report.id, { assignedManagerUserId: null });
-  assert.ok(gerNoticeLines(await api.getGerHandoff(report.id)).some((line) => /^Put back to unassigned/.test(line)));
+  assert.ok(gerNoticeLines(await api.getGerHandoff(report.id), null).some((line) => /^Put back to unassigned/.test(line)));
 });
 
 test("a DSP who did not write the report cannot read its handoff", async () => {
