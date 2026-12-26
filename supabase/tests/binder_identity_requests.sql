@@ -1,6 +1,7 @@
 -- T779: HR asks a staff member for an identity document in the app, and no
--- identity link outlives the person's account. Proves: only a certificate
--- manager in the same agency can ask; a request is for one active person and
+-- identity link outlives the person's account. Proves: only the seats that
+-- verify binder documents (certificate managers, administrators, HR) in the
+-- same agency can ask; a request is for one active person and
 -- one identity item, expires, can be cancelled, and closes when the file
 -- arrives; the notice reaches only that person and carries no secret; the
 -- records cannot be written around the functions; and deactivating someone,
@@ -8,7 +9,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(47);
+select plan(67);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -16,7 +17,7 @@ insert into agencies (id, name, agency_code, state_code, status) values
  ('f7790000-0000-0000-0000-000000000002','Other agency','T779OTHER-MO','MO','active');
 insert into auth.users(id,email,encrypted_password)
 select ('f7790000-0000-0000-0000-0000000000' || n)::uuid, 't779-' || n || '@example.invalid', 'hash'
-from unnest(array['11','12','13','14','15','16']) n;
+from unnest(array['11','12','13','14','15','16','17','18','19']) n;
 update profiles p set must_change_password=false, home_agency_id=v.agency::uuid, full_name=v.name, username=v.username
 from (values
  ('f7790000-0000-0000-0000-000000000011','f7790000-0000-0000-0000-000000000001','Test Worker','t779.worker'),
@@ -24,7 +25,10 @@ from (values
  ('f7790000-0000-0000-0000-000000000013','f7790000-0000-0000-0000-000000000001','Second Worker','t779.second'),
  ('f7790000-0000-0000-0000-000000000014','f7790000-0000-0000-0000-000000000002','Other HR','t779.other'),
  ('f7790000-0000-0000-0000-000000000015','f7790000-0000-0000-0000-000000000001','Test Admin','t779.admin'),
- ('f7790000-0000-0000-0000-000000000016','f7790000-0000-0000-0000-000000000001','Not Started','t779.pending')
+ ('f7790000-0000-0000-0000-000000000016','f7790000-0000-0000-0000-000000000001','Not Started','t779.pending'),
+ ('f7790000-0000-0000-0000-000000000017','f7790000-0000-0000-0000-000000000001','House Manager','t779.manager'),
+ ('f7790000-0000-0000-0000-000000000018','f7790000-0000-0000-0000-000000000001','Test Auditor','t779.auditor'),
+ ('f7790000-0000-0000-0000-000000000019','f7790000-0000-0000-0000-000000000002','Other Admin','t779.otheradmin')
 ) v(id, agency, name, username) where p.id = v.id::uuid;
 update profiles set active=false where id='f7790000-0000-0000-0000-000000000016';
 insert into memberships(agency_id,user_id,role,role_key) values
@@ -33,10 +37,13 @@ insert into memberships(agency_id,user_id,role,role_key) values
  ('f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000013','dsp','dsp'),
  ('f7790000-0000-0000-0000-000000000002','f7790000-0000-0000-0000-000000000014','hr','hr'),
  ('f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000015','administrator','administrator'),
- ('f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000016','dsp','dsp');
+ ('f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000016','dsp','dsp'),
+ ('f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000017','manager','house_manager'),
+ ('f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000018','auditor','auditor'),
+ ('f7790000-0000-0000-0000-000000000002','f7790000-0000-0000-0000-000000000019','administrator','administrator');
 insert into auth.sessions(id,user_id)
 select ('f7790000-0000-0000-0000-0000000001' || n)::uuid, ('f7790000-0000-0000-0000-0000000000' || n)::uuid
-from unnest(array['11','12','13','14','15']) n;
+from unnest(array['11','12','13','14','15','17','18','19']) n;
 insert into hr_binders(id,agency_id,staff_id,sections) values
  ('f7790000-0000-0000-0000-0000000000b1','f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000011','[]');
 
@@ -87,6 +94,9 @@ reset role;
 set local role anon;
 select ok(candidate_intake_public(repeat('b',64)) is null, 'Coming back does not bring the old link back');
 reset role;
+-- Deactivating ended their session, so they sign in again.
+delete from auth.sessions where user_id='f7790000-0000-0000-0000-000000000013';
+insert into auth.sessions(id,user_id) values ('f7790000-0000-0000-0000-000000000113','f7790000-0000-0000-0000-000000000013');
 
 -- 2. Who may ask, and whom.
 select pg_temp.act_as('11'); set local role authenticated;
@@ -113,6 +123,7 @@ reset role;
 select ok(exists(select 1 from audit_events where action='binder.document_requested'
   and target_id=current_setting('test.req')::uuid and detail='Test HR asked Test Worker for their driver''s license.'), 'Asking is in Activity');
 select pg_temp.act_as('13'); set local role authenticated;
+select ok(private.has_agency('f7790000-0000-0000-0000-000000000001'), 'A colleague is signed in');
 select is((select count(*)::int from hr_binder_requests), 0, 'A colleague cannot see the request');
 reset role; select pg_temp.act_as('14'); set local role authenticated;
 select is((select count(*)::int from hr_binder_requests), 0, 'Nor can another agency');
@@ -145,6 +156,44 @@ select ok((select read_at is not null from notifications where entity_id=current
 reset role; select pg_temp.act_as('12'); set local role authenticated;
 select throws_ok($$select pg_temp.ask('11','drivers-license')$$, '23505', null, 'A copy already on file is not asked for');
 select throws_ok($$select public.cancel_binder_request(current_setting('test.req2')::uuid)$$, 'P0001', null, 'An answered request cannot be cancelled');
+
+-- 4b. Administrators ask too. They do not hold certificates.manage by default,
+-- yet they verify and return these same copies, and most agencies have nobody
+-- in the HR seat. Their certificate access does not change.
+reset role; select pg_temp.act_as('15'); set local role authenticated;
+select ok(not private.has_permission('f7790000-0000-0000-0000-000000000001','certificates.manage'),
+  'An administrator does not hold certificates.manage by default');
+select lives_ok($$select set_config('test.admin', pg_temp.ask('13','drivers-license')::text, true)$$, 'An administrator asks a staff member');
+select results_eq($$select requested_by_name, expires_at - requested_at from hr_binder_requests where id=current_setting('test.admin')::uuid$$,
+  $$values ('Test Admin', interval '7 days')$$, 'The administrator sees the request, open for 7 days');
+select throws_ok($$select pg_temp.ask('15','drivers-license')$$, '22023', null, 'An administrator does not ask themselves');
+select throws_ok($$insert into hr_binder_requests(agency_id,staff_id,item_key,requested_by,requested_by_name)
+  values ('f7790000-0000-0000-0000-000000000001','f7790000-0000-0000-0000-000000000013','i9-employment-eligibility','f7790000-0000-0000-0000-000000000015','X')$$,
+  '42501', null, 'Nor writes around the function');
+reset role; select pg_temp.act_as('13'); set local role authenticated;
+select results_eq($$select title, deep_link, entity_id from notifications where type='document.requested'$$,
+  $$select 'HR needs your driver''s license'::text, '/hub/binder'::text, current_setting('test.admin')$$, 'The person gets the same notice, with no token');
+reset role; select pg_temp.act_as('17'); set local role authenticated;
+select ok(private.has_permission('f7790000-0000-0000-0000-000000000001','hub.view_team'), 'A house manager holds team access');
+select throws_ok($$select pg_temp.ask('11','i9-employment-eligibility')$$, '42501', null, 'But cannot ask');
+select is((select count(*)::int from hr_binder_requests), 0, 'Nor see requests');
+select throws_ok($$select public.cancel_binder_request(current_setting('test.admin')::uuid)$$, '42501', null, 'Nor cancel one');
+reset role; select pg_temp.act_as('18'); set local role authenticated;
+select throws_ok($$select pg_temp.ask('11','i9-employment-eligibility')$$, '42501', null, 'An auditor cannot ask');
+select throws_ok($$select public.cancel_binder_request(current_setting('test.admin')::uuid)$$, '42501', null, 'Nor cancel');
+reset role; select pg_temp.act_as('19'); set local role authenticated;
+select throws_ok($$select pg_temp.ask('11','i9-employment-eligibility')$$, '42501', null, 'Another agency''s administrator cannot ask');
+select is((select count(*)::int from hr_binder_requests), 0, 'Nor see requests');
+select throws_ok($$select public.cancel_binder_request(current_setting('test.admin')::uuid)$$, '42501', null, 'Nor cancel one');
+reset role; select pg_temp.act_as('15'); set local role authenticated;
+select lives_ok($$select public.cancel_binder_request(current_setting('test.admin')::uuid)$$, 'The administrator cancels');
+reset role;
+select is((select count(*)::int from notifications where entity_id=current_setting('test.admin')), 0, 'And the notice is taken back');
+select pg_temp.act_as('12'); set local role authenticated;
+select lives_ok($$select set_config('test.hr', pg_temp.ask('13','drivers-license')::text, true)$$, 'HR asks the same person');
+reset role; select pg_temp.act_as('15'); set local role authenticated;
+select lives_ok($$select public.cancel_binder_request(current_setting('test.hr')::uuid)$$, 'An administrator can cancel HR''s request');
+reset role; select pg_temp.act_as('12'); set local role authenticated;
 
 -- 5. Expired requests, and requests to someone who leaves.
 select lives_ok($$select set_config('test.req3', pg_temp.ask('11','i9-employment-eligibility')::text, true)$$, 'HR asks for the I-9 documents');

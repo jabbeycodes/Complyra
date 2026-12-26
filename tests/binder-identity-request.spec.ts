@@ -123,3 +123,60 @@ test("HR asks, the notice opens the person's binder on a phone, and the upload c
   await expect(i9).toContainText("i9.pdf", { timeout: 30_000 });
   await expect(i9.getByRole("button", { name: /Ask in the app|Cancel request/ })).toHaveCount(0);
 });
+
+/**
+ * The retest of T779 signed in as the administrator, who does not hold
+ * certificates.manage by default, and found no way to ask.
+ */
+test("an administrator asks for both identity documents and cancels", async ({ page }) => {
+  await signIn(page, "sarah.mitchell");
+  await useView(page, "desktop");
+  await go(page, "#/hub/binder");
+  const binder = page.getByRole("region", { name: "New hire binder" });
+  await binder.getByLabel("Staff member").selectOption({ label: "Casey Adams" });
+  const i9 = binder.locator(".hub-list-item", { hasText: "Form I-9 and its identity documents" });
+  const ask = i9.getByRole("button", { name: "Ask in the app for the Form I-9 documents" });
+  await expect(ask).toBeVisible({ timeout: 30_000 });
+  expect((await ask.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await i9.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${shots}/t779-admin-can-ask.png` });
+  await ask.click();
+  await expect(i9).toContainText("waiting for Casey Adams");
+  await i9.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${shots}/t779-admin-asked.png` });
+
+  // The same rows at phone width.
+  await page.setViewportSize(PHONE);
+  await i9.scrollIntoViewIfNeeded();
+  const cancel = i9.getByRole("button", { name: /^Cancel request/ });
+  await expect(cancel).toBeVisible();
+  expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await cancel.click({ trial: true }); // The menu has slid away after the resize.
+  await page.screenshot({ path: `${shots}/t779-admin-phone-asked.png` });
+  await cancel.click();
+  await expect(ask).toBeVisible();
+  await i9.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${shots}/t779-admin-phone-can-ask.png` });
+
+  // The driver's license row offers it whenever no current copy is on file.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const license = binder.locator(".hub-list-item", { hasText: "Driver's license copy" });
+  const staff = await binder.getByLabel("Staff member").locator("option").allTextContents();
+  let found = false;
+  for (const name of staff.filter((label) => !label.includes("(you)"))) {
+    await binder.getByLabel("Staff member").selectOption({ label: name });
+    await expect(binder.getByText(`${name}'s new hire file.`)).toBeVisible();
+    await expect(license).toBeVisible({ timeout: 30_000 });
+    const button = license.getByRole("button", { name: "Ask in the app for the driver’s license" });
+    if (await button.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
+      found = true;
+      await button.click();
+      await expect(license).toContainText(`waiting for ${name}`);
+      await license.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${shots}/t779-admin-license-asked.png` });
+      break;
+    }
+  }
+  expect(found).toBe(true);
+});

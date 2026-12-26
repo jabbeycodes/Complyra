@@ -9,9 +9,9 @@
  *  - Self: the signed-in staff member sees their own binder, uploads
  *    their documents, and jumps off to sign acknowledgments.
  *  - Team: viewers with hub.view_team (plus HR and auditors) can pick
- *    any staff member. Verification (verify / return with a note) is
- *    gated on certificates.manage — the same gate certificate writes
- *    use. Auditors are read-only: no upload, verify, or edit controls.
+ *    any staff member. Verifying, returning and asking for a copy follow
+ *    actsAsBinderHr (certificates.manage, administrators, HR). Auditors
+ *    are read-only: no upload, verify, or edit controls.
  */
 import { openExternal } from "../../mobile/native";
 import { openBlob } from "../../data/openFile";
@@ -47,6 +47,7 @@ import { binderFile } from "./binderPrint";
 import { DocumentRequestSummary, ShareLinkBox } from "../candidates/CandidateRecord";
 import { binderRequestField, useBinderRequests } from "./useBinderRequests";
 import { BinderAsk, useBinderAsks } from "./BinderAsk";
+import { actsAsBinderHr } from "./binderHr";
 import { misfiledCopyFor, walletCapableItem } from "./binderIdentity";
 import {
   canEditObtainedDate,
@@ -98,14 +99,8 @@ export function BinderTab({
     hasPermission(session, "hub.view_team") ||
     session.roleKey === "hr" ||
     isAuditor;
-  // Verification is gated to HR/admin, mirroring the certificate model:
-  // the certificates.manage permission (HR by default, grantable) plus
-  // the agency administrator and HR roles themselves.
-  const canVerify =
-    !isAuditor &&
-    (hasPermission(session, "certificates.manage") ||
-      session.roleKey === "administrator" ||
-      session.roleKey === "hr");
+  // One rule for verifying, returning and asking, so they cannot drift apart.
+  const canVerify = actsAsBinderHr(session);
   const canReadCerts =
     hasPermission(session, "certificates.manage") ||
     hasPermission(session, "hr.view_staff");
@@ -150,7 +145,7 @@ export function BinderTab({
   // T779: in-app requests, for every staff member.
   const asks = useBinderAsks(store, subjectId, reloadKey);
   const askMode = isSelf ? "self" as const
-    : !readOnly && hasPermission(session, "certificates.manage") ? "hr" as const : null;
+    : canVerify ? "hr" as const : null;
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
