@@ -46,6 +46,7 @@ import BinderDonut from "./BinderDonut";
 import { binderFile } from "./binderPrint";
 import { DocumentRequestSummary, ShareLinkBox } from "../candidates/CandidateRecord";
 import { binderRequestField, useBinderRequests } from "./useBinderRequests";
+import { BinderAsk, useBinderAsks } from "./BinderAsk";
 import { misfiledCopyFor, walletCapableItem } from "./binderIdentity";
 import {
   canEditObtainedDate,
@@ -146,6 +147,10 @@ export function BinderTab({
   const [reloadKey, setReloadKey] = useState(0);
   // T569: secure-link requests for identity rows (HR, hires from Candidate intake).
   const requests = useBinderRequests(session, subjectId);
+  // T779: in-app requests, for every staff member.
+  const asks = useBinderAsks(store, subjectId, reloadKey);
+  const askMode = isSelf ? "self" as const
+    : !readOnly && hasPermission(session, "certificates.manage") ? "hr" as const : null;
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -536,9 +541,9 @@ export function BinderTab({
         )}
       </div>
 
-      {(error || requests.error) && (
+      {(error || asks.error || requests.error) && (
         <div className="hub-error" role="alert">
-          {error || requests.error}
+          {error || asks.error || requests.error}
         </div>
       )}
       {notice && (
@@ -633,6 +638,9 @@ export function BinderTab({
                           </span>
                         ) : null;
                       })()}
+                      {askMode && (
+                        <BinderAsk row={row} asks={asks} mode={askMode} staffName={subject.fullName} />
+                      )}
                       {renderRequest(row)}
                       {row.document && (
                         <span className="hub-item-sub">
