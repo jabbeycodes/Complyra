@@ -17,7 +17,9 @@
  * guards) come from ./hr, owned by the domain workstream.
  */
 import { plainHubReads } from "./plainReads";
+import { plainText } from "./plainText";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
+import { evaluatePunchGeofence, type PunchLocationInput } from "./geofence";
 import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
 import { zonedWallTimeMs } from "./dueItems";
@@ -582,8 +584,13 @@ export interface HrStore {
   shiftSiteNames?(siteIds: string[]): Promise<Map<string, string>>;
   /* Time clock */
   listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]>;
-  clockIn(note?: string): Promise<HrPunch>;
-  clockOut(note?: string): Promise<HrPunch>;
+  /**
+   * D71: location is the fix read at the punch moment (preparePunchLocation).
+   * The hosted database decides with it (private.enforce_punch_geofence);
+   * the local store mirrors that decision against location.houses.
+   */
+  clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch>;
+  clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch>;
   /* Punch corrections */
   listPunchCorrections(scope: { staffId?: string }): Promise<HrPunchCorrection[]>;
   requestPunchCorrection(
@@ -1120,7 +1127,39 @@ function mapPunch(r: Record<string, unknown>): HrPunch {
     createdBy: r.created_by == null ? undefined : String(r.created_by),
     editedBy: r.edited_by == null ? undefined : String(r.edited_by),
     editedAt: r.edited_at == null ? undefined : String(r.edited_at),
+    /* D71 GPS clock-in (absent on older select lists). */
+    ...(Array.isArray(r.exception_flags) ? { exceptionFlags: (r.exception_flags as unknown[]).map(String) } : {}),
+    ...(r.punch_lat != null ? { punchLat: Number(r.punch_lat) } : {}),
+    ...(r.punch_lng != null ? { punchLng: Number(r.punch_lng) } : {}),
+    ...(r.accuracy_m != null ? { accuracyM: Number(r.accuracy_m) } : {}),
+    ...(r.distance_m != null ? { distanceM: Number(r.distance_m) } : {}),
+    ...(r.geofence_site_id != null ? { geofenceSiteId: String(r.geofence_site_id) } : {}),
+    ...(r.location_mock === true ? { locationMock: true } : {}),
   };
+}
+
+/**
+ * D71: the location columns of a self phone / web punch insert. Only the
+ * fix the phone reported — distance_m, geofence_site_id and the location
+ * flags are the database's (the trigger overwrites anything sent).
+ */
+export function punchLocationColumns(location?: PunchLocationInput): Record<string, unknown> {
+  const fix = location?.fix ?? null;
+  if (!fix) return {};
+  return {
+    punch_lat: fix.lat,
+    punch_lng: fix.lng,
+    accuracy_m: fix.accuracyM,
+    location_mock: fix.mock === true,
+  };
+}
+
+/** D71: the error a write gets when the location columns are not deployed yet. */
+export function isMissingLocationColumn(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  const text = String(error.message ?? "");
+  const namesColumn = /punch_lat|punch_lng|accuracy_m|location_mock/.test(text);
+  return namesColumn && (error.code === "PGRST204" || error.code === "42703" || /column/i.test(text));
 }
 
 function mapCorrection(r: Record<string, unknown>): HrPunchCorrection {
@@ -1225,6 +1264,8 @@ function mapDerivedTimeException(r: Record<string, unknown>): DerivedTimeExcepti
     shiftEndsAt: str(r.shift_ends_at),
     workedMinutes: num(r.worked_minutes),
     scheduledMinutes: num(r.scheduled_minutes),
+    // D71: on location rows only.
+    ...("distance_m" in r ? { distanceM: num(r.distance_m), punchKind: str(r.punch_kind) as HrPunch["kind"] | null } : {}),
   };
 }
 
@@ -1627,6 +1668,18 @@ function mapStaffingPattern(r: Record<string, unknown>): HrStaffingPattern {
 
 function throwIf(error: { message: string } | null, what: string): void {
   if (error) throw new Error(`${what}: ${error.message}`);
+}
+
+/**
+ * A self punch the database refused with words written for the person
+ * (P0001 — e.g. D71's "You look about 0.4 miles from Maple House. Clock in
+ * when you arrive at the house.") is shown as is, with no prefix. Only
+ * formatting tags in the house name are dropped (T728).
+ */
+export function throwPunchRefusal(error: { message: string; code?: string } | null, what: string): void {
+  if (!error) return;
+  if (error.code === "P0001" && error.message) throw new Error(plainText(error.message).replace(/ ([.,])/g, "$1"));
+  throwIf(error, what);
 }
 
 /**
@@ -2322,7 +2375,26 @@ export class SupabaseHrStore implements HrStore {
     );
   }
 
-  async clockIn(note?: string): Promise<HrPunch> {
+  /**
+   * D71: insert a self phone / web punch with the fix read at the punch
+   * moment; the database decides (hr_punches_b_geofence). Migrations are
+   * applied to the hosted database separately from the app deploy, so if the
+   * location columns do not exist yet (PostgREST PGRST204 / Postgres 42703)
+   * the punch is retried without them — clock-in keeps working exactly as
+   * before until the migration lands.
+   */
+  private async insertSelfPunch(
+    row: Record<string, unknown>,
+    location?: PunchLocationInput,
+  ): Promise<{ data: unknown; error: { message: string; code?: string } | null }> {
+    const located = punchLocationColumns(location);
+    const first = await this.client.from("hr_punches").insert({ ...row, ...located }).select().single();
+    if (!first.error || Object.keys(located).length === 0) return first;
+    if (!isMissingLocationColumn(first.error)) return first;
+    return this.client.from("hr_punches").insert(row).select().single();
+  }
+
+  async clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrant("in");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
@@ -2330,9 +2402,8 @@ export class SupabaseHrStore implements HrStore {
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when already clocked in.
     validateClockIn(todays, nowIso());
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2344,14 +2415,14 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-      })
-      .select()
-      .single();
-    throwIf(error, "Could not clock in");
+      },
+      location,
+    );
+    throwPunchRefusal(error, "Could not clock in");
     return mapPunch(data as Record<string, unknown>);
   }
 
-  async clockOut(note?: string): Promise<HrPunch> {
+  async clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrant("out");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
@@ -2359,9 +2430,8 @@ export class SupabaseHrStore implements HrStore {
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when nothing is open.
     validateClockOut(todays);
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2373,10 +2443,10 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-      })
-      .select()
-      .single();
-    throwIf(error, "Could not clock out");
+      },
+      location,
+    );
+    throwPunchRefusal(error, "Could not clock out");
     return mapPunch(data as Record<string, unknown>);
   }
 
@@ -6083,6 +6153,27 @@ function describeLocalPunch(kind: HrPunch["kind"], iso: string): string {
   return `${label} at ${when}`;
 }
 
+/**
+ * D71: the local mirror of private.enforce_punch_geofence for a self phone
+ * punch — throws the same plain refusal, or returns the location fields the
+ * database would store. Without location.houses (the local API provides
+ * them) there is nothing to judge: today's behaviour.
+ */
+function localGeofence(kind: "in" | "out", location?: PunchLocationInput): Partial<HrPunch> {
+  const fix = location?.fix ?? null;
+  const base: Partial<HrPunch> = fix
+    ? { punchLat: fix.lat, punchLng: fix.lng, accuracyM: fix.accuracyM, locationMock: fix.mock === true }
+    : {};
+  const decision = evaluatePunchGeofence({ kind, fix, houses: location?.houses ?? [] });
+  if (decision.outcome === "refuse") throw new Error(decision.message);
+  return {
+    ...base,
+    distanceM: decision.distanceM,
+    geofenceSiteId: decision.geofenceSiteId,
+    exceptionFlags: decision.flags,
+  };
+}
+
 class LocalHrStore implements HrStore {
   private memory: LocalBucket | null = null;
 
@@ -6479,15 +6570,17 @@ class LocalHrStore implements HrStore {
     );
   }
 
-  async clockIn(note?: string): Promise<HrPunch> {
+  async clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("in");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
     const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockIn(todays, nowIso());
+    const located = localGeofence("in", location);
     return this.mutate((b) => {
       const punch: HrPunch = {
+        ...located,
         id: newId(),
         agencyId: this.agencyId,
         siteId: null,
@@ -6507,15 +6600,17 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  async clockOut(note?: string): Promise<HrPunch> {
+  async clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("out");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
     const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockOut(todays);
+    const located = localGeofence("out", location);
     return this.mutate((b) => {
       const punch: HrPunch = {
+        ...located,
         id: newId(),
         agencyId: this.agencyId,
         siteId: null,

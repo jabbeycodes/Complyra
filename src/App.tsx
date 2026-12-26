@@ -148,6 +148,7 @@ import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import HouseGpsPinSettings from "./features/settings/HouseGpsPinSettings";
 import { seesHousePhoneClock } from "./data/housePhoneClock";
 import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
@@ -3632,6 +3633,8 @@ function WorkspaceApp() {
                         )}
                         {/* D64 ripple: offered only to holders of timeclock.manage_remote_punch. */}
                         {seesHousePhoneClock(session) && <HousePhoneClockSettings onSaved={notify} />}
+                        {/* D71 GPS clock-in: the house pin, same permission as the phone clock switch. */}
+                        {seesHousePhoneClock(session) && <HouseGpsPinSettings onSaved={notify} />}
                       </>
                     ),
                     personal: (

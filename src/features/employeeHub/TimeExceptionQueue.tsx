@@ -562,7 +562,7 @@ export function TimeExceptionQueue({
                   <span className="hub-item-sub">
                     {fmtDate(row.workDate)} · {siteNameOf(row.siteId, row.siteName)} · Reason code {info.reasonCode}
                   </span>
-                  <span className="hub-exc-detail">{describeTimeException(row)}</span>
+                  <span className="hub-exc-detail">{describeTimeException({ ...row, siteName: row.siteId ? siteNameOf(row.siteId, row.siteName) : null })}</span>
                   {row.status === "pending" && <span className="hub-item-sub">{info.help}</span>}
                   {isOpen && mode === "history" && <HistoryList entries={row.history} />}
                   {isOpen && (mode === "ack" || mode === "deny" || mode === "approve") && (

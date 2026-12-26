@@ -298,6 +298,14 @@ import {
   resolvePunchAccess,
 } from "./kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
+import { punchLocationWords, type ClockLocationRequirement } from "../../data/geofence";
+import {
+  CLOCK_LOCATION_EXPLAINER,
+  missingLocationNote,
+  preparePunchLocation,
+  type PositionReader,
+} from "../../data/punchLocationCapture";
+import { useClockLocationNeeded } from "./useClockLocationNeeded";
 import "./employeeHub.css";
 
 export interface HubStaffEntry {
@@ -787,6 +795,11 @@ export function EmployeeHubShell({
     () => (api ? () => api.phoneClockAllowed() : undefined),
     [api],
   );
+  // D71: does the next punch need a location (every house pinned + locked)?
+  const clockLocationCheck = useMemo(
+    () => (api ? () => api.clockLocationRequirement() : undefined),
+    [api],
+  );
   // HR owns Attendance / Timecards / Payroll by role (founder decision
   // 2026-10-31), independent of stored template keys — the render and
   // badge gates below use the same helper as the tab registry's roleAny.
@@ -1054,6 +1067,7 @@ export function EmployeeHubShell({
             store={store}
             onChanged={refresh}
             phoneClockAllowed={phoneClockCheck}
+            clockLocation={clockLocationCheck}
             onLateClockIn={onLateClockIn}
           />
         </TabsPanel>
@@ -1163,6 +1177,7 @@ export function EmployeeHubShell({
             session={session}
             store={store}
             staffList={staffList}
+            sites={sites}
             onChanged={refresh}
             focusStaffId={timecardFocusId}
           />
@@ -2036,6 +2051,8 @@ export function TimeClockTab({
   onChanged,
   initialGrant,
   phoneClockAllowed,
+  clockLocation,
+  readLocation,
   onLateClockIn,
 }: {
   session: SessionUser;
@@ -2045,6 +2062,10 @@ export function TimeClockTab({
   initialGrant?: "allowed" | "denied" | "house_off";
   /** House phone clock: false when the person's home has it turned off. */
   phoneClockAllowed?: () => Promise<boolean>;
+  /** D71 GPS clock-in: does the punch need a location? */
+  clockLocation?: () => Promise<ClockLocationRequirement>;
+  /** Test seam: how the phone's position is read (default: the device). */
+  readLocation?: PositionReader;
   onLateClockIn?: (input: {
     staffId: string;
     scheduledStart: string;
@@ -2115,13 +2136,25 @@ export function TimeClockTab({
   const view = selfClockView(punches);
   const clockedIn = view.clockedIn;
 
+  const [locating, setLocating] = useState(false);
+  // D71: said after a punch that saved without a location.
+  const [locationNote, setLocationNote] = useState<string | null>(null);
+  const asksLocation = useClockLocationNeeded(clockLocation);
+
   const act = async (kind: "in" | "out") => {
     setBusy(true);
     setError("");
+    setLocationNote(null);
     try {
+      // D71: read the location at the punch moment, only when a house asks
+      // for it. No location never stops the punch; the database decides.
+      setLocating(Boolean(clockLocation));
+      const prepared = await preparePunchLocation({ requirement: clockLocation, read: readLocation });
+      setLocating(false);
       if (kind === "in") {
-        const punch = await store.clockIn();
+        const punch = await store.clockIn(undefined, prepared.location);
         setRingPunchId(punch.id);
+        setLocationNote(missingLocationNote("in", prepared.status, punch));
         if (onLateClockIn) {
           try {
             const day = punchDayRange();
@@ -2145,12 +2178,17 @@ export function TimeClockTab({
             // The punch is already saved. A missing schedule must not undo it.
           }
         }
-      } else setRingPunchId((await store.clockOut()).id);
+      } else {
+        const punch = await store.clockOut(undefined, prepared.location);
+        setRingPunchId(punch.id);
+        setLocationNote(missingLocationNote("out", prepared.status, punch));
+      }
       onChanged();
       load();
     } catch (err) {
       setError(errMessage(err, kind === "in" ? "Could not clock in." : "Could not clock out."));
     } finally {
+      setLocating(false);
       setBusy(false);
     }
   };
@@ -2194,8 +2232,14 @@ export function TimeClockTab({
           onClick={() => act(clockedIn ? "out" : "in")}
         >
           <Clock size={28} aria-hidden="true" />
-          {busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
+          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
         </button>
+      )}
+      {locationNote ? (
+        <p className="hub-clock-note" role="status">{locationNote}</p>
+      ) : (
+        asksLocation &&
+        (grant === "allowed" || grant === "unknown") && <p className="hub-sub">{CLOCK_LOCATION_EXPLAINER}</p>
       )}
       <h3 style={{ margin: "20px 0 8px" }}>Today's punches</h3>
       {loading ? (
@@ -4939,6 +4983,14 @@ function AttendanceTab({
                             .map((p) => `${p.kind === "in" ? "In" : "Out"} ${fmtTime(p.punchedAt)}`)
                             .join(" · ")}
                     </span>
+                    {punches.map((p) => {
+                      const where = punchLocationWords(p, sites.find((x) => x.id === p.geofenceSiteId)?.name);
+                      return where ? (
+                        <span className="hub-item-sub" key={p.id}>
+                          {p.kind === "in" ? "In" : p.kind === "out" ? "Out" : "Transfer"} {fmtTime(p.punchedAt)}: {where}
+                        </span>
+                      ) : null;
+                    })}
                   </div>
                   {last && (
                     <span className={statusClass(last.kind === "in" ? "submitted" : "complete")}>
@@ -4961,12 +5013,14 @@ function TimecardsTab({
   session,
   store,
   staffList,
+  sites,
   onChanged,
   focusStaffId = null,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
+  sites: HubSite[];
   onChanged: () => void;
   /** The exception queue's "Fix on the timecard": open this person's card. */
   focusStaffId?: string | null;
@@ -5305,6 +5359,7 @@ function TimecardsTab({
               store={store}
               staffId={staffId}
               staffLabel={staffName(staffList, staffId)}
+              siteNameOf={(id) => sites.find((x) => x.id === id)?.name ?? null}
               punches={punches}
               readOnlyReason={
                 isOwn

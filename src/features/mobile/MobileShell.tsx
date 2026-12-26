@@ -629,6 +629,8 @@ export default function MobileShell({
     [session.agencyId, session.userId],
   );
   const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
+  // D71: does the next punch need a location (every house pinned + locked)?
+  const clockLocationCheck = useCallback(() => api.clockLocationRequirement(), [api]);
 
   // Houses the Scheduling board may show this viewer — the desktop
   // page's own scoping (an HM's houses; PM/admin every house).
@@ -1387,6 +1389,7 @@ export default function MobileShell({
             session={session}
             sites={workspace.sites}
             phoneClockAllowed={phoneClockCheck}
+            clockLocation={clockLocationCheck}
           />
         )}
 

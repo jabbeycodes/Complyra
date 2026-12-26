@@ -26,6 +26,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos of documents and records to attach to Complyrer.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>ComplyRer checks your location only when you clock in or out, to confirm you are at the house.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictate your shift note. Speech is turned into text on this phone; the audio never leaves it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

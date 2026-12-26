@@ -986,6 +986,17 @@ button.msh-site-chip:active,
   cursor: pointer;
 }
 
+/* A plain note by an action (not an error, not an empty list). */
+.msh-note {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-paper-2);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
 .msh-chip-button {
   min-height: var(--tap-min);
   padding: 8px 16px;

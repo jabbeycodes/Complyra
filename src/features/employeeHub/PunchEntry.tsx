@@ -9,6 +9,7 @@
  *   or edits one. Each change is stamped with who made it and when, and the
  *   original time stays in the correction ledger.
  */
+import { punchLocationWords } from "../../data/geofence";
 import { useEffect, useState } from "react";
 import { Check, Clock, Pencil, Plus, Send, X } from "lucide-react";
 import { AppSelect } from "../../components/AppSelect";
@@ -283,6 +284,7 @@ export function ManagerPunchPanel({
   store,
   staffId,
   staffLabel,
+  siteNameOf,
   punches,
   readOnlyReason,
   onSaved,
@@ -290,6 +292,8 @@ export function ManagerPunchPanel({
   store: HrStore;
   staffId: string;
   staffLabel: string;
+  /** Names the house a phone punch was checked against. */
+  siteNameOf?: (siteId: string | null) => string | null;
   punches: HrPunch[];
   /** Set when this reviewer cannot change the time (own card, exported, ...). */
   readOnlyReason?: string | null;
@@ -309,6 +313,8 @@ export function ManagerPunchPanel({
     setEditingId(null);
     setError("");
   }, [staffId]);
+
+  const locationWords = (p: HrPunch) => punchLocationWords(p, siteNameOf?.(p.geofenceSiteId ?? null));
 
   const startAdd = () => {
     setEditingId("new");
@@ -374,6 +380,7 @@ export function ManagerPunchPanel({
                 ) : p.source === "manager" ? (
                   <span className="hub-item-sub">Added by a manager</span>
                 ) : null}
+                {locationWords(p) && <span className="hub-item-sub">{locationWords(p)}</span>}
               </div>
               {!readOnlyReason && p.kind !== "transfer" && (
                 <button className="hub-btn" disabled={busy} onClick={() => startEdit(p)}>

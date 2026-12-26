@@ -372,6 +372,10 @@ verify_jwt = true
 [functions.delete-account]
 verify_jwt = true
 
+# D71: address -> house pin lookup (US Census geocoder); signed-in callers only.
+[functions.geocode-address]
+verify_jwt = true
+
 # DOC-LINK-1: identity-class binder documents stream only to a verified
 # caller whose binder read access RLS confirms. No signed URLs, ever.
 [functions.binder-document-download]
