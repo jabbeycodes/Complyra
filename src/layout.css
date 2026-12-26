@@ -162,6 +162,13 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 .hub-table-scroll:not(.is-matrix) {
   container-type: inline-size;
 }
+/* The shift note's three short columns still read at the chart's half-width
+   desktop column, so there it stays a table; phones stack it. */
+@media (min-width: 721px) {
+  .isp-note-card .table-scroll {
+    container-type: normal;
+  }
+}
 /* A table that has less room than its columns need becomes one block per
    row: the first cell is the title, the others read "label  value". The
    labels come from the table's own header (narrowLayout.ts). The roles
@@ -751,6 +758,10 @@ main .checkbox-row input[type="checkbox"],
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
+}
+/* A reason that does not fit beside the badge goes under it, whole words. */
+.app-shell.mobile-context table[data-stack] .readiness-verdict-block.is-compact {
+  flex-wrap: wrap;
 }
 /* A desktop table column is too narrow for the reason on one line; it wraps.
    Stacked phone rows keep the single line (tests/narrow-layout.spec.ts). */
