@@ -6398,6 +6398,13 @@ th {
   flex-wrap: wrap;
   gap: 8px;
 }
+/* A form opened from a row of buttons takes a row of its own; beside a button
+   it stretched the button to its height. The column sizes to the fields, so
+   they stay as wide as they were (compare .message-rename). */
+.chart-actions > .renewal-upload {
+  flex: 1 1 100%;
+  grid-template-columns: fit-content(100%);
+}
 /* Issue #75 alone-time editor + #76 MAR check-off cards. */
 .alone-time-card,
 .mar-card {
