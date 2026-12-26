@@ -5421,6 +5421,11 @@ th {
   background: var(--color-status-missing-bg);
   border-radius: var(--radius-card);
 }
+/* The session ended on its own: information, not an error. */
+.login-split .login-session-ended {
+  color: var(--color-ink);
+  background: var(--color-status-due-bg);
+}
 .login-split .login-error > svg,
 .login-split .login-status > svg {
   flex-shrink: 0;

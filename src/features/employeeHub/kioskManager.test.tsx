@@ -422,6 +422,9 @@ describe("PunchRulesConfig", () => {
     assert.ok(html.includes("for payroll only"), "rounding scope summary");
     assert.ok(html.includes("within 5 minutes of a shift start"), "grace summary");
     assert.ok(html.includes("30 minutes after their shift end"), "auto-clock-out summary");
+    // T640: the summary never claims an automatic clock-out that nothing performs.
+    assert.ok(html.includes("Nobody is clocked out automatically"), "no false auto-clock-out claim");
+    assert.ok(!html.includes("are clocked out automatically"), "no false auto-clock-out claim");
     assert.ok(html.includes("scoring 90 or higher"), "auto-approval summary");
   });
 
@@ -433,7 +436,7 @@ describe("PunchRulesConfig", () => {
       autoApprovalScoreThreshold: 0,
     });
     assert.ok(summary.includes("not rounded"));
-    assert.ok(summary.includes("Automatic clock-out is off"));
+    assert.ok(summary.includes("The still-clocked-in alert is off"));
     assert.ok(summary.includes("No timecard auto-approvals"));
   });
 

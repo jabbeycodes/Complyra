@@ -2199,6 +2199,125 @@ button.hub-chip:focus-visible {
   cursor: pointer;
 }
 
+/* A pay period: its dates and buttons share the first line; the lock / export
+   step, the reopen form and the timecards each get a full line under it. */
+@media (min-width: 641px) {
+  .payroll-period {
+    flex-wrap: wrap;
+  }
+  .payroll-period > .hub-item-main {
+    flex: 1 1 320px;
+  }
+  .payroll-period > :not(.hub-item-main, .hub-row) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+/* T638: the pay-period lock / export step. */
+.payroll-close {
+  margin-top: 12px;
+  border-style: solid;
+  background: var(--color-sheet);
+}
+.payroll-close h3 {
+  margin: 0;
+}
+.payroll-close-ok,
+.payroll-close-warn,
+.payroll-close-blockers li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  line-height: 1.45;
+}
+.payroll-close-ok {
+  color: var(--color-status-good);
+  background: var(--color-status-good-bg);
+  border-radius: var(--radius-chip);
+  padding: 12px 14px;
+}
+.payroll-close-ok svg,
+.payroll-close-warn svg,
+.payroll-close-blockers li svg {
+  flex: none;
+  margin-top: 2px;
+}
+.payroll-close-blockers {
+  display: grid;
+  gap: 10px;
+  background: var(--color-status-due-bg);
+  border-radius: var(--radius-chip);
+  padding: 12px 14px;
+}
+.payroll-close-blockers p {
+  margin: 0;
+}
+.payroll-close-blockers ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-ink);
+}
+.payroll-close-blockers li svg,
+.payroll-close-warn svg {
+  color: var(--color-status-due);
+}
+.payroll-close-blockers textarea {
+  width: 100%;
+  min-height: 72px;
+}
+.payroll-close-summary {
+  display: grid;
+  gap: 8px;
+}
+.payroll-close-summary p {
+  margin: 0;
+}
+.payroll-close-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.payroll-close-leftout {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.payroll-rules {
+  margin: 0 0 16px;
+}
+.payroll-close summary,
+.payroll-rules summary {
+  min-height: var(--tap-min);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.payroll-rules ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+@media (max-width: 480px) {
+  .payroll-close .hub-form-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .payroll-close .hub-form-actions .hub-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
 /* T650: why an open shift can or cannot be taken. Icon + words. */
 .open-shift-why,
 .open-shift-pointer,
