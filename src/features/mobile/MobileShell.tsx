@@ -75,7 +75,7 @@ import { centralNowHhmm } from "./mar";
 import { startAtTop } from "../../navigation/scrollPlace";
 import { taskHouseSuffix } from "./taskText";
 import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
-import { asksForItsHome, needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
+import { homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
 import { canSeeMeds } from "../../data/chart";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
@@ -259,8 +259,9 @@ export default function MobileShell({
    * Where the platform bottom navigation (on the desktop-layout pages)
    * asked the shell to open. Read once at mount — the shell remounts on
    * every return from a deep-linked page, so a fresh intent always lands
-   * on a fresh mount. The home picker still wins when a multi-home user
-   * has no remembered home: nothing is scoped until a home is picked.
+   * on a fresh mount. A house-scoped screen asks for its own home when none
+   * is picked; for the rest, the home picker still comes first for a
+   * multi-home user with no remembered home.
    */
   startView?: ShellView;
   /**
@@ -327,31 +328,28 @@ export default function MobileShell({
   // T658: the screen the address names (#/health, #/time-clock, …), when
   // this person's own tiles offer it. Read from the address itself, so a
   // link, a reload, a new tab and Back all open the same screen.
+  const viewer = { tiles: tiles.map((tile) => tile.id), canSeeMeds: canSeeMeds(session.roleKey) };
   const readRoutedView = (): ShellView | null => {
     const named = parseRouteHash(window.location.hash)?.shellView;
-    return named &&
-      phoneViewAllowed(named, { tiles: tiles.map((tile) => tile.id), canSeeMeds: canSeeMeds(session.roleKey) })
-      ? (named as ShellView)
-      : null;
+    return named && phoneViewAllowed(named, viewer) ? (named as ShellView) : null;
   };
   const readRoutedViewRef = useRef(readRoutedView);
   readRoutedViewRef.current = readRoutedView;
-  const [arrivedAt] = useState(readRoutedView);
+  // A house-scoped screen opened from a full page's More sheet, or restored
+  // by a reload or Back, asks for its home itself like a linked one does.
+  const startAsks =
+    startView && homeAskFor(startView) && phoneViewOffered(startView, viewer) ? startView : null;
   const [view, setView] = useState<ShellView>(() =>
     messagesRouted
       ? "messages"
       : openOnSchedule
         ? "scheduling"
-        : arrivedAt && (!needsHomePicked(arrivedAt) || asksForItsHome(arrivedAt) || scopedSite)
-          ? arrivedAt
-          : (sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
+        : (readRoutedView() ??
+          startAsks ??
+          ((sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
             ? "sites"
-            : (startView ?? "home"),
+            : (startView ?? "home"))),
   );
-  // T658: a house-scoped link still asks for the home first, then opens.
-  const afterPick = useRef(view === "sites" ? arrivedAt : null);
-  const homeReady = useRef(Boolean(scopedSite));
-  homeReady.current = Boolean(scopedSite);
   const [ispPersonId, setIspPersonId] = useState<string | null>(null);
   const [spendingPersonId, setSpendingPersonId] = useState<string | null>(
     null,
@@ -485,14 +483,10 @@ export default function MobileShell({
       const hash = window.location.hash;
       const named = parseRouteHash(hash)?.shellView;
       if (!named && hash !== homeHashRef.current) return;
-      let next = readRoutedViewRef.current() ?? "home";
-      if (next !== "home" && needsHomePicked(next) && !asksForItsHome(next) && !homeReady.current) {
-        afterPick.current = next;
-        next = "sites";
-      }
+      const next = readRoutedViewRef.current() ?? "home";
       setMenuOpen(false);
       if (next === viewRef.current) {
-        const address = next === "home" || next === "sites" ? homeHashRef.current : hash;
+        const address = next === "home" ? homeHashRef.current : hash;
         window.history.replaceState({ mobileView: next }, "", address);
       } else setView(next);
     };
@@ -576,7 +570,6 @@ export default function MobileShell({
       setHomeRefreshKey((key) => key + 1);
     }
     previousView.current = view;
-    if (view !== "sites") afterPick.current = null;
     if (view !== "people") setPeopleSearchFocus(false);
   }, [view]);
 
@@ -674,8 +667,9 @@ export default function MobileShell({
   };
   const pickSite = (id: string) => {
     rememberSite(id);
-    setView(afterPick.current ?? "home");
+    setView("home");
   };
+  const homeAsk = scopedSite ? null : homeAskFor(view);
 
   const openTile = (id: MobileTileId) => {
     switch (id) {
@@ -839,7 +833,7 @@ export default function MobileShell({
   }
 
   return (
-    <div className={`msh-shell${view === "mar" ? " with-mar-tabs" : ""}`}>
+    <div className={`msh-shell${view === "mar" && scopedSite ? " with-mar-tabs" : ""}`}>
       <header className="msh-header">
         {/* The agency leads; Complyrer is the small mark beside it
             (founder, 2026-12-05). A logo usually carries the agency's
@@ -1268,18 +1262,18 @@ export default function MobileShell({
           />
         )}
 
-        {/* #604 follow-up: the same screen asks for the home when none is
-            picked, so its address, its name and its More row stay put. */}
-        {view === "eventreports" && !scopedSite && (
+        {/* #604/#608 follow-up: a house-scoped screen asks for its home when
+            none is picked, so its address, its name and its row stay put. */}
+        {homeAsk && (
           <div>
-            <h3 className="msh-pass-title">Pick a home to see its event reports</h3>
+            <h3 className="msh-pass-title">{homeAsk}</h3>
             <MobileHomePicker
               sites={sites}
               agencyName={session.agencyName}
               currentId={null}
               onPick={(id) => {
                 rememberSite(id);
-                // The list may have been scrolled; the reports open at their top.
+                // The list may have been scrolled; the screen opens at its top.
                 startAtTop();
               }}
             />
@@ -1436,7 +1430,7 @@ export default function MobileShell({
           </div>
         )}
 
-        {view === "people" && (
+        {view === "people" && scopedSite && (
           <>
             <MobilePeopleList
               people={people}

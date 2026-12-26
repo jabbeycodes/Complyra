@@ -148,7 +148,7 @@ test("T658: a house link asks for the home first, then opens", async ({ page }) 
   await page.setViewportSize(PHONE);
   await page.goto("/#/health");
   await fillSignIn(page, "sarah.mitchell");
-  await expect(page.getByText("Select your home")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: "Pick a home to see its health records" })).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: /Cedar House/ }).click();
   await expect(title(page)).toHaveText("Health");
   await expect(page).toHaveURL(/#\/health$/);
