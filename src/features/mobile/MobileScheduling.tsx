@@ -31,6 +31,7 @@ import MobileSheet from "./MobileSheet";
 import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
 import { useMinuteClock } from "../scheduling/useMinuteClock";
 import {
+  TimeOffConflictError,
   notesWithPublishOverride,
   publishReadiness,
   shiftHasEnded,
@@ -46,6 +47,7 @@ import { shiftNotesForDisplay, unreadChecksMessage } from "../coverage/scheduleC
 import { UnreadChecksNotice } from "../scheduling/UnreadChecksNotice";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
+  PHONE_TIME_OFF_REFUSAL,
   PICK_GROUP_LABELS,
   accountabilityLine,
   noOpenShiftsText,
@@ -347,7 +349,7 @@ export default function MobileScheduling({
       );
       await load(siteId, weekStart);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the assignment.");
+      setError(err instanceof TimeOffConflictError ? PHONE_TIME_OFF_REFUSAL : err instanceof Error ? err.message : "Could not save the assignment.");
     } finally {
       setBusy(false);
     }

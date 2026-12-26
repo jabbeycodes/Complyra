@@ -239,6 +239,8 @@ import {
   SHIFT_FOCUS_EVENT,
   PastShiftError,
   ShiftOverlapError,
+  TimeOffConflictError,
+  approvedTimeOffDuring,
   findShiftOverlaps,
   notesWithPublishOverride,
   overlapMessage,
@@ -250,9 +252,11 @@ import {
   shiftIsPast,
   takeShiftFocus,
   shiftWhen,
+  timeOffForShift,
   weekPublishState,
   type OverlapShift,
   type PublishHoldKind,
+  type TimeOffSpan,
 } from "../../data/shiftSafeguards";
 import { outsideHouseNote, shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
 import {
@@ -3923,7 +3927,9 @@ function TeamScheduleTab({
   // T585: every house's shifts around this week, for the overlap check.
   // Null = could not be read; the database still refuses an overlap.
   const [agencyShifts, setAgencyShifts] = useState<HrShift[] | null>(null);
-  const [timeOff, setTimeOff] = useState<HrTimeOffRequest[]>([]);
+  // Approved time off, plus any the database refused a save for because
+  // this person may not read it (another house's request).
+  const [timeOff, setTimeOff] = useState<TimeOffSpan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // T589-style save feedback: what just happened, in words.
@@ -4124,7 +4130,23 @@ function TeamScheduleTab({
       ? outsideNoteFor(form.staffId || null, form.siteId || null)
       : null;
 
+  // Approved time off: asked for a draft too, as the database does. A reason
+  // already written for the same person and time still stands.
+  const formSameTime = Boolean(
+    editing && formSpan &&
+      Date.parse(formSpan.startsAt) === Date.parse(editing.startsAt) &&
+      Date.parse(formSpan.endsAt) === Date.parse(editing.endsAt),
+  );
+  const formSamePerson = editing?.staffId === form.staffId;
+  const formTimeOff = Boolean(
+    !correcting && formSpan && form.staffId && form.status !== "cancelled" &&
+      !(formSamePerson && formSameTime &&
+        (editing?.timeOffReason || (form.siteId === (editing?.siteId ?? "") && form.status === editing?.status))) &&
+      approvedTimeOffDuring(timeOff, form.staffId, formSpan),
+  );
+
   const formPublishHold: PublishHoldKind[] = [
+    ...(formTimeOff ? (["time_off"] as const) : []),
     ...(formOutsideNote ? (["outside"] as const) : []),
     ...(formUnchecked ? (["unchecked"] as const) : formNotReady.length > 0 ? (["not_ready"] as const) : []),
   ];
@@ -4198,6 +4220,10 @@ function TeamScheduleTab({
       setError(`${shiftWhen(startsAtIso, endsAtIso)} has already started. Choose today or a later day.`);
       return;
     }
+    if (formTimeOff && !publishReason.trim()) {
+      setError(`${assigneeName} has approved time off then. Write the reason they are working it, or choose someone else.`);
+      return;
+    }
     if (!correcting && formOutsideNote && !publishReason.trim()) {
       setError(`${assigneeName}: ${formOutsideNote} Save it as a draft, or write the reason.`);
       return;
@@ -4232,6 +4258,7 @@ function TeamScheduleTab({
         status: form.status,
         notes,
         ...(correctsRecord ? { correctionReason: publishReason.trim() } : {}),
+        ...(formTimeOff ? { timeOffReason: publishReason.trim() } : {}),
       };
       if (editing) await store.updateShift(editing.id, input);
       else await store.createShift(input);
@@ -4253,8 +4280,11 @@ function TeamScheduleTab({
       setEditing(null);
       load();
     } catch (err) {
+      if (err instanceof TimeOffConflictError && !correcting) {
+        setTimeOff((rows) => [...rows, timeOffForShift(form.staffId, span)]);
+      }
       setError(
-        err instanceof ShiftOverlapError
+        err instanceof ShiftOverlapError || err instanceof TimeOffConflictError
           ? err.message.replace(/^This person/, assigneeName)
           : errMessage(err, "Could not save the shift."),
       );
@@ -4300,6 +4330,7 @@ function TeamScheduleTab({
     notReady: notReadyMap,
     nameOf: (id) => staffName(staffList, id),
     outsideNote: (shift) => outsideNoteFor(shift.staffId, shift.siteId),
+    timeOff,
   });
   const publishDrafts = async ({ overrideIds, reason }: { overrideIds: string[]; reason: string }) => {
     setBusy(true);
@@ -4314,6 +4345,10 @@ function TeamScheduleTab({
         published += 1;
         if (shift.staffId) notified.add(shift.staffId);
       } catch (err) {
+        if (err instanceof TimeOffConflictError && shift.staffId) {
+          const row = timeOffForShift(shift.staffId, shift);
+          setTimeOff((rows) => [...rows, row]);
+        }
         failures.push(`${describeShift(shift)}: ${errMessage(err, "could not publish")}`);
       }
     };
@@ -4324,6 +4359,7 @@ function TeamScheduleTab({
       await run(row.shift, {
         status: "published",
         notes: notesWithPublishOverride(row.shift.notes, kinds, reason),
+        ...(kinds.includes("time_off") ? { timeOffReason: reason } : {}),
       });
     }
     setBusy(false);
@@ -4498,6 +4534,19 @@ function TeamScheduleTab({
                 Reason for the correction (kept with the shift and in the activity log)
                 <textarea rows={2} value={publishReason} onChange={(e) => setPublishReason(e.target.value)} />
               </label>
+            </div>
+          )}
+          {formTimeOff && (
+            <div className="sched-overlap" role="alert" data-testid="shift-time-off">
+              <p><AlertOctagon size={18} aria-hidden="true" /> {assigneeName} has approved time off then.</p>
+              {!formUnchecked && formNotReady.length === 0 && (
+                <label className="sched-reason">
+                  {formOutsideNote
+                    ? "Reason for putting them on this shift (kept with the shift and in the activity log)"
+                    : "Reason they are working it (kept with the shift and in the activity log)"}
+                  <textarea rows={2} value={publishReason} onChange={(e) => setPublishReason(e.target.value)} />
+                </label>
+              )}
             </div>
           )}
           {!correcting && formOutsideNote && (

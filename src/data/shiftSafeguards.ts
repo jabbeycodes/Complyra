@@ -11,10 +11,13 @@
  *    (20261224110000_shift_overlap_block_past_corrections.sql).
  *  - Past shifts: once a shift has ended, who, when, where and its status
  *    change only as a correction with a reason, kept in the audit log.
+ *  - Approved time off: nobody is put on a shift that touches it without a
+ *    written reason, kept with the shift and in the audit log. The stores
+ *    and the database refuse the rest (20261225220000_shift_time_off_guard.sql).
  *  - Publish gate (T586): a NOT READY assignee, an overlap, or a shift in
  *    the past holds a shift back from publishing. Each hold names its
- *    reason in plain words; NOT READY and covering from outside the house
- *    can be overridden with a written reason, an overlap or the past cannot.
+ *    reason in plain words; NOT READY, covering from outside the house
+ *    and approved time off can be overridden with a written reason, an overlap or the past cannot.
  *  - Safe defaults (T587): a new shift starts as a draft (not visible to
  *    staff) on today or later, never on a past day.
  *  - Graded week status (T590): "3 of 7 shifts published · 4 drafts" —
@@ -23,7 +26,7 @@
  *    notice and each reminder says, its deep link to the shift, and the
  *    reminder cadence (day before, morning of, 1 hour before).
  */
-import type { HrShift } from "./hr";
+import type { HrShift, HrTimeOffRequest } from "./hr";
 
 export const SHIFT_ZONE = "America/Chicago";
 
@@ -164,6 +167,57 @@ export function notesWithCorrection(notes: string | null, reason: string): strin
   return appendNoteLine((notes ?? "").trim(), `${CORRECTION_NOTE_LABEL}: ${reason.trim()}`);
 }
 
+/* ------------------------------------------------------------------ */
+/* Approved time off: a written reason, kept with the shift            */
+/* ------------------------------------------------------------------ */
+
+export const TIME_OFF_NOTE_LABEL = "Working approved time off";
+
+/** The refusal for putting someone on a shift during their approved time off. */
+export class TimeOffConflictError extends Error {
+  constructor(message = "This person has approved time off then. Write the reason they are working it, or choose someone else.") {
+    super(message);
+    this.name = "TimeOffConflictError";
+  }
+}
+
+export type TimeOffSpan = Pick<HrTimeOffRequest, "staffId" | "status" | "startsOn" | "endsOn">;
+
+/** The first and last agency day a shift touches. One ending at midnight does not touch the next day. */
+export function shiftDaySpan(shift: { startsAt: string; endsAt: string }): { first: string; last: string } {
+  return {
+    first: centralParts(shift.startsAt).date,
+    last: centralParts(new Date(Date.parse(shift.endsAt) - 60_000).toISOString()).date,
+  };
+}
+
+/** True when the shift touches a day this person has approved time off. */
+export function approvedTimeOffDuring(
+  timeOff: readonly TimeOffSpan[],
+  staffId: string,
+  shift: { startsAt: string; endsAt: string },
+): boolean {
+  const { first, last } = shiftDaySpan(shift);
+  return timeOff.some(
+    (row) => row.staffId === staffId && row.status === "approved" && row.startsOn <= last && row.endsOn >= first,
+  );
+}
+
+/**
+ * The database refused because of time off this screen could not see (a house
+ * manager reads only their own houses' requests). Adding this row makes the
+ * screen ask for the reason, exactly as if it had been read.
+ */
+export function timeOffForShift(staffId: string, shift: { startsAt: string; endsAt: string }): TimeOffSpan {
+  const { first, last } = shiftDaySpan(shift);
+  return { staffId, status: "approved", startsOn: first, endsOn: last };
+}
+
+/** The database's wording of the refusal. */
+export function isTimeOffRefusal(message: string | null | undefined): boolean {
+  return /has approved time off then/i.test(message ?? "");
+}
+
 function appendNoteLine(notes: string, line: string): string {
   if (notes.includes(line)) return notes;
   return notes ? `${notes} · ${line}` : line;
@@ -194,7 +248,7 @@ export function shiftIsPast(startsAt: string, now: Date = new Date()): boolean {
 /* Publish gate (T586)                                                 */
 /* ------------------------------------------------------------------ */
 
-export type PublishHoldKind = "not_ready" | "unchecked" | "outside" | "overlap" | "past" | "unassigned";
+export type PublishHoldKind = "not_ready" | "unchecked" | "outside" | "time_off" | "overlap" | "past" | "unassigned";
 
 export interface PublishHold {
   kind: PublishHoldKind;
@@ -206,6 +260,7 @@ export interface PublishHold {
 
 export interface GateShift extends OverlapShift {
   title?: string;
+  timeOffReason?: string | null;
 }
 
 export interface GateResult<T extends GateShift> {
@@ -230,6 +285,7 @@ export function publishGate<T extends GateShift>(input: {
   nameOf: (staffId: string) => string;
   /** Why this person needs a reason to work at this shift's house; null = the house's own staff. */
   outsideNote?: (shift: T) => string | null;
+  timeOff?: readonly TimeOffSpan[];
   now?: Date;
 }): GateResult<T> {
   const now = input.now ?? new Date();
@@ -258,6 +314,10 @@ export function publishGate<T extends GateShift>(input: {
       }
       const outside = input.outsideNote?.(shift);
       if (outside) holds.push({ kind: "outside", text: `${name}: ${outside}`, overridable: true });
+      // A reason already written for this person and time still stands.
+      if (!shift.timeOffReason && approvedTimeOffDuring(input.timeOff ?? [], shift.staffId, shift)) {
+        holds.push({ kind: "time_off", text: `${name} has approved time off then.`, overridable: true });
+      }
       const clash = findShiftOverlaps(shift, input.allShifts)[0];
       if (clash) {
         holds.push({ kind: "overlap", text: overlapMessage(name, clash), overridable: false });
@@ -302,6 +362,7 @@ const OVERRIDE_NOTE_LABELS: Partial<Record<PublishHoldKind, string>> = {
   not_ready: NOT_READY_NOTE_LABEL,
   unchecked: UNCHECKED_NOTE_LABEL,
   outside: OUTSIDE_NOTE_LABEL,
+  time_off: TIME_OFF_NOTE_LABEL,
 };
 
 export function notesWithPublishOverride(notes: string | null, kinds: readonly PublishHoldKind[], reason: string): string {
