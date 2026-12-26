@@ -20,8 +20,10 @@ import {
 export interface SetRuleInput {
   agencyId: string;
   key: string;
-  /** null = change only the lock. */
+  /** null = change only the lock (or clear the value, when clearValue is set). */
   value: RuleValue | null;
+  /** True reset: clear the override at this scope so the platform default is inherited again. */
+  clearValue?: boolean;
   reason: string;
   siteId?: string | null;
   /** ISO time the change takes effect (now or later). */
@@ -43,10 +45,12 @@ function fail(error: { message: string } | null): void {
 function mapRow(row: Record<string, unknown>): RuleValueRow {
   return {
     id: String(row.id),
+    seq: Number(row.seq ?? 0),
     agencyId: String(row.agency_id),
     siteId: (row.site_id as string | null) ?? null,
     key: String(row.key),
     value: (row.value as RuleValue | null) ?? null,
+    clearsValue: Boolean(row.clears_value),
     lock: (row.lock as RuleLock | null) ?? null,
     effectiveFrom: String(row.effective_from),
     reason: String(row.reason ?? ""),
@@ -79,6 +83,7 @@ class SupabaseRulesStore implements RulesStore {
       .select("*")
       .eq("agency_id", agencyId)
       .order("created_at", { ascending: false })
+      .order("seq", { ascending: false })
       .limit(500);
     fail(error);
     return (data ?? []).map((r) => mapRow(r as Record<string, unknown>));
@@ -87,6 +92,9 @@ class SupabaseRulesStore implements RulesStore {
   async setRule(input: SetRuleInput): Promise<void> {
     const definition = RULE_BY_KEY.get(input.key);
     if (!definition) throw new Error("Unknown setting.");
+    if (input.clearValue && input.value !== null) {
+      throw new Error("A reset to the platform default can't also set a value.");
+    }
     if (input.value !== null) {
       const problem = validateRuleValue(definition, input.value);
       if (problem) throw new Error(problem);
@@ -99,6 +107,7 @@ class SupabaseRulesStore implements RulesStore {
       p_site_id: input.siteId ?? null,
       p_effective_from: input.effectiveFrom ?? null,
       p_lock: input.lock ?? null,
+      p_clear_value: input.clearValue ?? false,
     });
     fail(error);
   }
@@ -161,7 +170,7 @@ export class LocalRulesStore implements RulesStore {
     if (!this.canRead(agencyId)) throw new Error("You can only read settings for your own agency.");
     return this.load()
       .filter((r) => r.agencyId === agencyId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.seq - a.seq);
   }
 
   async setRule(input: SetRuleInput): Promise<void> {
@@ -186,17 +195,22 @@ export class LocalRulesStore implements RulesStore {
     if (input.siteId && !definition.siteAdjustable) {
       throw new Error("This setting applies to the whole agency, not one site.");
     }
-    if (input.value === null && !input.lock) throw new Error("Nothing to change.");
+    if (input.clearValue && input.value !== null) {
+      throw new Error("A reset to the platform default can't also set a value.");
+    }
+    if (input.value === null && !input.lock && !input.clearValue) throw new Error("Nothing to change.");
     if (input.value !== null) {
       const problem = validateRuleValue(definition, input.value);
       if (problem) throw new Error(problem);
     }
     rows.push({
       id: `rv-${crypto.randomUUID().slice(0, 8)}`,
+      seq: rows.reduce((max, r) => Math.max(max, r.seq ?? 0), 0) + 1,
       agencyId: input.agencyId,
       siteId: input.siteId ?? null,
       key: input.key,
       value: input.value,
+      clearsValue: Boolean(input.clearValue),
       lock: input.lock ?? null,
       effectiveFrom: new Date(Math.max(effective.getTime(), now.getTime())).toISOString(),
       reason: input.reason.trim(),

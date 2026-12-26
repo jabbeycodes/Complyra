@@ -165,6 +165,7 @@ export function RuleEditor({
   const upcoming = upcomingChanges(def, history, new Date());
 
   const [value, setValue] = useState<RuleValue | "">(current);
+  const [resetToDefault, setResetToDefault] = useState(false);
   const [newLock, setNewLock] = useState<RuleLock>(lock);
   const [timing, setTiming] = useState<"now" | "later">("now");
   const [when, setWhen] = useState(localInput(nextMonth()));
@@ -176,7 +177,10 @@ export function RuleEditor({
 
   const valueChanged = !sameValue(value, current);
   const lockChanged = newLock !== lock;
-  const dirty = valueChanged || lockChanged || reason.trim() !== "" || also.length > 0;
+  // A reset only changes something when this agency actually holds an override.
+  const hasOverride = Boolean(rule) && rule!.source !== "default";
+  const clearing = resetToDefault && hasOverride;
+  const dirty = valueChanged || lockChanged || clearing || reason.trim() !== "" || also.length > 0;
   const advice = value === "" ? null : ruleAdvice(def, (key) =>
     key === def.key ? value : effective.find((e) => e.key === key)?.value ?? current);
   const nameOf = (id: string) => [agency, ...otherAgencies].find((a) => a.id === id)?.name ?? "An agency";
@@ -192,7 +196,7 @@ export function RuleEditor({
     if (value === "") return setError(`Enter a value for ${def.label}.`);
     const problem = validateRuleValue(def, value);
     if (problem) return setError(problem);
-    if (!valueChanged && !lockChanged && also.length === 0) return setError("Nothing changed yet.");
+    if (!valueChanged && !lockChanged && !clearing && also.length === 0) return setError("Nothing changed yet.");
     if (!reason.trim()) return setError("Add a reason for the change.");
     let effectiveFrom: string | undefined;
     if (timing === "later") {
@@ -203,18 +207,26 @@ export function RuleEditor({
     setBusy(true);
     // The other agencies may hold a different value, so they always get the one shown here.
     const base = { key: def.key, reason, effectiveFrom };
-    const own = valueChanged || lockChanged
-      ? await applyToAgencies(store, [agency.id], { ...base, value: valueChanged ? value : null, lock: lockChanged ? newLock : null })
-      : { saved: [], failed: [] };
-    const rest = await applyToAgencies(store, also, { ...base, value, lock: lockChanged ? newLock : null });
+    const own = clearing
+      ? await applyToAgencies(store, [agency.id], { ...base, value: null, clearValue: true, lock: lockChanged ? newLock : null })
+      : valueChanged || lockChanged
+        ? await applyToAgencies(store, [agency.id], { ...base, value: valueChanged ? value : null, lock: lockChanged ? newLock : null })
+        : { saved: [], failed: [] };
+    const rest = await applyToAgencies(store, also, resetToDefault
+      ? { ...base, value: null, clearValue: true, lock: lockChanged ? newLock : null }
+      : { ...base, value, lock: lockChanged ? newLock : null });
     setBusy(false);
     const saved = [...own.saved, ...rest.saved];
     const failed = [...own.failed, ...rest.failed];
     const who = saved.length === 1 ? nameOf(saved[0]) : `${saved.length} agencies`;
     if (saved.length)
-      onSaved(effectiveFrom && (valueChanged || also.length)
-        ? `${def.label} for ${who} changes on ${fmtWhen(effectiveFrom)}.`
-        : `${def.label} updated for ${who}.`);
+      onSaved(resetToDefault
+        ? effectiveFrom
+          ? `${def.label} for ${who} returns to the platform default on ${fmtWhen(effectiveFrom)}.`
+          : `${def.label} for ${who} now follows the platform default.`
+        : effectiveFrom && (valueChanged || also.length)
+          ? `${def.label} for ${who} changes on ${fmtWhen(effectiveFrom)}.`
+          : `${def.label} updated for ${who}.`);
     if (failed.length === 0) return onClose();
     setAlso(failed.map((f) => f.agencyId).filter((id) => id !== agency.id));
     setError(failed.map((f) => `${nameOf(f.agencyId)}: ${f.message}`).join(" "));
@@ -224,8 +236,13 @@ export function RuleEditor({
     setBusy(true);
     const { failed } = await applyToAgencies(store, [agency.id], {
       key: def.key,
-      value: change.before,
-      reason: `Cancelled the change to ${formatRuleValue(def, change.value)}`,
+      // Restore exactly what was in force before: a clear when there was no
+      // override, so cancelling never pins today's default as an agency value.
+      value: change.beforeClears ? null : change.before,
+      clearValue: change.beforeClears || undefined,
+      reason: change.clears
+        ? "Cancelled the return to the platform default"
+        : `Cancelled the change to ${formatRuleValue(def, change.value)}`,
       effectiveFrom: change.effectiveFrom,
     });
     setBusy(false);
@@ -248,7 +265,9 @@ export function RuleEditor({
         </dl>
         {upcoming.map((u) => (
           <div className="rule-scheduled" key={u.id}>
-            <span>Changes to <strong>{formatRuleValue(def, u.value)}</strong> on {fmtWhen(u.effectiveFrom)}</span>
+            {u.clears
+              ? <span>Returns to <strong>the platform default</strong> on {fmtWhen(u.effectiveFrom)}</span>
+              : <span>Changes to <strong>{formatRuleValue(def, u.value)}</strong> on {fmtWhen(u.effectiveFrom)}</span>}
             {canChange && (
               <button type="button" className="button" disabled={busy} onClick={() => void cancelScheduled(u)}>Cancel this change</button>
             )}
@@ -257,9 +276,14 @@ export function RuleEditor({
         {!canChange && <p className="rule-locked-note"><Lock size={16} aria-hidden /> Locked. Only Complyrer can change this.</p>}
         {canChange && (
           <form onSubmit={(e) => { e.preventDefault(); void submit(); }} onChange={() => setError("")} noValidate>
-            <ValueField def={def} value={value} onChange={setValue} />
-            {!sameValue(value, def.platformDefault) && (
-              <button type="button" className="rule-text-button" onClick={() => setValue(def.platformDefault)}>
+            <ValueField def={def} value={value} onChange={(v) => {
+              setValue(v);
+              if (!sameValue(v, def.platformDefault)) setResetToDefault(false);
+            }} />
+            {resetToDefault ? (
+              <p className="rule-effect">This setting will return to the platform default and follow it if it changes.</p>
+            ) : (!sameValue(value, def.platformDefault) || hasOverride) && (
+              <button type="button" className="rule-text-button" onClick={() => { setValue(def.platformDefault); setResetToDefault(true); }}>
                 Use the default ({formatRuleValue(def, def.platformDefault)})
               </button>
             )}
@@ -337,7 +361,8 @@ export function RuleEditor({
 
 export function historyText(def: RuleDefinition, h: RuleValueRow): string {
   const parts = [];
-  if (h.value !== null) parts.push(`Set to ${formatRuleValue(def, h.value)}`);
+  if (h.clearsValue) parts.push("Returned to the platform default");
+  else if (h.value !== null) parts.push(`Set to ${formatRuleValue(def, h.value)}`);
   if (h.lock) parts.push(h.lock === "operator" ? "Locked to Complyrer" : "Opened to the agency");
   return parts.join(" · ");
 }
