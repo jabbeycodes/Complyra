@@ -116,6 +116,7 @@
   }
   .ger-dashboard-panel .record-row-main {
     flex-basis: 100%;
+    min-height: var(--tap-min);
   }
   .ger-resolution :is(select, input:not([type="checkbox"])),
   .ger-detail .button,
