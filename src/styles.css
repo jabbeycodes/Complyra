@@ -11206,6 +11206,13 @@ html:has(.app-shell.mobile-context) {
   backdrop-filter: none;
 }
 
+/* The account initials were a pale chip on Paper and faded into the bar. Here
+   they match the phone header's (.msh-avatar-button). */
+.app-shell.mobile-context .topbar-actions > .avatar {
+  background: var(--moss);
+  color: var(--white);
+}
+
 /* #516 retest badge-overlap FAIL: in mobile view on a desktop-width
    window the main column is 760px, but the desktop search capsule is
    sized off the WINDOW (24vw, up to 320px). On a wide window it no longer
