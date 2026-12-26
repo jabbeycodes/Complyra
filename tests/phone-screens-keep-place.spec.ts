@@ -62,10 +62,12 @@ async function openAppointments(page: Page) {
   await expect(main(page)).toHaveCount(0);
 }
 
-async function expectOpen(page: Page, screen: Screen) {
+async function expectOpen(page: Page, screen: Screen, home: "none" | "picked" = "none") {
   await expect(title(page)).toHaveText(screen.title);
   await expect(page).toHaveURL(new RegExp(`#/${screen.address}$`));
   await expect(screen.shows(page)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${screen.title} sideways`).toBeLessThanOrEqual(0);
+  if (home === "picked") return;
   // Opening it picked no home on the person's behalf.
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("complyrer.mobileSite.")))).toEqual([]);
 }
@@ -166,3 +168,73 @@ test("Home and Switch home on a full page still lead to the home picker", async 
   await openRow(page, { in: "More", name: /^Switch home/ });
   await expect(title(page)).toHaveText("Select your home");
 });
+
+/** Opens the screen from a full page, then reload, Back and Forward. Starts and ends in the phone view. */
+async function holdsItsPlace(page: Page, screen: Screen, home: "none" | "picked", openFullPage: () => Promise<void>) {
+  await test.step(screen.title, async () => {
+    await openFullPage();
+    const fullPage = page.url();
+    await openRow(page, screen.row);
+    await expectOpen(page, screen, home);
+    await page.reload();
+    await expectOpen(page, screen, home);
+    await page.goBack();
+    await expect(page).toHaveURL(fullPage);
+    await expect(main(page)).toHaveCount(0);
+    await page.goForward();
+    await expectOpen(page, screen, home);
+  });
+}
+
+// 390px is above, screen by screen.
+for (const [width, height] of [[320, 568], [360, 640]] as const) {
+  test(`${width}px: every screen holds its place through reload, Back and Forward`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await homeWithNonePicked(page);
+    for (const screen of SCREENS) await holdsItsPlace(page, screen, "none", () => openAppointments(page));
+  });
+}
+
+test("with a home picked, every screen holds its place the same way", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await signIn(page, "/");
+  await page.getByRole("button", { name: /Cedar House/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Today at Cedar House" })).toBeVisible();
+  for (const screen of SCREENS) await holdsItsPlace(page, screen, "picked", () => openAppointments(page));
+  // Still that home.
+  await openRow(page, { in: "bar", name: /^Home/ });
+  await expect(page.getByRole("heading", { name: "Today at Cedar House" })).toBeVisible();
+});
+
+for (const [width, height] of [[320, 568], [360, 640], [390, 844]] as const) {
+  test(`${width}px: without Report Library, it is not offered or opened, and the other screens hold`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await signIn(page, "/", "tanya.brooks");
+    await expect(title(page)).toHaveText("Select your home");
+    await bar(page).getByRole("button", { name: /^More/ }).click();
+    await expect(sheet(page).getByRole("button", { name: /^My Hub/ })).toBeVisible();
+    await expect(sheet(page).getByRole("button", { name: /^Report Library/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+
+    const openStaff = async () => {
+      await openRow(page, { in: "More", name: /^Staff/ });
+      await expect(main(page)).toHaveCount(0);
+    };
+    for (const name of ["My Tasks", "Messages", "My Hub", "Time clock"])
+      await holdsItsPlace(page, SCREENS.find((screen) => screen.title === name)!, "none", openStaff);
+
+    // A copied link gives them neither the phone screen nor the full page, and leaves Back working.
+    await page.evaluate(() => { window.location.hash = "#/reports"; });
+    await expect(page).not.toHaveURL(/#\/(reports|time-clock)$/);
+    // The reload lands on the home picker, and adds nothing to step back through.
+    for (const again of [true, false]) {
+      await expect(bar(page)).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Report Library" })).toHaveCount(0);
+      await expect(page.getByLabel("Search reports")).toHaveCount(0);
+      if (again) await page.reload();
+    }
+    await page.goBack();
+    await expectOpen(page, SCREENS.find((screen) => screen.title === "Time clock")!);
+  });
+}

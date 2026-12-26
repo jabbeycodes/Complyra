@@ -439,12 +439,18 @@ export default function MobileShell({
   // inbox (#/messages[/<id>]) or leaves it (back to the landing page), so
   // a reload, Back/Forward and a copied link name what is on screen.
   const viewFromHistory = useRef(false);
+  const firstScreen = useRef(true);
   const viewRef = useRef(view);
   viewRef.current = view;
   // T727: written before the new screen paints or scrolls. Written later, the
   // old entry was still current while the window went to the top, so Back
   // found "top" as the place the person had left.
   useLayoutEffect(() => {
+    // The screen the shell starts on belongs to the entry already there. A
+    // reload that starts on another one (Home, then the picker) used to add
+    // an entry, and Back had to be pressed twice.
+    const starting = firstScreen.current;
+    firstScreen.current = false;
     if (viewFromHistory.current) {
       viewFromHistory.current = false;
       return;
@@ -458,7 +464,7 @@ export default function MobileShell({
     });
     const sameAddress = address === undefined || address === window.location.hash;
     if (current !== view || !sameAddress) {
-      if (current === undefined) {
+      if (current === undefined || starting) {
         window.history.replaceState({ mobileView: view }, "", address);
       } else {
         window.history.pushState({ mobileView: view, from: current }, "", address);

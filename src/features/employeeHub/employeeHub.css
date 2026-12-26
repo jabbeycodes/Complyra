@@ -1972,10 +1972,12 @@ button.hub-chip:focus-visible {
   border-radius: var(--radius-chip);
   color: var(--color-ink);
   font-size: 16px;
+  /* Long names take two lines, as on the phone's forms. */
+  white-space: normal;
 }
 
 .hub-page .app-select-option[data-highlighted] {
-  background: var(--color-sheet-soft);
+  background: var(--color-h-a571261a);
 }
 
 .hub-page .app-select-option[data-selected] {
