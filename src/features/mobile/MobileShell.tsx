@@ -58,6 +58,7 @@ import {
   currentTileFor,
   moreSheetTiles,
   shellBottomNavVisible,
+  startsWithoutHome,
   type BottomNavId,
 } from "./bottomNav";
 import BottomNavPill from "./BottomNavPill";
@@ -338,7 +339,12 @@ export default function MobileShell({
   readRoutedViewRef.current = readRoutedView;
   const [arrivedAt] = useState(readRoutedView);
   const [view, setView] = useState<ShellView>(() =>
-    messagesRouted
+    // Asked for by a full page's bar or More, a reload or Back, with no
+    // address naming another screen: one that is not about a home opens
+    // as it is, and the home picker does not stand in front of it.
+    startView && !messagesRouted && !openOnSchedule && !readRoutedView() && startsWithoutHome(startView, tiles)
+      ? startView
+      : messagesRouted
       ? "messages"
       : openOnSchedule
         ? "scheduling"
