@@ -65,6 +65,7 @@ describe("event report review screens", () => {
     const calls: string[] = [];
     const api = {
       listGerReports: async () => [row],
+      listFallPrompts: async () => [],
       listAgencyGerReports: async () => [row],
       getGerHandoff: async () => view,
       getGerOverdueNotices: async () => { if (told instanceof Error) throw told; return told; },

@@ -39,6 +39,7 @@ import { PlanGoalList, PlanGoals, PlanToday, TaskGoalLine, usePlanDay } from "./
 import type { IspScoringMethod } from "../../data/shiftNotes";
 import IspReadinessPanel from "../documents/IspReadinessPanel";
 import AiDraftPanel from "./AiDraftPanel";
+import FallPromptList from "../ger/FallPromptList";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import { useAiDraftLink } from "./useAiDraftLink";
 
@@ -691,6 +692,12 @@ export default function ShiftNoteSection({
   return (
     <section className="chart-widget" id="chart-shift-notes" aria-labelledby="shift-notes-heading">
       <h2 id="shift-notes-heading">Shift notes</h2>
+      <FallPromptList
+        api={api}
+        session={session}
+        people={[{ id: individualId, name: legalName || "This person" }]}
+        refreshKey={data.notes}
+      />
       {!program ? (
         <Empty
           mark="quiet"

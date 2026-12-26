@@ -1,6 +1,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import type { FallPrompt } from "../../data/fallPrompts";
 import type { GerReport } from "../../data/ger";
 import type { SessionUser } from "../../data/types";
 import type { WorkspaceIndividual } from "./types";
@@ -45,7 +46,7 @@ describe("MobileEventReports", () => {
   });
   after(() => dom.window.close());
 
-  async function show(listGerReports: (filter: { siteId: string }) => Promise<GerReport[]>, canCreate = true) {
+  async function show(listGerReports: (filter: { siteId: string }) => Promise<GerReport[]>, canCreate = true, prompts: FallPrompt[] = []) {
     const { act, createElement } = await import("react");
     const { createRoot } = await import("react-dom/client");
     const { default: MobileEventReports } = await import("./MobileEventReports");
@@ -55,7 +56,7 @@ describe("MobileEventReports", () => {
     await act(async () => {
       root.render(
         createElement(MobileEventReports, {
-          api: { listGerReports } as never,
+          api: { listGerReports, listFallPrompts: async () => prompts } as never,
           session: session(canCreate),
           siteId: "s1",
           siteName: "Fixture Home",
@@ -98,6 +99,18 @@ describe("MobileEventReports", () => {
     const short = await show(async () => many.slice(0, 8));
     assert.doesNotMatch(short.text(), /Showing 8 of/);
     await short.close();
+  });
+
+  it("T791: asks for the report a shift note's fall still needs", async () => {
+    const prompt = {
+      id: "p-1", agencyId: "a", individualId: "ind-1", noteId: "n-1", noteDate: "2026-12-20",
+      authorUserId: "u", authorName: "Fixture Staff", status: "open", dueAt: "2999-01-01T00:00:00Z",
+      gerReportId: null, dismissedByName: "", dismissReason: "", createdAt: "2026-12-20T15:00:00Z",
+    } satisfies FallPrompt;
+    const screen = await show(async () => [], true, [prompt, { ...prompt, id: "p-2", individualId: "someone-else" }]);
+    const links = [...screen.host.querySelectorAll(".fall-prompt a")].map((row) => row.getAttribute("href"));
+    assert.deepEqual(links, ["#/event-reports/fall-p-1"], "only this home's people");
+    await screen.close();
   });
 
   it("offers no filing without ger.create", async () => {

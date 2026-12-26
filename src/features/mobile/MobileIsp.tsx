@@ -28,6 +28,7 @@ import { shiftClockFromFacts } from "../../data/dueItems";
 import { PlanGoalList, PlanGoals, PlanToday, PlanTodayLine, TaskGoalLine, usePlanDay } from "../isp/IspPlanParts";
 import MobilePeopleList from "./MobilePeopleList";
 import AiDraftPanel from "../isp/AiDraftPanel";
+import FallPromptList from "../ger/FallPromptList";
 import { useAiDraftLink } from "../isp/useAiDraftLink";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import MobileSiteNotes from "./MobileSiteNotes";
@@ -698,6 +699,7 @@ export default function MobileIsp({
         ‹ All Individuals
       </button>
       <PersonHeader person={person} onOpenChart={onOpenChart} />
+      {step !== "form" && <FallPromptList api={api} session={session} people={[person]} refreshKey={data} />}
 
       {loading && <p className="msh-empty">Loading plans…</p>}
       {error && (

@@ -801,6 +801,16 @@ import {
   type GerResolutionPatch,
 } from "./ger";
 import {
+  canDismissFallPrompt,
+  fallPromptOverdue,
+  reportCoversFall,
+  sameFallDay,
+  saysFallWithInjury,
+  FALL_DISMISS_NEEDS_REASON,
+  FALL_DISMISS_REASON_MAX,
+  type FallPrompt,
+} from "./fallPrompts";
+import {
   ADMISSION_OWNER_SECTION,
   admissionOwnerNotice,
   canChooseAdmissionOwner,
@@ -1974,6 +1984,12 @@ export interface ComplyraApi {
     note?: string,
   ): Promise<GerReport>;
   updateGerResolution(id: string, patch: GerResolutionPatch): Promise<GerReport>;
+  /** T791: falls with an injury found in shift notes that still need an event report. */
+  listFallPrompts(): Promise<FallPrompt[]>;
+  /** One of them, open or closed; null when it is gone or not this person's to see. */
+  getFallPrompt(id: string): Promise<FallPrompt | null>;
+  /** Set one aside. A reason is required and kept. */
+  dismissFallPrompt(id: string, reason: string): Promise<void>;
   /** T777: who can own the follow-up, who was told and when, and the admission owner. */
   getGerHandoff(id: string): Promise<GerHandoffView>;
   /** Overdue notices already sent about these reports; ones the caller cannot read are left out. */
@@ -8384,6 +8400,7 @@ export class LocalApi implements ComplyraApi {
     }
     const now = new Date().toISOString();
     let note: ShiftNote;
+    let summaryBefore: string | null = null;
     if (input.noteId) {
       const existing = this.store.db.shiftNotes.find(
         (row) => row.id === input.noteId && row.agencyId === session.agencyId && !row.deletedAt,
@@ -8420,6 +8437,7 @@ export class LocalApi implements ComplyraApi {
           "Adopt your signature before saving a progress note. A printed name is not a signature.",
         );
       }
+      summaryBefore = existing.summary;
       existing.noteDate = input.noteDate;
       existing.shift = shift;
       existing.beginTime = beginTime;
@@ -8514,6 +8532,11 @@ export class LocalApi implements ComplyraApi {
       noteDate: input.noteDate,
       shift,
     });
+    this.checkNoteForFall(
+      session,
+      note,
+      summaryBefore !== null && saysFallWithInjury(note.summary) && !saysFallWithInjury(summaryBefore),
+    );
     await persistMeta(this.store);
     return note.id;
   }
@@ -15899,6 +15922,145 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
+  // ----- T791: a fall with an injury in a shift note asks for a report -----
+  // Demo mirror of 20261225180000_t791_fall_report_prompts.sql.
+
+  private fallPromptsOf() {
+    return (this.store.db.fallPrompts ??= []);
+  }
+
+  /** private.check_note_for_fall */
+  private checkNoteForFall(session: SessionUser, note: ShiftNote, newWording: boolean) {
+    const comments = this.store.db.shiftNoteScores.filter((s) => s.noteId === note.id).map((s) => s.comment);
+    if (!saysFallWithInjury([note.summary, ...comments].join("\n"))) return;
+    const prompts = this.fallPromptsOf();
+    if (prompts.some((p) => p.noteId === note.id && (p.status !== "dismissed" || !newWording))) return;
+    const waiting = prompts.some(
+      (p) => p.individualId === note.individualId && p.status === "open" && sameFallDay(p.noteDate, note.noteDate),
+    );
+    if (waiting || this.gerReportsOf().some((r) => r.agencyId === note.agencyId && reportCoversFall(r, note.individualId, note.noteDate))) {
+      if (!this.store.db.audit.some((e) => e.action === "fall_prompt.same_fall" && e.targetId === note.id)) {
+        log(this.store, session, "fall_prompt.same_fall",
+          waiting
+            ? "A shift note mentions a fall that is already waiting for an event report"
+            : "A shift note mentions a fall that already has an event report",
+          "shift_note", note.id);
+      }
+      return;
+    }
+    const now = new Date();
+    const prompt: FallPrompt = {
+      id: crypto.randomUUID(),
+      agencyId: note.agencyId,
+      individualId: note.individualId,
+      noteId: note.id,
+      noteDate: note.noteDate,
+      authorUserId: note.staffUserId,
+      authorName: note.staffName,
+      status: "open",
+      dueAt: new Date(now.getTime() + this.rulesForAgency(note.agencyId).eventDeadlines.high.approveHours * 3_600_000).toISOString(),
+      gerReportId: null,
+      dismissedByName: "",
+      dismissReason: "",
+      createdAt: now.toISOString(),
+    };
+    prompts.push(prompt);
+    log(this.store, session, "fall_prompt.opened",
+      "A shift note says someone fell and was hurt: event report asked for", "fall_prompt", prompt.id);
+    this.notifyFallPrompt(session, prompt, "needed");
+  }
+
+  /** private.notify_fall_prompt */
+  private notifyFallPrompt(session: SessionUser, prompt: FallPrompt, kind: "needed" | "overdue" | "dismissed") {
+    const members = this.activeMembers(session.agencyId);
+    const author = members.find(
+      (m) => m.userId === prompt.authorUserId && permissionsFor(this.store, m.agencyId, m.roleKey)["ger.create"] === true,
+    );
+    const siteId = this.store.db.individuals.find((row) => row.id === prompt.individualId)?.siteId ?? "";
+    const managers = this.gerPeople(session, siteId, "ger.resolve").filter((p) => {
+      const member = members.find((m) => m.userId === p.userId);
+      return !member?.siteId || member.siteId === siteId || p.roleKey === "house_manager";
+    });
+    const people = kind === "needed" && author
+      ? [author.userId]
+      : [
+          ...(managers.length > 0 ? managers : members.filter((m) => m.roleKey === "administrator")).map((p) => p.userId),
+          ...(kind === "overdue" && author ? [author.userId] : []),
+        ];
+    const day = new Date(`${prompt.noteDate.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const [title, body] = {
+      needed: ["Event report needed: a fall with an injury",
+        `a shift note for ${day} says this person fell and was hurt. File an event report by ${formatGerDue(prompt.dueAt)}, or say why one is not needed.`],
+      overdue: ["Event report overdue: a fall with an injury",
+        `a shift note for ${day} says this person fell and was hurt. No event report has been submitted.`],
+      dismissed: ["A fall was marked as not needing an event report",
+        `the shift note is from ${day}. ${prompt.dismissedByName || "A staff member"} said no report is needed. Open this to check the reason.`],
+    }[kind];
+    for (const userId of new Set(people)) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        title,
+        body: `${this.individualName(prompt.individualId)}: ${body}`,
+        deepLink: shiftNoteDeepLink(prompt.individualId),
+        entityType: "fall_prompt",
+        entityId: prompt.id,
+        dedupeKey: `fall_prompt:${prompt.id}:${kind}:${userId}`,
+      });
+    }
+  }
+
+  /** private.ger_reports_answer_fall_prompt */
+  private answerFallPrompts(session: SessionUser, report: GerReport) {
+    for (const prompt of this.fallPromptsOf()) {
+      if (prompt.status !== "open" || prompt.agencyId !== report.agencyId || !reportCoversFall(report, prompt.individualId, prompt.noteDate)) continue;
+      prompt.status = "reported";
+      prompt.gerReportId = report.id;
+      log(this.store, session, "fall_prompt.reported",
+        "The event report a shift note asked for was submitted", "fall_prompt", prompt.id);
+    }
+  }
+
+  /** The select policy on fall_report_prompts. */
+  private canSeeFallPrompt(session: SessionUser, prompt: FallPrompt): boolean {
+    const siteId = this.store.db.individuals.find((row) => row.id === prompt.individualId)?.siteId;
+    return prompt.agencyId === session.agencyId && !!siteId && this.canAccessGerSite(session, siteId) &&
+      (prompt.authorUserId === session.userId || session.permissions["ger.resolve"] === true || session.roleKey === "auditor");
+  }
+
+  async listFallPrompts(): Promise<FallPrompt[]> {
+    const session = assertSession(this.store);
+    const open = this.fallPromptsOf().filter((p) => p.status === "open" && this.canSeeFallPrompt(session, p));
+    // The database's sweep does this every 15 minutes; the demo has no clock.
+    for (const prompt of open) if (fallPromptOverdue(prompt)) this.notifyFallPrompt(session, prompt, "overdue");
+    return open.sort((a, b) => a.dueAt.localeCompare(b.dueAt)).map((p) => ({ ...p }));
+  }
+
+  async getFallPrompt(id: string): Promise<FallPrompt | null> {
+    const session = assertSession(this.store);
+    const prompt = this.fallPromptsOf().find((p) => p.id === id);
+    return prompt && this.canSeeFallPrompt(session, prompt) ? { ...prompt } : null;
+  }
+
+  async dismissFallPrompt(id: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    const prompt = this.fallPromptsOf().find((p) => p.id === id);
+    if (!prompt || !this.canSeeFallPrompt(session, prompt) || !canDismissFallPrompt(prompt, session)) {
+      throw new Error("This reminder was not found, or it is not yours to close.");
+    }
+    if (prompt.status !== "open") throw new Error("This reminder is already closed.");
+    const text = reason.trim();
+    if (!text) throw new Error(FALL_DISMISS_NEEDS_REASON);
+    if (text.length > FALL_DISMISS_REASON_MAX) throw new Error(`Reasons are limited to ${FALL_DISMISS_REASON_MAX} characters.`);
+    Object.assign(prompt, { status: "dismissed", dismissReason: text, dismissedByName: session.fullName });
+    log(this.store, session, "fall_prompt.dismissed",
+      "A fall in a shift note was marked as not needing an event report. The reason is on the reminder.",
+      "fall_prompt", prompt.id);
+    if (session.permissions["ger.resolve"] !== true) this.notifyFallPrompt(session, prompt, "dismissed");
+    await persistMeta(this.store);
+  }
+
   async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
     const session = assertSession(this.store);
     if (!canViewGerReports(session)) return [];
@@ -16078,6 +16240,7 @@ export class LocalApi implements ComplyraApi {
     }
     report.updatedAt = new Date().toISOString();
     this.queueGerSubmitNotifications(session, report);
+    this.answerFallPrompts(session, report);
     log(
       this.store,
       session,
