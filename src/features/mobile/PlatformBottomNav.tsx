@@ -30,6 +30,7 @@ import "./mobile.css";
 export default function PlatformBottomNav({
   session,
   queueCount,
+  messageCount,
   activeId,
   fromTasks = false,
   onDestination,
@@ -42,6 +43,8 @@ export default function PlatformBottomNav({
 }: {
   session: SessionUser;
   queueCount: number;
+  /** T784: unread messages, for More and its Messages row. */
+  messageCount: number;
   activeId: BottomNavId | null;
   /** This page was opened from a row in My Tasks, so Tasks stays marked. */
   fromTasks?: boolean;
@@ -75,6 +78,7 @@ export default function PlatformBottomNav({
         items={items}
         activeId={fromTasks ? "tasks" : activeId}
         taskCount={queueCount}
+        messageCount={messageCount}
         onSelect={(id) => (id === "more" ? setMoreOpen(true) : onDestination(id))}
         collapsed={collapsed}
         onRestore={restore}
@@ -82,6 +86,7 @@ export default function PlatformBottomNav({
       {moreOpen && (
         <MoreSheet
           tiles={moreSheetTiles(tiles)}
+          messageCount={messageCount}
           currentTile={currentTile()}
           userName={plainText(session.fullName)}
           onTile={onTile}

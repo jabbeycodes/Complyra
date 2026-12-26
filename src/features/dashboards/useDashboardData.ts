@@ -13,7 +13,7 @@ import type { RoleDashboardKind } from "../../data/dashboard";
 import { canSeeGerDashboardRows } from "../../data/dashboard";
 import { canViewMedicationOrders } from "../../data/permissions";
 import { todayIso } from "../../data/chart";
-import { gerNeedsFollowUp, type GerReport } from "../../data/ger";
+import type { GerReport } from "../../data/ger";
 import { orderExpiry } from "../../data/medicationOrders";
 import type { SiteDueItemsResult } from "../../data/dueItems";
 import type { HmWeeklyChecklist, MedicationOrderView } from "../../data/types";
@@ -187,10 +187,8 @@ export function useDashboardData(input: {
       all.push(
         ...eventWorkItems({
           reports: ger.value,
-          needsFollowUp: ((r: GerReport) => gerNeedsFollowUp(r, new Date())) as (r: never) => boolean,
           sites,
           people,
-          today,
         }),
       );
     }

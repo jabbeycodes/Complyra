@@ -5,8 +5,8 @@ import { useData } from "../../data/DataProvider";
 import { createHrStore } from "../../data/hrStore";
 import { hrShiftSpanProblem, type HrShift, type HrTimeOffRequest } from "../../data/hr";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
-import { createOpenShiftStore } from "../../data/openShiftStore";
-import { cancelPostingQuestion, postedNotice, type HrOpenShift } from "../../data/openShifts";
+import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
+import { canStillOffer, cancelPostingQuestion, unfilledRowLabel, type HrOpenShift } from "../../data/openShifts";
 import { useOperatingRules, useOvertimeLines } from "../employeeHub/useOvertimeLines";
 import { Modal } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -32,6 +32,7 @@ import { readinessReasonText } from "../../data/staffReadiness";
 import { publishReadiness, shiftHasEnded, shiftWhen, type OverlapShift } from "../../data/shiftSafeguards";
 import { outsideHouseNote, shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
 import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
+import { useMinuteClock } from "../scheduling/useMinuteClock";
 import {
   shiftBlocksForSite,
   shiftClockFromFacts,
@@ -192,6 +193,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const canEdit = Boolean(
     session && (canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule")),
   );
+  // Posting is the database's own rule: only a schedule manager may offer hours.
+  const canOffer = Boolean(session && can(session, "hub.manage_schedule"));
+  const now = useMinuteClock();
   const site = workspace?.sites.find((row) => row.id === siteId) ?? null;
   const facts = site ? normalizeSiteFacts(site) : null;
   const today = currentWeekStart();
@@ -458,7 +462,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       : [],
     shifts: shifts.filter((row) => shiftTouchesDate(row.startsAt, row.endsAt, date)),
     // T650: usual hours still ahead that nobody covers and nobody was offered.
-    uncovered: blocks && date >= today ? openBlocksForDay({ date, blocks, existing: planShifts }) : [],
+    uncovered: blocks ? openBlocksForDay({ date, blocks, existing: planShifts, now }) : [],
     openings: openShifts.filter(
       (row) => row.startsAt && row.endsAt && shiftTouchesDate(row.startsAt, row.endsAt, date),
     ),
@@ -533,23 +537,17 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     setError("");
     setNotice("");
     try {
-      const posted = openShiftStoreFor(session);
-      const id = await posted.postOpenShift({
-        siteId,
-        kind: "temporary",
-        audience: "site",
-        title: shift.title || "Coverage",
-        startsAt: shift.startsAt,
-        endsAt: shift.endsAt,
-        pickupMode: "first_come",
-        slots: 1,
-        notes: "Posted from the house dashboard.",
-      });
-      const reached = postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null);
-      // The posting now stands for these hours; the empty row would double it.
-      const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
-      const cleared = await store.updateShift(shift.id, { status: "cancelled" }).then(() => true, () => false);
-      setNotice(cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`);
+      setNotice(
+        await offerHoursToStaff({
+          store: openShiftStoreFor(session),
+          hrStore: createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }),
+          siteId,
+          startsAt: shift.startsAt,
+          endsAt: shift.endsAt,
+          title: shift.title,
+          emptyRowId: shift.id,
+        }),
+      );
       await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
     } catch (err) {
       setError((err as Error).message || "Could not post this shift.");
@@ -596,19 +594,15 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       const times = draftTimes;
       if (draft.staffId === "__open__") {
         if (draft.shiftId) throw new Error("Take this person off before posting the shift as open.");
-        const posted = openShiftStoreFor(session);
-        const id = await posted.postOpenShift({
-          siteId,
-          kind: "temporary",
-          audience: "site",
-          title: "Coverage",
-          startsAt: times.startsAt,
-          endsAt: times.endsAt,
-          pickupMode: "first_come",
-          slots: 1,
-          notes: "Posted from the house dashboard.",
-        });
-        setNotice(postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null));
+        setNotice(
+          await offerHoursToStaff({
+            store: openShiftStoreFor(session),
+            hrStore: createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }),
+            siteId,
+            startsAt: times.startsAt,
+            endsAt: times.endsAt,
+          }),
+        );
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
         const reason = draft.reason.trim();
@@ -978,14 +972,14 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                   return (
                     <div key={row.id} className={`coverage-shift${row.staffId ? "" : " is-open"}`}>
                       <div className="coverage-shift-head">
-                        <strong>{row.staffId ? nameOf(row.staffId) : "Open, not offered to staff"}</strong>
+                        <strong>{row.staffId ? nameOf(row.staffId) : unfilledRowLabel(row, now)}</strong>
                         <span>{shiftTimeOnDate(row.startsAt, row.endsAt, day.date)}</span>
                       </div>
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
                       <ShiftAckLine shift={row} />
                       {override && <p className="coverage-override">{override}</p>}
                       <span className="coverage-shift-actions">
-                        {!row.staffId && Date.parse(row.startsAt) > Date.now() && (
+                        {canOffer && !row.staffId && canStillOffer(row.startsAt, now) && (
                           <button type="button" className="text-button" disabled={busy} onClick={() => void offerRow(row)}>Offer to staff</button>
                         )}
                         <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>
@@ -1013,7 +1007,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     </span>
                   </div>
                 ))}
-                {day.uncovered.length > 0 && (
+                {canOffer && day.uncovered.length > 0 && (
                   <button type="button" className="coverage-add" onClick={() => offerOpenHours(day.date, day.uncovered[0])}>Offer open hours to staff</button>
                 )}
                 <button type="button" className="coverage-add" onClick={() => openDraft(day.date)}>Add someone</button>
@@ -1056,7 +1050,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     onChange={(event) => setDraft({ ...draft, staffId: event.target.value })}
                   >
                     <option value="">Choose a person</option>
-                    {!draft.shiftId && <option value="__open__">Leave open for a PRN</option>}
+                    {canOffer && !draft.shiftId && (
+                      <option value="__open__" disabled={Boolean(draftTimes && !canStillOffer(draftTimes.startsAt, now))}>
+                        Leave open for a PRN
+                      </option>
+                    )}
                     {CHOICE_GROUPS.map(({ group, label }) => {
                       const rows = candidates.filter((row) => row.group === group);
                       return rows.length === 0 ? null : (

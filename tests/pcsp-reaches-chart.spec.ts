@@ -91,6 +91,7 @@ test("T700: a filed PCSP with blank pages says so instead of showing an empty sh
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Program site").selectOption({ label: "Cedar House" });
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog.getByLabel("Choose sample PDF").setInputFiles(pdfFile("blank.pdf", []));
   await dialog.getByLabel("Requirement", { exact: true }).fill("Review sample plan");
   await dialog.getByLabel("Document page count").fill("1");
@@ -102,6 +103,6 @@ test("T700: a filed PCSP with blank pages says so instead of showing an empty sh
   await page.getByRole("dialog", { name: "Document record & history" }).getByRole("button", { name: /^Preview / }).click();
   const preview = page.getByRole("dialog", { name: "Ellis Hart · PCSP 2026" });
   await expect(preview.getByRole("status")).toContainText("every page in it is blank");
-  await expect(preview.locator("iframe")).toHaveCount(0);
+  await expect(preview.locator(".pdf-pages")).toHaveCount(0);
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t700-blank.png` });
 });

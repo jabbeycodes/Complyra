@@ -21,6 +21,7 @@
  */
 import { dedupeKeyFor } from "../features/notifications/notify";
 import { MESSAGING_ROLE_KEYS } from "./permissions";
+import { plainText } from "./plainText";
 
 export const MESSAGE_BODY_MAX = 4000;
 export const THREAD_SUBJECT_MAX = 120;
@@ -167,6 +168,59 @@ export function systemAddedBody(actorName: string, addedName: string): string {
   return `${actorName} added ${addedName} to this conversation.`;
 }
 
+/* ------------------------------------------------------------------ */
+/* T783 — group names                                                  */
+/* ------------------------------------------------------------------ */
+
+/** Three or more people make a conversation a group. */
+const GROUP_MIN_PEOPLE = 3;
+
+export const GROUP_NAME_NEEDS_GROUP =
+  "Only a group conversation (three or more people) can be renamed.";
+
+/** D67: a house group carries its house's name and is renamed with it. */
+export const SITE_GROUP_NAME_MESSAGE =
+  "This group is named after the house. Its name changes only when the house is renamed.";
+
+/**
+ * Who can rename: anyone in a staff-started group, the same rule that lets
+ * anyone in it add a person. Two-person conversations and house groups cannot
+ * be renamed. (Enforced again by public.rename_message_thread.)
+ */
+export function canRenameThread(thread: {
+  kind?: MessageThreadKind | null;
+  participants: readonly unknown[];
+}): boolean {
+  return !isSiteGroup(thread) && thread.participants.length >= GROUP_MIN_PEOPLE;
+}
+
+/** A tidy one-line name; "" means "show the people's names instead". */
+export function validateGroupName(name: string): string {
+  const text = plainText((name ?? "").replace(/[\s\p{Cc}]+/gu, " ")).trim();
+  if (text.length > THREAD_SUBJECT_MAX) {
+    throw new Error(`Group names are limited to ${THREAD_SUBJECT_MAX} characters.`);
+  }
+  return text;
+}
+
+/** The visible note a rename leaves (same words as the database writes). */
+export function threadRenamedBody(actorName: string, name: string): string {
+  return name
+    ? `${actorName} renamed this group to “${name}”.`
+    : `${actorName} removed this group's name.`;
+}
+
+/** The start form's name box: a subject for one person, a name for a group. */
+export function threadNameField(pickedCount: number) {
+  return pickedCount + 1 >= GROUP_MIN_PEOPLE
+    ? {
+        label: "Group name (optional)",
+        placeholder: "For example: Weekend team",
+        help: "Everyone in the group sees this name. Anyone in the group can change it later.",
+      }
+    : { label: "Subject (optional)", placeholder: "What is this conversation about?", help: null };
+}
+
 /** Messages arrive for a participant from this instant on (per-participant floor). */
 export function readFloor(participant: MessageParticipantRow): string {
   return participant.lastReadAt ?? participant.addedAt;
@@ -184,6 +238,16 @@ export function unreadMessagesFor(
       row.senderId !== participant.userId &&
       row.createdAt > floor,
   );
+}
+
+/** Unread across a list of conversations: the one number every badge shows. */
+export function unreadTotal(threads: ReadonlyArray<{ unreadCount: number }>): number {
+  return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+}
+
+/** "3 unread messages", or null when there are none. */
+export function unreadTotalText(total: number): string | null {
+  return total > 0 ? `${total} unread message${total === 1 ? "" : "s"}` : null;
 }
 
 export function unreadCountFor(
@@ -226,7 +290,7 @@ export function threadTitle(
   participants: MessageParticipantView[],
   selfUserId: string,
 ): string {
-  const trimmed = subject.trim();
+  const trimmed = plainText(subject).trim();
   if (trimmed) return trimmed;
   const others = participants.filter((row) => row.userId !== selfUserId);
   if (others.length === 0) return "Conversation";
@@ -302,7 +366,8 @@ export function assembleMessageViews(
     senderId: row.senderId,
     senderName: row.kind === "system" ? "" : nameFor(row.senderId ?? ""),
     kind: row.kind,
-    body: row.body,
+    // The app composes system notes; names in them show plainly.
+    body: row.kind === "system" ? plainText(row.body) : row.body,
     createdAt: row.createdAt,
   }));
 }

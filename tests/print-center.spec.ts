@@ -218,7 +218,7 @@ for (const [width, height] of [[390, 844], [390, 664], [760, 900]]) {
 
     await form.getByRole("button", { name: "Preview", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Clinician monthly packet" });
-    await expect(dialog.locator("iframe")).toBeVisible({ timeout: 30_000 });
+    await expect(dialog.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 30_000 });
     // Its opening movement has to end before it is measured.
     await dialog.evaluate((el) => Promise.all(el.getAnimations().map((one) => one.finished)));
     const box = (await dialog.boundingBox())!;
@@ -226,7 +226,7 @@ for (const [width, height] of [[390, 844], [390, 664], [760, 900]]) {
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect(box.y + box.height).toBeLessThanOrEqual(height);
-    for (const name of ["Close dialog", "Open full screen", "Download"]) {
+    for (const name of ["Close dialog", "Open full screen", "Print Clinician monthly packet", "Download Clinician monthly packet", "Larger"]) {
       const button = dialog.getByRole("button", { name, exact: true });
       const at = (await button.boundingBox())!;
       expect(at.height, name).toBeGreaterThanOrEqual(48);
@@ -234,7 +234,7 @@ for (const [width, height] of [[390, 844], [390, 664], [760, 900]]) {
       expect(await button.evaluate(onTop), name).toBe(true);
     }
     // Whole, not clipped by its frame: the end of the document can be scrolled to.
-    const doc = (await dialog.locator("iframe").boundingBox())!;
+    const doc = (await dialog.locator(".pdf-pages").boundingBox())!;
     const frame = (await dialog.locator(".candidate-preview-frame").boundingBox())!;
     expect(doc.height).toBeGreaterThan(height * 0.4);
     expect(doc.y + doc.height).toBeLessThanOrEqual(frame.y + frame.height + 1);

@@ -126,7 +126,9 @@ for (const gap of ["missing", "expired", "declined"] as const) {
   });
 }
 
-test("D65: medication-consent gaps still count in compliance scoring, unchanged", async () => {
+test("D65: medication-consent gaps still count in compliance scoring, unchanged", async (t) => {
+  // Before the fixture consent's review date, 2027-01-12.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   for (const gap of ["missing", "expired"] as const) {
     const { api, person } = await fixture(gap);
     const register = await api.getConsents();

@@ -770,7 +770,7 @@ function AddAppointmentForm({
         value={draft.reminders}
         onChange={(reminders) => setDraft({ ...draft, reminders })}
       />
-      <div className="chart-actions phone-form-actions">
+      <div className="chart-actions phone-form-actions clear-of-nav">
         <button className="button primary" type="submit" disabled={busy || !individualId} aria-busy={busy}>
           {busy ? "Saving…" : editing ? "Save changes" : "Save appointment"}
         </button>

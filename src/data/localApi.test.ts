@@ -275,7 +275,9 @@ test("HR does not receive individual care records", async () => {
   assert.ok(workspace.scorecard.total > 0);
 });
 
-test("an auditor cannot approve requirements", async () => {
+test("an auditor cannot approve requirements", async (t) => {
+  // Before the auditor's access ends on 2026-12-31.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   const api = new LocalApi(store());
   const admin = await api.signIn(adminLogin());
   const ellis = (await api.loadWorkspace(admin)).individuals.find((p) =>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
-import { onThreadRead } from "./messageEvents";
+import { announceUnreadTotal, onThreadRead, onUnreadTotal } from "./messageEvents";
 
 /**
  * MESSAGING: total unread message count for the nav badge. Polls on the
@@ -10,6 +10,8 @@ import { onThreadRead } from "./messageEvents";
  * T595: it also recounts at once when a conversation is read (desktop
  * page, phone view or chart card) and when the tab comes back into view,
  * so the badge never waits for a reload to drop.
+ *
+ * T784: it trades counts with an open inbox (see announceUnreadTotal).
  */
 export function useMessageUnread() {
   const { api, session, workspace } = useData();
@@ -26,7 +28,9 @@ export function useMessageUnread() {
     }
     try {
       const total = await api.getMessageUnreadTotal();
-      if (generation.current === request) setUnread(total);
+      if (generation.current !== request) return;
+      setUnread(total);
+      announceUnreadTotal("badge", total);
     } catch {
       /* badge is best-effort */
     }
@@ -35,6 +39,10 @@ export function useMessageUnread() {
     void refresh();
     const timer = setInterval(() => void refresh(), 60_000);
     const stopReadListener = onThreadRead(() => void refresh());
+    const stopInboxListener = onUnreadTotal("inbox", (total) => {
+      generation.current++; // the list is newer than any count in flight
+      setUnread(total);
+    });
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh();
     };
@@ -43,6 +51,7 @@ export function useMessageUnread() {
       generation.current++;
       clearInterval(timer);
       stopReadListener();
+      stopInboxListener();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);

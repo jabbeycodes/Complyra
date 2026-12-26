@@ -261,13 +261,13 @@
 }
 
 .msh-main.with-nav {
-  padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 34px);
 }
 /* A control reached by keyboard stops clear of the sticky header and the
    floating navigation, never behind them (WCAG 2.2, Focus Not Obscured).
    The message box is itself pinned above the navigation. */
 .msh-main.with-nav :where(a, button, input, select, textarea, summary):where(:not(.msh-msg-composer *)) {
-  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(var(--nav-room) + 10px);
 }
 
 /* Greeting block — a deep-moss header band (refresh slice 2): the day's
@@ -1586,7 +1586,7 @@ button.msh-site-chip:active,
 }
 
 .msh-shell.with-mar-tabs .msh-tabbar {
-  bottom: calc(102px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--nav-clear) + 12px);
 }
 
 .msh-tabbar button {
@@ -1802,7 +1802,7 @@ button.msh-site-chip:active,
    (.app-shell.mobile-context .main-shell in styles.css). */
 .app-shell.mobile-context .sidebar.mobile-open {
   z-index: 45;
-  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 14px);
 }
 
 /* T747: the pill floats, so shift buttons and day headings showed around and
@@ -1917,12 +1917,12 @@ button.msh-site-chip:active,
   cursor: pointer;
 }
 
-/* T726: a card's own actions (Print, Download, Close) stay just above the
-   navigation while the card is on screen, so it never sits on them. No
-   scroll listener: the row is sticky inside its own card. */
-:root {
-  --nav-clear: calc(90px + env(safe-area-inset-bottom, 0px));
-}
+/* The one rule for actions pinned to the bottom of the phone (T582, T669,
+   T726): a form's Save, a card's Print and Download. The row is sticky inside
+   its own card and sits on --nav-clear (tokens.css), so it follows the bar
+   down when that collapses. No scroll listener. It keeps its place while
+   someone types and the bar steps aside: a row that moved as the field lost
+   focus would slip out from under the tap on Save. */
 html:has(.msh-bottomnav-remnant) {
   --nav-clear: calc(48px + env(safe-area-inset-bottom, 0px));
 }
@@ -1936,6 +1936,28 @@ html:has(.msh-bottomnav-remnant) {
 :is(.msh-main, .app-shell.mobile-context) .clear-of-nav > button {
   min-height: 48px;
 }
+/* A sticky row cannot leave its card, so while the card is only just coming in
+   the row rode its top edge: over the card's heading, half behind the bar. It
+   shows once the card is far enough in to hold it (a short card: nearly all
+   in). Until it shows it takes no taps either: they reach the heading or field
+   in sight. It is not display or visibility, so a screen reader or the keyboard
+   still finds it, and focus scrolls it into sight. Without view timelines the
+   row simply always shows and works. !important: nothing moves here,
+   so the reduced-motion reset must not bring the cut-off row back. */
+@supports (animation-timeline: view()) and (animation-range: 0% 100%) {
+  :is(.msh-main, .app-shell.mobile-context) :has(> .clear-of-nav) {
+    view-timeline: --pinned-card block;
+    view-timeline-inset: auto var(--nav-clear);
+  }
+  :is(.msh-main, .app-shell.mobile-context) .clear-of-nav {
+    animation: pinned-row-in linear both !important;
+    animation-timeline: --pinned-card !important;
+    animation-range: entry-crossing min(165px, 80%) entry-crossing min(190px, 95%) !important;
+  }
+}
+@keyframes pinned-row-in {
+  from { opacity: 0; pointer-events: none; }
+}
 .app-shell.mobile-context :is(.emergency-sheet, .monthly-packet) {
   background: var(--color-h-faf6ef);
 }
@@ -1943,6 +1965,10 @@ html:has(.msh-bottomnav-remnant) {
    clipping looks the same without that. */
 .app-shell.mobile-context .panel:has(.clear-of-nav) {
   overflow: clip;
+}
+/* A field reached by keyboard stops above the row, not behind it. */
+html:has(.app-shell.mobile-context .clear-of-nav) {
+  scroll-padding-bottom: calc(var(--nav-room) + 82px);
 }
 /* An opened report, or a control reached by keyboard, stops right under the
    pinned Home row (T752). Up to 720px the page's own scroll padding already
@@ -1965,7 +1991,7 @@ html:has(.msh-bottomnav-remnant) {
 }
 /* A field reached by keyboard stops above that row, not behind it. */
 .msh-main.with-nav :is(.report-scope-card, .msh-time-off-form) :is(input, select, button) {
-  scroll-margin-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-bottom: calc(var(--nav-room) + 82px);
 }
 
 /* More sheet */
@@ -2052,13 +2078,13 @@ html:has(.msh-bottomnav-remnant) {
 .msh-msg-unread {
   align-self: flex-start;
   display: inline-block;
-  border: 1px solid var(--text);
+  border: 1px solid var(--color-accent);
   border-radius: 999px;
   padding: 1px 9px;
   font-size: 13px;
   font-weight: 700;
-  color: var(--text);
-  background: var(--sand);
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
 }
 
 .msh-msg-actions {
@@ -2068,7 +2094,8 @@ html:has(.msh-bottomnav-remnant) {
   margin-bottom: 8px;
 }
 
-.msh-msg-actions .msh-chip-button {
+.msh-msg-actions .msh-chip-button,
+.msh-row-actions .msh-chip-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2167,7 +2194,7 @@ html:has(.msh-bottomnav-remnant) {
  * 102px clearance the MAR pass tab bar uses), so the box and Send stay
  * visible and tappable and the stream never shows through underneath. */
 .msh-main.with-nav .msh-msg-composer {
-  padding-bottom: calc(102px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 12px);
 }
 
 /* T596: the counter / over-limit line under a message box. */
@@ -2341,6 +2368,20 @@ html:has(.msh-bottomnav-remnant) {
   color: var(--text);
   font-size: 15.5px;
   line-height: 1.45;
+}
+/* Hours nobody covers: a line and its one action, not a shift card. */
+.msh-sched-gap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 4px 16px;
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.4;
+}
+.msh-sched-gap .msh-chip-button {
+  flex: none;
 }
 .msh-list + .msh-sched-none {
   margin-top: 10px;
@@ -2908,11 +2949,11 @@ html:has(.msh-bottomnav-remnant) {
   font-weight: 600;
   color: var(--clay);
 }
-.msh-ack-tasks {
-  margin: 0 0 12px;
-  padding-left: 18px;
-  font-size: 14.5px;
-  line-height: 1.45;
+.msh-task .isp-goal-line {
+  margin: 0 0 6px;
+}
+.msh-row-main small.isp-today-line {
+  margin-top: 4px;
 }
 .msh-error {
   color: var(--red);
@@ -3053,38 +3094,21 @@ html:has(.msh-bottomnav-remnant) {
   cursor: pointer;
 }
 
-/* T669: in the mobile view a long form's own actions park just above the
-   floating navigation while the form is on screen, so the navigation never
-   sits on them. Same idea as the checklist's submit bar (T582). */
+/* A long form's own actions (T669): .clear-of-nav pins them; here they share
+   the row's width and wear the form's own colors. */
 .app-shell.mobile-context .phone-form-actions {
-  position: sticky;
-  bottom: calc(90px + env(safe-area-inset-bottom, 0px));
-  z-index: 5;
-  padding-block: 10px;
-  background: var(--color-sheet);
   border-top: 1px solid var(--color-line);
 }
 .app-shell.mobile-context .phone-form-actions > button {
   flex: 1 1 auto;
   justify-content: center;
   white-space: nowrap;
-  min-height: 48px;
 }
-/* A panel hides overflow, which would make it the sticky row's scroller and
-   leave the row at the form's end; clipping looks the same without that. */
-.app-shell.mobile-context .panel:has(.phone-form-actions) {
-  overflow: clip;
-}
-/* The row covers fields passing under it, so it wears its form's own color. */
 .app-shell.mobile-context .panel .phone-form-actions {
   background: var(--color-h-faf6ef);
 }
-.app-shell.mobile-context .hub-inline-form .phone-form-actions {
-  background: var(--color-h-f6f1e6);
-}
-/* A field reached by keyboard stops above that row, not behind it. */
-html:has(.app-shell.mobile-context .phone-form-actions) {
-  scroll-padding-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+.app-shell.mobile-context .overview-editor-actions {
+  background: var(--sand);
 }
 .msh-bell[aria-current="page"] {
   outline: 2px solid var(--color-accent);

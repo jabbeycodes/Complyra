@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderHeadersFile } from "./cloudflare/securityHeaders.js";
 
@@ -69,6 +69,40 @@ function marketingPages(): Plugin {
 }
 
 /**
+ * T788: what pdf.js fetches while drawing a document (src/components/PdfPages.tsx):
+ * the standard fonts, character maps, and the plain-JavaScript picture decoders
+ * for scans (the security policy blocks WebAssembly). Served from the same
+ * package version as the reader, only when a document needs them.
+ */
+const PDFJS_FILES = Object.fromEntries(
+  [["wasm", /_nowasm_fallback\.js$/], ["standard_fonts", /\.(pfb|ttf)$/], ["cmaps", /\.bcmap$/]].flatMap(([folder, wanted]) => {
+    const from = resolve("node_modules/pdfjs-dist", folder as string);
+    return readdirSync(from)
+      .filter((name) => (wanted as RegExp).test(name))
+      .map((name) => [`/pdfjs/${folder}/${name}`, resolve(from, name)]);
+  }),
+);
+
+function pdfReaderFiles(): Plugin {
+  return {
+    name: "pdf-reader-files",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const file = PDFJS_FILES[(req.url ?? "").split("?")[0]];
+        if (!file) return next();
+        res.setHeader("Content-Type", file.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+        res.end(readFileSync(file));
+      });
+    },
+    generateBundle() {
+      for (const [published, source] of Object.entries(PDFJS_FILES)) {
+        this.emitFile({ type: "asset", fileName: published.slice(1), source: readFileSync(source) });
+      }
+    },
+  };
+}
+
+/**
  * Production builds must point at Supabase (audit S5). Without these the app
  * silently fell back to the in-browser demo store, which keeps data in
  * localStorage with no server and no sign-in. A demo or test build opts in
@@ -98,7 +132,7 @@ function requireHostedConfig(env: Record<string, string>): Plugin {
 export default defineConfig(({ mode }) => {
   // Real environment variables win over .env files, as in Vite itself.
   const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...pickVite(process.env) };
-  return { plugins: [react(), marketingPages(), requireHostedConfig(env)] };
+  return { plugins: [react(), marketingPages(), pdfReaderFiles(), requireHostedConfig(env)] };
 });
 
 function pickVite(source: NodeJS.ProcessEnv): Record<string, string> {

@@ -85,7 +85,7 @@ import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
 import MobileMessages from "./MobileMessages";
-import { eventReportNoticeId, messageNoticeThreadId } from "../notifications/notify";
+import { eventReportNoticeId, messageNoticeThreadId, notificationDestination } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
 import MobileScheduling, { MobileYourShiftDetail } from "./MobileScheduling";
 import { useYourShift } from "./useYourShift";
@@ -211,6 +211,7 @@ export default function MobileShell({
   queueItems,
   priorities = [],
   notifications,
+  messageUnread = 0,
   onSignOut,
   onDesktopView,
   nav,
@@ -238,6 +239,8 @@ export default function MobileShell({
    * the phone list and badge cannot drift from the desktop's.
    */
   notifications: WorkspaceNotifications;
+  /** T784: unread messages (App's one useMessageUnread), for the badges. */
+  messageUnread?: number;
   onSignOut: () => void;
   /**
    * Switch to the desktop layout, preserving the current screen and
@@ -1019,6 +1022,9 @@ export default function MobileShell({
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}
+                onOpenControlledCount={() =>
+                  nav.openControlledCounts ? nav.openControlledCounts(scopedSite.id) : nav.openPage("Controlled counts")
+                }
                 yourShift={ownShiftStrip}
                 medWindowAfterMinutes={operatingRules.medWindowAfterMinutes}
                 complianceBand={
@@ -1093,6 +1099,12 @@ export default function MobileShell({
                     </span>
                     <strong>{tile.label}</strong>
                     <small>{tile.hint}</small>
+                    {tile.id === "messages" && messageUnread > 0 && (
+                      <span className="msh-badge">
+                        {unreadBadgeText(messageUnread)}
+                        <span className="sr-only"> unread</span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1165,6 +1177,7 @@ export default function MobileShell({
             people={people}
             siteId={scopedSite.id}
             siteName={scopedSite.name}
+            site={scopedSite}
             initialPersonId={ispPersonId}
             onOpenChart={nav.openPersonChart}
             onFormActiveChange={setIspFormActive}
@@ -1181,6 +1194,11 @@ export default function MobileShell({
             onOpenSupplyForecast={
               pageVisible(session, "Supply forecast")
                 ? () => nav.openPage("Supply forecast")
+                : undefined
+            }
+            onOpenControlledCounts={
+              pageVisible(session, "Controlled counts")
+                ? () => nav.openPage("Controlled counts")
                 : undefined
             }
             onOpenSpending={(person) => {
@@ -1256,6 +1274,7 @@ export default function MobileShell({
             session={session}
             siteId={scopedSite.id}
             siteName={scopedSite.name}
+            site={scopedSite}
             people={people}
             drills={workspace.monthly.drills.filter(
               (drill) => drill.siteId === scopedSite.id,
@@ -1572,10 +1591,17 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
+                      } else if (row.type === "med.count_discrepancy") {
+                        const siteId = notificationDestination(row.deep_link)?.siteId;
+                        if (siteId && nav.openControlledCounts) nav.openControlledCounts(siteId);
+                        else nav.openPage("Controlled counts");
                       } else if (row.type === "certificate.submitted") {
                         nav.openPage("Certificates");
                       } else if (row.type === "certificate.approved" || row.type === "certificate.rejected") {
                         setHubStartSection("compliance");
+                        setView("hub");
+                      } else if (row.type === "document.requested") {
+                        setHubStartSection("binder");
                         setView("hub");
                       } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
@@ -1614,6 +1640,7 @@ export default function MobileShell({
           items={navItems}
           activeId={activeNav}
           taskCount={queueItems.length}
+          messageCount={messageUnread}
           onSelect={goNav}
         />
       )}
@@ -1621,6 +1648,7 @@ export default function MobileShell({
       {sheetOpen && (
         <MoreSheet
           tiles={sheetTiles}
+          messageCount={messageUnread}
           currentTile={currentTile}
           userName={plainText(session.fullName)}
           onTile={openTile}
@@ -1642,6 +1670,7 @@ export default function MobileShell({
  */
 export function MoreSheet({
   tiles,
+  messageCount = 0,
   currentTile,
   userName,
   onTile,
@@ -1652,6 +1681,8 @@ export function MoreSheet({
   onClose,
 }: {
   tiles: MobileTile[];
+  /** Unread messages, said on the Messages row. */
+  messageCount?: number;
   /** The row for the screen underneath, marked "You are here". */
   currentTile: MobileTileId | "settings" | null;
   userName: string;
@@ -1687,6 +1718,9 @@ export function MoreSheet({
               <span className="msh-row-main">
                 <strong>{tile.label}</strong>
                 <small>{tile.hint}</small>
+                {tile.id === "messages" && messageCount > 0 && (
+                  <span className="msh-msg-unread">Unread · {messageCount}</span>
+                )}
               </span>
               {tile.id === currentTile && <span className="msh-current">You are here</span>}
               <span className="msh-chevron" aria-hidden="true">

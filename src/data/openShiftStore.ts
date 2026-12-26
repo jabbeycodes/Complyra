@@ -14,9 +14,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "./index";
 import {
+  canStillOffer,
   evaluatePickup,
   isOpenForResponses,
   permanentWeeklyHours,
+  postedNotice,
   validateOpenShiftInput,
   type HrOpenShift,
   type HrOpenShiftResponse,
@@ -24,7 +26,7 @@ import {
   type OpenShiftEligibility,
   type OpenShiftInput,
 } from "./openShifts";
-import { createHrStore } from "./hrStore";
+import { createHrStore, type HrStore } from "./hrStore";
 import { rememberClaimedShift } from "./localSchedule";
 import { PastShiftError, ShiftOverlapError } from "./shiftSafeguards";
 import { DEFAULT_OVERTIME_LINES, overtimeLinesFrom, type OvertimeLines } from "./rules";
@@ -43,6 +45,46 @@ export interface OpenShiftStore {
   listEligibility?(): Promise<OpenShiftEligibility[]>;
   /** T650: who can take a posting (its manager only); null = not known here. */
   listCandidates?(openShiftId: string): Promise<OpenShiftCandidate[] | null>;
+}
+
+/**
+ * Offer one house's hours to staff, first come first served, and say who it
+ * reached. The desktop board and the phone schedule both offer through here,
+ * so what either one offers is what Open Shifts lists. Hours that have started
+ * are refused here too: a page left open can still show their button.
+ */
+export async function offerHoursToStaff(input: {
+  store: OpenShiftStore;
+  hrStore: Pick<HrStore, "updateShift">;
+  siteId: string;
+  startsAt: string;
+  endsAt: string;
+  title?: string;
+  /** An unassigned schedule row these hours came from. The posting replaces it. */
+  emptyRowId?: string;
+  now?: Date;
+}): Promise<string> {
+  if (!canStillOffer(input.startsAt, input.now)) {
+    throw new Error("These hours have already started, so they can no longer be offered to staff. You can still assign someone.");
+  }
+  const id = await input.store.postOpenShift({
+    siteId: input.siteId,
+    kind: "temporary",
+    audience: "site",
+    title: input.title?.trim() || "Coverage",
+    startsAt: input.startsAt,
+    endsAt: input.endsAt,
+    pickupMode: "first_come",
+    slots: 1,
+    notes: "Posted from the house dashboard.",
+  });
+  const reached = postedNotice((await input.store.listCandidates?.(id).catch(() => null)) ?? null);
+  if (!input.emptyRowId) return reached;
+  // The posting now stands for these hours; the empty row would double it.
+  const cleared = await input.hrStore
+    .updateShift(input.emptyRowId, { status: "cancelled" })
+    .then(() => true, () => false);
+  return cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`;
 }
 
 function mapOpenShift(row: Record<string, unknown>): HrOpenShift {

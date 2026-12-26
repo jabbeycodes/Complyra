@@ -288,13 +288,6 @@
   object-fit: contain;
 }
 
-.candidate-preview iframe {
-  width: 100%;
-  height: 70vh;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-chip);
-}
-
 .candidate-preview-note {
   margin: 0;
   padding: 0.75rem 1rem;
@@ -360,7 +353,7 @@
 .candidate-stage.link_sent,
 .candidate-stage.packet_in_progress {
   background: var(--color-accent-wash);
-  color: var(--color-accent-ink);
+  color: var(--color-moss-deep);
 }
 
 .candidate-stage.expired,
@@ -425,10 +418,11 @@
   margin: 0;
 }
 
+/* T779: accent-ink is the cream for solid moss; on the wash it could not be read. */
 .candidate-request-state.waiting,
 .candidate-request-state.opened {
   background: var(--color-accent-wash);
-  color: var(--color-accent-ink);
+  color: var(--color-moss-deep);
 }
 
 .candidate-request-state.received {
@@ -970,6 +964,20 @@
   min-height: var(--tap-min);
 }
 
+.binder-request > .hub-btn {
+  justify-self: start;
+}
+
+/* T779: a sentence, so the icon stays beside it when it wraps on a phone. */
+.binder-ask-state {
+  flex-wrap: nowrap;
+  border-radius: 16px;
+}
+
+.binder-ask-state svg {
+  flex: none;
+}
+
 /* T733: a preview is one screen. The heading and the buttons keep their size,
    and the document takes the room left. A fixed 70vh document plus the rest
    was taller than a phone (and vh ignores Safari's bars), so Download and
@@ -1021,11 +1029,11 @@
 
 /* The document is as tall as its frame, never taller: a clipped one could not
    be scrolled to its end. */
-.modal-body > .candidate-preview > .candidate-preview-frame:has(> iframe) {
+.modal-body > .candidate-preview > .candidate-preview-frame:has(> .pdf-pages) {
   flex-basis: 70dvh;
 }
 
-.modal-body > .candidate-preview > .candidate-preview-frame > iframe {
+.modal-body > .candidate-preview > .candidate-preview-frame > .pdf-pages {
   align-self: stretch;
   height: auto;
   min-height: 0;
