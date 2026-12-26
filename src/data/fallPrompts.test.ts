@@ -11,7 +11,8 @@ import { HostedApi } from "./hostedApi";
 import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE, DEMO_DSP_USERNAME, DEMO_HM_USERNAME } from "./seed";
 import { DEMO_PASSWORD, type SessionUser } from "./types";
-import { fallPromptIdOf, fallReportDraft, fallReportStartId, saysFallWithInjury, FALL_RULES } from "./fallPrompts";
+import { AGENCY_TIMEZONES } from "./agencyIdentity";
+import { fallPromptDue, fallPromptIdOf, fallReportDraft, fallReportStartId, saysFallWithInjury, FALL_RULES } from "./fallPrompts";
 import { FALL_CASES } from "./fallPrompts.cases";
 import { addDaysIso, centralTodayIso } from "./menuRecords";
 import { eventReportNoticeId } from "../features/notifications/notify";
@@ -44,12 +45,16 @@ async function setup() {
   // The seed's own fall report is close enough in time to answer these notes.
   store.db.gerReports = (store.db.gerReports ?? []).filter((row) => row.individualId !== program.individualId);
   const task = store.db.ispProgramTasks.find((row) => row.programId === program.id)!;
+  const other = store.db.ispProgramTasks.find((row) => row.programId === program.id && row.id !== task.id)!;
   const levelId = store.db.ispScoringMethods.find((m) => m.id === (task.scoringMethodId || program.scoringMethodId))!.levels[0].id;
-  const note = (summary: string, extra: { noteId?: string; noteDate?: string; comment?: string } = {}) =>
+  const note = (summary: string, extra: { noteId?: string; noteDate?: string; comment?: string; other?: string } = {}) =>
     api.saveShiftNote({
       noteId: extra.noteId, individualId: program.individualId, programId: program.id, noteDate: extra.noteDate ?? YESTERDAY,
       shift: "Other", beginTime: "07:00", endTime: "15:00", waiverService: "Group Home", summary, timeSpentMinutes: null,
-      scores: extra.comment ? [{ taskId: task.id, levelId, comment: extra.comment }] : [],
+      scores: [
+        ...(extra.comment ? [{ taskId: task.id, levelId, comment: extra.comment }] : []),
+        ...(extra.other ? [{ taskId: other.id, levelId, comment: extra.other }] : []),
+      ],
     });
   const report = async (eventType: "Fall" | "Other" = "Fall") => {
     const prompt = { individualId: program.individualId, noteDate: YESTERDAY };
@@ -113,6 +118,54 @@ test("setting it aside needs a reason, tells the managers, and survives edits", 
   assert.equal((await api.listFallPrompts()).length, 1, "new wording about a fall asks again");
   await as(DEMO_ADMIN_USERNAME);
   assert.match((await api.getFallPrompt(prompt.id))!.dismissReason, /Old bruise/);
+});
+
+test("after a dismissal, a task comment that newly says a fall asks again, and only then", async () => {
+  const { store, api, dsp, note, told } = await setup();
+  const id = await note(FALL);
+  const [first] = await api.listFallPrompts();
+  await api.dismissFallPrompt(first.id, "Old bruise, no fall today");
+  const save = async (summary: string, comments: { comment?: string; other?: string }) => {
+    await note(summary, { noteId: id, ...comments });
+    return api.listFallPrompts();
+  };
+  assert.deepEqual(await save(FALL, { comment: "Walked to the mailbox" }), []);
+  const [second, ...rest] = await save(FALL, { comment: "Tripped on the curb and scraped her elbow" });
+  assert.ok(second && second.id !== first.id, "a new reminder; the first answer is kept");
+  assert.deepEqual(rest, []);
+  assert.deepEqual(told("needed").map((n) => n.userId), [dsp.userId, dsp.userId]);
+  const both = { comment: "Tripped on the curb and scraped her elbow", other: "Slipped in the hall and hurt her hip" };
+  assert.equal((await save(FALL, both)).length, 1, "nothing asks twice while one is open");
+  await assert.rejects(() => api.dismissFallPrompt(second.id, " "), /Say why no event report is needed/);
+  await api.dismissFallPrompt(second.id, "Same old bruise");
+  assert.deepEqual(await save(FALL + " Ice applied.", { ...both, comment: "Tripped on the curb, scraped her elbow, cleaned it" }), [], "rewording is not news");
+  assert.deepEqual(await save("Quiet shift.", { other: both.other }), []);
+  assert.deepEqual(await save("Quiet shift.", { comment: "Walked well", other: both.other }), []);
+  assert.equal((await save("Quiet shift.", { ...both, comment: "She fell off the porch and broke her wrist" })).length, 1);
+  assert.equal(store.db.fallPrompts!.length, 3);
+});
+
+test("a comment about a fall already being asked about does not ask twice", async () => {
+  const { api, note } = await setup();
+  const id = await note(FALL);
+  await api.dismissFallPrompt((await api.listFallPrompts())[0].id, "Old bruise");
+  const later = await note("She fell on the ramp and cut her lip.");
+  await note(FALL, { noteId: id, comment: "Fell on the ramp and cut her lip" });
+  assert.deepEqual((await api.listFallPrompts()).map((p) => p.noteId), [later]);
+});
+
+test("the due time is on the agency's clock, and any zone but Central is named", async () => {
+  const at = "2026-12-26T14:05:00Z";
+  assert.equal(fallPromptDue(at, "America/Denver"), "Dec 26, 7:05 AM Mountain time");
+  assert.equal(fallPromptDue("2026-07-01T14:05:00Z", "America/Phoenix"), "Jul 1, 7:05 AM Arizona time");
+  for (const zone of ["America/Chicago", "", null, undefined, "Not/AZone"]) assert.equal(fallPromptDue(at, zone), "Dec 26, 8:05 AM", String(zone));
+  const migration = readFileSync("supabase/migrations/20261226100000_t791_fall_prompt_followups.sql", "utf8");
+  for (const { value, label } of AGENCY_TIMEZONES) assert.ok(migration.includes(`when '${value}' then '${value === "America/Chicago" ? "" : ` ${label}`}'`), label);
+  const { store, api, note, told, program } = await setup();
+  store.db.agencies.find((a) => a.id === program.agencyId)!.timezone = "America/Denver";
+  await note(FALL);
+  const [prompt] = await api.listFallPrompts();
+  assert.ok(told("needed")[0].body.includes(`by ${fallPromptDue(prompt.dueAt, "America/Denver")}, or say why`), told("needed")[0].body);
 });
 
 test("ignored past its time, the managers are told once each", async () => {
