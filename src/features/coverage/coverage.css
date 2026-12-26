@@ -260,13 +260,23 @@
 }
 
 /* ---- Add / change dialog ---- */
+/* Columns that may shrink: the longest name in the list set the width, and the
+   dialog cut off everything past its edge, the end time included. */
+.coverage-draft,
+.coverage-draft label {
+  grid-template-columns: minmax(0, 1fr);
+}
 .coverage-draft {
   display: grid;
   gap: 12px;
 }
+.coverage-draft :is(select, input, .button) {
+  min-height: var(--tap-min);
+}
 .coverage-draft-times {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* Side by side while each time fits whole; one above the other at 320px. */
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   gap: 10px;
 }
 .coverage-checks {

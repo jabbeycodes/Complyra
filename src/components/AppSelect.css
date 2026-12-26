@@ -59,7 +59,16 @@
   max-width: min(440px, var(--available-width));
   max-height: min(264px, var(--available-height));
   overflow-y: auto;
-  background: var(--color-h-ffffff);
+  /* A long list stops mid-row; a shade at that edge says it goes on. The two
+     covers scroll with the rows and hide the shade at either end. Plain
+     backgrounds, so it needs no script and works in every browser. */
+  --app-select-surface: var(--color-h-ffffff);
+  background:
+    linear-gradient(var(--app-select-surface) 40%, transparent) top / 100% 40px no-repeat local,
+    linear-gradient(transparent, var(--app-select-surface) 60%) bottom / 100% 40px no-repeat local,
+    linear-gradient(var(--color-h-39513320), transparent) top / 100% 16px no-repeat,
+    linear-gradient(transparent, var(--color-h-39513320)) bottom / 100% 16px no-repeat,
+    var(--app-select-surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 14px 45px var(--color-h-39513320);
@@ -179,6 +188,7 @@
    text in the label's colour. */
 .msh-field .app-select-trigger {
   width: 100%;
+  justify-content: space-between;
   min-height: 50px;
   padding: 10px 12px;
   border: 1px solid var(--border);

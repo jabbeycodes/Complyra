@@ -390,7 +390,7 @@
 
 /* ---------------------------------------------------------------- *
  * 5. Bottom sheets — solid body (sheets hold forms), glass edge light,
- *    a frosted scrim, and a frosted sticky title.
+ *    a frosted scrim, and a solid sticky title.
  * ---------------------------------------------------------------- */
 .msh-sheet-backdrop {
   background: var(--color-scrim);
@@ -399,8 +399,11 @@
 }
 .msh-sheet {
   /* Keyboard focus and the drawer's initial focus scroll a row clear of
-   * the sticky glass title instead of tucking it underneath. */
+   * the sticky title instead of tucking it underneath. */
   scroll-padding-top: 76px;
+  /* A sticky title stops at the padding, and rows showed above it, so the
+   * sheet's top padding is the title's (as the foot does below). */
+  padding-top: 0;
   border-radius: 28px 28px 0 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.7),
@@ -412,10 +415,13 @@
   top: 0;
   z-index: 2;
   margin: 0 -16px 12px;
-  padding: 8px 16px 12px;
-  background: var(--glass-paper);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  padding: 26px 16px 12px;
+  /* Solid: names read through the glass, behind the title's own words. The
+   * line is where the rows go under. */
+  background: var(--sand);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 0 var(--color-line);
   border-radius: 28px 28px 0 0;
   font-family: var(--font-display);
   font-size: 20px;
