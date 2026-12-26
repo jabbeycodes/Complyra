@@ -98,6 +98,7 @@ async function expectKeyboardForm(page: Page, opener: Locator, form: Locator, fi
   await opener.press("Enter");
   await expect(first).toBeFocused();
   expect(await undersized(form)).toEqual([]);
+  expect(await form.evaluate((box) => box.scrollWidth - box.clientWidth), "fields stay inside the form").toBeLessThanOrEqual(0);
   await expectTabOrder(page, form);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await page.keyboard.press("Escape");
