@@ -475,6 +475,7 @@ import {
   canCorrectDoseMark,
   canLogDoseException,
   canLogPrnDose,
+  CORRECT_UNKNOWN_COUNT_MESSAGE,
   canRecordDelivery,
   canRequestTrainingCorrection,
   canSeeMeds,
@@ -6999,6 +7000,21 @@ export class HostedApi implements ComplyraApi {
       p_variance_reason: input.varianceReason?.trim() ? input.varianceReason.trim() : null,
     });
     throwIf(saveError, "Could not record the medication count.");
+  }
+
+  async markMedCountUnknown(input: { medicationId: string; reason: string }) {
+    const { session, med } = await this.p6medicationOrThrow(input.medicationId);
+    if (!canRecordDelivery(session.roleKey)) {
+      throw new Error("House manager, RN, or PM marks a medication count unknown.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Say why the count is unknown.");
+    // The database checks the role and reason again, and writes the audit row.
+    const { error } = await this.client.rpc("mark_medication_count_unknown", {
+      p_medication_id: med.id,
+      p_reason: reason,
+    });
+    throwIf(error, "Could not mark the count unknown.");
   }
 
   async logPrnDose(
@@ -15417,9 +15433,10 @@ export class HostedApi implements ComplyraApi {
     ).map((row) => mapMedicationDelivery(row));
     // Delivery rows store only the recorder's user id; resolve display
     // names from profiles so count history never prints a raw id.
-    const recorderNames = await this.lifeEventNames(
-      rawDeliveries.map((row) => row.recordedBy),
-    );
+    const recorderNames = await this.lifeEventNames([
+      ...rawDeliveries.map((row) => row.recordedBy),
+      ...meds.flatMap((med) => (med.countUnknownBy ? [med.countUnknownBy] : [])),
+    ]);
     const deliveries = rawDeliveries.map((row) => ({
       ...row,
       recordedByName: recorderNames.get(row.recordedBy) ?? null,
@@ -15455,7 +15472,10 @@ export class HostedApi implements ComplyraApi {
     return meds
       .map((med) =>
         projectMedInventory({
-          med,
+          med: {
+            ...med,
+            countUnknownByName: recorderNames.get(med.countUnknownBy ?? "") ?? null,
+          },
           inventory: invByMed.get(med.id) ?? null,
           deliveries: deliveries.filter((row) => row.medicationId === med.id),
           prnDoses: prnByMed.get(med.id) ?? [],
@@ -15588,6 +15608,7 @@ export class HostedApi implements ComplyraApi {
     if (!canRecordDelivery(session.roleKey)) {
       throw new Error("House manager, RN, or PM adjusts medication inventory.");
     }
+    if (med.countUnknownAt) throw new Error(CORRECT_UNKNOWN_COUNT_MESSAGE);
     const reason = input.reason.trim();
     if (!reason) throw new Error("Give a reason for the count correction.");
     if (!Number.isFinite(input.quantityDelta) || input.quantityDelta === 0) {

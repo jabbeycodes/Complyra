@@ -358,6 +358,10 @@ describe("CommandCenterView", () => {
       "no out-of-stock claim for a never-counted med",
     );
     assert.ok(
+      html.includes("Testoprofen — needs a count (Alex Doe · Cedar House)"),
+      "it is listed as needing a count instead of being left out",
+    );
+    assert.ok(
       html.includes("Placebocet — out of stock (Alex Doe · Cedar House)"),
       "counted med's claim names the Individual and the home",
     );

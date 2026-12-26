@@ -325,14 +325,14 @@ export function CommandCenterView({
       // (batch 86: Audit Me declared a never-counted med out of stock
       // at a home where the same-named counted med read 28 pills).
       // Only counted meds make stock claims — the same rule the
-      // supply tallies use. Rows name the Individual: med names repeat
+      // supply tallies use; the rest are listed as needing a count. Rows name the Individual: med names repeat
       // across people, so a site-only label is not identifiable.
-      medications: (data.medications ?? []).filter((med) => med.status !== "ok" && medHasCountOnFile(med)).map((med) => {
+      medications: (data.medications ?? []).filter((med) => med.status !== "ok").map((med) => {
         const person = data.individuals.find((row) => row.id === med.individualId);
         return { id: med.medicationId, medName: med.medicationName,
           personName: person?.name,
           siteId: person?.siteId ?? "", siteName: person?.site ?? "Unknown site",
-          daysRemaining: med.daysRemaining, status: med.status as "low" | "critical" | "out" };
+          daysRemaining: med.daysRemaining, status: medHasCountOnFile(med) ? (med.status as "low" | "critical" | "out" | "unknown") : "unknown" };
       }),
       requirements: data.requirements
         .filter((req) => req.status === "Overdue" || req.status === "Expired")

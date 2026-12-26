@@ -7,11 +7,18 @@ import {
   medSupplyStatusFromInventory,
 } from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
-import { canLogDoseException, canRecordDelivery, todayIso } from "../../data/chart";
+import {
+  CORRECT_UNKNOWN_COUNT_MESSAGE,
+  canLogDoseException,
+  canRecordDelivery,
+  todayIso,
+} from "../../data/chart";
 import { DeliveryForm } from "./DeliveryForm";
 import {
   MED_ON_HAND_EXPLANATION,
+  countEntryExpected,
   countEntryPrefill,
+  countUnknownNote,
   deliveryHistoryLabel,
   doseExceptionKindLabel,
   lastRecordedCount,
@@ -24,6 +31,7 @@ import {
   reorderThresholdFieldLabel,
   reorderThresholdText,
   scheduledRateOutlook,
+  staleCountNote,
   unchartedDosesNote,
   unchartedDosesSinceCount,
 } from "../../data/medInventory";
@@ -41,13 +49,14 @@ const STATUS_LABEL: Record<MedInventoryStatus, string> = {
   low: "Reorder soon",
   critical: "Reorder now",
   out: "Out of stock",
+  unknown: "Needs a count",
 };
 
 const EXCEPTION_KINDS: DoseExceptionKind[] = ["refused", "held", "wasted"];
 
 function statusTone(status: MedInventoryStatus) {
   if (status === "out" || status === "critical") return "#b3261e";
-  if (status === "low") return "#9a6b00";
+  if (status === "low" || status === "unknown") return "#9a6b00";
   return "#2f6b3a";
 }
 
@@ -234,10 +243,12 @@ export default function MedInventoryCard({
         const claim = medSupplyClaim(view, onHand, today);
         // T549: a figure that has not moved because doses were never
         // charted says so, right under the figure.
+        const uncharted =
+          onHand.kind === "counted" ? unchartedDosesSinceCount(view, marksRange, today) : 0;
         const unchartedNote =
-          onHand.kind === "counted"
-            ? unchartedDosesNote(unchartedDosesSinceCount(view, marksRange, today))
-            : null;
+          onHand.kind === "counted" && onHand.stale
+            ? staleCountNote(uncharted)
+            : unchartedDosesNote(uncharted);
         const recordOpen = openMed === `record-${view.medicationId}`;
         return (
           <article key={view.medicationId} className="obligation-card med-card">
@@ -272,6 +283,11 @@ export default function MedInventoryCard({
                 ? ` · ${view.doseExceptions.length} dose exception${view.doseExceptions.length === 1 ? "" : "s"} logged`
                 : ""}
             </p>
+            {view.countUnknown && (
+              <p className="supply-uncharted-note" role="note">
+                {countUnknownNote(view.countUnknown)}
+              </p>
+            )}
             {recorded && (
               <p className="stack-help" style={{ marginTop: 2 }}>
                 {recordedCountLabel(recorded)}
@@ -295,7 +311,7 @@ export default function MedInventoryCard({
             )}
             {/* The bar draws the on-hand figure; with no figure (loading,
                 unavailable) it is omitted — an empty bar reads "out". */}
-            {onHand.kind === "counted" && claim && (
+            {onHand.kind === "counted" && claim && claim.status !== "unknown" && (
             <div
               role="progressbar"
               aria-label={`${view.medicationName} supply: ${STATUS_LABEL[claim.status]}`}
@@ -321,7 +337,7 @@ export default function MedInventoryCard({
               />
             </div>
             )}
-            {claim && (
+            {claim && claim.status !== "unknown" && (
             <p className="stack-help" style={{ marginTop: 2 }}>
               {STATUS_LABEL[claim.status]}
               {claim.status === "out"
@@ -410,7 +426,18 @@ export default function MedInventoryCard({
                   defaultRemaining={countEntryPrefill(onHand)}
                   defaultPerDay={view.dosesPerDay}
                   scheduled={view.kind === "scheduled"}
-                  expectedPills={countEntryPrefill(onHand)}
+                  expectedPills={countEntryExpected(onHand)}
+                  onMarkUnknown={
+                    view.countUnknown
+                      ? undefined
+                      : (reason) => {
+                          run(() =>
+                            api.markMedCountUnknown({ medicationId: view.medicationId, reason }),
+                          ).then((ok) => {
+                            if (ok) setOpenMed(null);
+                          });
+                        }
+                  }
                   onSave={(remainingPills, pillsPerDay, varianceReason) => {
                     run(() =>
                       api.recordMedDelivery({
@@ -544,6 +571,9 @@ export default function MedInventoryCard({
                     Save threshold
                   </button>
                 </form>
+                {view.countUnknown ? (
+                  <p className="stack-help">{CORRECT_UNKNOWN_COUNT_MESSAGE}</p>
+                ) : (
                 <form
                   className="renewal-upload"
                   onSubmit={(e) => {
@@ -604,6 +634,7 @@ export default function MedInventoryCard({
                     <Pill size={15} /> Apply correction
                   </button>
                 </form>
+                )}
               </div>
             )}
             {openMed === `history-${view.medicationId}` && (

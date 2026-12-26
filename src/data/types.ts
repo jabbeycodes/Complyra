@@ -1201,7 +1201,20 @@ export interface HmWeeklyChecklist {
   updatedAt: string;
 }
 // ===== LIFEPATH-P6 TYPES (med inventory) =====
-export type MedInventoryStatus = "ok" | "low" | "critical" | "out";
+/**
+ * "unknown" = no figure to band: never counted, marked unknown by staff, or a
+ * count too old to trust. It is never shown as stocked and never as out.
+ */
+export type MedInventoryStatus = "ok" | "low" | "critical" | "out" | "unknown";
+
+/** Staff said the count cannot be relied on. The next real count clears it. */
+export interface MedCountUnknown {
+  /** ISO timestamp the count was marked unknown. */
+  markedAt: string;
+  /** Resolved at read time; null falls back to "Staff member" (never a raw id). */
+  markedByName: string | null;
+  reason: string;
+}
 
 /**
  * Refused / held / wasted dose events (reason + pills). T615: only Wasted
@@ -1323,6 +1336,8 @@ export interface MedInventoryView extends MedInventory, MedInventoryProjection {
    * projectMedInventory; optional so hand-built views in tests may omit it.
    */
   lastCountedOn?: string | null;
+  /** Set while the count is marked unknown; null/absent when it is not. */
+  countUnknown?: MedCountUnknown | null;
 }
 
 /** Aggregate supply picture for one home — read by the HM weekly checklist. */
@@ -1335,8 +1350,10 @@ export interface MedSupplyStatus {
   lowCount: number;
   criticalCount: number;
   outCount: number;
-  /** True when every medication at the home is "ok". */
+  /** True only when every medication has a count to rely on and it is "ok". */
   allClear: boolean;
+  /** Never counted, marked unknown, or too old to trust: these need a count. */
+  needsCount: MedInventoryView[];
   /** Non-ok meds, worst first. */
   alerts: MedInventoryView[];
   summary: string;
