@@ -631,6 +631,7 @@ import {
   buildGerReportRow,
   canDecideGerReport,
   canEditGerReportBody,
+  canReadGerReport,
   canViewGerReports,
   gerNeedsFollowUp,
   gerReportFromRow,
@@ -13786,6 +13787,11 @@ export class HostedApi implements ComplyraApi {
     if (!canAccessSite(session, report.siteId) && session.roleKey !== "nurse") {
       throw new Error("Event report not found.");
     }
+    // Reporter-only read for DSPs: a report they did not author is
+    // indistinguishable from one that does not exist.
+    if (!canReadGerReport(report, session)) {
+      throw new Error("Event report not found.");
+    }
     return report;
   }
 
@@ -13805,7 +13811,7 @@ export class HostedApi implements ComplyraApi {
       if (to) query = query.lte("event_date", to);
       return query.order("event_date", { ascending: false }).order("id", { ascending: true }).range(first, last);
     }, "Could not load every event report. Try again.");
-    const rows = found.map((row) => gerReportFromRow(row));
+    const rows = found.map((row) => gerReportFromRow(row)).filter((row) => canReadGerReport(row, session));
     // Overdue alerts go out when the home's list is opened, not when one person's month is printed.
     if (!individualId) await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
@@ -13838,7 +13844,9 @@ export class HostedApi implements ComplyraApi {
     const rows = (data ?? [])
       .map((row) => gerReportFromRow(row as Record<string, unknown>))
       .filter(
-        (row) => canAccessSite(session, row.siteId) || session.roleKey === "nurse",
+        (row) =>
+          (canAccessSite(session, row.siteId) || session.roleKey === "nurse") &&
+          canReadGerReport(row, session),
       );
     await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);

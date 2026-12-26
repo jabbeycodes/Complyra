@@ -784,6 +784,7 @@ import {
   gerDeadlines,
   gerDeadlineStamps,
   canEditGerReportBody,
+  canReadGerReport,
   canViewGerReports,
   gerNeedsFollowUp,
   gerSubmitNotificationTargets,
@@ -15800,6 +15801,11 @@ export class LocalApi implements ComplyraApi {
     if (!this.canAccessGerSite(session, report.siteId)) {
       throw new Error("Event report not found.");
     }
+    // Reporter-only read for DSPs: a report they did not author is
+    // indistinguishable from one that does not exist.
+    if (!canReadGerReport(report, session)) {
+      throw new Error("Event report not found.");
+    }
     return report;
   }
 
@@ -15905,7 +15911,7 @@ export class LocalApi implements ComplyraApi {
     if (!this.canAccessGerSite(session, input.siteId)) return [];
     const rows = this.gerReportsOf().filter(
       (row) =>
-        row.agencyId === session.agencyId && row.siteId === input.siteId &&
+        row.agencyId === session.agencyId && row.siteId === input.siteId && canReadGerReport(row, session) &&
         (!input.individualId || row.individualId === input.individualId || row.linkedIndividualIds.includes(input.individualId)) &&
         (!input.from || row.eventDate >= input.from) && (!input.to || row.eventDate <= input.to),
     );
@@ -15931,7 +15937,8 @@ export class LocalApi implements ComplyraApi {
       (row) =>
         row.agencyId === session.agencyId &&
         (row.status === "submitted" || row.status === "approved") &&
-        this.canAccessGerSite(session, row.siteId),
+        this.canAccessGerSite(session, row.siteId) &&
+        canReadGerReport(row, session),
     );
     for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);
