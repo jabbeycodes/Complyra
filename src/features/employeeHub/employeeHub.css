@@ -1958,7 +1958,7 @@ button.hub-chip:focus-visible {
 /* POP-UPS — the dropdown list (UI SDK Select, rendered in place, no portal).
  * Solid warm sheet, rounded, 16px options on 48px rows. */
 .hub-page .app-select-popup {
-  background: var(--color-sheet);
+  --app-select-surface: var(--color-sheet);
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card-lg);
   padding: 6px;
