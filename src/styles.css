@@ -10623,7 +10623,8 @@ html:has(.app-shell.mobile-context) {
 .isp-today-line[data-state="due"] > svg {
   color: var(--clay);
 }
-.isp-today {
+.isp-today,
+.isp-scoring {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--white);
@@ -10631,16 +10632,24 @@ html:has(.app-shell.mobile-context) {
   margin: 0 0 14px;
 }
 .isp-today h4,
+.isp-scoring h4,
 .isp-goal-group h4 {
   margin: 0;
   font-size: 16px;
 }
-.isp-today ul {
+.isp-today ul,
+.isp-scoring ul {
   list-style: none;
   margin: 8px 0 0;
   padding: 0;
   display: grid;
   gap: 8px;
+}
+.isp-scoring li {
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .isp-goals {
   margin: 0 0 14px;

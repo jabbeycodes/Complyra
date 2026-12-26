@@ -22,10 +22,10 @@ import {
 import SignatureAdoption from "../signatures/SignatureAdoption";
 import { AppSelect } from "../../components/AppSelect";
 import { useIspData } from "../isp/useIspData";
-import { ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
+import { ispEntryUnlocked, levelsForTask, planScaleNames, scoreCaption } from "../../data/ispConfiguration";
 import { canAddPlanGoal, emptyEntriesText, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
 import { shiftClockFromFacts } from "../../data/dueItems";
-import { PlanGoalList, PlanGoals, PlanToday, PlanTodayLine, TaskGoalLine, usePlanDay } from "../isp/IspPlanParts";
+import { PlanGoalList, PlanGoals, PlanScoring, PlanToday, PlanTodayLine, TaskGoalLine, usePlanDay } from "../isp/IspPlanParts";
 import MobilePeopleList from "./MobilePeopleList";
 import AiDraftPanel from "../isp/AiDraftPanel";
 import FallPromptList from "../ger/FallPromptList";
@@ -608,13 +608,7 @@ export default function MobileIsp({
     [entries, todayIso],
   );
 
-  const levelCaption = (levelId: string): string => {
-    const levels = [
-      ...(program?.scoringMethod?.levels ?? []),
-      ...(data?.scoringMethods ?? []).flatMap((method) => method.levels),
-    ];
-    return levels.find((level) => level.id === levelId)?.caption ?? "Scored";
-  };
+  const levelCaption = (levelId: string) => scoreCaption(levelId, program, data?.scoringMethods ?? []);
   // ISP workflow P1: a published configuration opens entry only after this
   // person acknowledged the plan and tasks (the database enforces it too).
   const entryUnlocked = program
@@ -716,6 +710,7 @@ export default function MobileIsp({
           {orderPlans(data.programs, todayIso).map((row) => {
             const status = planStatus(row, todayIso);
             const day = dayOf(row, data.notes);
+            const scales = planScaleNames(row, data.scoringMethods);
             return (
               <button
                 key={row.id}
@@ -732,7 +727,7 @@ export default function MobileIsp({
                   <small className="msh-status-text">
                     {status.text} · {row.tasks.length} task
                     {row.tasks.length === 1 ? "" : "s"}
-                    {row.scoringMethod ? ` · ${row.scoringMethod.name}` : ""}
+                    {scales ? ` · ${scales}` : ""}
                   </small>
                   {day && <PlanTodayLine day={day} />}
                 </span>
@@ -759,6 +754,7 @@ export default function MobileIsp({
             {planPeriodText(program)} · {planStatus(program, todayIso).text}
           </p>
           {today && <PlanToday day={today} />}
+          <PlanScoring program={program} methods={data?.scoringMethods ?? []} />
           {canEnter && planStatus(program, todayIso).selectable && !entryUnlocked && (
             <div className="msh-ack" role="region" aria-label="Acknowledge the plan">
               <p className="msh-ack-status">

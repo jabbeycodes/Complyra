@@ -35,7 +35,7 @@ import { ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
 import { canAddPlanGoal, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
 import type { SessionUser } from "../../data/types";
 import { scrollToSectionId } from "../sectionLinks";
-import { PlanGoalList, PlanGoals, PlanToday, TaskGoalLine, usePlanDay } from "./IspPlanParts";
+import { PlanGoalList, PlanGoals, PlanScoring, PlanToday, TaskGoalLine, usePlanDay } from "./IspPlanParts";
 import type { IspScoringMethod } from "../../data/shiftNotes";
 import IspReadinessPanel from "../documents/IspReadinessPanel";
 import AiDraftPanel from "./AiDraftPanel";
@@ -715,6 +715,7 @@ export default function ShiftNoteSection({
             Noting against <strong>{program.name}</strong> (plan year {program.planYear}, {planPeriodText(program)}).
           </p>
           {today && <PlanToday day={today} />}
+          <PlanScoring program={program} methods={data.scoringMethods} />
           {!(canEnter && !entryUnlocked) && <PlanGoals program={program} withInstructions onAddGoal={addGoal} />}
           {canViewReadiness && program.requiresAcknowledgement && (
             <IspReadinessPanel
