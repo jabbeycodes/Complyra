@@ -150,6 +150,7 @@ import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
 import IspDataEntry from "./isp/IspDataEntry";
 import { useIspData } from "./isp/useIspData";
+import { useRecordChartView } from "./useRecordChartView";
 import {
   canConfigureIspData,
   canConfigureIspTasks,
@@ -209,6 +210,8 @@ export default function IndividualChart({
     workspace?.planStacks.find((item) => item.individualId === individualId) ??
     workspace?.dischargedPlanStacks?.find((item) => item.individualId === individualId);
   const person = workspace?.individuals.find((item) => item.id === individualId) ?? dischargedPerson;
+  // HIPAA audit controls: the server keeps a record of who opened this chart.
+  useRecordChartView(api, individualId, Boolean(session && stack && person));
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).

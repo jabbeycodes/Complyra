@@ -45,6 +45,7 @@ import {
 import MobilePeopleList from "./MobilePeopleList";
 import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
 
 /**
@@ -188,6 +189,7 @@ export default function MobileHealth({
 
   const person = people.find((row) => row.id === personId) ?? null;
   const visible = canViewHealthTrack(session);
+  useRecordChartView(api, person?.id ?? "", visible);
   const medsVisible = canSeeMeds(session.roleKey);
   const canRecord = session.permissions["health.record"] === true;
   const spendingVisible = canViewPersonalSpending(session.roleKey);
