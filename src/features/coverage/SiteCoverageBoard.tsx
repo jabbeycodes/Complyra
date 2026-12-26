@@ -3,7 +3,7 @@ import "./coverage.css";
 import { can } from "../../data/status";
 import { useData } from "../../data/DataProvider";
 import { createHrStore } from "../../data/hrStore";
-import { hrShiftSpanProblem, type HrShift, type HrTimeOffRequest } from "../../data/hr";
+import { datesInRange, hrShiftSpanProblem, type HrShift, type HrTimeOffRequest } from "../../data/hr";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
 import { canStillOffer, cancelPostingQuestion, unfilledRowLabel, type HrOpenShift } from "../../data/openShifts";
@@ -21,6 +21,7 @@ import {
   weekHoursSummary,
   workWeekStart,
   type ApprovedLeave,
+  type BulkRow,
   type CheckShift,
 } from "./scheduleChecks";
 import { useAssigneeClearance } from "../training/clearanceWarning";
@@ -29,7 +30,14 @@ import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import { readStaffReadiness, useStaffReadiness } from "../readiness/useStaffReadiness";
 import type { ReadinessApi } from "../../data/staffReadiness";
 import { readinessReasonText } from "../../data/staffReadiness";
-import { publishReadiness, shiftHasEnded, shiftWhen, type OverlapShift } from "../../data/shiftSafeguards";
+import {
+  TimeOffConflictError,
+  publishReadiness,
+  shiftHasEnded,
+  shiftWhen,
+  timeOffForShift,
+  type OverlapShift,
+} from "../../data/shiftSafeguards";
 import { outsideHouseNote, shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
 import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
 import { useMinuteClock } from "../scheduling/useMinuteClock";
@@ -298,7 +306,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           status: row.status,
           startsOn: row.startsOn,
           endsOn: row.endsOn,
-          dates: row.days.map((day) => day.date),
+          dates: datesInRange(row.startsOn, row.endsOn),
         })),
     );
     // Clearance flags for the owed lines: only a DSP positively read as not
@@ -556,6 +564,41 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     }
   }
 
+  /**
+   * The database knows of time off this board could not read (another
+   * house's). Count it from here on, so the board asks for the reason.
+   */
+  function learnTimeOff(staffId: string, span: { startsAt: string; endsAt: string }) {
+    const row = timeOffForShift(staffId, span);
+    setApprovedLeave((rows) => [...rows, { ...row, dates: datesInRange(row.startsOn, row.endsOn) }]);
+  }
+
+  /** Adds the planned rows; one refused for time off is left open and named with the skipped ones. */
+  async function addPlanned<T extends BulkRow & { title: string }>(
+    store: ReturnType<typeof createHrStore>,
+    plan: ReturnType<typeof planBulkRows<T>>,
+  ): Promise<number> {
+    let added = 0;
+    for (const row of plan.keep) {
+      try {
+        await store.createShift({
+          siteId,
+          staffId: row.staffId,
+          title: row.title,
+          startsAt: row.startsAt,
+          endsAt: row.endsAt,
+          status: "published",
+          notes: null,
+        });
+        added += 1;
+      } catch (err) {
+        if (!(err instanceof TimeOffConflictError)) throw err;
+        plan.skipped.push({ row, why: `${nameOf(row.staffId)} has approved time off` });
+      }
+    }
+    return added;
+  }
+
   async function saveDraft() {
     if (!session || !siteId || !draft || busy || savingDraft.current) return;
     if (!draftTimes || draftSpanProblem) {
@@ -617,6 +660,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           startsAt: times.startsAt,
           endsAt: times.endsAt,
           ...(correcting ? { correctionReason: reason } : {}),
+          ...(reasonsRequired.some((row) => row.kind === "time_off") ? { timeOffReason: reason } : {}),
         };
         if (draft.shiftId) {
           await store.updateShift(draft.shiftId, {
@@ -640,6 +684,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       setDraft(null);
       await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
     } catch (err) {
+      if (err instanceof TimeOffConflictError && !correcting) learnTimeOff(draft.staffId, draftTimes);
       setError((err as Error).message || "Could not save the shift.");
     } finally {
       savingDraft.current = false;
@@ -723,22 +768,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     setNotice("");
     try {
       const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
-      for (const row of plan.keep) {
-        await store.createShift({
-          siteId,
-          staffId: row.staffId,
-          title: row.title,
-          startsAt: row.startsAt,
-          endsAt: row.endsAt,
-          status: "published",
-          notes: null,
-        });
-      }
+      const added = await addPlanned(store, plan);
       await loadWeek(weekStart);
       const left = plan.skipped.length
         ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}. Add someone else, or open those for a PRN.`
         : "";
-      setNotice(`Put ${plan.keep.length} shifts on this week from the usual house hours.${left}`);
+      setNotice(`Put ${added} shifts on this week from the usual house hours.${left}`);
     } catch (err) {
       setError((err as Error).message || "Could not fill this week.");
     } finally {
@@ -804,22 +839,12 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         readinessOf: (staffId) => publishReadiness(copyReadiness, staffId, readinessReasonText),
         outsideNoteOf,
       });
-      for (const row of plan.keep) {
-        await store.createShift({
-          siteId,
-          staffId: row.staffId,
-          title: row.title,
-          startsAt: row.startsAt,
-          endsAt: row.endsAt,
-          status: "published",
-          notes: null,
-        });
-      }
+      const added = await addPlanned(store, plan);
       await loadWeek(weekStart);
       const left = plan.skipped.length
         ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}.`
         : "";
-      setNotice(`Copied ${plan.keep.length} shifts from last week. Change any row a PRN is covering.${left}`);
+      setNotice(`Copied ${added} shifts from last week. Change any row a PRN is covering.${left}`);
     } catch (err) {
       setError((err as Error).message || "Could not copy last week.");
     } finally {

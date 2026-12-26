@@ -5,7 +5,7 @@
  * least 48px tall, and every sentence is short enough to read aloud.
  */
 import { useState } from "react";
-import { AlertTriangle, BellRing, CalendarCheck2, CalendarClock, CheckCircle2, CircleSlash, MapPin, ShieldQuestion } from "lucide-react";
+import { AlertTriangle, BellRing, CalendarCheck2, CalendarClock, CalendarOff, CheckCircle2, CircleSlash, MapPin, ShieldQuestion } from "lucide-react";
 import { Modal } from "../../components";
 import type { HrShift } from "../../data/hr";
 import {
@@ -64,6 +64,7 @@ const HOLD_ICON = {
   not_ready: AlertTriangle,
   unchecked: ShieldQuestion,
   outside: MapPin,
+  time_off: CalendarOff,
   overlap: CalendarClock,
   past: CircleSlash,
   unassigned: AlertTriangle,

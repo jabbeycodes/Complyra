@@ -61,6 +61,8 @@ export interface HrShift {
   acknowledgedAt?: string | null;
   /** Why this shift was corrected after it ended. */
   correctionReason?: string | null;
+  /** Why this person works it during their approved time off. */
+  timeOffReason?: string | null;
 }
 
 /**
