@@ -2850,11 +2850,16 @@ td > svg {
   max-width: 100%;
   font-size: 14px;
 }
+/* A full tap target; the margins keep it from making the toast taller. */
 .toast > button {
   color: var(--color-h-d8d3cb);
-  padding: 4px;
-  display: flex;
-  margin-left: 5px;
+  flex: none;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  margin: -13px -15px -13px auto;
 }
 .toast > svg {
   color: var(--color-h-c7d9c0);

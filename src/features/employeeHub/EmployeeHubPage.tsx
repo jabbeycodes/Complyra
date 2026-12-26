@@ -1395,7 +1395,7 @@ function MyScheduleTab({
             Week of {fmtDate(weekStart)} — your shifts and open shifts. You get a notification the moment you are scheduled, and reminders the day before and an hour before.
           </p>
         </div>
-        <div className="hub-row">
+        <div className="hub-week-nav">
           <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">
             <ChevronLeft size={18} />
           </button>
@@ -4358,7 +4358,7 @@ function TeamScheduleTab({
         </p>
       )}
       <div className="hub-form" style={{ marginBottom: 16 }}>
-        <div className="hub-row">
+        <div className="hub-week-nav">
           <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">
             <ChevronLeft size={18} />
           </button>

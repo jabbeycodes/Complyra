@@ -34,6 +34,21 @@
   margin: 0.25rem;
 }
 
+/* The days of a standing assignment: each day whole, a full tap target. */
+.candidate-intake-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+}
+
+.candidate-intake-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+}
+
 .candidate-intake dd {
   white-space: pre-wrap;
 }
@@ -150,13 +165,17 @@
   color: var(--color-muted);
 }
 
+/* The icon keeps the line with the words; long words wrap beside it. */
 .candidate-status,
-.candidate-doc-name,
 .candidate-chip {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
+}
+
+.candidate-status > svg,
+.candidate-chip > svg {
+  flex: none;
 }
 
 .candidate-email {
@@ -167,7 +186,8 @@
   width: fit-content;
   margin: 0.25rem 0;
   padding: 0.375rem 0.75rem;
-  border-radius: var(--radius-pill);
+  /* A pill on one line; on several, rounded corners that clear the words. */
+  border-radius: 1.25rem;
   background: var(--color-sheet-soft);
   color: var(--color-ink-2);
 }
@@ -229,6 +249,15 @@
 .candidate-doc-name {
   margin: 0;
   font-weight: 600;
+}
+
+/* Runs as text, so the icon stays with the first word at any width. */
+.candidate-doc-name > svg {
+  vertical-align: -0.2em;
+}
+
+.candidate-doc-name > span {
+  margin-inline-start: 0.375rem;
 }
 
 .candidate-doc-file {
