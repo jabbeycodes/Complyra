@@ -179,3 +179,84 @@ for (const view of ["desktop", "mobile"] as const) {
     await expect(panel).not.toContainText("Changed wording");
   });
 }
+
+/** Every control in the form, against the inside of the nearest card that holds it. */
+const outside = (form: Locator) =>
+  form.evaluate((box) =>
+    [...box.querySelectorAll("label, input, select, textarea, button")].flatMap((el) => {
+      const card = el.closest(".doc-item, .isp-config-task, .panel")!;
+      const css = getComputedStyle(card);
+      const { left, right } = card.getBoundingClientRect();
+      const from = left + parseFloat(css.borderLeftWidth) + parseFloat(css.paddingLeft);
+      const to = right - parseFloat(css.borderRightWidth) - parseFloat(css.paddingRight);
+      const at = el.getBoundingClientRect();
+      const over = Math.max(from - at.left, at.right - to);
+      return over > 0.5 ? [`${el.tagName} ${(el.textContent ?? "").trim().slice(0, 30)}: ${Math.round(over)}px`] : [];
+    }),
+  );
+
+/** A card that is itself wider than its panel would hide the overflow above. */
+const cardsOutside = (page: Page) =>
+  page.locator(".doc-review-grid").evaluate((grid) => {
+    const edge = grid.parentElement!.closest("main")!.getBoundingClientRect().right;
+    return [...grid.querySelectorAll(".panel, .doc-item")].flatMap((el) => {
+      const panel = el.parentElement!.closest(".panel");
+      const limit = panel ? panel.getBoundingClientRect().right : edge;
+      const over = el.getBoundingClientRect().right - limit;
+      return over > 0.5 ? [`${el.className}: ${Math.round(over)}px`] : [];
+    });
+  });
+
+const LAYOUTS: { name: string; view: View; widths: number[]; pick?: boolean }[] = [
+  { name: "phone", view: "mobile", widths: [320, 360, 390] },
+  { name: "computer", view: "desktop", widths: [1024, 1280, 1440] },
+  { name: "Mobile view on a computer", view: "desktop", widths: [1280, 1440], pick: true },
+];
+for (const { name, view, widths, pick } of LAYOUTS) {
+  test(`${name}: every review form stays inside its card`, async ({ page }) => {
+    await openReview(page, view);
+    if (pick) {
+      await page.getByRole("button", { name: /Mobile view/ }).first().click();
+      await expect(page.locator(".app-shell.mobile-context")).toBeVisible();
+    }
+    const panel = proposals(page);
+    const goals = panel.locator(".doc-item-section", { has: page.getByRole("heading", { name: /^ISP goal/ }) });
+    const add = panel.getByRole("form", { name: "Add an item" });
+
+    // Accepting one goal brings up Discard draft; a second one stays open to edit.
+    await button(panel, "Add item").click();
+    await add.getByLabel("Kind").selectOption({ label: "ISP goal" });
+    await add.getByLabel("Title").fill("Cooks a meal each week");
+    await button(add, "Add item").click();
+    await expect(add).toHaveCount(0);
+    await goals.getByRole("button", { name: /^Add (?!all)/ }).first().click();
+    await expect(button(page, "Discard draft")).toBeVisible();
+    await button(goals, "Edit first").first().click();
+    await button(panel, "Add item").click();
+    await button(page, "Reject").click();
+    await button(page, "Discard draft").click();
+    const forms = {
+      "Edit first": goals.getByRole("form"),
+      Reject: page.getByRole("form", { name: "Reject this document" }),
+      "Discard draft": page.getByRole("form", { name: "Discard the draft ISP data" }),
+      "Draft ISP data": page.locator(".isp-config"),
+    };
+
+    const problems: string[] = [];
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [form, box] of Object.entries(forms)) {
+        await expect(box, form).toBeVisible();
+        for (const line of await outside(box)) problems.push(`${width}px ${form}: ${line}`);
+      }
+      for (const kind of await add.getByLabel("Kind").locator("option").allTextContents()) {
+        await add.getByLabel("Kind").selectOption({ label: kind });
+        for (const line of await outside(add)) problems.push(`${width}px Add item, ${kind}: ${line}`);
+      }
+      for (const line of await cardsOutside(page)) problems.push(`${width}px ${line}`);
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (sideways > 0) problems.push(`${width}px the page scrolls sideways by ${sideways}px`);
+    }
+    expect(problems).toEqual([]);
+  });
+}
