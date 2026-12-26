@@ -93,6 +93,10 @@
   display: grid;
   gap: 4px;
 }
+/* A date and its time stay on one line. */
+.ger-when {
+  white-space: nowrap;
+}
 .ger-row-note {
   display: flex;
   margin-top: 4px;
@@ -106,6 +110,14 @@
   list-style: none;
 }
 @media (max-width: 640px) {
+  /* The words take the whole row; the badge goes under them. */
+  .ger-dashboard-panel .record-row {
+    flex-wrap: wrap;
+  }
+  .ger-dashboard-panel .record-row-main {
+    flex-basis: 100%;
+    min-height: var(--tap-min);
+  }
   .ger-resolution :is(select, input:not([type="checkbox"])),
   .ger-detail .button,
   .ger-filters .chip {
