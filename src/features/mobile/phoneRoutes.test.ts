@@ -86,3 +86,16 @@ test("T658: the same link on a computer opens the matching desktop page", () => 
     { page: "Individuals" },
   );
 });
+
+test("T789: Event Reports has its own phone address, beside one report's address", () => {
+  assert.equal(parseRouteHash("#/event-reports")?.shellView, "eventreports");
+  assert.deepEqual(parseRouteHash("#/event-reports/r-1"), { page: "Event report", reportId: "r-1" });
+  assert.equal(phoneViewAllowed("eventreports", { tiles: ["eventReports"], canSeeMeds: false }), true);
+  assert.equal(phoneViewAllowed("eventreports", { tiles: ["quickLog"], canSeeMeds: true }), false);
+  assert.equal(needsHomePicked("eventreports"), true);
+  assert.equal(restoredShellView({ mobileView: "eventreports" }), "eventreports");
+  // On a computer the reports are a tab of each home.
+  assert.deepEqual(desktopRouteForPhoneView("eventreports", { canPage: () => true, landingPage: "Overview" }), {
+    page: "Sites & programs",
+  });
+});

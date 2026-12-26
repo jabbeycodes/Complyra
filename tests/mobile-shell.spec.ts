@@ -39,8 +39,8 @@ test("mobile shell: home picker, role tiles, and the MAR pass flow", async ({
 
   await pickCedarHouse(page);
 
-  // Role-correct tiles for an administrator; surfaces with no home tile
-  // (Event Reports; Time Off, which lives in My Hub) render no tile.
+  // Role-correct tiles for an administrator; Time Off lives in My Hub,
+  // so it renders no tile.
   // Tasks and People live on the bottom bar only, not twice.
   const bottomBar = page.getByRole("navigation", { name: "Mobile" });
   await expect(bottomBar.getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
@@ -74,9 +74,7 @@ test("mobile shell: home picker, role tiles, and the MAR pass flow", async ({
     page.getByRole("button", { name: /Messages/ }).first(),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /Time Off/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Event Reports/ })).toHaveCount(
-    0,
-  );
+  await expect(grid.getByRole("button", { name: /^Event Reports/ })).toBeVisible();
   await page.screenshot({ path: shot("tile-home.png"), fullPage: true });
 
   // MAR: pick the person, read the day as passes with text counts.
@@ -810,4 +808,23 @@ test("mobile home: donut math, up next, and the bottom navigation", async ({
     .getByRole("button", { name: "Close more menu" })
     .click({ position: { x: 20, y: 20 } });
   await expect(sheet).toHaveCount(0);
+});
+
+// T789: event reports were only inside Quick log on a phone.
+test("More opens Event Reports for the picked home", async ({ page }) => {
+  await signInToShell(page);
+  await pickCedarHouse(page);
+  const more = page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /^More/ });
+  const sheet = page.getByRole("dialog", { name: "More" });
+  await more.click();
+  const row = sheet.getByRole("button", { name: /^Event Reports/ });
+  await row.scrollIntoViewIfNeeded();
+  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await row.click();
+  await expect(page).toHaveURL(/#\/event-reports$/);
+  await expect(page.locator(".msh-subheader strong")).toHaveText("Event Reports");
+  await expect(page.getByRole("heading", { name: "Event reports (GER) — Cedar House" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "File an incident report" })).toBeVisible();
+  await more.click();
+  await expect(sheet.getByRole("button", { name: /^Event Reports/ })).toHaveAttribute("aria-current", "page");
 });

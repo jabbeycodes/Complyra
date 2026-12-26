@@ -83,6 +83,7 @@ export const PHONE_VIEW_SLUGS: Record<string, string> = {
   hub: "my-hub",
   timeclock: "time-clock",
   quicklog: "quick-log",
+  eventreports: "event-reports",
   isp: "isp-data",
   housecard: "house-card",
 };

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
@@ -51,6 +51,7 @@ export default function MobileGerLog({
   canView,
   onBack,
   onLogged,
+  listNotice,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -60,8 +61,11 @@ export default function MobileGerLog({
   reports: GerReport[];
   canCreate: boolean;
   canView: boolean;
-  onBack: () => void;
+  /** Back to Quick log. Absent when the screen was opened from More. */
+  onBack?: () => void;
   onLogged: () => void;
+  /** Said above the list while it is loading or could not be read. */
+  listNotice?: ReactNode;
 }) {
   const [mode, setMode] = useState<"list" | "form">("list");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -93,10 +97,12 @@ export default function MobileGerLog({
 
   return (
     <div>
-      <button type="button" className="msh-text-button" onClick={onBack}>
-        ‹ Quick log
-      </button>
-      <h3 className="msh-pass-title">Incident reports (GER) — {siteName}</h3>
+      {onBack && (
+        <button type="button" className="msh-text-button" onClick={onBack}>
+          ‹ Quick log
+        </button>
+      )}
+      <h3 className="msh-pass-title">Event reports (GER) — {siteName}</h3>
       <FallPromptList api={api} session={session} people={people} refreshKey={reports} />
       {canCreate && (
         <button
@@ -117,7 +123,8 @@ export default function MobileGerLog({
         <>
           <h4 className="msh-pass-title">Recent reports</h4>
           <div className="msh-list">
-            {recent.length === 0 && (
+            {listNotice}
+            {recent.length === 0 && !listNotice && (
               <p className="msh-empty">No reports filed at this home yet.</p>
             )}
             {recent.map((report) => (
@@ -150,6 +157,12 @@ export default function MobileGerLog({
               </button>
             ))}
           </div>
+          {reports.length > recent.length && (
+            <p className="msh-section-note">
+              Showing {recent.length} of {reports.length}, most urgent first. Open the
+              desktop view to see the rest.
+            </p>
+          )}
           {selected && <GerReportDetail report={selected} nameOf={nameOf} />}
           {!canCreate && (
             <p className="msh-section-note">
@@ -297,7 +310,7 @@ function GerReportForm({
   return (
     <div>
       <button type="button" className="msh-text-button" onClick={onCancel}>
-        ‹ Incident reports
+        ‹ Event reports
       </button>
       <h3 className="msh-pass-title">New incident report</h3>
       <form
