@@ -80,6 +80,7 @@ import { canSeeMeds } from "../../data/chart";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
+import MobileTrackingHero from "./MobileTrackingHero";
 import MobileComplianceBand from "./MobileComplianceBand";
 import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
@@ -944,6 +945,12 @@ export default function MobileShell({
               </p>
             </section>
 
+            {/* The hero: the home's day leads, above every alert and card
+                (founder ruling, 2026-12-23). */}
+            {scopedSite && (
+              <MobileTrackingHero tracking={tracking} onOpenCategory={openCategory} />
+            )}
+
             {/* T645: a new agency's first steps, until each is done. */}
             <FirstStepsCard
               onOpen={(page) =>
@@ -1019,7 +1026,6 @@ export default function MobileShell({
                 tracking={tracking}
                 queueItems={homeQueueItems}
                 homeName={scopedSite.name}
-                onOpenCategory={openCategory}
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}

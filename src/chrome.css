@@ -380,11 +380,10 @@
   outline: 3px solid var(--color-accent);
   outline-offset: -3px;
 }
-/* The mobile shell header: a frosted band once content scrolls under it. */
+/* The mobile shell header: solid Paper, nothing shows through as Home
+   scrolls under it (founder ruling, 2026-12-23). */
 .msh-header {
-  background: var(--glass-paper);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  background: var(--color-paper);
   box-shadow: 0 1px 0 var(--glass-hairline);
 }
 
