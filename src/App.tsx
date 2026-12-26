@@ -13,7 +13,7 @@ import {
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -144,6 +144,7 @@ import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
 import { ToastHost, showToast } from "./components/AppToast";
 import BrandLoader from "./components/BrandLoader";
+import { lazyPage } from "./navigation/pageImport";
 import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
@@ -173,15 +174,15 @@ import {
 import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
-const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
-const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
-const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
+const QaAuditsPage = lazyPage(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazyPage(() => import("./features/dashboards/RoleDashboardPage"));
+const ScoresGuidePage = lazyPage(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award, ShieldAlert } from "lucide-react";
 import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
-const CommandCenter = lazy(() => import("./components/CommandCenter"));
+const CommandCenter = lazyPage(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
 // LIFEPATH-P5-IMPORT (HM weekly checklist)
 import HmWeeklyChecklistPage from "./features/hmChecklist/HmWeeklyChecklistPage";
@@ -275,14 +276,14 @@ function download(name: string, body: string, type = "text/csv;charset=utf-8") {
  * as the "Could not open the workspace" error card, so a wedged session
  * restore or workspace request is escapable instead of an endless
  * spinner.
+ *
+ * F-621-1: Try again loads the page afresh. Asking again in the same page
+ * cannot recover: when the sign-in client never finished starting, every call
+ * waits on it, and when only the first load hung, `loading` stays set because
+ * that load is what clears it. Nothing is open yet, so a fresh page loses
+ * nothing, and the address keeps the screen.
  */
-function WorkspaceStallCard({
-  onRetry,
-  onSignOut,
-}: {
-  onRetry: () => void;
-  onSignOut: () => void;
-}) {
+function WorkspaceStallCard({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div className="login-shell">
       <div className="login-card">
@@ -293,7 +294,7 @@ function WorkspaceStallCard({
         <p role="alert">
           This is taking longer than usual. Your connection or session may be stuck.
         </p>
-        <button className="button primary full" type="button" onClick={onRetry}>
+        <button className="button primary full" type="button" onClick={() => window.location.reload()}>
           <RotateCcw size={16} /> Try again
         </button>
         <div className="login-demo">
@@ -1034,7 +1035,6 @@ function WorkspaceApp() {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
@@ -1080,7 +1080,6 @@ function WorkspaceApp() {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
