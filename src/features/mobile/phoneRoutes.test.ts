@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { initialPageForHash, PAGE_SLUGS, parseRouteHash, PHONE_VIEW_SLUGS, routeHash } from "../../navigation/routes";
 import { shellEntryHash } from "./messageRoute";
 import { opensPageFromPhone, restoredShellView } from "./desktopSwitch";
-import { desktopRouteForPhoneView, needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
+import { asksForItsHome, desktopRouteForPhoneView, needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
 
 test("T658: each phone screen's address round-trips and never shadows a desktop page", () => {
   const pageSlugs = new Set(Object.values(PAGE_SLUGS));
@@ -93,6 +93,9 @@ test("T789: Event Reports has its own phone address, beside one report's address
   assert.equal(phoneViewAllowed("eventreports", { tiles: ["eventReports"], canSeeMeds: false }), true);
   assert.equal(phoneViewAllowed("eventreports", { tiles: ["quickLog"], canSeeMeds: true }), false);
   assert.equal(needsHomePicked("eventreports"), true);
+  // With no home picked it asks on its own screen; the others wait behind the picker.
+  assert.equal(asksForItsHome("eventreports"), true);
+  assert.equal(asksForItsHome("health"), false);
   assert.equal(restoredShellView({ mobileView: "eventreports" }), "eventreports");
   // On a computer the reports are a tab of each home.
   assert.deepEqual(desktopRouteForPhoneView("eventreports", { canPage: () => true, landingPage: "Overview" }), {
