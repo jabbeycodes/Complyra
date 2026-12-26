@@ -1,0 +1,31 @@
+/* Medication and physician order forms: every field is a full --tap-min on
+   a computer too. (Phones already get it from layout.css, section 10.) */
+.order-form :is(select, input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
+}
+/* A tick box answers to its whole row. */
+.order-form label:has(> input:is([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
+  align-content: center;
+}
+.order-form input[type="file"] {
+  max-width: 100%;
+  padding: 3px 10px 3px 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--color-h-faf6ef);
+  color: var(--color-h-241e18);
+  cursor: pointer;
+}
+.order-form input[type="file"]::file-selector-button {
+  min-height: 40px;
+  margin-right: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--moss);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--moss);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}

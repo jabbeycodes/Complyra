@@ -24,6 +24,7 @@ import {
   RECONCILIATION_TRIGGER_LABEL,
 } from "../../data/medicationOrders";
 import { runPrintable } from "../../data/openFile";
+import OrderForm, { useReturnFocus } from "./OrderForm";
 import {
   buildReconciliationPdf,
   reconciliationFileName,
@@ -58,8 +59,12 @@ export default function ReconciliationCard({
   const [busy, setBusy] = useState(false);
   const [trigger, setTrigger] = useState<ReconciliationTrigger>("admission");
   const [draftItems, setDraftItems] = useState<ReconciliationItemInput[] | null>(null);
+  // The decisions as opened or last saved, so Escape knows what is unsaved.
+  const [savedItems, setSavedItems] = useState<ReconciliationItemInput[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [signNote, setSignNote] = useState("");
+
+  const returnFocus = useReturnFocus(busy);
 
   async function reload() {
     setList(await api.listReconciliations(individualId));
@@ -88,16 +93,23 @@ export default function ReconciliationCard({
   function loadDraft(recon: MedicationReconciliationView) {
     setActiveId(recon.id);
     setSignNote("");
-    setDraftItems(
-      recon.items.map((item) => ({
-        orderId: item.orderId,
-        medicationId: item.medicationId,
-        medicationLabel: item.medicationLabel,
-        decision: item.decision,
-        discrepancy: item.discrepancy,
-        note: item.note,
-      })),
-    );
+    const items = recon.items.map((item) => ({
+      orderId: item.orderId,
+      medicationId: item.medicationId,
+      medicationLabel: item.medicationLabel,
+      decision: item.decision,
+      discrepancy: item.discrepancy,
+      note: item.note,
+    }));
+    setDraftItems(items);
+    setSavedItems(items);
+  }
+
+  function closeChecklist() {
+    // Signed off, there is no checklist to open again: the heading stands in.
+    returnFocus("med-recon-open", "med-recon-heading");
+    setDraftItems(null);
+    setActiveId(null);
   }
 
   async function run(action: () => Promise<unknown>) {
@@ -132,6 +144,7 @@ export default function ReconciliationCard({
     if (!activeId || !draftItems) return;
     await run(async () => {
       await api.saveReconciliationItems(activeId, draftItems);
+      setSavedItems(draftItems);
       await reload();
     });
   }
@@ -143,8 +156,7 @@ export default function ReconciliationCard({
       await api.saveReconciliationItems(activeId, draftItems);
       await api.signOffReconciliation(activeId, { note: signNote });
       await reload();
-      setDraftItems(null);
-      setActiveId(null);
+      closeChecklist();
       setSignNote("");
     });
   }
@@ -177,7 +189,7 @@ export default function ReconciliationCard({
   return (
     <section className="chart-widget" aria-labelledby="med-recon-heading">
       <div className="chart-widget-head">
-        <h2 id="med-recon-heading">
+        <h2 id="med-recon-heading" tabIndex={-1}>
           <ClipboardList size={16} aria-hidden="true" /> Medication reconciliation
         </h2>
       </div>
@@ -195,7 +207,7 @@ export default function ReconciliationCard({
 
       {canStart && !inProgress && !draftItems && (
         <form
-          className="renewal-upload"
+          className="order-form renewal-upload"
           onSubmit={(e) => {
             e.preventDefault();
             void start();
@@ -232,7 +244,7 @@ export default function ReconciliationCard({
           </p>
           {canStart && (
             <div className="chart-actions">
-              <button className="button primary" onClick={() => loadDraft(inProgress)}>
+              <button id="med-recon-open" className="button primary" onClick={() => loadDraft(inProgress)}>
                 Open checklist
               </button>
             </div>
@@ -241,7 +253,14 @@ export default function ReconciliationCard({
       )}
 
       {draftItems && (
-        <div className="stack">
+        <OrderForm
+          as="div"
+          className="stack"
+          label="Reconciliation checklist"
+          busy={busy}
+          unsaved={signNote.trim() !== "" || JSON.stringify(draftItems) !== JSON.stringify(savedItems)}
+          onClose={closeChecklist}
+        >
           {draftItems.length === 0 && (
             <p className="muted">
               No active orders or MAR medications to reconcile. Add a sign-off
@@ -296,10 +315,7 @@ export default function ReconciliationCard({
               className="button"
               type="button"
               disabled={busy}
-              onClick={() => {
-                setDraftItems(null);
-                setActiveId(null);
-              }}
+              onClick={closeChecklist}
             >
               Close checklist
             </button>
@@ -326,7 +342,7 @@ export default function ReconciliationCard({
               </button>
             </form>
           )}
-        </div>
+        </OrderForm>
       )}
 
       {list && list.filter((row) => row.status === "completed").length === 0 &&

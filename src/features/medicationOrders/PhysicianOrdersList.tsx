@@ -10,12 +10,13 @@
  * Anyone who can read the chart sees the list; adding and discontinuing
  * need documents.review (the same gate as activating extracted items).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Plus, XCircle } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
 import { formatDate } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
+import OrderForm, { useReturnFocus } from "./OrderForm";
 import PhysicianOrderLetterPanel from "./PhysicianOrderLetterPanel";
 import {
   PHYSICIAN_ORDER_CATEGORIES,
@@ -60,6 +61,13 @@ export default function PhysicianOrdersList({
   const [description, setDescription] = useState("");
   const [frequency, setFrequency] = useState("");
   const [quantity, setQuantity] = useState("");
+  const addButtonId = useId();
+  const returnFocus = useReturnFocus(busy);
+
+  function closeAdd() {
+    returnFocus(addButtonId);
+    setAdding(false);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -91,7 +99,7 @@ export default function PhysicianOrdersList({
       setDescription("");
       setFrequency("");
       setQuantity("");
-      setAdding(false);
+      closeAdd();
       await load();
       // Equipment orders add a monthly check row elsewhere on the chart.
       if (category === "equipment") await refresh();
@@ -116,6 +124,8 @@ export default function PhysicianOrdersList({
     try {
       await api.discontinuePhysicianOrder(order.id);
       await load();
+      // Its line, and the button that was pressed, are gone.
+      returnFocus(addButtonId);
       if (order.adaptiveEquipmentId) await refresh();
     } catch (err) {
       setError((err as Error).message || "Could not discontinue the order.");
@@ -189,12 +199,18 @@ export default function PhysicianOrdersList({
         </p>
       )}
       {canManage && !adding && (
-        <button type="button" className="button small" onClick={() => setAdding(true)}>
+        <button id={addButtonId} type="button" className="button small" onClick={() => setAdding(true)}>
           <Plus size={14} /> Add an order
         </button>
       )}
       {canManage && adding && (
-        <div className="doc-form">
+        <OrderForm
+          className="doc-form"
+          label="Add a physician order"
+          busy={busy}
+          onSubmit={() => void add()}
+          onClose={closeAdd}
+        >
           <label>
             Order type
             <select
@@ -229,14 +245,14 @@ export default function PhysicianOrdersList({
             />
           </label>
           <div className="chart-actions">
-            <button type="button" className="button primary small" disabled={busy} onClick={() => void add()}>
+            <button type="submit" className="button primary small" disabled={busy}>
               {busy ? "Adding…" : "Add order"}
             </button>
-            <button type="button" className="button small" disabled={busy} onClick={() => setAdding(false)}>
+            <button type="button" className="button small" disabled={busy} onClick={closeAdd}>
               Cancel
             </button>
           </div>
-        </div>
+        </OrderForm>
       )}
       {renewalId && (
         <PhysicianOrderLetterPanel
