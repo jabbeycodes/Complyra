@@ -7551,8 +7551,13 @@ body.nav-open {
   .heading-actions {
     width: 100%;
   }
+  /* Sized from the label, so the row wraps before a label is squeezed. */
   .heading-actions .button {
-    flex: 1;
+    flex: 1 1 auto;
+  }
+  /* A line of text among the buttons (the funds balance) takes its own row. */
+  .heading-actions > p {
+    flex: 1 1 100%;
   }
   .table-scroll {
     width: 100%;

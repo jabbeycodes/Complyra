@@ -1939,8 +1939,8 @@ html:has(.msh-bottomnav-remnant) {
 /* A sticky row cannot leave its card, so while the card is only just coming in
    the row rode its top edge: over the card's heading, half behind the bar. It
    shows once the card is far enough in to hold it (a short card: nearly all
-   in). Until it shows it takes no taps either: they reach the heading or field
-   in sight. It is not display or visibility, so a screen reader or the keyboard
+   in), all at once: a fade left it see-through over the text behind it. Until
+   it shows it takes no taps either: they reach the heading or field in sight. It is not display or visibility, so a screen reader or the keyboard
    still finds it, and focus scrolls it into sight. Without view timelines the
    row simply always shows and works. !important: nothing moves here,
    so the reduced-motion reset must not bring the cut-off row back. */
@@ -1950,7 +1950,7 @@ html:has(.msh-bottomnav-remnant) {
     view-timeline-inset: auto var(--nav-clear);
   }
   :is(.msh-main, .app-shell.mobile-context) .clear-of-nav {
-    animation: pinned-row-in linear both !important;
+    animation: pinned-row-in step-end both !important;
     animation-timeline: --pinned-card !important;
     animation-range: entry-crossing min(165px, 80%) entry-crossing min(190px, 95%) !important;
   }

@@ -860,8 +860,11 @@ html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal :is(.button, .icon-b
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]) {
   min-height: var(--tap-min);
 }
-/* As wide as they are tall, where the label is a letter or an icon. */
-.app-shell.mobile-context .page-shell :is(.button, .icon-button, .chip),
+/* As wide as they are tall, where the label is a letter or an icon. A .button
+   with words must not be listed: a set min-width replaces the browser's own
+   "never narrower than the label", and a row then squeezes it to 48px with
+   its words running over the next button instead of wrapping. */
+.app-shell.mobile-context .page-shell :is(.button[aria-label]:has(> svg:only-child), .icon-button, .chip),
 .app-shell.mobile-context .page-shell :is(.tabs, .answer-segment) button,
 .app-shell.mobile-context .sidebar-close,
 html:has(:is(.msh-shell, .app-shell.mobile-context)) .modal :is(.button, .icon-button) {
