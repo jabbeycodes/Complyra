@@ -575,6 +575,8 @@ function WorkspaceApp() {
             ? "people"
             : "home",
     });
+    // Like a More row: the page keeps its own entry, so Back returns to it.
+    window.history.pushState(null, "", window.location.hash);
     giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
