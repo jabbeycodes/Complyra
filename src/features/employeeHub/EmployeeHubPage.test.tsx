@@ -663,6 +663,9 @@ function makeStubStore(): HrStore {
     }),
     listBinders: async () => [],
     listBinderDocuments: async () => [],
+    listBinderRequests: async () => [],
+    requestBinderDocument: async () => undefined,
+    cancelBinderRequest: async () => undefined,
     uploadBinderDocument: async () => {
       throw new Error("not used in this test");
     },

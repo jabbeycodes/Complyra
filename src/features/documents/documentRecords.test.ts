@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Plan } from "../../domain";
 import type { ConsentPacket } from "../../data/consentPackets";
 import {
-  documentDateLabel, documentFileName, earlierNameInTitle, plansForIndividual, signingLinkState, versionsOf,
+  documentDateLabel, documentFileName, documentMatches, earlierNameInTitle, expiryNote, plansForIndividual, signingLinkState, versionsOf,
 } from "./documentRecords";
 import { printProfileNote } from "../ChartOverview";
 import { IDENTITY_DOCUMENTS_ROUTE } from "./documents";
@@ -83,5 +83,28 @@ describe("T675 document identity", () => {
 
   it("downloads under the title and version", () => {
     assert.equal(documentFileName({ name: "A/B: plan", version: "v2 draft" }), "A-B- plan v2 draft.pdf");
+  });
+});
+
+describe("T785 expiry in words, and in search", () => {
+  const today = "2026-12-25";
+  it("says expired, expiring soon, or the date, and never flags an old version", () => {
+    assert.deepEqual(expiryNote(plan({ expires: "2026-12-24" }), today), { text: "Expired Dec 24, 2026", tone: "expired" });
+    assert.deepEqual(expiryNote(plan({ expires: "2026-12-25" }), today), { text: "Expires Dec 25, 2026 (soon)", tone: "soon" });
+    assert.deepEqual(expiryNote(plan({ expires: "2027-06-30" }), today), { text: "Expires Jun 30, 2027", tone: "none" });
+    assert.deepEqual(expiryNote(plan({ expires: "2026-01-01", status: "Archived" }), today), { text: "Expired Jan 1, 2026", tone: "none" });
+    assert.equal(expiryNote(plan({}), today), null);
+  });
+  it("finds documents by expiry words and dates, and still by name and person", () => {
+    const old = plan({ expires: "2026-12-24" }), soon = plan({ expires: "2027-01-10" }), later = plan({ expires: "2027-06-30" }), none = plan({});
+    const found = (query: string) => [old, soon, later, none].map((row) => documentMatches(row, query, today));
+    assert.deepEqual(found("expired"), [true, false, false, false]);
+    assert.deepEqual(found("Expiring"), [false, true, false, false]);
+    assert.deepEqual(found("expiry"), [true, true, true, false]);
+    assert.deepEqual(found("June 2027"), [false, false, true, false]);
+    assert.deepEqual(found("2027-06-30"), [false, false, true, false]);
+    assert.deepEqual(found("person a pcsp"), [true, true, true, true]);
+    assert.deepEqual(found(""), [true, true, true, true]);
+    assert.deepEqual(found("someone else"), [false, false, false, false]);
   });
 });

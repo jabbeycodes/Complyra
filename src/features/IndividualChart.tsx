@@ -4,6 +4,7 @@ import { trainingAtCurrentHouse } from "../data/individualTransfer";
 import CareScreeningSection from "./CareScreeningSection";
 import { canViewIndividualReadiness, useIndividualReadiness } from "./readiness/useIndividualReadiness";
 import { IndividualReadinessPanel } from "./readiness/IndividualReadinessSummary";
+import AdmissionOwnerCard, { carePlanOwnerText, useAdmissionOwner } from "./ownership/AdmissionOwnerCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ChartSectionNav from "./ChartSectionNav";
 import "./chartRefresh.css";
@@ -69,6 +70,7 @@ import {
   progressNoteName,
   waiverServiceNames,
 } from "../data/shiftNotes";
+import { planScaleNames } from "../data/ispConfiguration";
 import { SERVICE_TYPE_LABELS } from "../data/siteReview";
 import {
   canCompleteAppointments,
@@ -78,7 +80,7 @@ import {
   type AppointmentDraft,
 } from "../data/appointments";
 import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
-import { openPrintable, printableWithin } from "../data/openFile";
+import { runPrintable, storedFile } from "../data/openFile";
 import { settleWithin } from "../data/settleWithin";
 import { planSignatureLine } from "../data/planSignatures";
 import { IMAGE_LIMIT_MS, imageDataUrlForPdf } from "../data/pdfImage";
@@ -141,6 +143,7 @@ import { buildShiftNotesPdf, shiftNotesFileName } from "../pdf/shiftNotesPdf";
 import DelegationFormDetail from "./delegations/DelegationFormDetail";
 // LIFEPATH-P6: med inventory countdown panel (minimal hook — inventory only)
 import MedInventoryCard from "./medInventory/MedInventoryCard";
+import ControlledMedicationControl from "./controlledCounts/ControlledMedicationControl";
 import { DeliveryForm } from "./medInventory/DeliveryForm";
 // Issue #80: ISP / PCSP task config + shift-note entry.
 import IspConfigSection from "./isp/IspConfigSection";
@@ -223,6 +226,7 @@ export default function IndividualChart({
   // the dashboard). Shown to roles that can read every source it counts.
   const readinessOf = useIndividualReadiness();
   const showReadiness = session !== null && canViewIndividualReadiness(session.roleKey);
+  const admissionOwner = useAdmissionOwner(individualId, showReadiness);
 
   // Med cluster: the board's headline count is the countdown figure (the
   // same baseline-and-burn-down number the mobile MAR shows), and the PRN
@@ -344,6 +348,12 @@ export default function IndividualChart({
     const retry = window.setTimeout(() => scrollToSectionId(initialSection), 300);
     return () => window.clearTimeout(retry);
   }, [initialSection, individualId, stack, person]);
+  // "Add the goal" on the phone lands on an ISP section, and those only take
+  // their place once the plans are read.
+  const ispRead = isp.data !== null;
+  useEffect(() => {
+    if (ispRead && initialSection?.startsWith("chart-isp-")) scrollToSectionId(initialSection);
+  }, [ispRead, initialSection]);
 
   // T455: "Move to another house". After a move the chart reloads; if the
   // viewer no longer reads this person (their old house lost access), the
@@ -454,12 +464,10 @@ export default function IndividualChart({
   // Overview content. Kept distinct from "Generate consultation", which is
   // appointment-scoped.
   async function printProfile(mode: "print" | "download" = "print") {
-    if (!workspace) return;
     printingHere();
-    const file = await printableWithin(makeProfile);
     // T600: report what really happened (printed or downloaded) so the
     // Overview can say so; a silent tap was the defect.
-    return openPrintable(file.name, file.blob, mode);
+    return (await runPrintable(mode, makeProfile, { toast: true }))?.outcome;
   }
 
   async function makeProfile() {
@@ -536,10 +544,14 @@ export default function IndividualChart({
     reportDescription: string,
     range: { from: string; to: string },
   ) {
-    if (!workspace || !isp.data) return;
     setError("");
+    await runPrintable(mode, () => makeShiftNotes(reportDescription, range), { toast: true });
+  }
+
+  async function makeShiftNotes(reportDescription: string, range: { from: string; to: string }) {
+    if (!workspace || !isp.data) return null;
     // T690: the chart holds the newest 30 notes; the printed range needs all of them.
-    const data = await printableWithin(() => api.getIspData(individualId, range));
+    const data = await api.getIspData(individualId, range);
     const generatedAt = new Date().toISOString();
     const printed = {
       from: range.from,
@@ -582,7 +594,7 @@ export default function IndividualChart({
       programStatus: program ? (program.status === "approved" ? "Approved" : program.status === "draft" ? "Draft" : "Superseded") : "",
       scheduleLabel: program ? clinicianScheduleLabel(program.schedule) : "",
       frequency: program?.maxEntriesPerDay ?? null,
-      scoringMethodName: program?.scoringMethod?.name ?? notes[0]?.scoringMethodName ?? "",
+      scoringMethodName: (program ? planScaleNames(program, data.scoringMethods) : "") || (notes[0]?.scoringMethodName ?? ""),
       goalService: program?.goalService,
       completionCriteria: program?.completionCriteria,
       scheduleComment: program?.scheduleComment,
@@ -592,7 +604,7 @@ export default function IndividualChart({
       logoDataUrl: workspace.branding.logoUrl ?? null,
     });
     printingHere({ from, to });
-    await openPrintable(shiftNotesFileName(chartPerson.name, from, to), doc.output("blob") as Blob, mode);
+    return { name: shiftNotesFileName(chartPerson.name, from, to), blob: doc.output("blob") as Blob };
   }
 
   async function openFile(
@@ -601,9 +613,7 @@ export default function IndividualChart({
     mode: "download" | "print",
   ) {
     await run(async () => {
-      const file = await printableWithin(() => api.getChartFile({ type, id }));
-      if (!file) throw new Error("That file is not stored yet.");
-      await openPrintable(file.name, file.blob, mode);
+      await runPrintable(mode, () => api.getChartFile({ type, id }).then((file) => storedFile(file)), { toast: true });
     });
   }
 
@@ -819,6 +829,7 @@ export default function IndividualChart({
         {showReadiness && (
           <IndividualReadinessPanel
             readiness={readinessOf(individualId)}
+            planOwner={carePlanOwnerText(admissionOwner.view)}
             canExclude={canEditCover(chartSession.roleKey)}
             onExclude={async (itemKey, reason) => {
               // Resolves only once the stored row is read back (T524). A
@@ -828,6 +839,9 @@ export default function IndividualChart({
               await refresh().catch(() => undefined);
             }}
           />
+        )}
+        {showReadiness && !archived && (
+          <AdmissionOwnerCard individualId={individualId} siteId={chartPerson.siteId} state={admissionOwner} />
         )}
         <CareScreeningSection key={individualId} individualId={individualId} pcspOnFile={Boolean(stack.carePlan)} />
         {!stack.carePlan && showReadiness && (
@@ -1269,6 +1283,11 @@ export default function IndividualChart({
                     }
                   />
                 )}
+                <ControlledMedicationControl
+                  controlled={med.controlled}
+                  roleKey={session.roleKey}
+                  onChange={(controlled, reason) => run(() => api.setMedicationControlled(med.id, controlled, reason))}
+                />
                 {med.kind === "prn" && canLogPrnDose(session.roleKey) && medLocked && (
                   <p className="muted">{medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}</p>
                 )}
@@ -1519,8 +1538,7 @@ export default function IndividualChart({
             data={isp.data}
             api={api}
             runIsp={runIsp}
-            sessionUserId={chartSession.userId}
-            roleKey={chartSession.roleKey}
+            session={chartSession}
             canEnter={enterShiftNotes}
             canConfigure={configureIsp}
             canViewReadiness={
@@ -1534,6 +1552,7 @@ export default function IndividualChart({
                 overnightShiftStart: "22:00",
               },
             )}
+            staffed24h={workspace?.sites.find((site) => site.id === chartPerson.siteId)?.staffed24h !== false}
             defaultLocation={chartPerson.site}
             staffTitle={displayStaffTitle(chartSession.jobTitle, chartSession.roleKey)}
             staffName={chartSession.fullName}

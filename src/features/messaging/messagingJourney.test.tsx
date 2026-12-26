@@ -160,10 +160,14 @@ describe("T593 — the phone composer clears the floating pill", () => {
     const css = readFileSync(join(process.cwd(), "src/features/mobile/mobile.css"), "utf8");
     const rule = /\.msh-main\.with-nav \.msh-msg-composer\s*\{([^}]*)\}/.exec(css);
     assert.ok(rule, "a with-nav composer rule exists");
-    const pad = /padding-bottom:\s*calc\((\d+)px/.exec(rule![1]);
-    assert.ok(pad, "it sets a bottom clearance");
+    // The bar's own size comes from the shared token; the rule adds to it.
+    const tokens = readFileSync(join(process.cwd(), "src/tokens.css"), "utf8");
+    const room = /--nav-room:\s*calc\((\d+)px \+ env\(safe-area-inset-bottom/.exec(tokens);
+    const pad = /padding-bottom:\s*calc\(var\(--nav-room\) \+ (\d+)px\)/.exec(rule![1]);
+    assert.ok(room && pad, "it sets a bottom clearance");
     // The pill sits 10px up and is ~84px tall; the MAR tab bar uses 102px.
-    assert.ok(Number(pad![1]) >= 102, `clearance ${pad![1]}px clears the pill`);
+    const clearance = Number(room![1]) + Number(pad![1]);
+    assert.ok(clearance >= 102, `clearance ${clearance}px clears the pill`);
   });
 });
 

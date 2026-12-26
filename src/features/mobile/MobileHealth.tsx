@@ -5,6 +5,7 @@ import {
   FileHeart,
   FileSignature,
   HeartPulse,
+  ClipboardList,
   PackageSearch,
   Pill,
   Plus,
@@ -130,6 +131,7 @@ export default function MobileHealth({
   onOpenConsents,
   onOpenLifeEvents,
   onOpenSupplyForecast,
+  onOpenControlledCounts,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -169,6 +171,8 @@ export default function MobileHealth({
    * desktop page gate (pageVisible "Supply forecast") lets the person in.
    */
   onOpenSupplyForecast?: () => void;
+  /** Same rule, for the shift-change count. */
+  onOpenControlledCounts?: () => void;
 }) {
   const todayIso = centralTodayIso();
   const [personId, setPersonId] = useState<string | null>(null);
@@ -253,6 +257,14 @@ export default function MobileHealth({
           </button>
         )}
         {medsVisible && <MedicationsEntry band onOpen={onOpenMedications} />}
+        {medsVisible && onOpenControlledCounts && (
+          <DoorRow
+            icon={<ClipboardList size={20} />}
+            title="Controlled counts"
+            detail="Two people count at every shift change"
+            onOpen={onOpenControlledCounts}
+          />
+        )}
         {medsVisible && onOpenSupplyForecast && (
           <DoorRow
             icon={<PackageSearch size={20} />}

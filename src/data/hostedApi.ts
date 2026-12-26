@@ -1,3 +1,4 @@
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
   GEOFENCE_PIN_REFUSED_MESSAGE,
@@ -308,6 +309,8 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  unreadTotal,
+  validateGroupName,
   CONVERSATION_START_FAILED,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
@@ -516,6 +519,13 @@ import {
   type ShiftBlockId,
 } from "./dueItems";
 import {
+  canSeeControlledCounts,
+  controlledCountDueItems,
+  CountUnexplainedError,
+  type ControlledCountView,
+  type SubmitControlledCountInput,
+} from "./controlledCounts";
+import {
   prnFollowupStillOpen,
   recognitionAwardProblem,
   type LatenessEntry,
@@ -639,11 +649,24 @@ import {
   sortGerReports,
   validateGerDraft,
   validateGerResolution,
+  GER_OWN_REPORT,
+  gerDecisionRefusal,
+  isGerReporter,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import { fallPromptFromRow, type FallPrompt } from "./fallPrompts";
+import {
+  admissionOwnerFromRow,
+  canChooseAdmissionOwner,
+  gerHandoffFromRow,
+  gerOverdueNoticesFromRows,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+  type GerOverdueNotice,
+} from "./ownership";
 import {
   behaviorPlanFromRow,
   buildBehaviorPlanRow,
@@ -1073,6 +1096,11 @@ function activityKind(action: string): Activity["kind"] {
   if (action.includes("review") || action.includes("approved")) return "review";
   if (action.includes("overdue")) return "alert";
   return "document";
+}
+
+/** "No such table": the app is ahead of the T791 migration. */
+function fallPromptTableMissing(error: { code?: string } | null): boolean {
+  return error?.code === "PGRST205" || error?.code === "42P01";
 }
 
 /** PostgREST / Postgres "no such column" for shift_notes.ai_draft_id (pre-migration). */
@@ -3171,6 +3199,18 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = await this.requireSession();
+    this.assertMessaging(session);
+    // T783: threads have no UPDATE policy; the RPC checks membership and the
+    // kind of group, and writes the note and the Activity entry with it.
+    const { error } = await this.client.rpc("rename_message_thread", {
+      p_thread_id: threadId,
+      p_name: validateGroupName(name),
+    });
+    throwMessagingIf(error, "Couldn't rename that group. Please try again.");
+  }
+
   async hideMessageThread(threadId: string) {
     const session = await this.requireSession();
     this.assertMessaging(session);
@@ -3226,8 +3266,7 @@ export class HostedApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
-    const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    return unreadTotal(await this.listMessageThreads());
   }
 
   /**
@@ -4390,6 +4429,8 @@ export class HostedApi implements ComplyraApi {
             individualId: individual.id,
             uploadedAt: version.createdAt ?? null,
             hasFile: Boolean(version.storagePath),
+            kind: document.kind,
+            ...planExpiry(version, document.kind, individualProfiles.get(individual.id)),
           } satisfies Plan,
         ];
       }),
@@ -4654,15 +4695,19 @@ export class HostedApi implements ComplyraApi {
       .eq("id", input.individualId)
       .single();
     throwIf(personError, "Individual not found.");
-    const title = input.title || `${individual!.full_name} · PCSP 2026`;
+    const filed = filedDocumentAs(input, individual!.full_name);
+    const title = filed.title;
+    const kind = hostedDocumentKind(filed.kind);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let documentId: string;
     const { data: existing } = await this.client
       .from("documents")
-      .select("id")
+      .select("id, title, kind")
       .eq("individual_id", individual!.id)
       .eq("title", title)
       .maybeSingle();
     if (existing?.id) {
+      assertSameKind(existing as Pick<DocumentRecord, "title" | "kind">, kind);
       documentId = existing.id;
     } else {
       const { data: created, error: createError } = await this.client
@@ -4671,7 +4716,7 @@ export class HostedApi implements ComplyraApi {
           agency_id: session.agencyId,
           individual_id: individual!.id,
           title,
-          kind: input.kind ?? "pcsp",
+          kind,
         })
         .select("id")
         .single();
@@ -14072,6 +14117,9 @@ export class HostedApi implements ComplyraApi {
     if (!canDecideGerReport(report, session)) {
       throw new Error("Only a submitted report can be reviewed.");
     }
+    // The database refuses these too; this only saves the round trip.
+    const refusal = gerDecisionRefusal(report, session, decision, note ?? "");
+    if (refusal) throw new Error(refusal);
     const now = new Date().toISOString();
     const { data, error } = await this.client
       .from("ger_reports")
@@ -14105,6 +14153,9 @@ export class HostedApi implements ComplyraApi {
     const report = await this.fetchGerReportRow(session, id);
     if (report.status !== "submitted" && report.status !== "approved") {
       throw new Error("Follow-up starts once a report is submitted.");
+    }
+    if (isGerReporter(report, session) && (patch.resolutionStatus ?? report.resolutionStatus) === "resolved") {
+      throw new Error(GER_OWN_REPORT.close);
     }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
@@ -14146,6 +14197,80 @@ export class HostedApi implements ComplyraApi {
       updated.id,
     );
     return updated;
+  }
+
+  // T791: the database opens, closes and escalates these; the app reads them
+  // and sends a reason. An app ahead of its migration has no table yet.
+  async listFallPrompts(): Promise<FallPrompt[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client
+      .from("fall_report_prompts")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("status", "open")
+      .order("due_at", { ascending: true });
+    if (fallPromptTableMissing(error)) return [];
+    throwIf(error, "Could not check for falls that need an event report.");
+    return (data ?? []).map((row) => fallPromptFromRow(row as Record<string, unknown>));
+  }
+
+  async getFallPrompt(id: string): Promise<FallPrompt | null> {
+    await this.requireSession();
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const { data, error } = await this.client.from("fall_report_prompts").select("*").eq("id", id).maybeSingle();
+    if (fallPromptTableMissing(error)) return null;
+    throwIf(error, "Could not load this reminder.");
+    return data ? fallPromptFromRow(data as Record<string, unknown>) : null;
+  }
+
+  async dismissFallPrompt(id: string, reason: string): Promise<void> {
+    await this.requireSession();
+    const { error } = await this.client.rpc("dismiss_fall_prompt", { p_prompt_id: id, p_reason: reason });
+    if (error) throw new Error(error.message || "Could not close this reminder.");
+  }
+
+  // T777: the database holds the rules, the record and the notices
+  // (20261224170000); its plain refusals are passed through as written.
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("ger_handoff", { p_ger_id: id });
+    throwIf(error, "Could not load who was told about this report.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]> {
+    await this.requireSession();
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.rpc("ger_overdue_notices", { p_ger_ids: ids });
+    throwIf(error, "Could not load who was told about overdue reports.");
+    return gerOverdueNoticesFromRows(data);
+  }
+
+  async notifyGerOverdue(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("notify_ger_overdue", { p_ger_id: id });
+    throwIf(error, "Could not send the overdue notices.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("admission_owner", { p_individual_id: individualId });
+    throwIf(error, "Could not load the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = await this.requireSession();
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    const { data, error } = await this.client.rpc("set_admission_owner", {
+      p_individual_id: individualId,
+      p_owner_user_id: ownerUserId,
+    });
+    throwIf(error, "Could not save the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
   }
 
   async deleteGerReport(id: string): Promise<void> {
@@ -15422,6 +15547,44 @@ export class HostedApi implements ComplyraApi {
     return this.p6inventoryViews(session, individualId, todayIso());
   }
 
+  // ===== Controlled medication count at shift change =====
+  /** The rules and both signatures are enforced by the database functions. */
+  private async controlledCountRpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc(name, args);
+    if (isMissingRpc(error)) throw new Error("The controlled count is not available yet. Ask your administrator.");
+    if ((error as { hint?: string } | null)?.hint === "reauth_required") throw new ReauthRequiredError(error!.message);
+    if (error?.hint === "explanation_required") {
+      throw new CountUnexplainedError(error.message, JSON.parse(error.details) as string[]);
+    }
+    throwIf(error, "The controlled count is unavailable.");
+    return data as T;
+  }
+
+  getControlledCount(siteId: string) {
+    return this.controlledCountRpc<ControlledCountView>("controlled_med_count_status", { p_site_id: siteId });
+  }
+
+  async submitControlledCount(input: SubmitControlledCountInput): Promise<void> {
+    await this.controlledCountRpc("submit_controlled_med_count", {
+      p_site_id: input.siteId, p_count_date: input.countDate, p_shift_block: input.shiftBlock, p_lines: input.lines,
+    });
+  }
+
+  async signControlledCount(countId: string): Promise<void> {
+    await this.controlledCountRpc("sign_controlled_med_count", { p_count_id: countId });
+  }
+
+  async resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void> {
+    await this.controlledCountRpc("resolve_controlled_med_discrepancy", { p_line_id: lineId, p_finding: finding });
+  }
+
+  async setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void> {
+    await this.controlledCountRpc("set_medication_controlled", {
+      p_medication_id: medicationId, p_controlled: controlled, p_reason: reason?.trim() || null,
+    });
+  }
+
   async getMedicationSupplyStatus(
     siteId: string,
   ): Promise<import("./types").MedSupplyStatus> {
@@ -15948,8 +16111,14 @@ export class HostedApi implements ComplyraApi {
       });
     }
 
+    // A failed read is reported, never taken for "nothing is due".
+    const controlledCount = canSeeControlledCounts(session.roleKey)
+      ? await this.getControlledCount(siteId).then((view) => controlledCountDueItems(view), () => null)
+      : [];
+
     return {
-      items: buildSiteDueItems(shiftNoteItems, medItems),
+      items: buildSiteDueItems(shiftNoteItems, medItems, controlledCount ?? []),
+      controlledCountUnavailable: controlledCount === null,
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
       // T558: see LocalApi — only a never-scheduled house names its staff.
@@ -19789,10 +19958,13 @@ export class HostedApi implements ComplyraApi {
 
   async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
     const session = await this.requireSession();
-    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false };
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
     const { data, error } = await this.client.rpc("ai_note_drafting_status", { p_agency_id: session.agencyId });
-    // A database without this migration simply has drafting off.
-    if (error || !data) return { enabled: false, capReached: false };
+    // A database without this migration simply has drafting off. Any other
+    // failure is reported as one: "off" would be a wrong answer about the agency.
+    if (isMissingRpc(error)) return { enabled: false, capReached: false };
+    throwIf(error, "Could not check AI drafting.");
+    if (!data) throw new Error("Could not check AI drafting.");
     const row = data as { enabled?: unknown; cap_reached?: unknown };
     return { enabled: row.enabled === true, capReached: row.cap_reached === true };
   }

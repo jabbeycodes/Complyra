@@ -27,7 +27,7 @@ test("a phone Print that cannot open is reported, not silent", async () => {
   }) as typeof appToaster.error;
   try {
     await assert.rejects(
-      openPrintable("profile.pdf", new Blob(["%PDF-1.4"]), "print"),
+      openPrintable("profile.pdf", new Blob(["%PDF-1.4"]), "print", undefined),
       /^Error: Could not open printing: /,
     );
   } finally {

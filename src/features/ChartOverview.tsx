@@ -187,7 +187,7 @@ function ContactEditor({
           <textarea value={draft.notes} onChange={set("notes")} rows={2} />
         </label>
       </div>
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         <button type="button" className="button" onClick={onCancel}>
           Cancel
         </button>
@@ -457,7 +457,7 @@ export default function ChartOverview({
               aria-label="Active diagnoses"
             />
           </label>
-          <div className="overview-editor-actions">
+          <div className="overview-editor-actions clear-of-nav">
             <button type="button" className="button" onClick={() => setEditingDiagnosis(false)}>
               Cancel
             </button>

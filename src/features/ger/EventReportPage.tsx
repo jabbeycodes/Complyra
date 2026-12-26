@@ -3,6 +3,9 @@ import { ArrowLeft, RefreshCw } from "lucide-react";
 import { Empty, PageHeading } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { individualsAtSite } from "../../data/dashboard";
+import { centralTodayIso } from "../../data/menuRecords";
+import { fallPromptIdOf, fallReportDraft, reportCoversFall, type FallPrompt } from "../../data/fallPrompts";
+import { routeHash } from "../../navigation/routes";
 import GerTab from "./GerTab";
 
 /**
@@ -10,6 +13,9 @@ import GerTab from "./GerTab";
  * Notices used to open the person's chart, where the report was not shown.
  * The record, its review and its follow-up are the home's Reporting tab
  * (GerTab) narrowed to this report, so there is one set of rules for both.
+ *
+ * T791: `#/event-reports/fall-<id>` starts a report from a fall in a shift
+ * note. Once that fall is answered, the same address says how.
  */
 export default function EventReportPage({
   reportId,
@@ -26,7 +32,11 @@ export default function EventReportPage({
   onBack: () => void;
   onSeeAll: (siteId: string) => void;
 }) {
-  const { api, workspace } = useData();
+  const { api, session, workspace } = useData();
+  const promptId = fallPromptIdOf(reportId);
+  const [prompt, setPrompt] = useState<FallPrompt | null>(null);
+  // A report already begun for this fall is picked up again, not started twice.
+  const [begunId, setBegunId] = useState<string | null>(null);
   const [siteId, setSiteId] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
@@ -34,8 +44,21 @@ export default function EventReportPage({
   useEffect(() => {
     let live = true;
     setState("loading");
-    api
-      .getGerReport(reportId)
+    const found = promptId
+      ? api.getFallPrompt(promptId).then(async (row) => {
+          const person = [...(workspace?.individuals ?? []), ...(workspace?.dischargedIndividuals ?? [])]
+            .find((entry) => entry.id === row?.individualId);
+          const site = workspace?.sites.find((entry) => entry.id === person?.siteId || entry.name === person?.site);
+          if (!row || !site) return null;
+          const mine = row.status === "open" ? await api.listGerReports({ siteId: site.id, individualId: row.individualId }) : [];
+          if (!live) return null;
+          setPrompt(row);
+          setBegunId(mine.find((report) => report.status === "draft" && report.createdByUserId === session?.userId &&
+            reportCoversFall({ ...report, status: "submitted" }, row.individualId, row.noteDate))?.id ?? null);
+          return { siteId: site.id };
+        })
+      : api.getGerReport(reportId);
+    found
       .then((report) => {
         if (!live) return;
         setSiteId(report?.siteId ?? null);
@@ -82,15 +105,31 @@ export default function EventReportPage({
           </button>
         </div>
       )}
-      {state === "ready" && siteId && (
+      {state === "ready" && prompt && prompt.status !== "open" && (
+        <div className="panel" role="status">
+          <h2>{prompt.status === "reported" ? "This fall has an event report" : "No event report was needed"}</h2>
+          {prompt.status === "dismissed" ? (
+            <p>
+              {prompt.dismissedByName || "A staff member"} gave this reason: {prompt.dismissReason}
+            </p>
+          ) : (
+            prompt.gerReportId && (
+              <a className="button" style={{ minHeight: 48 }} href={routeHash({ page: "Event report", reportId: prompt.gerReportId })}>
+                Open event report
+              </a>
+            )
+          )}
+        </div>
+      )}
+      {state === "ready" && siteId && session && (!promptId || prompt?.status === "open") && (
         <GerTab
           key={reportId}
-          reportId={reportId}
+          startWith={prompt && promptId && !begunId ? fallReportDraft(prompt, siteId, session.fullName, centralTodayIso()) : null}
+          reportId={begunId ?? reportId}
           onReportGone={() => (home ? onSeeAll(home.id) : onBack())}
           siteId={siteId}
           siteName={site?.name ?? "this home"}
           individuals={individualsAtSite(workspace?.individuals ?? [], site)}
-          staff={(workspace?.staff ?? []).filter((member) => member.siteId === siteId)}
         />
       )}
     </div>

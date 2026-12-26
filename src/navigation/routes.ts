@@ -12,6 +12,7 @@
  */
 import { categories } from "../domain";
 import { notificationDestination } from "../features/notifications/notify";
+import { controlledCountsLink } from "../data/controlledCounts";
 
 /** One slug per page. The page label stays the in-app key. */
 export const PAGE_SLUGS: Record<string, string> = {
@@ -45,6 +46,7 @@ export const PAGE_SLUGS: Record<string, string> = {
   "Weekly checklist": "weekly-checklist",
   "Checklist assignments": "checklist-assignments",
   "Supply forecast": "supply-forecast",
+  "Controlled counts": "controlled-counts",
   "Medication orders": "medication-orders",
   Mileage: "mileage",
   "Employee Hub": "hub",
@@ -81,6 +83,7 @@ export const PHONE_VIEW_SLUGS: Record<string, string> = {
   hub: "my-hub",
   timeclock: "time-clock",
   quicklog: "quick-log",
+  eventreports: "event-reports",
   isp: "isp-data",
   housecard: "house-card",
 };
@@ -94,6 +97,7 @@ export type Route = {
   /** T658: the phone shell screen the address names (PHONE_VIEW_SLUGS). */
   shellView?: string;
   individualId?: string;
+  /** The house on "Site detail", or the home whose count "Controlled counts" opens. */
   siteId?: string;
   /** An element id to scroll to once the page renders. */
   anchor?: string;
@@ -139,6 +143,9 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Acknowledgments" && route.packetId) {
     return `#/${PAGE_SLUGS.Acknowledgments}/${encodeURIComponent(route.packetId)}`;
+  }
+  if (route.page === "Controlled counts" && route.siteId) {
+    return `#${controlledCountsLink(route.siteId)}`;
   }
   if (route.page === "Event report" && route.reportId) {
     return `#/event-reports/${encodeURIComponent(route.reportId)}`;
@@ -223,6 +230,12 @@ export function parseRouteHash(hash: string): Route | null {
     if (report) {
       const id = decode(report[1]);
       return id ? { page: "Event report", reportId: id } : null;
+    }
+    // One home's controlled count, so a notice about a home opens that home.
+    const count = /^\/controlled-counts\/([^/]+)$/.exec(path);
+    if (count) {
+      const id = decode(count[1]);
+      return id ? { page: "Controlled counts", siteId: id } : null;
     }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };

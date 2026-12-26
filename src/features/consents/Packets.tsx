@@ -5,11 +5,12 @@ import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
 import { packetStatus, packetOutstanding, evidenceBlob, type ConsentPacket, type PacketChoices, type PacketSignature } from '../../data/consentPackets';
 import { buildConsentPacketPdf } from '../../pdf/consentPacketPdf';
-import { openPrintable, downloadBlob } from '../../data/openFile';
+import { downloadBlob } from '../../data/openFile';
+import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import { todayStamp } from '../../data/status';
 import PacketForm from './PacketForm';
 import { PacketSigners, blankPaperSigner } from './PacketSections';
-import { Download, Printer } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { REQUEST_STEPS, requestStep } from './consentsView';
 import { formatConsentTimestamp } from './consentFormat';
 export default function Packets({ individualId, attentionOnly = false, siteId, onFiled, onChanged }: {
@@ -89,7 +90,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
  <div className="cx-buttons">
  {manage && p.status === 'draft' && <button className="button primary" disabled={busy} onClick={() => void run(() => api.generateConsentPacket(p.id))}>Generate packet</button>}
  {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(consentSigningLink(publicAppOrigin(), window.location.pathname, token)); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
- {p.generatedAt && <><button className="button ghost" aria-label="Download packet" onClick={() => downloadBlob('Consent packet.pdf', pdf(p))}><Download size={16} aria-hidden="true"/>Download</button><button className="button ghost" aria-label="Print packet" onClick={() => void openPrintable('Consent packet.pdf', pdf(p), 'print')}><Printer size={16} aria-hidden="true"/>Print</button></>}
+ {p.generatedAt && <PrintDownloadButtons what="packet" className="button ghost" load={async () => ({ name: 'Consent packet.pdf', blob: pdf(p) })}/>}
  {p.signedAt && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getConsentPacketEvidence(p.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
  </div>
  {manage && p.generatedAt && !p.signedAt && <details className="cx-history"><summary>Link settings</summary><label className="cx-inline-field">Signing link expires in days<input type="number" min={1} max={30} value={expiry} onChange={e => setExpiry(Number(e.target.value))}/></label><p>Issuing a replacement link closes the previous one.</p></details>}

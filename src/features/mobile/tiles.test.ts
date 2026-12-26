@@ -194,6 +194,7 @@ test("tile order is daily-driver order, ISP data first, no medications tile", ()
       "ispData",
       "health",
       "quickLog",
+      "eventReports",
       "messages",
       "scheduling",
       "timeClock",
@@ -303,4 +304,15 @@ test("F-541-1: the PCSP pages have a door on the phone exactly when each page op
   assert.ok(!seen("Extraction review").includes("signatureSheets"));
   assert.ok(seen("Acknowledgments").includes("signatureSheets"));
   assert.ok(!seen("Acknowledgments").includes("pcspReviews"));
+});
+
+test("T789: Event Reports has a door on the phone exactly where the desktop shows the tab", () => {
+  const seen = (page: string) => mobileTiles(ctx({ roleKey: "dsp", canPage: (name) => name === page }));
+  assert.equal(seen("Event report").find((row) => row.id === "eventReports")?.label, "Event Reports");
+  assert.ok(!seen("Staff").some((row) => row.id === "eventReports"));
+  // Filing alone (HR with the grant) opens Quick log, not the report list:
+  // the desktop shows that person no Event reports tab either.
+  const filesOnly = ids(ctx({ roleKey: "hr", permissions: { "ger.create": true } }));
+  assert.ok(filesOnly.includes("quickLog"));
+  assert.ok(!filesOnly.includes("eventReports"));
 });

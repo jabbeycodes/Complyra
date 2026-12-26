@@ -28,6 +28,8 @@ import { useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { canSeeMeds } from "../../data/chart";
+import { canSeeControlledCounts, controlledCountDueItems } from "../../data/controlledCounts";
+import type { SiteDueItem } from "../../data/dueItems";
 import { canSeeShiftNotes } from "../../data/permissions";
 import { centralTodayIso, groupPasses, shiftIsoDate } from "./mar";
 import { planStatus } from "./isp";
@@ -56,6 +58,8 @@ export interface TodayTracking {
   passes: TodayPass[];
   /** Scheduled doses still unrecorded today; null when meds are not tracked. */
   medsLeft: number | null;
+  /** Controlled count work at this home: due, waiting on a signature, off or missed. */
+  controlledCount: SiteDueItem[];
 }
 
 const EMPTY: TodayTracking = {
@@ -63,6 +67,7 @@ const EMPTY: TodayTracking = {
   summary: buildTrackingSummary([]),
   passes: [],
   medsLeft: null,
+  controlledCount: [],
 };
 
 const MEDICATIONS_COLOR = "#3f5c3b"; // --moss
@@ -204,11 +209,16 @@ export function useTodayTracking({
         }
       })();
 
-      const [siteNotes, meds, activePlanIds, current] = await Promise.all([
+      const countPart = canSeeControlledCounts(roleKey)
+        ? within(api.getControlledCount(siteId)).then((view) => controlledCountDueItems(view)).catch(() => [])
+        : Promise.resolve([]);
+
+      const [siteNotes, meds, activePlanIds, current, controlledCount] = await Promise.all([
         notesPart,
         medsPart,
         ispPart,
         checklistPart,
+        countPart,
       ]);
 
       const categories: TrackingCategory[] = [];
@@ -257,6 +267,7 @@ export function useTodayTracking({
           summary: buildTrackingSummary(categories),
           passes,
           medsLeft,
+          controlledCount,
         });
       }
     })();

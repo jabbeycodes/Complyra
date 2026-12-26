@@ -5,8 +5,8 @@ import { useData } from "../../data/DataProvider";
 import { createHrStore } from "../../data/hrStore";
 import { hrShiftSpanProblem, type HrShift, type HrTimeOffRequest } from "../../data/hr";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
-import { createOpenShiftStore } from "../../data/openShiftStore";
-import { cancelPostingQuestion, postedNotice, type HrOpenShift } from "../../data/openShifts";
+import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
+import { canStillOffer, cancelPostingQuestion, unfilledRowLabel, type HrOpenShift } from "../../data/openShifts";
 import { useOperatingRules, useOvertimeLines } from "../employeeHub/useOvertimeLines";
 import { Modal } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -17,12 +17,14 @@ import {
   planBulkRows,
   shiftNotesForDisplay,
   splitShiftReason,
+  unreadChecksMessage,
   weekHoursSummary,
   workWeekStart,
   type ApprovedLeave,
   type CheckShift,
 } from "./scheduleChecks";
-import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { useAssigneeClearance } from "../training/clearanceWarning";
+import { UnreadChecksNotice } from "../scheduling/UnreadChecksNotice";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import { readStaffReadiness, useStaffReadiness } from "../readiness/useStaffReadiness";
 import type { ReadinessApi } from "../../data/staffReadiness";
@@ -30,6 +32,7 @@ import { readinessReasonText } from "../../data/staffReadiness";
 import { publishReadiness, shiftHasEnded, shiftWhen, type OverlapShift } from "../../data/shiftSafeguards";
 import { outsideHouseNote, shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
 import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
+import { useMinuteClock } from "../scheduling/useMinuteClock";
 import {
   shiftBlocksForSite,
   shiftClockFromFacts,
@@ -175,10 +178,13 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const operating = useOperatingRules(session);
   const overtime = useOvertimeLines(session ?? NO_SESSION);
   // Every house's shifts around this week (for hours and double-booking)
-  // and approved leave. Null = not read: the board then checks this house
-  // only and says so.
+  // and approved leave. Null = not read: the hours then count this house
+  // only and say so, and nobody is put on a shift until it is read.
   const [agencyShifts, setAgencyShifts] = useState<BoardShift[] | null>(null);
   const [approvedLeave, setApprovedLeave] = useState<BoardLeave[]>([]);
+  const [timeOffUnread, setTimeOffUnread] = useState(false);
+  const [clearanceUnread, setClearanceUnread] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [hours, setHours] = useState<SiteFacts | null>(null);
   // T588: the row waiting on "Yes, cancel the shift".
@@ -187,6 +193,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const canEdit = Boolean(
     session && (canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule")),
   );
+  // Posting is the database's own rule: only a schedule manager may offer hours.
+  const canOffer = Boolean(session && can(session, "hub.manage_schedule"));
+  const now = useMinuteClock();
   const site = workspace?.sites.find((row) => row.id === siteId) ?? null;
   const facts = site ? normalizeSiteFacts(site) : null;
   const today = currentWeekStart();
@@ -203,12 +212,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   }
 
   const houseWriters = people.filter((person) => person.roleKey === "dsp" && person.siteId === siteId);
+  const draftTimes = draft ? shiftSpanFromForm(draft.date, draft.start, draft.end) : null;
+  // A shift that is over is corrected on the record, with a reason.
+  const correcting = Boolean(draft?.ended || (draftTimes && shiftHasEnded(draftTimes.endsAt)));
   // Batch 59: warn (never block) when the draft's chosen staffer is a DSP
-  // who is not training-cleared yet.
+  // who is not training-cleared yet. Clearance that could not be read does
+  // block. A correction does not ask about clearance, so it is not read.
   const draftPerson = draft ? people.find((person) => person.id === draft.staffId) : undefined;
-  const clearanceWarning = useAssigneeClearanceWarning(
+  const draftClearance = useAssigneeClearance(
     api,
-    draftPerson?.id ?? null,
+    correcting ? null : (draftPerson?.id ?? null),
     draftPerson?.roleKey ?? null,
   );
   // T586: readiness of the house's DSPs and the person in the draft. A
@@ -276,6 +289,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             }))
         : null,
     );
+    setTimeOffUnread(!leave);
     setApprovedLeave(
       (leave ?? [])
         .filter((row) => row.status === "approved")
@@ -288,10 +302,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         })),
     );
     // Clearance flags for the owed lines: only a DSP positively read as not
-    // cleared is flagged. A failed read leaves the set empty — the board
-    // never guesses a flag it could not read.
+    // cleared is flagged. A failed read flags nobody (the board never guesses
+    // a flag it could not read) and holds DSP saves until it works.
     const clearance = await api.listStaffNeedingClearance(siteId).catch(() => null);
     if (ticket !== loadTicket.current) return;
+    setClearanceUnread(!clearance);
     if (clearance) {
       const dspIds = new Set(people.filter((person) => person.roleKey === "dsp").map((person) => person.id));
       setUnclearedIds(
@@ -336,6 +351,20 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
 
   if (!canEdit) return null;
 
+  /** Reads the week again after a check could not be read; an open draft stays as typed. */
+  async function recheck() {
+    setRechecking(true);
+    if (draftClearance.unread) draftClearance.retry();
+    try {
+      await loadWeek(weekStart);
+      setError("");
+    } catch (err) {
+      setError((err as Error).message || "Could not load this week's coverage.");
+    } finally {
+      setRechecking(false);
+    }
+  }
+
   const weekLoaded = loadedKey === `${siteId}|${weekStart}`;
   const dates = weekDates(weekStart);
   const planShifts: PlanShift[] = [
@@ -361,10 +390,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const live = planShifts;
   const checkShifts: BoardShift[] = agencyShifts ?? shifts.map((row) => ({ ...row, siteName: site?.name }));
   const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "Staff";
-  const draftTimes = draft ? shiftSpanFromForm(draft.date, draft.start, draft.end) : null;
   const draftSpanProblem = draftTimes ? hrShiftSpanProblem(draftTimes.startsAt, draftTimes.endsAt) : null;
-  // A shift that is over is corrected on the record, with a reason.
-  const correcting = Boolean(draft?.ended || (draftTimes && shiftHasEnded(draftTimes.endsAt)));
   const candidates = draft && draftTimes
     ? shiftCandidates({
         staff: people,
@@ -388,7 +414,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         endsAt: draftTimes.endsAt,
         agencyShifts: checkShifts,
         approvedLeave,
-        uncleared: Boolean(clearanceWarning) || unclearedIds.has(draft.staffId),
+        uncleared: Boolean(draftClearance.warning) || unclearedIds.has(draft.staffId),
         lines: overtime,
         // A NOT READY reason is asked for only when this save publishes.
         notReady: draft.publishes ? notReadyOf(draft.staffId) : [],
@@ -396,6 +422,22 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           draft.publishes && draft.staffId !== draft.originalStaffId ? outsideNoteOf(draft.staffId) : null,
         correction: correcting,
       })
+    : null;
+  // Nobody is saved past a check that could not be read. Clearance is a DSP's.
+  // Someone no longer on the staff list has no known role, so theirs counts too.
+  const draftUnread = draftCheck
+    ? unreadChecksMessage({
+        shifts: agencyShifts === null,
+        timeOff: timeOffUnread,
+        clearance: (!draftPerson || draftPerson.roleKey === "dsp") && (clearanceUnread || draftClearance.unread),
+        correction: correcting,
+      })
+    : null;
+  const bulkUnread = weekLoaded
+    ? unreadChecksMessage(
+        { shifts: agencyShifts === null, timeOff: timeOffUnread, clearance: clearanceUnread },
+        "No shifts can be added",
+      )
     : null;
   const hoursWeekStart = workWeekStart(weekStart, overtime.weekStartsOn);
   const hoursRows = weekHoursSummary({
@@ -420,7 +462,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       : [],
     shifts: shifts.filter((row) => shiftTouchesDate(row.startsAt, row.endsAt, date)),
     // T650: usual hours still ahead that nobody covers and nobody was offered.
-    uncovered: blocks && date >= today ? openBlocksForDay({ date, blocks, existing: planShifts }) : [],
+    uncovered: blocks ? openBlocksForDay({ date, blocks, existing: planShifts, now }) : [],
     openings: openShifts.filter(
       (row) => row.startsAt && row.endsAt && shiftTouchesDate(row.startsAt, row.endsAt, date),
     ),
@@ -448,6 +490,17 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       ended,
     });
     setError("");
+  }
+
+  /**
+   * A typed reason answers the checks for one day and time, so a new time
+   * starts over. Why a past shift is corrected does not depend on the time.
+   */
+  function changeDraftTimes(next: { start: string; end: string }) {
+    if (!draft) return;
+    const times = shiftSpanFromForm(draft.date, next.start, next.end);
+    const stillCorrecting = correcting && (draft.ended || Boolean(times && shiftHasEnded(times.endsAt)));
+    setDraft({ ...draft, ...next, reason: stillCorrecting ? draft.reason : draft.originalReason.reason });
   }
 
   // T650: "Not covered" hours are not offered to anyone until they are posted.
@@ -484,23 +537,17 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     setError("");
     setNotice("");
     try {
-      const posted = openShiftStoreFor(session);
-      const id = await posted.postOpenShift({
-        siteId,
-        kind: "temporary",
-        audience: "site",
-        title: shift.title || "Coverage",
-        startsAt: shift.startsAt,
-        endsAt: shift.endsAt,
-        pickupMode: "first_come",
-        slots: 1,
-        notes: "Posted from the house dashboard.",
-      });
-      const reached = postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null);
-      // The posting now stands for these hours; the empty row would double it.
-      const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
-      const cleared = await store.updateShift(shift.id, { status: "cancelled" }).then(() => true, () => false);
-      setNotice(cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`);
+      setNotice(
+        await offerHoursToStaff({
+          store: openShiftStoreFor(session),
+          hrStore: createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }),
+          siteId,
+          startsAt: shift.startsAt,
+          endsAt: shift.endsAt,
+          title: shift.title,
+          emptyRowId: shift.id,
+        }),
+      );
       await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
     } catch (err) {
       setError((err as Error).message || "Could not post this shift.");
@@ -519,6 +566,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       setError("Choose who is working, or leave it open for a PRN.");
       return;
     }
+    // The notice beside the button says which check, and offers to read it again.
+    if (draftUnread || draftClearance.loading) return;
     if (draftCheck && draftCheck.blockers.length > 0) {
       setError(draftCheck.blockers[0]);
       return;
@@ -545,19 +594,15 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       const times = draftTimes;
       if (draft.staffId === "__open__") {
         if (draft.shiftId) throw new Error("Take this person off before posting the shift as open.");
-        const posted = openShiftStoreFor(session);
-        const id = await posted.postOpenShift({
-          siteId,
-          kind: "temporary",
-          audience: "site",
-          title: "Coverage",
-          startsAt: times.startsAt,
-          endsAt: times.endsAt,
-          pickupMode: "first_come",
-          slots: 1,
-          notes: "Posted from the house dashboard.",
-        });
-        setNotice(postedNotice((await posted.listCandidates?.(id).catch(() => null)) ?? null));
+        setNotice(
+          await offerHoursToStaff({
+            store: openShiftStoreFor(session),
+            hrStore: createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey }),
+            siteId,
+            startsAt: times.startsAt,
+            endsAt: times.endsAt,
+          }),
+        );
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
         const reason = draft.reason.trim();
@@ -642,7 +687,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   }
 
   async function fillWeek() {
-    if (!session || !siteId || !blocks) return;
+    // The notice on the board says which check could not be read.
+    if (!session || !siteId || !blocks || !weekLoaded || bulkUnread) return;
     if (readiness.loading) {
       setError("Still checking each person's readiness. Try again in a moment.");
       return;
@@ -701,7 +747,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   }
 
   async function copyLastWeek() {
-    if (!session || !siteId) return;
+    if (!session || !siteId || !weekLoaded || bulkUnread) return;
     if (readiness.loading) {
       setError("Still checking each person's readiness. Try again in a moment.");
       return;
@@ -831,8 +877,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             </div>
             <span className="coverage-range">{dayHeading(dates[0])} to {dayHeading(dates[6])}</span>
             <div className="coverage-bulk">
-              <button type="button" className="button" disabled={busy} onClick={() => void fillWeek()}>Fill open hours</button>
-              <button type="button" className="button" disabled={busy} onClick={() => void copyLastWeek()}>Use last week</button>
+              <button type="button" className="button" disabled={busy || !weekLoaded || Boolean(bulkUnread)} onClick={() => void fillWeek()}>Fill open hours</button>
+              <button type="button" className="button" disabled={busy || !weekLoaded || Boolean(bulkUnread)} onClick={() => void copyLastWeek()}>Use last week</button>
             </div>
           </div>
           <p className="coverage-hours">{shiftScheduleSummary(shiftClockFromFacts(facts))}</p>
@@ -844,6 +890,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
               Nobody is published for this week, so staff have no shifts to see and no one is named on a shift. Fill the usual hours, or leave a shift open for a PRN to take.
             </p>
           )}
+          {!draft && <UnreadChecksNotice message={bulkUnread} retrying={rechecking} onRetry={() => void recheck()} />}
           {error && !draft && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="coverage-notice" role="status">{notice}</p>}
 
@@ -925,14 +972,14 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                   return (
                     <div key={row.id} className={`coverage-shift${row.staffId ? "" : " is-open"}`}>
                       <div className="coverage-shift-head">
-                        <strong>{row.staffId ? nameOf(row.staffId) : "Open, not offered to staff"}</strong>
+                        <strong>{row.staffId ? nameOf(row.staffId) : unfilledRowLabel(row, now)}</strong>
                         <span>{shiftTimeOnDate(row.startsAt, row.endsAt, day.date)}</span>
                       </div>
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
                       <ShiftAckLine shift={row} />
                       {override && <p className="coverage-override">{override}</p>}
                       <span className="coverage-shift-actions">
-                        {!row.staffId && Date.parse(row.startsAt) > Date.now() && (
+                        {canOffer && !row.staffId && canStillOffer(row.startsAt, now) && (
                           <button type="button" className="text-button" disabled={busy} onClick={() => void offerRow(row)}>Offer to staff</button>
                         )}
                         <button type="button" className="text-button" onClick={() => openDraft(day.date, row)}>
@@ -960,7 +1007,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     </span>
                   </div>
                 ))}
-                {day.uncovered.length > 0 && (
+                {canOffer && day.uncovered.length > 0 && (
                   <button type="button" className="coverage-add" onClick={() => offerOpenHours(day.date, day.uncovered[0])}>Offer open hours to staff</button>
                 )}
                 <button type="button" className="coverage-add" onClick={() => openDraft(day.date)}>Add someone</button>
@@ -1003,7 +1050,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     onChange={(event) => setDraft({ ...draft, staffId: event.target.value })}
                   >
                     <option value="">Choose a person</option>
-                    {!draft.shiftId && <option value="__open__">Leave open for a PRN</option>}
+                    {canOffer && !draft.shiftId && (
+                      <option value="__open__" disabled={Boolean(draftTimes && !canStillOffer(draftTimes.startsAt, now))}>
+                        Leave open for a PRN
+                      </option>
+                    )}
                     {CHOICE_GROUPS.map(({ group, label }) => {
                       const rows = candidates.filter((row) => row.group === group);
                       return rows.length === 0 ? null : (
@@ -1023,9 +1074,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     )}
                   </select>
                 </label>
-                {!correcting && clearanceWarning && (
+                {draftClearance.warning && (
                   <p className="coverage-clearance-warning" role="alert">
-                    {clearanceWarning}
+                    {draftClearance.warning}
                   </p>
                 )}
                 <AssigneeReadinessFlag
@@ -1043,7 +1094,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                         const clock = shiftClockFromFacts(facts);
                         const start = block === "day" ? clock.dayStart : block === "evening" ? clock.eveningStart : clock.overnightStart;
                         const end = block === "day" ? clock.dayEnd : block === "evening" ? clock.eveningEnd : clock.overnightEnd;
-                        setDraft({ ...draft, start: start ?? draft.start, end: end ?? draft.end });
+                        changeDraftTimes({ start: start ?? draft.start, end: end ?? draft.end });
                       }}
                     >
                       Use {block} hours
@@ -1053,11 +1104,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                 <div className="coverage-draft-times">
                   <label>
                     Starts
-                    <input aria-label="Shift starts" type="time" value={draft.start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} />
+                    <input aria-label="Shift starts" type="time" value={draft.start} onChange={(event) => changeDraftTimes({ start: event.target.value, end: draft.end })} />
                   </label>
                   <label>
                     Ends
-                    <input aria-label="Shift ends" type="time" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} />
+                    <input aria-label="Shift ends" type="time" value={draft.end} onChange={(event) => changeDraftTimes({ start: draft.start, end: event.target.value })} />
                   </label>
                 </div>
                 {(draftCheck || Boolean(draft.originalReason.reason)) && (
@@ -1090,12 +1141,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     )}
                   </div>
                 )}
+                <UnreadChecksNotice message={draftUnread} retrying={rechecking} onRetry={() => void recheck()} />
+                {draftClearance.loading && (
+                  <p className="coverage-loading" role="status">Checking {draftPerson?.name}&rsquo;s training clearance…</p>
+                )}
                 {(error || draftSpanProblem) && <p className="form-error" role="alert">{error || draftSpanProblem}</p>}
                 <div className="coverage-draft-actions">
                   <button
                     type="submit"
                     className="button primary"
-                    disabled={busy || !draftTimes || Boolean(draftSpanProblem) || Boolean(draftCheck && draftCheck.blockers.length > 0)}
+                    disabled={busy || Boolean(draftUnread) || draftClearance.loading || !draftTimes || Boolean(draftSpanProblem) || Boolean(draftCheck && draftCheck.blockers.length > 0)}
                   >
                     {correcting ? "Save correction" : "Save coverage"}
                   </button>

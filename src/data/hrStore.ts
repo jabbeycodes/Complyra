@@ -149,6 +149,7 @@ import {
   type StaffBinder,
   type StaffEmergencyContact,
 } from "./newHireBinder";
+import { BINDER_REQUEST_DAYS, BINDER_REQUEST_LABELS, binderRequestState, type BinderRequest } from "./binderRequests";
 import {
   validateAcknowledgmentSignature,
   validateCorrectiveActionAck,
@@ -913,6 +914,11 @@ export interface HrStore {
    * candidate record). Hosted-only; the local demo has no cover sheets.
    */
   getBackgroundAuthorization?(staffId: string): Promise<BackgroundAuthorizationRecord | null>;
+  /** T779: HR's in-app requests to this person, for identity items. */
+  listBinderRequests(staffId: string): Promise<BinderRequest[]>;
+  /** Ask this person, in the app, for one identity item. */
+  requestBinderDocument(staffId: string, itemKey: string): Promise<void>;
+  cancelBinderRequest(requestId: string): Promise<void>;
   /** Upload (or replace) the wallet file for one document item. A fresh
    *  upload always lands as "on_file" awaiting verification. */
   uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument>;
@@ -1327,6 +1333,20 @@ function mapBinder(r: Record<string, unknown>): StaffBinder {
     sections: (r.sections ?? []) as StaffBinder["sections"],
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
+  };
+}
+
+function mapBinderRequest(r: Record<string, unknown>): BinderRequest {
+  return {
+    id: String(r.id),
+    agencyId: String(r.agency_id),
+    staffId: String(r.staff_id),
+    itemKey: String(r.item_key),
+    requestedByName: String(r.requested_by_name ?? ""),
+    requestedAt: String(r.requested_at),
+    expiresAt: String(r.expires_at),
+    cancelledAt: r.cancelled_at == null ? null : String(r.cancelled_at),
+    answeredAt: r.answered_at == null ? null : String(r.answered_at),
   };
 }
 
@@ -3055,6 +3075,29 @@ export class SupabaseHrStore implements HrStore {
       .order("uploaded_at", { ascending: true });
     throwIf(error, "Could not load binder documents");
     return (data ?? []).map(mapBinderDocument);
+  }
+
+  async listBinderRequests(staffId: string): Promise<BinderRequest[]> {
+    const { data, error } = await this.client
+      .from("hr_binder_requests")
+      .select("*")
+      .eq("agency_id", this.agencyId)
+      .eq("staff_id", staffId)
+      .order("requested_at", { ascending: false });
+    throwIf(error, "Could not load the document requests");
+    return (data ?? []).map(mapBinderRequest);
+  }
+
+  async requestBinderDocument(staffId: string, itemKey: string): Promise<void> {
+    const { error } = await this.client.rpc("request_binder_document", {
+      p_agency_id: this.agencyId, p_staff_id: staffId, p_item_key: itemKey,
+    });
+    if (error) throw new Error(error.message || "Could not send the request.");
+  }
+
+  async cancelBinderRequest(requestId: string): Promise<void> {
+    const { error } = await this.client.rpc("cancel_binder_request", { p_request_id: requestId });
+    if (error) throw new Error(error.message || "Could not cancel the request.");
   }
 
   async uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument> {
@@ -5146,6 +5189,7 @@ interface LocalBucket {
   binderPresets: Record<string, BinderTemplate>;
   binders: Record<string, StaffBinder>;
   binderDocuments: BinderDocument[];
+  binderRequests: BinderRequest[];
   emergencyContacts: Record<string, StaffEmergencyContact>;
   /** True once the Evergreen demo binder seed has been written. */
   demoBinderSeeded?: boolean;
@@ -5255,6 +5299,7 @@ function emptyBucket(): LocalBucket {
     binderPresets: {},
     binders: {},
     binderDocuments: [],
+    binderRequests: [],
     emergencyContacts: {},
     performanceReviews: [],
     staffCorrectiveActions: [],
@@ -6199,6 +6244,7 @@ class LocalHrStore implements HrStore {
         if (bucket.binderTemplate === undefined) bucket.binderTemplate = null;
         if (!bucket.binders || typeof bucket.binders !== "object") bucket.binders = {};
         if (!Array.isArray(bucket.binderDocuments)) bucket.binderDocuments = [];
+        if (!Array.isArray(bucket.binderRequests)) bucket.binderRequests = [];
         if (!bucket.emergencyContacts || typeof bucket.emergencyContacts !== "object")
           bucket.emergencyContacts = {};
         // Buckets written before performance records existed have no arrays.
@@ -7365,6 +7411,49 @@ class LocalHrStore implements HrStore {
     return this.mergedBinderDocuments()
       .filter((d) => d.staffId === staffId && d.agencyId === this.agencyId)
       .sort((a, b) => (a.uploadedAt < b.uploadedAt ? -1 : 1));
+  }
+
+  /** Demo store: a request is answered by a later upload, read across sessions. */
+  async listBinderRequests(staffId: string): Promise<BinderRequest[]> {
+    const documents = this.mergedBinderDocuments();
+    const byId = new Map<string, BinderRequest>();
+    for (const bucket of this.allAgencyBuckets()) {
+      for (const request of bucket.binderRequests ?? []) {
+        if (request.agencyId !== this.agencyId || request.staffId !== staffId) continue;
+        if (!byId.get(request.id)?.cancelledAt) byId.set(request.id, request);
+      }
+    }
+    return [...byId.values()].map((request) => {
+      const upload = documents.find((doc) => doc.staffId === staffId && doc.itemKey === request.itemKey
+        && doc.uploadedAt >= request.requestedAt);
+      return { ...request, answeredAt: request.cancelledAt ? null : upload?.uploadedAt ?? null };
+    });
+  }
+
+  async requestBinderDocument(staffId: string, itemKey: string): Promise<void> {
+    if (!BINDER_REQUEST_LABELS[itemKey]) throw new Error("Choose the driver's license or the Form I-9 documents.");
+    if (staffId === this.userId) throw new Error("This is your own binder. Upload your copy here.");
+    if ((await this.listBinderRequests(staffId)).some((r) => r.itemKey === itemKey && binderRequestState(r) === "open")) {
+      throw new Error("You already asked for this.");
+    }
+    const now = Date.now();
+    this.mutate((b) => {
+      b.binderRequests.push({
+        id: newId(), agencyId: this.agencyId, staffId, itemKey, requestedByName: "HR",
+        requestedAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + BINDER_REQUEST_DAYS * 86_400_000).toISOString(),
+        cancelledAt: null, answeredAt: null,
+      });
+    });
+  }
+
+  async cancelBinderRequest(requestId: string): Promise<void> {
+    // Another HR person's request is closed by a cancelled copy in this bucket.
+    const request = this.allAgencyBuckets().flatMap((b) => b.binderRequests ?? []).find((r) => r.id === requestId);
+    if (!request) throw new Error("Request not found.");
+    this.mutate((b) => {
+      b.binderRequests = [...b.binderRequests.filter((r) => r.id !== requestId), { ...request, cancelledAt: nowIso() }];
+    });
   }
 
   async uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument> {

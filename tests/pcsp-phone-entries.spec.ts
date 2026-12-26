@@ -195,6 +195,7 @@ test("the PCSP behind a sheet previews full screen on the phone, clear of the na
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
   const pdf = new jsPDF();
   pdf.text("Person centered plan", 20, 20);
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog.getByLabel("Choose sample PDF").setInputFiles({ name: "plan.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf.output("arraybuffer")) });
   await dialog.getByLabel("Requirement", { exact: true }).fill("Review sample plan");
   await dialog.getByLabel("Document page count").fill("1");
@@ -229,7 +230,7 @@ test("the PCSP behind a sheet previews full screen on the phone, clear of the na
   await uncovered(preview);
   await preview.click();
   const viewer = page.locator(".candidate-preview");
-  await expect(viewer.locator("iframe")).toBeVisible({ timeout: 20_000 });
+  await expect(viewer.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 20_000 });
   await tall(viewer.getByRole("button"));
   await uncovered(viewer.getByRole("button").last());
   await noSideways(page);

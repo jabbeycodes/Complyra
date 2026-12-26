@@ -17,7 +17,7 @@ import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
 import { canUploadRenewal } from "../../data/planStack";
 import { centralTodayIso } from "../../data/menuRecords";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, runPrintable } from "../../data/openFile";
 import { formatDate } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import {
@@ -160,14 +160,21 @@ export default function PhysicianOrderLetterPanel({
   }
 
   async function printForSignature() {
-    const saved = draft ? await save() : open;
-    if (!saved) return;
-    const doc = pdfFor(saved);
-    await openPrintable(
-      physicianOrderFileName(person?.name ?? "individual", centralTodayIso()),
-      doc.output("blob") as Blob,
-      "print",
-    );
+    setError("");
+    const letter = await runPrintable("print", async () => {
+      const saved = draft ? await save() : open;
+      return saved ? {
+        name: physicianOrderFileName(person?.name ?? "individual", centralTodayIso()),
+        blob: pdfFor(saved).output("blob") as Blob,
+        saved,
+      } : null;
+    }).catch((err) => {
+      setError((err as Error).message || "The letter could not be printed.");
+      return null;
+    });
+    // Not printed: the letter must not be recorded as printed.
+    if (!letter) return;
+    const { saved } = letter.file;
     const printed = await run(() => api.markPhysicianOrderRequestPrinted(saved.id));
     if (printed) {
       setDraft(null);

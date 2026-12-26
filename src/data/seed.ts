@@ -172,6 +172,8 @@ export interface LocalDatabase {
   chartFiles: ChartFile[];
   medications: Medication[];
   medicationDeliveries: MedicationDelivery[];
+  /** Controlled counts at shift change, lines included; lazily initialized. */
+  controlledMedCounts?: import("./controlledCounts").StoredControlledCount[];
   /** Per-dose PRN administration records (logPrnDose); lazily initialized. */
   prnDoseLogs?: import("./types").PrnDoseLog[];
   medDoseExceptions: MedDoseException[];
@@ -192,6 +194,11 @@ export interface LocalDatabase {
   // THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers —
   // all created through use after go-live.
   gerReports: GerReport[];
+  // T777: named ISP admission owners and event follow-up owners, append-only
+  // (mirror of public.ownership_assignments). Optional so older saves load.
+  ownershipAssignments?: import("./ownership").OwnershipAssignment[];
+  // T791: mirror of public.fall_report_prompts. Optional so older saves load.
+  fallPrompts?: import("./fallPrompts").FallPrompt[];
   behaviorPlans: BehaviorPlan[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];

@@ -202,7 +202,7 @@
 
 /* Supply forecast door (mobile remainders): right under the MAR door on
    the Health home, framed as its own card. */
-.msh-meds-door + .msh-row.msh-door-row {
+.msh-meds-door ~ .msh-row.msh-door-row {
   margin: 0 0 8px;
   background: var(--color-sheet);
   border: 1px solid var(--color-line);

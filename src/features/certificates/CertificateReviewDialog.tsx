@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, Download, Maximize2 } from "lucide-react";
 import { Modal } from "../../components";
+import PdfPages from "../../components/PdfPages";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import FormField, { FieldError } from "../../components/FormField";
 import {
   CertificateFieldError,
@@ -19,7 +21,7 @@ import {
 } from "../../data/certificateSubmissions";
 import { todayIso } from "../../data/chart";
 import type { ComplyraApi } from "../../data/localApi";
-import { downloadBlob, openBlob } from "../../data/openFile";
+import { openBlob } from "../../data/openFile";
 import type { SessionUser, StaffCertificate } from "../../data/types";
 import { formatDueDate } from "../personalCompliance/personalCompliance";
 import { useStaffReadiness } from "../readiness/useStaffReadiness";
@@ -142,7 +144,6 @@ export default function CertificateReviewDialog({ api, session, submission, role
       </span>
     );
   };
-  const noPdfViewer = file?.contentType === "application/pdf" && navigator.pdfViewerEnabled === false;
 
   return (
     <Modal title={`Review certificate: ${submission.staffName}`} wide onClose={onClose}>
@@ -151,17 +152,15 @@ export default function CertificateReviewDialog({ api, session, submission, role
           {fileError && <p role="alert">{fileError}</p>}
           {!file && !fileError && <p role="status">Opening the certificate…</p>}
           {file && <>
-            {noPdfViewer ? <p>This device cannot show the PDF here. Open it below.</p>
-              : file.contentType.startsWith("image/")
+            {file.contentType.startsWith("image/")
                 ? <img src={file.url} alt={`Certificate from ${submission.staffName}`} />
-                : <iframe src={file.url} title={`Certificate from ${submission.staffName}`} />}
+                : <PdfPages bytes={file.bytes} title={`Certificate from ${submission.staffName}`} />}
             <div className="cert-check-file-actions">
               <button type="button" className="button" onClick={() => openBlob(file.fileName, file.blob)}>
                 <Maximize2 size={18} aria-hidden="true" /> Open full screen
               </button>
-              <button type="button" className="button" onClick={() => downloadBlob(file.fileName, file.blob)}>
-                <Download size={18} aria-hidden="true" /> Download
-              </button>
+              <PrintDownloadButtons what={`certificate from ${submission.staffName}`}
+                load={async () => ({ name: file.fileName, blob: file.blob })} />
             </div>
           </>}
         </div>

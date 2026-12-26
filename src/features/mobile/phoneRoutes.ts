@@ -12,6 +12,7 @@ const TILE_FOR_VIEW: Record<string, string> = {
   timeclock: "timeClock",
   hub: "myHub",
   quicklog: "quickLog",
+  eventreports: "eventReports",
   isp: "ispData",
   housecard: "houseCard",
   people: "individuals",
@@ -36,6 +37,14 @@ export function needsHomePicked(view: string): boolean {
   return !NOT_HOUSE_SCOPED.has(view);
 }
 
+/**
+ * Screens that ask for the home themselves, at their own address, so the
+ * home picker does not stand in front of them.
+ */
+export function asksForItsHome(view: string): boolean {
+  return view === "eventreports";
+}
+
 /** Where the subheader's back button goes. */
 export function phoneParentOf(view: string): "home" | "health" | "hub" {
   if (view === "mar") return "health";
@@ -53,7 +62,7 @@ export function desktopRouteForPhoneView(
       ? { page: "Employee Hub", hubTab: "timeclock" }
       : view === "hub"
         ? { page: "Employee Hub" }
-        : view === "housecard"
+        : view === "housecard" || view === "eventreports"
           ? { page: "Sites & programs" }
           : ["health", "mar", "isp", "people"].includes(view)
             ? { page: "Individuals" }

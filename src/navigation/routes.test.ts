@@ -242,7 +242,8 @@ test("T663: an event report has its own address and sits under its home", () => 
   const route = { page: "Event report", reportId: "ger 1/a" };
   assert.equal(routeHash(route), "#/event-reports/ger%201%2Fa");
   assert.deepEqual(parseRouteHash(routeHash(route)), route);
-  assert.equal(parseRouteHash("#/event-reports"), null);
+  // T789: without an id it is the phone's Event Reports list, not a report.
+  assert.deepEqual(parseRouteHash("#/event-reports"), { page: "Overview", shellView: "eventreports" });
   const base = { page: "Event report", groupOf: () => "Workspace", isCategory: false, personName: null, chartFrom: { page: "Scheduling", siteId: null } };
   assert.deepEqual(breadcrumbTrail({ ...base, siteName: () => "Maple House", detailSiteId: "s1" }), [
     { label: "Sites & programs", page: "Sites & programs" },

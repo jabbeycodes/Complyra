@@ -88,6 +88,7 @@ const ACTIVE_BY_VIEW: Record<string, BottomNavId> = {
   // Health belongs to People. House-level logs ride More.
   mar: "people",
   quicklog: "more",
+  eventreports: "more",
   housecard: "more",
 };
 
@@ -120,6 +121,7 @@ const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
   Acknowledgments: "more", // F-541-1
   "QA Review": "more",
   Messages: "more",
+  "Event report": "more", // T789
 };
 
 /** The pill destination a full page belongs to; null when it has none. */
@@ -132,6 +134,7 @@ const TILE_BY_VIEW: Record<string, MobileTileId> = {
   health: "health",
   mar: "health",
   quicklog: "quickLog",
+  eventreports: "eventReports",
   messages: "messages",
   scheduling: "scheduling",
   hub: "myHub",
@@ -158,6 +161,7 @@ const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
   ispData: { view: "isp" },
   health: { view: "health" },
   quickLog: { view: "quicklog" },
+  eventReports: { view: "eventreports" },
   messages: { view: "messages" },
   scheduling: { view: "scheduling" },
   timeClock: { view: "timeclock" },
@@ -191,6 +195,7 @@ const TILE_BY_PAGE: Record<string, MobileTileId | "settings"> = {
   "Report Library": "reports",
   "QA Review": "qaReview",
   Messages: "messages",
+  "Event report": "eventReports",
   Staff: "staff",
   // T661: Settings is a row of its own in the sheet, not a tile.
   Settings: "settings",
