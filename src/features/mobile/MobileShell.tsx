@@ -25,6 +25,7 @@ import {
   Search,
   IdCard,
   Settings as SettingsIcon,
+  TriangleAlert,
   Users,
   Wallet,
   Zap,
@@ -84,6 +85,7 @@ import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
+import MobileEventReports from "./MobileEventReports";
 import MobileMessages from "./MobileMessages";
 import { eventReportNoticeId, messageNoticeThreadId, notificationDestination } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
@@ -121,6 +123,7 @@ export type ShellView =
   | "isp"
   | "health"
   | "quicklog"
+  | "eventreports"
   | "messages"
   | "scheduling"
   | "yourshift"
@@ -141,6 +144,7 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   ispData: ClipboardList,
   health: HeartPulse,
   quickLog: Zap,
+  eventReports: TriangleAlert,
   messages: MessageSquare,
   scheduling: CalendarDays,
   timeClock: Clock,
@@ -165,6 +169,7 @@ const VIEW_TITLES: Partial<Record<ShellView, string>> = {
   isp: "ISP Data",
   health: "Health",
   quicklog: "Quick log",
+  eventreports: "Event Reports",
   messages: "Messages",
   scheduling: "Scheduling",
   yourshift: "Your shift",
@@ -691,6 +696,9 @@ export default function MobileShell({
         break;
       case "quickLog":
         setView("quicklog");
+        break;
+      case "eventReports":
+        setView("eventreports");
         break;
       case "messages":
         // PR #523 review: through the one address writer, so a tap while a
@@ -1286,6 +1294,17 @@ export default function MobileShell({
               setSpendingPersonId(person.id);
               setView("spending");
             }}
+          />
+        )}
+
+        {view === "eventreports" && scopedSite && (
+          <MobileEventReports
+            key={scopedSite.id}
+            api={api}
+            session={session}
+            siteId={scopedSite.id}
+            siteName={scopedSite.name}
+            people={people}
           />
         )}
 

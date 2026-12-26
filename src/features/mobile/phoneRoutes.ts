@@ -12,6 +12,7 @@ const TILE_FOR_VIEW: Record<string, string> = {
   timeclock: "timeClock",
   hub: "myHub",
   quicklog: "quickLog",
+  eventreports: "eventReports",
   isp: "ispData",
   housecard: "houseCard",
   people: "individuals",
@@ -53,7 +54,7 @@ export function desktopRouteForPhoneView(
       ? { page: "Employee Hub", hubTab: "timeclock" }
       : view === "hub"
         ? { page: "Employee Hub" }
-        : view === "housecard"
+        : view === "housecard" || view === "eventreports"
           ? { page: "Sites & programs" }
           : ["health", "mar", "isp", "people"].includes(view)
             ? { page: "Individuals" }
