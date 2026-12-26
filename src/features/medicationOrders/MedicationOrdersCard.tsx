@@ -24,7 +24,7 @@
  * or right in the activation step; each order shows its script with View /
  * Print.
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { FileWarning, Pill, PlusCircle, ShieldAlert, Trash2, Upload } from "lucide-react";
 import { Badge, Empty, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -40,6 +40,7 @@ import {
   orderExpiry,
 } from "../../data/medicationOrders";
 import MedicationScriptLink from "./MedicationScriptLink";
+import OrderForm, { useReturnFocus } from "./OrderForm";
 import {
   findAllergyConflicts,
   isAllergyConflictError,
@@ -148,6 +149,10 @@ function formToInput(
   };
 }
 
+/** Ids focus returns to when one of an order's forms closes. */
+const orderFocusId = (orderId: string, part: string) => `med-order-${orderId}-${part}`;
+const NEW_ORDER_ID = "med-order-new";
+
 export default function MedicationOrdersCard({
   individualId,
   allergies = [],
@@ -163,6 +168,8 @@ export default function MedicationOrdersCard({
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<DraftForm>(EMPTY_FORM);
+  // The form as it opened, so Escape can tell whether anything was typed.
+  const [openedForm, setOpenedForm] = useState<DraftForm>(EMPTY_FORM);
   const [discontinueId, setDiscontinueId] = useState<string | null>(null);
   const [activateId, setActivateId] = useState<string | null>(null);
   const [initialCount, setInitialCount] = useState("");
@@ -182,6 +189,8 @@ export default function MedicationOrdersCard({
   const [scriptOrderId, setScriptOrderId] = useState<string | null>(null);
   const [orderScript, setOrderScript] = useState<File | null>(null);
   const [activationScript, setActivationScript] = useState<File | null>(null);
+
+  const returnFocus = useReturnFocus(busy);
 
   async function reload() {
     setOrders(await api.listMedicationOrders(individualId));
@@ -211,14 +220,47 @@ export default function MedicationOrdersCard({
   function openCreate() {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    setOpenedForm(EMPTY_FORM);
     setFormScript(null);
     resetEntryWarning();
     setShowForm(true);
   }
 
+  function closeForm() {
+    returnFocus(editingId ? orderFocusId(editingId, "edit") : NEW_ORDER_ID, NEW_ORDER_ID);
+    setShowForm(false);
+    setEditingId(null);
+    setForm(EMPTY_FORM);
+    setFormScript(null);
+    resetEntryWarning();
+  }
+
+  function closeScript(order: MedicationOrder) {
+    returnFocus(orderFocusId(order.id, "script"), orderFocusId(order.id, "name"));
+    setScriptOrderId(null);
+    setOrderScript(null);
+  }
+
+  function closeActivate(order: MedicationOrder) {
+    returnFocus(orderFocusId(order.id, "activate"), orderFocusId(order.id, "name"));
+    setActivateId(null);
+  }
+
+  function closeDiscard(order: MedicationOrder) {
+    returnFocus(orderFocusId(order.id, "discard"), orderFocusId(order.id, "name"));
+    setDiscardId(null);
+    setDiscardReason("");
+  }
+
+  function closeDiscontinue(order: MedicationOrder) {
+    returnFocus(orderFocusId(order.id, "discontinue"), orderFocusId(order.id, "name"));
+    setDiscontinueId(null);
+    setDiscontinueReason("");
+  }
+
   function openEdit(order: MedicationOrder) {
     setEditingId(order.id);
-    setForm({
+    const current: DraftForm = {
       medicationName: order.medicationName,
       dose: order.dose,
       route: order.route,
@@ -229,7 +271,9 @@ export default function MedicationOrdersCard({
       endReviewDate: order.endReviewDate ? order.endReviewDate.slice(0, 10) : "",
       prescriberName: order.prescriberName,
       reason: order.reason,
-    });
+    };
+    setForm(current);
+    setOpenedForm(current);
     resetEntryWarning();
     setShowForm(true);
   }
@@ -281,13 +325,11 @@ export default function MedicationOrdersCard({
     if (!orderScript) return;
     await run(async () => {
       await api.attachMedicationOrderScript(order.id, orderScript);
-      setScriptOrderId(null);
-      setOrderScript(null);
+      closeScript(order);
     });
   }
 
-  async function submitForm(event: FormEvent) {
-    event.preventDefault();
+  async function submitForm() {
     const input = {
       ...formToInput(individualId, form),
       allergyWarningAcknowledged: entryConflicts.length > 0 && entryAck,
@@ -300,11 +342,7 @@ export default function MedicationOrdersCard({
         } else {
           await api.createMedicationOrder(input);
         }
-        setShowForm(false);
-        setEditingId(null);
-        setForm(EMPTY_FORM);
-        setFormScript(null);
-        resetEntryWarning();
+        closeForm();
       },
       (conflicts) => {
         setServerEntryConflicts(conflicts);
@@ -316,16 +354,14 @@ export default function MedicationOrdersCard({
   async function discard(order: MedicationOrder) {
     await run(async () => {
       await api.discardMedicationOrder(order.id, discardReason);
-      setDiscardId(null);
-      setDiscardReason("");
+      closeDiscard(order);
     });
   }
 
   async function discontinue(order: MedicationOrder) {
     await run(async () => {
       await api.discontinueMedicationOrder(order.id, discontinueReason);
-      setDiscontinueId(null);
-      setDiscontinueReason("");
+      closeDiscontinue(order);
     });
   }
 
@@ -336,7 +372,7 @@ export default function MedicationOrdersCard({
           <Pill size={16} aria-hidden="true" /> Medication orders
         </h2>
         {canManage && !showForm && (
-          <button className="button" onClick={openCreate}>
+          <button id={NEW_ORDER_ID} className="button" onClick={openCreate}>
             <PlusCircle size={16} /> New order
           </button>
         )}
@@ -355,7 +391,15 @@ export default function MedicationOrdersCard({
       )}
 
       {canManage && showForm && (
-        <form className="renewal-upload" onSubmit={submitForm}>
+        <OrderForm
+          key={editingId ?? "new"}
+          className="renewal-upload"
+          label={editingId ? `Edit the draft order for ${openedForm.medicationName}` : "New medication order"}
+          busy={busy}
+          unsaved={formScript !== null || JSON.stringify(form) !== JSON.stringify(openedForm)}
+          onSubmit={() => void submitForm()}
+          onClose={closeForm}
+        >
           <label>
             Medication name (required)
             <input
@@ -485,18 +529,12 @@ export default function MedicationOrdersCard({
             <button
               className="button"
               type="button"
-              onClick={() => {
-                setShowForm(false);
-                setEditingId(null);
-                setForm(EMPTY_FORM);
-                setFormScript(null);
-                resetEntryWarning();
-              }}
+              onClick={closeForm}
             >
               Cancel
             </button>
           </div>
-        </form>
+        </OrderForm>
       )}
 
       {orders && orders.length === 0 && !showForm && (
@@ -527,7 +565,7 @@ export default function MedicationOrdersCard({
                   <span className={`kind-pill ${order.isPrn ? "prn" : "scheduled"}`}>
                     {order.isPrn ? "PRN" : "Scheduled"}
                   </span>
-                  <h3>
+                  <h3 id={orderFocusId(order.id, "name")} tabIndex={-1}>
                     {order.medicationName} {order.dose}
                   </h3>
                   <Badge status={STATUS_BADGE[order.status]} />
@@ -613,6 +651,7 @@ export default function MedicationOrdersCard({
                       discardId !== order.id && (
                       <>
                         <button
+                          id={orderFocusId(order.id, "activate")}
                           className="button primary"
                           disabled={busy}
                           onClick={() => {
@@ -628,6 +667,7 @@ export default function MedicationOrdersCard({
                           Activate
                         </button>
                         <button
+                          id={orderFocusId(order.id, "edit")}
                           className="button"
                           disabled={busy}
                           onClick={() => openEdit(order)}
@@ -636,6 +676,7 @@ export default function MedicationOrdersCard({
                         </button>
                         {scriptOrderId !== order.id && (
                           <button
+                            id={orderFocusId(order.id, "script")}
                             className="button"
                             disabled={busy}
                             onClick={() => {
@@ -648,6 +689,7 @@ export default function MedicationOrdersCard({
                           </button>
                         )}
                         <button
+                          id={orderFocusId(order.id, "discard")}
                           className="button"
                           disabled={busy}
                           onClick={() => {
@@ -661,13 +703,12 @@ export default function MedicationOrdersCard({
                       </>
                     )}
                     {order.status === "draft" && discardId === order.id && (
-                      <form
+                      <OrderForm
                         className="renewal-upload med-discard-confirm"
-                        aria-label={`Discard the draft order for ${order.medicationName}`}
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void discard(order);
-                        }}
+                        label={`Discard the draft order for ${order.medicationName}`}
+                        busy={busy}
+                        onSubmit={() => void discard(order)}
+                        onClose={() => closeDiscard(order)}
                       >
                         <p className="med-discard-question">
                           <Trash2 size={16} aria-hidden="true" />
@@ -692,21 +733,25 @@ export default function MedicationOrdersCard({
                           <button
                             className="button"
                             type="button"
-                            onClick={() => {
-                              setDiscardId(null);
-                              setDiscardReason("");
-                            }}
+                            onClick={() => closeDiscard(order)}
                           >
                             Keep draft
                           </button>
                         </div>
-                      </form>
+                      </OrderForm>
                     )}
                     {order.status === "draft" && activateId === order.id && (
-                      <form
+                      <OrderForm
                         className="renewal-upload"
-                        onSubmit={(event) => {
-                          event.preventDefault();
+                        label={`Activate the order for ${order.medicationName}`}
+                        busy={busy}
+                        unsaved={
+                          activationScript !== null ||
+                          initialCount.trim() !== "" ||
+                          overrideReason.trim() !== ""
+                        }
+                        onClose={() => closeActivate(order)}
+                        onSubmit={() => {
                           let ok = false;
                           void run(
                             async () => {
@@ -728,7 +773,7 @@ export default function MedicationOrdersCard({
                             (conflicts) => setServerActivationConflicts(conflicts),
                           ).then(() => {
                             if (ok) {
-                              setActivateId(null);
+                              closeActivate(order);
                               setActivationScript(null);
                               setOverrideReason("");
                               setServerActivationConflicts([]);
@@ -806,22 +851,21 @@ export default function MedicationOrdersCard({
                           <button
                             className="button"
                             type="button"
-                            onClick={() => setActivateId(null)}
+                            onClick={() => closeActivate(order)}
                           >
                             Cancel
                           </button>
                         </div>
-                      </form>
+                      </OrderForm>
                     )}
                     {(order.status === "draft" || order.status === "active") &&
                       scriptOrderId === order.id && (
-                      <form
+                      <OrderForm
                         className="renewal-upload"
-                        aria-label={`Upload the script for ${order.medicationName}`}
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void saveScript(order);
-                        }}
+                        label={`Upload the script for ${order.medicationName}`}
+                        busy={busy}
+                        onSubmit={() => void saveScript(order)}
+                        onClose={() => closeScript(order)}
                       >
                         <label>
                           Prescription (script) for {order.medicationName} — PDF, PNG or JPG
@@ -843,18 +887,16 @@ export default function MedicationOrdersCard({
                           <button
                             className="button"
                             type="button"
-                            onClick={() => {
-                              setScriptOrderId(null);
-                              setOrderScript(null);
-                            }}
+                            onClick={() => closeScript(order)}
                           >
                             Cancel
                           </button>
                         </div>
-                      </form>
+                      </OrderForm>
                     )}
                     {order.status === "active" && scriptOrderId !== order.id && (
                       <button
+                        id={orderFocusId(order.id, "script")}
                         className="button"
                         disabled={busy}
                         onClick={() => {
@@ -868,6 +910,7 @@ export default function MedicationOrdersCard({
                     )}
                     {order.status === "active" && discontinueId !== order.id && (
                       <button
+                        id={orderFocusId(order.id, "discontinue")}
                         className="button"
                         disabled={busy}
                         onClick={() => {
@@ -879,12 +922,12 @@ export default function MedicationOrdersCard({
                       </button>
                     )}
                     {order.status === "active" && discontinueId === order.id && (
-                      <form
+                      <OrderForm
                         className="renewal-upload"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void discontinue(order);
-                        }}
+                        label={`Discontinue ${order.medicationName}`}
+                        busy={busy}
+                        onSubmit={() => void discontinue(order)}
+                        onClose={() => closeDiscontinue(order)}
                       >
                         <label>
                           Reason for discontinuing
@@ -901,15 +944,12 @@ export default function MedicationOrdersCard({
                           <button
                             className="button"
                             type="button"
-                            onClick={() => {
-                              setDiscontinueId(null);
-                              setDiscontinueReason("");
-                            }}
+                            onClick={() => closeDiscontinue(order)}
                           >
                             Cancel
                           </button>
                         </div>
-                      </form>
+                      </OrderForm>
                     )}
                   </div>
                 )}

@@ -11,7 +11,7 @@
  * letter is closed and every printed line joins the order list with its
  * signed date.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { FileSignature, Plus, Printer, Trash2, Upload } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
@@ -38,6 +38,7 @@ import {
   type LetterText,
   type PhysicianOrderRequest,
 } from "../../data/physicianOrderLetter";
+import OrderForm, { useReturnFocus } from "./OrderForm";
 import { buildPhysicianOrderPdf, physicianOrderFileName } from "../../pdf/physicianOrderPdf";
 
 interface Draft {
@@ -64,11 +65,26 @@ export default function PhysicianOrderLetterPanel({
   const canFileScan = !!session && canUploadRenewal(session.roleKey);
   const [requests, setRequests] = useState<PhysicianOrderRequest[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // The letter as it opened or was last saved, so Escape knows what is unsaved.
+  const [savedDraft, setSavedDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [signedOn, setSignedOn] = useState(centralTodayIso());
   const [signedBy, setSignedBy] = useState("");
   const [scan, setScan] = useState<File | null>(null);
+
+  const openButtonId = useId();
+  const returnFocus = useReturnFocus(busy);
+
+  function openEditor(next: Draft) {
+    setDraft(next);
+    setSavedDraft(next);
+  }
+
+  function closeEditor() {
+    returnFocus(openButtonId);
+    setDraft(null);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -106,7 +122,7 @@ export default function PhysicianOrderLetterPanel({
       title: session?.jobTitle ?? "",
       agencyName: session?.agencyName ?? "",
     };
-    setDraft({
+    openEditor({
       requestId: null,
       physician: contact
         ? { ...emptyPhysician(), name: contact.name, address: contact.address, phone: contact.phone }
@@ -122,7 +138,7 @@ export default function PhysicianOrderLetterPanel({
 
   function editOpen() {
     if (!open) return;
-    setDraft({
+    openEditor({
       requestId: open.id,
       physician: { ...open.physician },
       letter: { ...open.letter },
@@ -136,7 +152,7 @@ export default function PhysicianOrderLetterPanel({
       api.savePhysicianOrderRequest({ ...draft, individualId }),
     );
     if (saved) {
-      setDraft({ ...draft, requestId: saved.id });
+      openEditor({ ...draft, requestId: saved.id });
       await load();
     }
     return saved;
@@ -177,7 +193,7 @@ export default function PhysicianOrderLetterPanel({
     const { saved } = letter.file;
     const printed = await run(() => api.markPhysicianOrderRequestPrinted(saved.id));
     if (printed) {
-      setDraft(null);
+      closeEditor();
       await load();
     }
   }
@@ -247,7 +263,7 @@ export default function PhysicianOrderLetterPanel({
             </p>
           )}
           {canWrite ? (
-            <button type="button" className="button small" disabled={busy} onClick={() => void startNew()}>
+            <button id={openButtonId} type="button" className="button small" disabled={busy} onClick={() => void startNew()}>
               <FileSignature size={14} /> Prepare renewal letter
             </button>
           ) : (
@@ -266,7 +282,7 @@ export default function PhysicianOrderLetterPanel({
           </p>
           <div className="chart-actions">
             {canWrite && (
-              <button type="button" className="button small" disabled={busy} onClick={editOpen}>
+              <button id={openButtonId} type="button" className="button small" disabled={busy} onClick={editOpen}>
                 Edit letter
               </button>
             )}
@@ -286,7 +302,7 @@ export default function PhysicianOrderLetterPanel({
           </div>
 
           {open.status === "awaiting_signature" && canWrite && canFileScan && (
-            <div className="doc-form letter-signed-form">
+            <div className="order-form doc-form letter-signed-form">
               <p className="stack-help">
                 When the signed letter comes back, upload it here. The renewal moves to a
                 year after the signing date and every order on the letter is marked signed.
@@ -326,7 +342,8 @@ export default function PhysicianOrderLetterPanel({
           orders={orders}
           contacts={person?.profile?.providerContacts ?? []}
           busy={busy}
-          onSave={() => void save().then((saved) => saved && setDraft(null))}
+          unsaved={JSON.stringify(draft) !== JSON.stringify(savedDraft)}
+          onSave={() => void save().then((saved) => saved && closeEditor())}
           onPrint={() => void printForSignature()}
           onPreview={() =>
             void openPrintable(
@@ -335,7 +352,7 @@ export default function PhysicianOrderLetterPanel({
               "download",
             )
           }
-          onCancel={() => setDraft(null)}
+          onCancel={closeEditor}
         />
       )}
 
@@ -354,6 +371,7 @@ function LetterEditor({
   orders,
   contacts,
   busy,
+  unsaved,
   onSave,
   onPrint,
   onPreview,
@@ -364,6 +382,7 @@ function LetterEditor({
   orders: PhysicianOrderLine[];
   contacts: { id: string; name: string; role: string; phone: string; address: string }[];
   busy: boolean;
+  unsaved: boolean;
   onSave: () => void;
   onPrint: () => void;
   onPreview: () => void;
@@ -380,7 +399,14 @@ function LetterEditor({
     });
 
   return (
-    <div className="doc-form letter-editor">
+    <OrderForm
+      as="div"
+      className="doc-form letter-editor"
+      label="Renewal letter"
+      busy={busy}
+      unsaved={unsaved}
+      onClose={onCancel}
+    >
       <fieldset>
         <legend>Physician</legend>
         {contacts.length > 0 && (
@@ -549,6 +575,6 @@ function LetterEditor({
           Cancel
         </button>
       </div>
-    </div>
+    </OrderForm>
   );
 }
