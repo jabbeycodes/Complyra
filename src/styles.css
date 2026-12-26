@@ -6134,6 +6134,7 @@ th {
 }
 .renewal-upload label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -9847,8 +9848,11 @@ html:has(.app-shell.mobile-context) {
   border-color: var(--color-h-166534);
   color: var(--color-h-166534);
 }
+/* minmax(0, …) on the form and its labels: an auto track is never narrower than
+   a select's longest option, and every field then runs past the card. */
 .doc-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   max-width: 680px;
   padding: 18px var(--panel-inline) 22px;
@@ -9863,6 +9867,7 @@ html:has(.app-shell.mobile-context) {
 }
 .doc-form label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   font-size: 13px;
   font-weight: 600;

@@ -827,7 +827,8 @@ main .checkbox-row input[type="checkbox"],
     .cc-grid,
     .audit-filters,
     .mileage-form,
-    .monthly-due-form
+    .monthly-due-form,
+    .doc-review-grid
   ) {
   grid-template-columns: minmax(0, 1fr);
 }
