@@ -38,6 +38,7 @@ import { everyStaff } from "../../data/staffDeactivation";
 import { routeHash } from "../../navigation/routes";
 import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
 import GerRowNotes from "./GerRowNotes";
+import FallPromptList from "./FallPromptList";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
 import "../ownership/ownership.css";
 
@@ -137,12 +138,15 @@ export default function GerTab({
   individuals,
   reportId = null,
   onReportGone,
+  startWith = null,
 }: {
   siteId: string;
   siteName: string;
   individuals: SitePerson[];
   /** T663: show only this report, without the home's list (EventReportPage). */
   reportId?: string | null;
+  /** T791: open on the form, filled in with this. Cancel leaves through onReportGone. */
+  startWith?: GerReportDraft | null;
   /** The shown report was deleted. */
   onReportGone?: () => void;
 }) {
@@ -152,7 +156,7 @@ export default function GerTab({
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<"all" | "overdue" | "review" | "followup" | "unassigned" | "resolved">("all");
   const [selectedId, setSelectedId] = useState<string | null>(reportId);
-  const [draft, setDraft] = useState<GerReportDraft | null>(null);
+  const [draft, setDraft] = useState<GerReportDraft | null>(startWith);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState("");
   const [resolution, setResolution] = useState({
@@ -334,6 +338,7 @@ export default function GerTab({
 
         {!draft && (
           <>
+            <FallPromptList api={api} session={session} people={individuals} refreshKey={reports} />
             <ToggleGroup
               className="ger-filters"
               aria-label="Filter reports"
@@ -608,6 +613,7 @@ export default function GerTab({
                 onClick={() => {
                   setDraft(null);
                   setEditingId(null);
+                  if (startWith && !editingId) onReportGone?.();
                 }}
               >
                 Cancel

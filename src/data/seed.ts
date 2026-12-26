@@ -197,6 +197,8 @@ export interface LocalDatabase {
   // T777: named ISP admission owners and event follow-up owners, append-only
   // (mirror of public.ownership_assignments). Optional so older saves load.
   ownershipAssignments?: import("./ownership").OwnershipAssignment[];
+  // T791: mirror of public.fall_report_prompts. Optional so older saves load.
+  fallPrompts?: import("./fallPrompts").FallPrompt[];
   behaviorPlans: BehaviorPlan[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];

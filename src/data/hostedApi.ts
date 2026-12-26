@@ -646,6 +646,7 @@ import {
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import { fallPromptFromRow, type FallPrompt } from "./fallPrompts";
 import {
   admissionOwnerFromRow,
   canChooseAdmissionOwner,
@@ -1084,6 +1085,11 @@ function activityKind(action: string): Activity["kind"] {
   if (action.includes("review") || action.includes("approved")) return "review";
   if (action.includes("overdue")) return "alert";
   return "document";
+}
+
+/** "No such table": the app is ahead of the T791 migration. */
+function fallPromptTableMissing(error: { code?: string } | null): boolean {
+  return error?.code === "PGRST205" || error?.code === "42P01";
 }
 
 /** PostgREST / Postgres "no such column" for shift_notes.ai_draft_id (pre-migration). */
@@ -14129,6 +14135,36 @@ export class HostedApi implements ComplyraApi {
       updated.id,
     );
     return updated;
+  }
+
+  // T791: the database opens, closes and escalates these; the app reads them
+  // and sends a reason. An app ahead of its migration has no table yet.
+  async listFallPrompts(): Promise<FallPrompt[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client
+      .from("fall_report_prompts")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("status", "open")
+      .order("due_at", { ascending: true });
+    if (fallPromptTableMissing(error)) return [];
+    throwIf(error, "Could not check for falls that need an event report.");
+    return (data ?? []).map((row) => fallPromptFromRow(row as Record<string, unknown>));
+  }
+
+  async getFallPrompt(id: string): Promise<FallPrompt | null> {
+    await this.requireSession();
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const { data, error } = await this.client.from("fall_report_prompts").select("*").eq("id", id).maybeSingle();
+    if (fallPromptTableMissing(error)) return null;
+    throwIf(error, "Could not load this reminder.");
+    return data ? fallPromptFromRow(data as Record<string, unknown>) : null;
+  }
+
+  async dismissFallPrompt(id: string, reason: string): Promise<void> {
+    await this.requireSession();
+    const { error } = await this.client.rpc("dismiss_fall_prompt", { p_prompt_id: id, p_reason: reason });
+    if (error) throw new Error(error.message || "Could not close this reminder.");
   }
 
   // T777: the database holds the rules, the record and the notices

@@ -21,6 +21,7 @@ import {
   parseNotificationsText,
 } from "./fieldLogs";
 import type { WorkspaceIndividual } from "./types";
+import FallPromptList from "../ger/FallPromptList";
 
 /**
  * Mobile incident reports (GER) — file a general event report from the
@@ -96,6 +97,7 @@ export default function MobileGerLog({
         ‹ Quick log
       </button>
       <h3 className="msh-pass-title">Incident reports (GER) — {siteName}</h3>
+      <FallPromptList api={api} session={session} people={people} refreshKey={reports} />
       {canCreate && (
         <button
           type="button"
