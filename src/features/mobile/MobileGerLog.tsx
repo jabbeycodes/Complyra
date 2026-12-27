@@ -23,6 +23,7 @@ import {
 } from "./fieldLogs";
 import type { WorkspaceIndividual } from "./types";
 import FallPromptList from "../ger/FallPromptList";
+import ReportChartLink from "../ger/ReportChartLink";
 import "../ownership/ownership.css";
 
 /**
@@ -41,6 +42,23 @@ const RESOLUTION_LABELS: Record<string, string> = {
   overdue: "Overdue",
   resolved: "Resolved",
 };
+
+/**
+ * The open report is kept on its screen's history entry, next to the screen's
+ * own name (MobileShell), so Back from the person's chart, or a reload, shows
+ * the report again and not only the list it was picked from.
+ */
+const OPEN_REPORT = "openEventReport";
+
+export function openReportOn(view: "eventreports" | "quicklog"): string | null {
+  const state = window.history.state as { mobileView?: string; [OPEN_REPORT]?: string | null } | null;
+  // While another screen is opening, the entry is still the last one's.
+  return state?.mobileView === view ? (state[OPEN_REPORT] ?? null) : null;
+}
+
+export function keepOpenReport(id: string | null): void {
+  window.history.replaceState({ ...window.history.state, [OPEN_REPORT]: id }, "");
+}
 
 export default function MobileGerLog({
   api,
@@ -70,12 +88,17 @@ export default function MobileGerLog({
   listNotice?: ReactNode;
 }) {
   const [mode, setMode] = useState<"list" | "form">("list");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState(() => openReportOn(onBack ? "quicklog" : "eventreports"));
+  const open = (id: string | null) => {
+    setSelectedId(id);
+    keepOpenReport(id);
+  };
 
-  const nameOf = useMemo(() => {
-    const names = new Map(people.map((person) => [person.id, person.name]));
-    return (id: string) => names.get(id) ?? "An Individual";
+  const personOf = useMemo(() => {
+    const byId = new Map(people.map((person) => [person.id, person]));
+    return (id: string) => byId.get(id);
   }, [people]);
+  const nameOf = (id: string) => personOf(id)?.name ?? "An Individual";
 
   const selected = reports.find((report) => report.id === selectedId) ?? null;
   const recent = reports.slice(0, 8);
@@ -90,7 +113,7 @@ export default function MobileGerLog({
         onCancel={() => setMode("list")}
         onSaved={(reportId) => {
           setMode("list");
-          setSelectedId(reportId);
+          open(reportId);
           onLogged();
         }}
       />
@@ -135,7 +158,7 @@ export default function MobileGerLog({
                 type="button"
                 className="msh-row"
                 onClick={() =>
-                  setSelectedId(selectedId === report.id ? null : report.id)
+                  open(selectedId === report.id ? null : report.id)
                 }
               >
                 <span className="msh-row-main">
@@ -168,7 +191,9 @@ export default function MobileGerLog({
               desktop view to see the rest.
             </p>
           )}
-          {selected && <GerReportDetail report={selected} nameOf={nameOf} />}
+          {selected && (
+            <GerReportDetail report={selected} person={personOf(selected.individualId)} roleKey={session.roleKey} />
+          )}
           {!canCreate && (
             <p className="msh-section-note">
               Read-only — your role can review reports but not file new
@@ -183,10 +208,12 @@ export default function MobileGerLog({
 
 function GerReportDetail({
   report,
-  nameOf,
+  person,
+  roleKey,
 }: {
   report: GerReport;
-  nameOf: (id: string) => string;
+  person: WorkspaceIndividual | undefined;
+  roleKey: string;
 }) {
   const notifications = report.notificationsMade.length
     ? report.notificationsMade
@@ -196,8 +223,9 @@ function GerReportDetail({
   return (
     <section className="msh-ger-detail" aria-label="Report detail">
       <h4 className="msh-pass-title">
-        {report.eventType} — {nameOf(report.individualId)}
+        {report.eventType} — {person?.name ?? "An Individual"}
       </h4>
+      <ReportChartLink className="msh-button secondary msh-ger-chart" person={person} roleKey={roleKey} />
       <div className="msh-facts">
         <div>
           <h4>Severity</h4>

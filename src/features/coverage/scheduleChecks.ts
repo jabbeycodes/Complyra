@@ -30,7 +30,9 @@ import {
   CORRECTION_NOTE_LABEL,
   NOT_READY_NOTE_LABEL,
   OUTSIDE_NOTE_LABEL,
+  TIME_OFF_NOTE_LABEL,
   UNCHECKED_NOTE_LABEL,
+  shiftDaySpan,
   shiftHasEnded,
 } from "../../data/shiftSafeguards";
 
@@ -128,6 +130,12 @@ function overlaps(a: { startsAt: string; endsAt: string }, b: { startsAt: string
   return Date.parse(a.startsAt) < Date.parse(b.endsAt) && Date.parse(b.startsAt) < Date.parse(a.endsAt);
 }
 
+/** Leave on any day the shift touches, counted as the database counts it. */
+function onLeave(approvedLeave: readonly ApprovedLeave[], staffId: string, shift: { startsAt: string; endsAt: string }): boolean {
+  const { first, last } = shiftDaySpan(shift);
+  return approvedLeave.some((leave) => leave.staffId === staffId && leave.dates.some((date) => date >= first && date <= last));
+}
+
 function clock(iso: string): string {
   const [h, m] = chicagoWallClock(iso).hhmm.split(":").map(Number);
   const hour12 = h % 12 === 0 ? 12 : h % 12;
@@ -201,11 +209,10 @@ export function checkAssignment(input: {
     };
   }
 
-  const leave = input.approvedLeave.find((row) => row.staffId === input.staffId && row.dates.includes(date));
-  if (leave) {
+  if (onLeave(input.approvedLeave, input.staffId, input)) {
     needsReason.push({
       kind: "time_off",
-      text: `${input.staffName} has approved time off that day. Say why they are working it.`,
+      text: `${input.staffName} has approved time off then. Say why they are working it.`,
     });
   }
 
@@ -240,7 +247,7 @@ export function checkAssignment(input: {
 const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
   overtime: "Overtime reason",
   uncleared: "Not-cleared override",
-  time_off: "Working approved time off",
+  time_off: TIME_OFF_NOTE_LABEL,
   not_ready: NOT_READY_NOTE_LABEL,
   unchecked: UNCHECKED_NOTE_LABEL,
   outside: OUTSIDE_NOTE_LABEL,
@@ -332,7 +339,7 @@ export function planBulkRows<T extends BulkRow>(input: {
       continue;
     }
     const date = chicagoWallClock(row.startsAt).date;
-    if (input.approvedLeave.some((leave) => leave.staffId === row.staffId && leave.dates.includes(date))) {
+    if (onLeave(input.approvedLeave, row.staffId, row)) {
       skipped.push({ row, why: `${name} has approved time off` });
       continue;
     }

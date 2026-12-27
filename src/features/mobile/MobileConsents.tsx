@@ -48,6 +48,7 @@ import {
   rightsHistoryLine,
   rightsPacketSummary,
 } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
 
 const emptyRightsCompletion = (): RightsPacketCompletion => ({
@@ -128,6 +129,7 @@ export default function MobileConsents({
   const [rightsSignerName, setRightsSignerName] = useState("");
 
   const visible = canSeeConsents(session.roleKey);
+  useRecordChartView(api, person.id, visible);
   const manage = canManageConsents(session.roleKey);
   const packetsVisible = visible && session.roleKey !== "dsp";
 
