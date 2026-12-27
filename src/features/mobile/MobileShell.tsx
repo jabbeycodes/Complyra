@@ -1703,7 +1703,25 @@ export function MoreSheet({
     action();
   };
   return (
-    <MobileSheet title="More" backdropLabel="Close more menu" closeButton onClose={onClose}>
+    <MobileSheet
+      title="More"
+      backdropLabel="Close more menu"
+      closeButton
+      onClose={onClose}
+      /* T653: signing out was only behind the initials button.
+         T778: and then a full scroll below the fold; it stays on screen. */
+      foot={
+        <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
+          <span className="msh-tile-icon" aria-hidden="true">
+            <LogOut size={22} />
+          </span>
+          <span className="msh-row-main">
+            <strong>Sign out</strong>
+            <small>Signed in as {userName}</small>
+          </span>
+        </button>
+      }
+    >
       <div className="msh-list">
         {tiles.map((tile) => {
           const Icon = TILE_ICONS[tile.id];
@@ -1771,19 +1789,6 @@ export function MoreSheet({
           </span>
           <span className="msh-chevron" aria-hidden="true">
             ›
-          </span>
-        </button>
-      </div>
-      {/* T653: signing out was only behind the initials button.
-          T778: and then a full scroll below the fold; it stays on screen. */}
-      <div className="msh-sheet-foot">
-        <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
-          <span className="msh-tile-icon" aria-hidden="true">
-            <LogOut size={22} />
-          </span>
-          <span className="msh-row-main">
-            <strong>Sign out</strong>
-            <small>Signed in as {userName}</small>
           </span>
         </button>
       </div>

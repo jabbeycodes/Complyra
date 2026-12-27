@@ -93,7 +93,7 @@
 /* The list stops mid-row at the foot of the screen; a shade there says it goes
    on. The cover scrolls with the rows and hides it at the end (as AppSelect;
    the sheet's own title marks the top edge). */
-.section-picker-sheet {
+.section-picker-sheet .msh-sheet-body {
   background:
     linear-gradient(transparent, var(--sand) 60%) bottom / 100% 56px no-repeat local,
     linear-gradient(transparent, var(--color-h-39513320)) bottom / 100% 24px no-repeat,
