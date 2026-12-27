@@ -18,8 +18,8 @@ import {
   type ReadinessApi,
 } from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
-import { hasPermission } from "../../data/permissions";
 import { BinderAsk, useBinderAsks } from "../newHireBinder/BinderAsk";
+import { actsAsBinderHr } from "../newHireBinder/binderHr";
 import { walletCapableItem } from "../newHireBinder/binderIdentity";
 import BinderDonut from "../newHireBinder/BinderDonut";
 import { binderDonutSegments, binderStatusCounts } from "../newHireBinder/binderBoardStats";
@@ -73,11 +73,7 @@ export default function MobileBinder({
   const subjectId = session.userId;
   // Same verify gate as the desktop binder: only a verifier may change the
   // date on a verified file.
-  const canVerify =
-    session.roleKey !== "auditor" &&
-    (hasPermission(session, "certificates.manage") ||
-      session.roleKey === "administrator" ||
-      session.roleKey === "hr");
+  const canVerify = actsAsBinderHr(session);
   const canUpload = session.roleKey !== "auditor";
   // T779: what HR asked this person for. Re-read whenever the binder is.
   const asks = useBinderAsks(store, subjectId, derived);

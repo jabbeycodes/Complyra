@@ -17,6 +17,7 @@ import {
   planAckCount,
   planAwaitingMyAck,
 } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
 
 /**
@@ -49,6 +50,7 @@ export default function MobileCarePlans({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const visible = canViewCare(session.roleKey);
+  useRecordChartView(api, person.id, visible);
   const showScreenings = canViewScreening(session.roleKey);
 
   const load = useCallback(async () => {

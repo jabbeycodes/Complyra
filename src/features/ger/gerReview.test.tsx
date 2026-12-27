@@ -101,6 +101,18 @@ describe("event report review screens", () => {
     await view.done();
   });
 
+  it("the chart link is offered for someone in the viewer's access, and for no one else", async () => {
+    const links = (view: { container: HTMLElement }) =>
+      [...view.container.querySelectorAll(".ger-handoff a")].map((row) => [row.textContent, row.getAttribute("href")]);
+    const mine = await render("report", report(), handoff());
+    assert.deepEqual(links(mine), [["Open chart: Person One", "#/plans/p#chart-admission-owner"]]);
+    await mine.done();
+    const elsewhere = await render("report", report({ individualId: "p-elsewhere" }), handoff());
+    assert.match(elsewhere.text, /An Individual/);
+    assert.deepEqual(links(elsewhere), []);
+    await elsewhere.done();
+  });
+
   it("a sole administrator is told nobody else can, and what to do", async () => {
     const view = await render("report", report(), handoff({ approvers: [], closers: [] }));
     assert.equal(view.button("Approve"), undefined);
