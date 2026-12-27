@@ -21,7 +21,8 @@ import {
   unchartedDosesNote,
   unchartedDosesSinceCount,
 } from "../data/medInventory";
-import { APPOINTMENTS_TAB_ID, scrollToSectionId } from "./sectionLinks";
+import { APPOINTMENTS_TAB_ID } from "./sectionLinks";
+import { landOnSection } from "../navigation/scrollPlace";
 import { formatCentralTime } from "./mobile/mar";
 import type {
   MedDoseMark,
@@ -150,6 +151,7 @@ import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
 import IspDataEntry from "./isp/IspDataEntry";
 import { useIspData } from "./isp/useIspData";
+import { useRecordChartView } from "./useRecordChartView";
 import {
   canConfigureIspData,
   canConfigureIspTasks,
@@ -209,6 +211,8 @@ export default function IndividualChart({
     workspace?.planStacks.find((item) => item.individualId === individualId) ??
     workspace?.dischargedPlanStacks?.find((item) => item.individualId === individualId);
   const person = workspace?.individuals.find((item) => item.id === individualId) ?? dischargedPerson;
+  // HIPAA audit controls: the server keeps a record of who opened this chart.
+  useRecordChartView(api, individualId, Boolean(session && stack && person));
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).
@@ -334,26 +338,12 @@ export default function IndividualChart({
     };
   }, [loadMedData, workspace]);
 
-  // Wave 6 item 2: honor the section deep-link once the chart body has
-  // rendered (this effect sits after the early return on purpose — the
-  // section element only exists from here down). One attempt on ready,
-  // one delayed retry for late layout; then the intent is spent.
-  const sectionScrolledFor = useRef<string | null>(null);
+  // Wave 6 item 2: honor the section deep-link. The chart's cards load one by
+  // one, some of them above the section, so it is kept in view until they are
+  // in or the person moves the page.
   useEffect(() => {
-    if (!initialSection || !stack || !person) return;
-    const key = `${individualId}:${initialSection}`;
-    if (sectionScrolledFor.current === key) return;
-    sectionScrolledFor.current = key;
-    scrollToSectionId(initialSection);
-    const retry = window.setTimeout(() => scrollToSectionId(initialSection), 300);
-    return () => window.clearTimeout(retry);
-  }, [initialSection, individualId, stack, person]);
-  // "Add the goal" on the phone lands on an ISP section, and those only take
-  // their place once the plans are read.
-  const ispRead = isp.data !== null;
-  useEffect(() => {
-    if (ispRead && initialSection?.startsWith("chart-isp-")) scrollToSectionId(initialSection);
-  }, [ispRead, initialSection]);
+    if (initialSection) return landOnSection(initialSection);
+  }, [initialSection, individualId]);
 
   // T455: "Move to another house". After a move the chart reloads; if the
   // viewer no longer reads this person (their old house lost access), the
