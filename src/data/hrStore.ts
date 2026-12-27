@@ -30,7 +30,11 @@ import {
   isPastShiftRefusal,
   notesWithCorrection,
   shiftHasEnded,
+  TimeOffConflictError,
+  approvedTimeOffDuring,
+  isTimeOffRefusal,
   type OverlapCandidate,
+  type TimeOffSpan,
 } from "./shiftSafeguards";
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
@@ -1069,10 +1073,44 @@ function correctionColumns(reason: string) {
   return { correction_reason: reason, correction_reason_at: new Date().toISOString() };
 }
 
+/** Sent only when something was written; the stamp marks it as given now, even when the words repeat. */
+function timeOffColumns(written: string | null | undefined) {
+  const reason = written?.trim();
+  return reason ? { time_off_reason: reason, time_off_reason_at: new Date().toISOString() } : {};
+}
+
+/**
+ * The reason a shift keeps for working approved time off (mirrors the
+ * hr_shifts time-off triggers): what was just written, or what was already
+ * recorded for the same person and time. Refuses the write when the shift
+ * touches approved time off and there is none. `before` is null for a new shift.
+ */
+function timeOffReasonFor(
+  after: ShiftPlacement,
+  before: (ShiftPlacement & Pick<HrShift, "timeOffReason">) | null,
+  written: string | null | undefined,
+  timeOff: readonly TimeOffSpan[],
+): string | null {
+  const samePersonAndTime = before && !shiftMoved(after, { ...before, siteId: after.siteId });
+  const reason = written?.trim() || (samePersonAndTime ? before.timeOffReason : null) || null;
+  const placed = !before || shiftMoved(after, before) || after.status !== before.status;
+  if (
+    placed && !reason && after.staffId && after.status !== "cancelled" && !shiftHasEnded(after.endsAt) &&
+    approvedTimeOffDuring(timeOff, after.staffId, after)
+  ) {
+    throw new TimeOffConflictError();
+  }
+  return reason;
+}
+
+const SWAP_ONTO_TIME_OFF =
+  "This swap would put someone on a shift during their approved time off. Deny it, or ask them to choose another shift.";
+
 /** The hr_shifts trigger's own refusals, as the errors the screens know. */
 function throwShiftRefusal(error: { message: string } | null): void {
   if (isPastShiftRefusal(error?.message)) throw new PastShiftError();
   if (isOverlapRefusal(error?.message)) throw new ShiftOverlapError([]);
+  if (isTimeOffRefusal(error?.message)) throw new TimeOffConflictError();
 }
 
 function mapShift(r: Record<string, unknown>): HrShift {
@@ -1089,6 +1127,7 @@ function mapShift(r: Record<string, unknown>): HrShift {
     createdBy: String(r.created_by ?? ""),
     acknowledgedAt: r.acknowledged_at == null ? null : String(r.acknowledged_at),
     correctionReason: r.correction_reason == null ? null : String(r.correction_reason),
+    timeOffReason: r.time_off_reason == null ? null : String(r.time_off_reason),
   };
 }
 
@@ -2203,6 +2242,7 @@ export class SupabaseHrStore implements HrStore {
         status: input.status,
         notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
         ...(correctionReason ? correctionColumns(correctionReason) : {}),
+        ...timeOffColumns(input.timeOffReason),
         created_by: input.createdBy ?? this.userId,
       })
       .select()
@@ -2225,6 +2265,7 @@ export class SupabaseHrStore implements HrStore {
     if (patch.endsAt !== undefined) row.ends_at = patch.endsAt;
     if (patch.status !== undefined) row.status = patch.status;
     if (patch.notes !== undefined) row.notes = patch.notes;
+    Object.assign(row, timeOffColumns(patch.timeOffReason));
     const touchesPlacement =
       patch.staffId !== undefined || patch.startsAt !== undefined || patch.endsAt !== undefined ||
       patch.siteId !== undefined;
@@ -4402,6 +4443,7 @@ export class SupabaseHrStore implements HrStore {
         p_swap_id: id,
         p_note: note?.trim() ? note.trim() : null,
       });
+      if (isTimeOffRefusal(error?.message)) throw new TimeOffConflictError(SWAP_ONTO_TIME_OFF);
       throwShiftRefusal(error);
       throwIf(error, "Could not approve the shift swap");
       const row = Array.isArray(data) ? data[0] : data;
@@ -6329,6 +6371,11 @@ class LocalHrStore implements HrStore {
     return result;
   }
 
+  /** Everyone's time-off requests, for the shift checks. */
+  private agencyTimeOff(): HrTimeOffRequest[] {
+    return Object.values(this.loadAllBuckets()).flatMap((bucket) => bucket.timeOff ?? []);
+  }
+
   /** Every bucket for this agency, so a pickup saved by one person shows on the house board. */
   private agencyShifts(): HrShift[] {
     const own = this.load().shifts;
@@ -6378,9 +6425,11 @@ class LocalHrStore implements HrStore {
       );
       if (clashes.length) throw new ShiftOverlapError(clashes);
     }
+    const timeOffReason = timeOffReasonFor(input, null, input.timeOffReason, this.agencyTimeOff());
     return this.mutate((b) => {
       const shift: HrShift = {
         ...input,
+        timeOffReason,
         notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
         correctionReason,
         acknowledgedAt: null,
@@ -6417,6 +6466,7 @@ class LocalHrStore implements HrStore {
       const clashes = findShiftOverlaps(updated, this.agencyShifts());
       if (clashes.length) throw new ShiftOverlapError(clashes);
     }
+    updated.timeOffReason = timeOffReasonFor(updated, current, patch.timeOffReason, this.agencyTimeOff());
     // D72: a new time, house or person needs a fresh "Got it".
     if (moved) updated.acknowledgedAt = null;
     // The agency schedule can show rows created in another local user's
@@ -8578,12 +8628,21 @@ class LocalHrStore implements HrStore {
           const requesterClash = findShiftOverlaps({ ...requested, staffId: swap.requesterId }, others);
           if (requesterClash.length) throw new ShiftOverlapError(requesterClash);
         }
+        const timeOff = this.agencyTimeOff();
+        if (
+          approvedTimeOffDuring(timeOff, swap.targetStaffId, offered) ||
+          (requested && approvedTimeOffDuring(timeOff, swap.requesterId, requested))
+        ) {
+          throw new TimeOffConflictError(SWAP_ONTO_TIME_OFF);
+        }
         // A new person on each shift: their own fresh "Got it".
         offered.staffId = swap.targetStaffId;
         offered.acknowledgedAt = null;
+        offered.timeOffReason = null;
         if (requested) {
           requested.staffId = swap.requesterId;
           requested.acknowledgedAt = null;
+          requested.timeOffReason = null;
         }
       }
       swap.status = approve ? "approved" : "denied";

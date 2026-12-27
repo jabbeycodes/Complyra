@@ -5,7 +5,7 @@ import { createHrStore } from "../../data/hrStore";
 import type { ComplyraApi } from "../../data/localApi";
 import { shiftClockFromFacts } from "../../data/dueItems";
 import { shiftSpanFromForm } from "../../data/shiftForm";
-import { publishReadiness, shiftHasEnded, shiftWhen } from "../../data/shiftSafeguards";
+import { TimeOffConflictError, publishReadiness, shiftHasEnded, shiftWhen } from "../../data/shiftSafeguards";
 import type { SiteFacts } from "../../data/siteReview";
 import { readinessReasonText } from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
@@ -16,7 +16,7 @@ import { useStaffReadiness } from "../readiness/useStaffReadiness";
 import { UnreadChecksNotice } from "../scheduling/UnreadChecksNotice";
 import { useAssigneeClearance } from "../training/clearanceWarning";
 import MobileSheet from "./MobileSheet";
-import { PICK_GROUP_LABELS, staffPicksForShift, type SchedStaffChoice } from "./scheduling";
+import { PHONE_TIME_OFF_REFUSAL, PICK_GROUP_LABELS, staffPicksForShift, type SchedStaffChoice } from "./scheduling";
 
 /** What the checks read. `null` = that read failed, and the sheet says so. */
 type Checks = {
@@ -214,7 +214,7 @@ export default function AddShiftSheet({
           : `Saved and published: ${shiftWhen(span.startsAt, span.endsAt)}. ${person.name} was notified just now and will get reminders before it starts.`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the shift.");
+      setError(err instanceof TimeOffConflictError ? PHONE_TIME_OFF_REFUSAL : err instanceof Error ? err.message : "Could not save the shift.");
       setBusy(false);
     } finally {
       saving.current = false;
