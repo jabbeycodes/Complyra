@@ -95,6 +95,6 @@ it("only administrators and auditors with audit.read see the history", () => {
 });
 
 it("the page and the database use the same 15 minutes", () => {
-  const sql = readFileSync("supabase/migrations/20261224100000_chart_view_audit.sql", "utf8");
+  const sql = readFileSync("supabase/migrations/20261227010000_chart_view_audit.sql", "utf8");
   assert.match(sql, new RegExp(`interval '${CHART_VIEW_WINDOW_MINUTES} minutes'`));
 });

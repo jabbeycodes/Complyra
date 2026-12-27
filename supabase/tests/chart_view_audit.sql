@@ -1,4 +1,4 @@
--- Chart view audit (20261224100000_chart_view_audit.sql).
+-- Chart view audit (20261227010000_chart_view_audit.sql).
 --   * opening a chart writes one 'view' row to phi_access_log for the caller
 --   * nobody can write a view for someone else, or write / change / erase the
 --     log directly

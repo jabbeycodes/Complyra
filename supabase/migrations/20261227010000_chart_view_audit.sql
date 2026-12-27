@@ -218,7 +218,7 @@ revoke all on function public.log_phi_access(text, text, text, uuid, text, text,
   from public, anon, authenticated;
 grant execute on function public.log_phi_access(text, text, text, uuid, text, text, jsonb, uuid) to service_role;
 
--- Body = 20261219230000_t456_individual_discharge.sql plus the last entry.
+-- 20261225180000's list with one row added (the last).
 create or replace function private.discharge_write_guard_exemptions()
 returns table (table_name text, mode text, reason text)
 language sql
@@ -230,7 +230,13 @@ as $$
     -- closed.
     ('ger_reports', 'insert_only',
      'Event reports: new reports refused; pre-discharge reports must still be reviewed and closed.'),
+    ('controlled_med_count_lines', 'insert_only',
+     'Controlled counts: no new count for a discharged person; a difference found before the discharge must still be closed.'),
     -- Lifecycle records written by discharge / re-admit / transfer themselves.
+    ('ownership_assignments', 'exempt',
+     'T777: who owns the ISP admission and each event report follow-up. Written only by triggers and set_admission_owner (which refuses a discharged person); a discharged person''s open event reports still change hands.'),
+    ('fall_report_prompts', 'exempt',
+     'T791: asks for an event report after a shift note says someone fell and was hurt. Written only by triggers and dismiss_fall_prompt; a prompt open at discharge must still be answered.'),
     ('individual_discharges', 'exempt',
      'Written only by discharge_individual / readmit_individual (no client write policy); the discharge row is written for a discharged person by design.'),
     ('individual_transfers', 'exempt',

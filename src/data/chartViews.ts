@@ -3,7 +3,7 @@
  * every 15 minutes, counted from the last entry written, so a reload or a tab
  * switch does not fill the list. The database sets the viewer, the agency and
  * the time and applies the 15 minutes (public.record_chart_view,
- * 20261224100000_chart_view_audit.sql); this file is the shared shape and the
+ * 20261227010000_chart_view_audit.sql); this file is the shared shape and the
  * demo store's copy of the rule.
  */
 import type { Activity } from "../domain";
