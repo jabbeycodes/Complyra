@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatPillCount } from "../mobile/medcount";
+import { CountUnknownForm } from "./CountUnknownForm";
 
 /**
  * The count-entry form for one medication ("Record delivery count"). It
@@ -12,6 +13,7 @@ export function DeliveryForm({
   scheduled,
   expectedPills,
   onSave,
+  onMarkUnknown,
 }: {
   /** The on-hand figure (countEntryPrefill); null = no figure yet → empty box. */
   defaultRemaining: number | null;
@@ -21,6 +23,8 @@ export function DeliveryForm({
    * it must carry a variance note (the API refuses it otherwise). */
   expectedPills: number | null;
   onSave: (remaining: number, perDay: number, varianceReason: string) => void;
+  /** Offers "Count is unknown"; leave out when it is already marked. */
+  onMarkUnknown?: (reason: string) => void;
 }) {
   const seed = defaultRemaining === null ? "" : formatPillCount(defaultRemaining);
   const [remaining, setRemaining] = useState(seed);
@@ -39,6 +43,7 @@ export function DeliveryForm({
     remaining.trim() !== "" &&
     Number(remaining) !== expectedPills;
   return (
+    <>
     <form
       className="renewal-upload"
       onSubmit={(e) => {
@@ -69,7 +74,9 @@ export function DeliveryForm({
       </label>
       {expectedPills !== null && (
         <p className="muted">
-          Expected on hand: {formatPillCount(expectedPills)} pills
+          {defaultRemaining === null
+            ? `Last known on hand: ${formatPillCount(expectedPills)} pills. If your count differs, say why.`
+            : `Expected on hand: ${formatPillCount(expectedPills)} pills`}
         </p>
       )}
       {differs && (
@@ -100,5 +107,7 @@ export function DeliveryForm({
         Record delivery count
       </button>
     </form>
+    {onMarkUnknown && <CountUnknownForm onMark={onMarkUnknown} />}
+    </>
   );
 }

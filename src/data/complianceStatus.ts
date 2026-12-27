@@ -200,6 +200,8 @@ export function medSupplyStatusFromInventory(
       return "attention";
     case "out":
       return "expired";
+    case "unknown":
+      return "attention";
   }
 }
 
@@ -220,6 +222,7 @@ export function medSupplyBadgeLabel(
   lastCountedOn: string | null | undefined,
 ): string | undefined {
   if (lastCountedOn === null) return "No count recorded yet";
+  if (status === "unknown") return "Needs a count";
   if (status === "out") return "Out of stock";
   return undefined;
 }

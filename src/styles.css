@@ -6024,6 +6024,10 @@ th {
   color: var(--color-h-8a5340);
   font-weight: 600;
 }
+/* "Count is unknown" sits apart from the count form's own save button. */
+.count-unknown {
+  margin-top: 16px;
+}
 .supply-uncharted-note {
   /* T549: an on-hand figure that has not moved because doses were never
      charted says so in words beside it (never colour alone). */
@@ -6442,6 +6446,14 @@ th {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+/* A form opened from a medication order's row of buttons takes a row of its
+   own; beside a button it stretched the button to its height. The column sizes
+   to the fields, so they stay as wide as they were (compare .message-rename).
+   Only there: the other upload forms fill their card. */
+.med-card > .chart-actions > .renewal-upload {
+  flex: 1 1 100%;
+  grid-template-columns: fit-content(100%);
 }
 /* Issue #75 alone-time editor + #76 MAR check-off cards. */
 .alone-time-card,
@@ -9228,7 +9240,8 @@ button.qa-row:hover {
   color: var(--color-h-5f5145);
   line-height: 1.3;
 }
-.badge > span {
+/* The status dot is an empty span; a mark or words in a span keep their size. */
+.badge > span:empty {
   width: 4px;
   height: 4px;
   border-radius: 100%;

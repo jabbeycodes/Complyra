@@ -75,9 +75,10 @@ import {
 import MobilePeopleList from "./MobilePeopleList";
 import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
-import MobileGerLog, { keepOpenReport, openReportOn } from "./MobileGerLog";
+import MobileGerLog from "./MobileGerLog";
 import MobileHealth from "./MobileHealth";
 import MobileIsp from "./MobileIsp";
+import { keepOpenRecord, openRecordOn } from "./openRecord";
 import MoneyEntrySheet, { HOUSE_CATEGORY_ICONS } from "./MoneyEntrySheet";
 import { houseSheetToDraft } from "./MobileHouseCard";
 import { personalSheetToDraft } from "./MobilePersonalSpending";
@@ -205,7 +206,11 @@ export default function MobileQuickLog({
     [session],
   );
   const [screen, setScreen] = useState<"chooser" | FieldLogDomain>(() =>
-    openReportOn("quicklog") ? "ger" : "chooser",
+    openRecordOn("openEventReport", "quicklog")
+      ? "ger"
+      : openRecordOn("openShiftNote", "quicklog")
+        ? "shiftnotes"
+        : "chooser",
   );
   const [refreshKey, setRefreshKey] = useState(0);
   const [ispPrograms, setIspPrograms] = useState<IspProgramView[]>([]);
@@ -464,7 +469,7 @@ export default function MobileQuickLog({
         canCreate={access.gerCreate}
         canView={access.gerView}
         onBack={() => {
-          keepOpenReport(null);
+          keepOpenRecord("openEventReport", null);
           setScreen("chooser");
         }}
         onLogged={onLogged}

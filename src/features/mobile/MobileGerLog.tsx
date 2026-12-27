@@ -21,6 +21,7 @@ import {
   newGerDraft,
   parseNotificationsText,
 } from "./fieldLogs";
+import { keepOpenRecord, openRecordOn } from "./openRecord";
 import type { WorkspaceIndividual } from "./types";
 import FallPromptList from "../ger/FallPromptList";
 import ReportChartLink from "../ger/ReportChartLink";
@@ -42,23 +43,6 @@ const RESOLUTION_LABELS: Record<string, string> = {
   overdue: "Overdue",
   resolved: "Resolved",
 };
-
-/**
- * The open report is kept on its screen's history entry, next to the screen's
- * own name (MobileShell), so Back from the person's chart, or a reload, shows
- * the report again and not only the list it was picked from.
- */
-const OPEN_REPORT = "openEventReport";
-
-export function openReportOn(view: "eventreports" | "quicklog"): string | null {
-  const state = window.history.state as { mobileView?: string; [OPEN_REPORT]?: string | null } | null;
-  // While another screen is opening, the entry is still the last one's.
-  return state?.mobileView === view ? (state[OPEN_REPORT] ?? null) : null;
-}
-
-export function keepOpenReport(id: string | null): void {
-  window.history.replaceState({ ...window.history.state, [OPEN_REPORT]: id }, "");
-}
 
 export default function MobileGerLog({
   api,
@@ -88,10 +72,10 @@ export default function MobileGerLog({
   listNotice?: ReactNode;
 }) {
   const [mode, setMode] = useState<"list" | "form">("list");
-  const [selectedId, setSelectedId] = useState(() => openReportOn(onBack ? "quicklog" : "eventreports"));
+  const [selectedId, setSelectedId] = useState(() => openRecordOn("openEventReport", onBack ? "quicklog" : "eventreports"));
   const open = (id: string | null) => {
     setSelectedId(id);
-    keepOpenReport(id);
+    keepOpenRecord("openEventReport", id);
   };
 
   const personOf = useMemo(() => {
@@ -225,7 +209,7 @@ function GerReportDetail({
       <h4 className="msh-pass-title">
         {report.eventType} — {person?.name ?? "An Individual"}
       </h4>
-      <ReportChartLink className="msh-button secondary msh-ger-chart" person={person} roleKey={roleKey} />
+      <ReportChartLink className="msh-button secondary msh-chart-link" person={person} roleKey={roleKey} />
       <div className="msh-facts">
         <div>
           <h4>Severity</h4>

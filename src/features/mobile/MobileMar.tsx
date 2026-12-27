@@ -26,11 +26,17 @@ import {
   canRecordDelivery,
 } from "../../data/chart";
 import { hhmmToMinutes } from "../../data/dueItems";
-import { deliveryHistoryLabel } from "../../data/medInventory";
+import {
+  countUnknownNote,
+  deliveryHistoryLabel,
+  expectedCountNow,
+  supplyCountdown,
+} from "../../data/medInventory";
+import { CountUnknownForm } from "../medInventory/CountUnknownForm";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../../data/medClearance";
 import { AppSelect } from "../../components/AppSelect";
 import { useMedAdminLockState } from "../medAdminLock";
-import { formatPillCount, medCountdown, type MedCountdown } from "./medcount";
+import { formatPillCount, type MedCountdown } from "./medcount";
 import MobilePeopleList, { PersonAvatar } from "./MobilePeopleList";
 import type { WorkspaceIndividual } from "./types";
 import { chartSectionId } from "../sectionLinks";
@@ -540,6 +546,7 @@ function RefillCountForm({
   med,
   individualName,
   countdown,
+  expected,
   onDone,
   onCancel,
 }: {
@@ -547,6 +554,8 @@ function RefillCountForm({
   med: MedInventoryView;
   individualName: string;
   countdown: MedCountdown;
+  /** The figure a new count is checked against; kept while a count is unknown. */
+  expected: number | null;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -557,7 +566,6 @@ function RefillCountForm({
   const pills = Number(pillsText);
   // A count that disagrees with the countdown's expected on-hand figure
   // must carry an explanation — the API refuses it otherwise.
-  const expected = countdown.hasBaseline ? countdown.pillsLeft : null;
   const differs =
     expected !== null &&
     pillsText.trim() !== "" &&
@@ -590,7 +598,20 @@ function RefillCountForm({
     }
   };
 
+  const markUnknown = async (reason: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.markMedCountUnknown({ medicationId: med.medicationId, reason });
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
   return (
+    <>
     <form
       className="msh-form"
       onSubmit={(event) => {
@@ -613,6 +634,11 @@ function RefillCountForm({
           <dd>{countdown.countedLabel ?? "No count recorded yet"}</dd>
         </div>
       </dl>
+      {med.countUnknown && (
+        <p className="msh-section-note" role="note">
+          {countUnknownNote(med.countUnknown)}
+        </p>
+      )}
 
       <label className="msh-field">
         <span>Pills now on hand</span>
@@ -629,7 +655,7 @@ function RefillCountForm({
       </label>
       {expected !== null && (
         <p className="msh-section-note">
-          Expected on hand: {formatPillCount(expected)} pills
+          {countdown.hasBaseline ? "Expected" : "Last known"} on hand: {formatPillCount(expected)} pills
         </p>
       )}
       {differs && (
@@ -676,6 +702,10 @@ function RefillCountForm({
         </button>
       </div>
     </form>
+    {!med.countUnknown && (
+      <CountUnknownForm phone onMark={(reason) => void markUnknown(reason)} />
+    )}
+    </>
   );
 }
 
@@ -882,7 +912,7 @@ export default function MobileMar({
   const countdowns = useMemo(() => {
     const map = new Map<string, MedCountdown>();
     for (const view of inventory) {
-      map.set(view.medicationId, medCountdown(view, marksRange, todayIso));
+      map.set(view.medicationId, supplyCountdown(view, marksRange, todayIso));
     }
     return map;
   }, [inventory, marksRange, todayIso]);
@@ -1267,8 +1297,9 @@ export default function MobileMar({
           individualName={person.name}
           countdown={
             countdowns.get(refillMed.medicationId) ??
-            medCountdown(refillMed, marksRange, todayIso)
+            supplyCountdown(refillMed, marksRange, todayIso)
           }
+          expected={expectedCountNow(refillMed, marksRange, todayIso)}
           onCancel={() => setRefillMed(null)}
           onDone={() => {
             setRefillMed(null);

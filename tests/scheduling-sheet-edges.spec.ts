@@ -198,7 +198,8 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844]] as const) {
     await page.getByRole("button", { name: "Add shift" }).click();
     const form = page.locator(".hub-inline-form");
     const list = page.getByRole("listbox");
-    await form.getByLabel("Site").click();
+    // By role: the closed list, mounted once the mouse is over the field, is also named "All sites".
+    await form.getByRole("combobox", { name: "Site", exact: true }).click();
     await expect(list).toBeVisible();
     expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight), "all the homes fit").toBeLessThanOrEqual(0);
     for (const edge of ["top", "bottom"] as const) expect(await shadeAt(page, list, edge), edge).toBeGreaterThan(PLAIN);
