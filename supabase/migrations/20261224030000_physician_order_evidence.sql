@@ -14,7 +14,7 @@
 --    same agency AND the same Individual, be attached to that
 --    Individual's physician_orders renewal (its renewal_id link or the
 --    renewal's current file pointer), be filed as physician_orders
---    evidence when a kind is recorded, and have been filed after this
+--    evidence, and have been filed after this
 --    letter was printed (a prior cycle's scan cannot close a new
 --    letter). Callers may pass the exact file via p_signed_file_id; the
 --    old 3-argument overload is dropped so no unverified path remains.
