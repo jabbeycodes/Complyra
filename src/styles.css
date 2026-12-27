@@ -7410,6 +7410,13 @@ main,
 body.nav-open {
   overflow: clip;
 }
+/* The page scrolls on html, so the rule above did not hold it still: it moved
+   behind the open drawer, with its own scrollbar beside the drawer's. No
+   scrollbar-gutter here: the strip it keeps is not the backdrop's, so a tap
+   there would not close the drawer. */
+html:has(> body.nav-open) {
+  overflow: hidden;
+}
 @media (max-width: 720px) {
   html {
     scroll-padding-top: calc(88px + env(safe-area-inset-top, 0px));

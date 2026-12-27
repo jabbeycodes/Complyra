@@ -146,7 +146,7 @@ for (const width of [320, 360, 390]) {
       await expect.poll(gap).toBeLessThanOrEqual(1);
       // Every other row can still be brought clear of it.
       const last = sheet.getByRole("button", { name: /^Desktop view/ });
-      await sheet.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" }));
+      await sheet.locator(".msh-sheet-body").evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" }));
       await expect(out).toBeInViewport({ ratio: 1 });
       const row = (await last.boundingBox())!;
       expect(row.y + row.height).toBeLessThanOrEqual((await out.boundingBox())!.y);
