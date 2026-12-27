@@ -82,19 +82,29 @@ const faults = (form: Locator) =>
     return found;
   });
 
-/** Every button in the form can be brought into view with nothing over it. */
-async function covered(form: Locator) {
-  const found: string[] = [];
-  for (const button of await form.getByRole("button").all()) {
-    const clear = await button.evaluate((el) => {
-      // (To the middle: the top bar stays put while the page scrolls under it.)
-      el.scrollIntoView({ block: "center" });
+/**
+ * Brought to the middle of the screen, the button is what a finger would hit.
+ * (To the middle: the top bar stays put while the page scrolls under it.)
+ * The pinned Save row takes taps only once its card has scrolled in, which the
+ * browser works out a few frames after the scroll, so this waits for it. The
+ * page does not move again: a button that stays covered fails.
+ */
+async function reachable(button: Locator) {
+  await button.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const hit = () =>
+    button.evaluate((el) => {
       const at = el.getBoundingClientRect();
       const top = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
       return !!top && el.contains(top);
     });
-    if (!clear) found.push(`${await button.innerText()}: something is over it`);
-  }
+  return expect.poll(hit, { timeout: 1_000 }).toBe(true).then(() => true, () => false);
+}
+
+/** Every button in the form can be brought into view with nothing over it. */
+async function covered(form: Locator) {
+  const found: string[] = [];
+  for (const button of await form.getByRole("button").all())
+    if (!(await reachable(button))) found.push(`${await button.innerText()}: something is over it`);
   return found;
 }
 
