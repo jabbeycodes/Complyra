@@ -1,3 +1,5 @@
+import { plainText } from "../../data/plainText";
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -73,7 +75,7 @@ export default function MobileCarePlans({
 
   const nameOf = (id: string | null) =>
     id === session.userId
-      ? session.fullName
+      ? plainText(session.fullName)
       : (staffNames.get(id ?? "") ?? "Staff member");
 
   const acknowledge = async (planId: string) => {
@@ -135,7 +137,7 @@ export default function MobileCarePlans({
             ))}
             {plan.approved_at && (
               <p className="msh-status-text">
-                Approved {plan.approved_at.slice(0, 10)} by{" "}
+                Approved {agencyDay(plan.approved_at)} by{" "}
                 {nameOf(plan.approved_by)}.
               </p>
             )}
@@ -145,7 +147,7 @@ export default function MobileCarePlans({
                 .filter((ack) => ack.plan_id === plan.id)
                 .map(
                   (ack) =>
-                    ` · ${nameOf(ack.user_id)} — ${ack.acknowledged_at.slice(0, 10)}`,
+                    ` · ${nameOf(ack.user_id)} — ${agencyDay(ack.acknowledged_at)}`,
                 )
                 .join("")}
             </p>
@@ -208,7 +210,7 @@ export default function MobileCarePlans({
                     {plan.title} — {plan.status}
                   </strong>
                   <small>
-                    Created {plan.created_at.slice(0, 10)} · Approved{" "}
+                    Created {agencyDay(plan.created_at)} · Approved{" "}
                     {plan.approved_at?.slice(0, 10) ?? "Never"} · Closed{" "}
                     {plan.retired_at?.slice(0, 10) ?? "—"}
                   </small>

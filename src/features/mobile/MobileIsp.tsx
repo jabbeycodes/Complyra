@@ -22,8 +22,15 @@ import {
 import SignatureAdoption from "../signatures/SignatureAdoption";
 import { AppSelect } from "../../components/AppSelect";
 import { useIspData } from "../isp/useIspData";
-import { ISP_FREQUENCY_LABELS, ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
+import { ispEntryUnlocked, levelsForTask, planScaleNames, scoreCaption } from "../../data/ispConfiguration";
+import { canAddPlanGoal, emptyEntriesText, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
+import { shiftClockFromFacts } from "../../data/dueItems";
+import { PlanGoalList, PlanGoals, PlanScoring, PlanToday, PlanTodayLine, TaskGoalLine, usePlanDay } from "../isp/IspPlanParts";
 import MobilePeopleList from "./MobilePeopleList";
+import AiDraftPanel from "../isp/AiDraftPanel";
+import FallPromptList from "../ger/FallPromptList";
+import { useAiDraftLink } from "../isp/useAiDraftLink";
+import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import MobileSiteNotes from "./MobileSiteNotes";
 import { PersonHeader } from "./MobileMar";
 import type { WorkspaceIndividual } from "./types";
@@ -32,7 +39,6 @@ import {
   groupNotesByDay,
   noteTimeText,
   orderPlans,
-  planPeriodText,
   planStatus,
 } from "./isp";
 
@@ -41,10 +47,13 @@ export function NoteReadView({
   note,
   levelCaption,
   individualName,
+  program,
 }: {
   note: ShiftNoteView;
   levelCaption: (levelId: string) => string;
   individualName?: string;
+  /** The plan the note was written against, to show each task's goal. */
+  program?: IspProgramView;
 }) {
   return (
     <div className="msh-read">
@@ -93,13 +102,17 @@ export function NoteReadView({
       <section className="msh-read-section">
         <h4>Task scores</h4>
         {note.scores.length === 0 && <p className="msh-empty">No tasks scored.</p>}
-        {note.scores.map((score) => (
+        {note.scores.map((score) => {
+          const task = program?.tasks.find((row) => row.id === score.taskId);
+          return (
           <div key={score.id} className="msh-read-row stack">
             <span>{score.taskTitle}</span>
+            {task && program && <TaskGoalLine task={task} program={program} />}
             <strong>{levelCaption(score.levelId)}</strong>
             {score.comment && <small>{score.comment}</small>}
           </div>
-        ))}
+          );
+        })}
       </section>
       <section className="msh-read-section">
         <h4>Overall comment</h4>
@@ -208,6 +221,22 @@ function EntryForm({
     !goalMissing &&
     !busy;
 
+  // AI Phase 2: the draft this new entry is being written from (see useAiDraftLink).
+  const aiLink = useAiDraftLink({
+    api,
+    individualId: person.id,
+    programId: program.id,
+    summary,
+    setSummary,
+    scores,
+    setScores,
+    checkText: summary + " " + scores.map((score) => score.comment).join(" "),
+    knownNames: [
+      { name: person.name, role: "individual" },
+      { name: session.fullName, role: "staff" },
+    ],
+  });
+  const aiDraftId = aiLink.aiDraftId;
   const setScore = (
     taskId: string,
     patch: Partial<{ levelId: string; comment: string }>,
@@ -239,6 +268,7 @@ function EntryForm({
         summary,
         timeSpentMinutes: duration,
         scores: scores.filter((score) => score.levelId.length > 0),
+        ...(aiDraftId && isNew ? { aiDraftId } : {}),
       });
       onSaved();
     } catch (err) {
@@ -354,6 +384,24 @@ function EntryForm({
         </label>
       </section>
 
+      {isNew && (
+        <section className="msh-form-section">
+          <AiDraftPanel
+            api={api}
+            individualId={person.id}
+            programId={program.id}
+            tasks={program.tasks.map((task) => ({ id: task.id, title: task.title }))}
+            currentSummary={summary}
+            onUseSummary={(text, mode) => setSummary((prev) => mergeDraftIntoSummary(prev, text, mode))}
+            onUseScore={(taskId, levelId, comment) => setScore(taskId, { levelId, ...(comment ? { comment } : {}) })}
+            onDraftUsed={aiLink.onDraftUsed}
+            onDiscardInserted={aiLink.discardInserted}
+            inserted={aiLink.hasInserted}
+            variant="mobile"
+          />
+        </section>
+      )}
+
       <section className="msh-form-section">
         <h4>Task scores</h4>
         {program.tasks.length === 0 && (
@@ -365,6 +413,7 @@ function EntryForm({
           return (
             <div key={task.id} className="msh-task">
               <p className="msh-task-title">{task.title}</p>
+              <TaskGoalLine task={task} program={program} />
               {task.instructions && (
                 <p className="msh-task-instructions">{task.instructions}</p>
               )}
@@ -411,6 +460,11 @@ function EntryForm({
             rows={4}
           />
         </label>
+        {aiLink.namesInNote.length > 0 && (
+            <p className="ai-draft-names" role="status">
+              This entry names someone. ISP notes use She, her roommate or staff — please take the name out before you save.
+            </p>
+          )}
       </section>
 
       <section className="msh-form-section">
@@ -478,6 +532,7 @@ export default function MobileIsp({
   people,
   siteId,
   siteName,
+  site,
   initialPersonId,
   onOpenChart,
   onFormActiveChange,
@@ -490,8 +545,10 @@ export default function MobileIsp({
   people: WorkspaceIndividual[];
   siteId: string;
   siteName: string;
+  /** The home's shift clock and staffing, for when an entry is due. */
+  site?: Parameters<typeof shiftClockFromFacts>[0] & { staffed24h?: boolean };
   initialPersonId?: string | null;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (name: string, sectionId?: string) => void;
   /** Lets the shell hide its bottom navigation while the entry form is open. */
   onFormActiveChange?: (active: boolean) => void;
   /**
@@ -527,6 +584,18 @@ export default function MobileIsp({
   const program =
     data?.programs.find((row) => row.id === programId) ?? null;
   const canEnter = canEnterShiftNotes(session.roleKey);
+  const dayOf = usePlanDay({
+    api,
+    session,
+    individualId: personId,
+    shiftClock: site && shiftClockFromFacts(site),
+    staffed24h: site?.staffed24h !== false,
+  });
+  const today = program && data ? dayOf(program, data.notes) : null;
+  const addGoal =
+    program && person && canAddPlanGoal(program, session)
+      ? () => onOpenChart(person.name, planGoalSectionId(program))
+      : undefined;
 
   const entries = useMemo(() => {
     if (!data || !programId) return [];
@@ -539,13 +608,7 @@ export default function MobileIsp({
     [entries, todayIso],
   );
 
-  const levelCaption = (levelId: string): string => {
-    const levels = [
-      ...(program?.scoringMethod?.levels ?? []),
-      ...(data?.scoringMethods ?? []).flatMap((method) => method.levels),
-    ];
-    return levels.find((level) => level.id === levelId)?.caption ?? "Scored";
-  };
+  const levelCaption = (levelId: string) => scoreCaption(levelId, program, data?.scoringMethods ?? []);
   // ISP workflow P1: a published configuration opens entry only after this
   // person acknowledged the plan and tasks (the database enforces it too).
   const entryUnlocked = program
@@ -630,6 +693,7 @@ export default function MobileIsp({
         ‹ All Individuals
       </button>
       <PersonHeader person={person} onOpenChart={onOpenChart} />
+      {step !== "form" && <FallPromptList api={api} session={session} people={[person]} refreshKey={data} />}
 
       {loading && <p className="msh-empty">Loading plans…</p>}
       {error && (
@@ -645,6 +709,8 @@ export default function MobileIsp({
           )}
           {orderPlans(data.programs, todayIso).map((row) => {
             const status = planStatus(row, todayIso);
+            const day = dayOf(row, data.notes);
+            const scales = planScaleNames(row, data.scoringMethods);
             return (
               <button
                 key={row.id}
@@ -661,8 +727,9 @@ export default function MobileIsp({
                   <small className="msh-status-text">
                     {status.text} · {row.tasks.length} task
                     {row.tasks.length === 1 ? "" : "s"}
-                    {row.scoringMethod ? ` · ${row.scoringMethod.name}` : ""}
+                    {scales ? ` · ${scales}` : ""}
                   </small>
+                  {day && <PlanTodayLine day={day} />}
                 </span>
                 <span className="msh-chevron" aria-hidden="true">
                   ›
@@ -686,19 +753,14 @@ export default function MobileIsp({
           <p className="msh-section-note">
             {planPeriodText(program)} · {planStatus(program, todayIso).text}
           </p>
+          {today && <PlanToday day={today} />}
+          <PlanScoring program={program} methods={data?.scoringMethods ?? []} />
           {canEnter && planStatus(program, todayIso).selectable && !entryUnlocked && (
             <div className="msh-ack" role="region" aria-label="Acknowledge the plan">
               <p className="msh-ack-status">
                 <span aria-hidden="true">●</span> Acknowledge before you enter data
               </p>
-              <ul className="msh-ack-tasks">
-                {program.tasks.map((task) => (
-                  <li key={task.id}>
-                    {task.title}
-                    {task.frequency ? ` · ${ISP_FREQUENCY_LABELS[task.frequency]}` : ""}
-                  </li>
-                ))}
-              </ul>
+              <PlanGoalList program={program} onAddGoal={addGoal} />
               {ackError && <p className="msh-error" role="alert">{ackError}</p>}
               <button
                 type="button"
@@ -734,8 +796,11 @@ export default function MobileIsp({
               Create entry
             </button>
           )}
-          {entryGroups.length === 0 && (
-            <p className="msh-empty">No entries yet for this plan.</p>
+          {!(canEnter && planStatus(program, todayIso).selectable && !entryUnlocked) && (
+            <PlanGoals program={program} onAddGoal={addGoal} />
+          )}
+          {entryGroups.length === 0 && data && (
+            <p className="msh-empty">{emptyEntriesText(program, data.notes.length, todayIso)}</p>
           )}
           {entryGroups.map((group) => (
             <div key={group.dateIso} className="msh-day-group">
@@ -788,7 +853,7 @@ export default function MobileIsp({
           >
             ‹ All entries
           </button>
-          <NoteReadView note={selectedNote} levelCaption={levelCaption} />
+          <NoteReadView note={selectedNote} levelCaption={levelCaption} program={program} />
           {canEditShiftNoteRow(session.roleKey, session.userId, selectedNote) &&
           canEnter ? (
             <button

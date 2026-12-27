@@ -385,17 +385,22 @@ const EMPTY_EVIDENCE = (): ComplianceEvidence => ({
  */
 export function mergeCertificateEvidence(
   evidence: ComplianceEvidence,
-  certificates: Pick<StaffCertificate, "certName" | "expiresOn">[],
+  certificates: Pick<StaffCertificate, "certName" | "expiresOn" | "requirementId">[],
 ): ComplianceEvidence {
-  const seen = new Set(
-    evidence.certs.map((c) => `${c.name.trim().toLowerCase()}|${c.expiresOn.slice(0, 10)}`),
-  );
+  // The approved requirement is part of the identity: two records alike in
+  // name and date can count for different requirements.
+  const idOf = (name: string, expiresOn: string, requirementId?: string | null) =>
+    `${name.trim().toLowerCase()}|${expiresOn.slice(0, 10)}|${requirementId ?? ""}`;
+  const seen = new Set(evidence.certs.map((c) => idOf(c.name, c.expiresOn, c.requirementId)));
   const certs = evidence.certs.slice();
   for (const cert of certificates) {
-    const id = `${cert.certName.trim().toLowerCase()}|${cert.expiresOn.slice(0, 10)}`;
+    const id = idOf(cert.certName, cert.expiresOn, cert.requirementId);
     if (seen.has(id)) continue;
     seen.add(id);
-    certs.push({ key: cert.certName, name: cert.certName, expiresOn: cert.expiresOn });
+    certs.push({
+      key: cert.certName, name: cert.certName, expiresOn: cert.expiresOn,
+      ...(cert.requirementId ? { requirementId: cert.requirementId } : {}),
+    });
   }
   return { ...evidence, certs };
 }

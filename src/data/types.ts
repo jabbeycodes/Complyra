@@ -302,8 +302,9 @@ export interface PacketDetail {
 
 export interface UploadDocumentInput {
   individualId: string;
+  /** May be left out for a PCSP only; anything else must be named (T785). */
   title?: string;
-  kind?: DocumentKind;
+  kind: DocumentKind;
   file: File;
   pageCount: number;
   effectiveOn: string;
@@ -1043,6 +1044,9 @@ export interface StaffCertificate {
   filePath: string | null; // Supabase Storage path (bucket: staff-certificates)
   fileName: string | null;
   enteredBy: string; // userId of the HR member who recorded it
+  /** The readiness requirement HR approved it for; absent = matched by name. */
+  requirementId?: string | null;
+  issuer?: string | null;
   createdAt: string; // ISO timestamp
 }
 

@@ -1,3 +1,4 @@
+import { softBreaks } from "../../components/softBreaks";
 import {
   Ban, CheckCircle2, Copy, Eye, EyeOff, FileClock, Mail, Send, TimerOff, UserCheck, type LucideIcon,
 } from "lucide-react";
@@ -49,7 +50,7 @@ export function CandidateRecordSummary({ row, busy, now = Date.now(), onSendLink
   return <>
     <strong>{row.invited_name}</strong>
     {row.invited_position && <p>{row.invited_position}</p>}
-    {row.invited_email && <p className="candidate-email">{row.invited_email}</p>}
+    {row.invited_email && <p className="candidate-email">{softBreaks(row.invited_email)}</p>}
     <RecordStateChip state={state} />
     {live && <p className="candidate-record-meta">Link works until {requestTime(row.expires_at)}</p>}
     <span className="candidate-actions">

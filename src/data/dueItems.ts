@@ -413,7 +413,7 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
 }
 
 /** Alone-time hours that fall inside a block, mapped into the block timeline. */
-function aloneIntervalsInBlock(
+export function aloneIntervalsInBlock(
   windows: AloneTimeWindow[],
   blockStart: number,
   blockEnd: number,
@@ -1015,7 +1015,7 @@ export function consecutiveRefusals(
 
 // ─────────────────────────── Combined typed rows ───────────────────────────
 
-export type SiteDueItemKind = "shift_note" | "medication";
+export type SiteDueItemKind = "shift_note" | "medication" | "controlled_count";
 
 export interface SiteDueItem {
   id: string;
@@ -1055,6 +1055,8 @@ export interface SiteDueItemsResult {
    * never on duty. Optional so older callers read it as false.
    */
   noShiftsScheduled?: boolean;
+  /** The controlled count could not be read, so its absence here is not an all-clear. */
+  controlledCountUnavailable?: boolean;
   serviceDate: string;
   doseDate: string;
 }
@@ -1062,8 +1064,9 @@ export interface SiteDueItemsResult {
 export function buildSiteDueItems(
   shiftNoteItems: ShiftNoteDueItem[],
   medItems: MedDueItem[],
+  controlledCountItems: SiteDueItem[] = [],
 ): SiteDueItem[] {
-  const rows: SiteDueItem[] = [];
+  const rows: SiteDueItem[] = [...controlledCountItems];
 
   for (const s of shiftNoteItems) {
     rows.push({

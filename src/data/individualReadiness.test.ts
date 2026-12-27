@@ -212,7 +212,7 @@ test("an overdue item is named in the missing list, overdue first", () => {
   assert.equal(r.missing[0].state, "overdue");
   assert.match(r.missing[0].detail, /Overdue since 2026-09-01/);
   assert.equal(r.missing[1].key, consentItemKey("media"));
-  assert.match(r.summary, /Missing: Medication & equipment orders \(annual\), Photo\/media release\./);
+  assert.match(r.summary, / Overdue: Medication & equipment orders \(annual\)\. Missing: Photo\/media release\./);
 });
 
 test("an expired consent and an overdue rights packet count as overdue, not complete", () => {

@@ -1,3 +1,5 @@
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind } from "./documentFiling";
+import { agencyDay } from "./agencyDay";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -52,8 +54,26 @@ import {
   type AiConnectionCheck,
   type OperatorAgencyAiInput,
   type OperatorAiSetup,
+  type OperatorNoteDraftingInput,
+  DEFAULT_DRAFTING_MODEL,
+  DEFAULT_MONTHLY_AI_CAP_CENTS,
 } from "./operatorAi";
+import {
+  AI_DRAFT_MESSAGES,
+  MIN_DRAFT_INPUT_WORDS,
+  deterministicRawDraft,
+  findNames,
+  planDraft,
+  pronounFromSexCode,
+  verifyDraft,
+  wordCount,
+  type DraftContext,
+  type NameEntry,
+  type NameRole,
+} from "./aiShiftNoteDraft";
+import { LOCAL_DEMO_MODEL, type DraftShiftNoteInput, type NoteDraftingStatus, type NoteNameCheckInput, type ShiftNoteDraft } from "./aiShiftNote";
 import type {
+  LocalAiNoteDraft,
   LocalAgencyAiSettings,
   LocalDocumentAuditEntry,
   LocalDocumentExtraction,
@@ -121,6 +141,12 @@ import {
   type SaveConsultationFormInput,
 } from "./consultationForms";
 import {
+  GROUP_NAME_NEEDS_GROUP,
+  SITE_GROUP_NAME_MESSAGE,
+  canRenameThread,
+  threadRenamedBody,
+  unreadTotal,
+  validateGroupName,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
   assembleThreadView,
@@ -324,7 +350,9 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
   houseFullMessage,
+  assignedHouseIds,
   transferReasonProblem,
   transferSiteOption,
   type TransferInput,
@@ -595,6 +623,20 @@ import {
   findAllergyConflicts,
 } from "./medicationAllergy";
 import { medicationOrderReminders } from "./medicationOrderReminders";
+import {
+  ALREADY_ON_RECORD,
+  ALREADY_SENT,
+  OWN_CERTIFICATE,
+  fileSha256,
+  isSubmissionPath,
+  submissionPath,
+  validateDecision,
+  validateSubmission,
+  type CertificateFile,
+  type CertificateSubmission,
+  type DecideCertificateInput,
+  type SubmitCertificateInput,
+} from "./certificateSubmissions";
 import { latestCertificateReminders } from "./certificateReminders";
 // LIFEPATH-P2: training engine seeds + pure gate logic (supporting import for the P2 markers).
 import {
@@ -670,6 +712,23 @@ import {
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
+import {
+  canManageControlledCounts,
+  canRemoveFromControlledCount,
+  canSeeControlledCounts,
+  canSignControlledCount,
+  controlledCountDueItems,
+  controlledCountSlots,
+  controlledCountsLink,
+  countDiffers,
+  CountUnexplainedError,
+  openControlledCountSlot,
+  type ControlledCountMedication,
+  type ControlledCountView,
+  type StoredControlledCount,
+  type SubmitControlledCountInput,
+} from "./controlledCounts";
+import { formatPillCount } from "../features/mobile/medcount";
 import { readLocalCoverage, siteHasLocalSchedule } from "./localSchedule";
 import {
   medAdminClearanceMessage,
@@ -734,11 +793,42 @@ import {
   sortGerReports,
   validateGerDraft,
   validateGerResolution,
+  GER_OWN_REPORT,
+  gerDecisionRefusal,
+  gerOverdueKinds,
+  isGerReporter,
+  type GerDeadlineKind,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import {
+  canDismissFallPrompt,
+  fallPromptDue,
+  fallPromptOverdue,
+  noteFallParts,
+  reportCoversFall,
+  sameFallDay,
+  FALL_DISMISS_NEEDS_REASON,
+  FALL_DISMISS_REASON_MAX,
+  type FallPrompt,
+} from "./fallPrompts";
+import {
+  ADMISSION_OWNER_SECTION,
+  admissionOwnerNotice,
+  canChooseAdmissionOwner,
+  canOwnAdmission,
+  canOwnGer,
+  defaultAdmissionOwner,
+  gerAssignedNotice,
+  gerOverdueNotice,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+  type GerOverdueNotice,
+  type OwnerCandidate,
+  type OwnershipAssignment,
+} from "./ownership";
 import {
   canManageBehaviorPlan,
   canViewBehavior,
@@ -953,6 +1043,8 @@ export interface ComplyraApi {
   sendMessage(threadId: string, body: string): Promise<import("./messaging").MessageView>;
   markThreadRead(threadId: string): Promise<void>;
   addThreadParticipant(threadId: string, userId: string): Promise<void>;
+  /** T783: name a staff-started group (blank = show people's names). */
+  renameMessageThread(threadId: string, name: string): Promise<void>;
   hideMessageThread(threadId: string): Promise<void>;
   listMessageContacts(): Promise<import("./messaging").MessageContact[]>;
   listIndividualMessageThreads(
@@ -1199,9 +1291,24 @@ export interface ComplyraApi {
     summary: string;
     timeSpentMinutes: number | null;
     scores: { taskId: string; levelId: string; comment: string }[];
+    /** AI Phase 2: the draft this new note was written from. */
+    aiDraftId?: string;
   }): Promise<string>;
   /** Issue #80 — soft-delete a shift note. Same edit gate as saveShiftNote. */
   deleteShiftNote(noteId: string): Promise<void>;
+  /** AI Phase 2: whether shift-note drafting is on for this agency, and under its cap. */
+  getNoteDraftingStatus(): Promise<import("./aiShiftNote").NoteDraftingStatus>;
+  /**
+   * AI Phase 2: a checked shift-note draft from what the DSP said or typed.
+   * Saves nothing as a note — the DSP edits and signs through saveShiftNote.
+   */
+  draftShiftNote(input: import("./aiShiftNote").DraftShiftNoteInput): Promise<import("./aiShiftNote").ShiftNoteDraft>;
+  /**
+   * AI Phase 2: the kinds of people (role words, never names) that text the DSP
+   * is about to sign names, checked against the drafting scrubber's full name
+   * list for this Individual's agency. No AI, no spend.
+   */
+  checkNoteNames(input: import("./aiShiftNote").NoteNameCheckInput): Promise<import("./aiShiftNoteDraft").NameRole[]>;
   /**
    * Menu records — one Individual's food entries between two dates
    * (inclusive). Live entries only: voided entries stay in the record's
@@ -1846,6 +1953,13 @@ export interface ComplyraApi {
   deleteCertificate(id: string): Promise<void>;
   certificatesExpiringSoon(days: number): Promise<ExpiringCertificate[]>;
   certificateFileUrl(id: string): Promise<string>;
+  /** Staff send their own certificate; it changes no record until HR approves. */
+  submitCertificate(input: SubmitCertificateInput): Promise<void>;
+  listMyCertificateSubmissions(): Promise<CertificateSubmission[]>;
+  /** HR's queue: everything waiting, plus the 30 most recent decisions. */
+  listCertificateSubmissions(): Promise<CertificateSubmission[]>;
+  decideCertificateSubmission(input: DecideCertificateInput): Promise<void>;
+  certificateSubmissionFile(id: string): Promise<CertificateFile>;
   // ===== AUDIT-READINESS API (corrective actions) =====
   /** List the agency's corrective actions (any agency member may read). */
   /** Records behind the DMH readiness checks, limited to the viewer's homes (audit.read). */
@@ -1878,6 +1992,22 @@ export interface ComplyraApi {
     note?: string,
   ): Promise<GerReport>;
   updateGerResolution(id: string, patch: GerResolutionPatch): Promise<GerReport>;
+  /** T791: falls with an injury found in shift notes that still need an event report. */
+  listFallPrompts(): Promise<FallPrompt[]>;
+  /** One of them, open or closed; null when it is gone or not this person's to see. */
+  getFallPrompt(id: string): Promise<FallPrompt | null>;
+  /** Set one aside. A reason is required and kept. */
+  dismissFallPrompt(id: string, reason: string): Promise<void>;
+  /** T777: who can own the follow-up, who was told and when, and the admission owner. */
+  getGerHandoff(id: string): Promise<GerHandoffView>;
+  /** Overdue notices already sent about these reports; ones the caller cannot read are left out. */
+  getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]>;
+  /** Send the overdue notices for one report now. Nobody is told twice. */
+  notifyGerOverdue(id: string): Promise<GerHandoffView>;
+  /** T777: the Individual's named ISP admission owner, and who may be chosen. */
+  getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView>;
+  /** T777: name the owner (program manager or administrator). Notified and logged. */
+  setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView>;
   deleteGerReport(id: string): Promise<void>;
   // ===== THERAP-CORE-GAPS-1 API (behavior supports) =====
   getBehaviorPlan(individualId: string): Promise<BehaviorPlan | null>;
@@ -1976,6 +2106,15 @@ export interface ComplyraApi {
   exportWeeklyServiceLogPdf(
     checklistId: string,
   ): Promise<{ blob: Blob; name: string }>;
+  // ===== Controlled medication count at shift change =====
+  /** The home's count: what is due now, open discrepancies, missed and recent counts. */
+  getControlledCount(siteId: string): Promise<import("./controlledCounts").ControlledCountView>;
+  /** First signature. Needs a fresh password check (ReauthRequiredError otherwise). */
+  submitControlledCount(input: import("./controlledCounts").SubmitControlledCountInput): Promise<void>;
+  /** Second signature, by a different person. */
+  signControlledCount(countId: string): Promise<void>;
+  resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void>;
+  setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void>;
   // ===== LIFEPATH-P6 API (med inventory) =====
   getMedInventory(
     individualId: string,
@@ -2517,6 +2656,10 @@ export interface ComplyraApi {
   operatorSetAgencyAi(input: import("./operatorAi").OperatorAgencyAiInput): Promise<void>;
   /** Operator only: a one-word test call to the AI service. */
   operatorCheckAiConnection(): Promise<import("./operatorAi").AiConnectionCheck>;
+  /** Operator only: an agency's shift-note drafting switch and monthly cap. */
+  operatorSetAgencyNoteDrafting(input: import("./operatorAi").OperatorNoteDraftingInput): Promise<void>;
+  /** Operator only: the model shift-note drafting uses (Flash-Lite class). */
+  operatorSetDraftingModel(model: string): Promise<void>;
   /** Set the AI enabled flag + model only (roles.manage; no credential is ever stored). */
   setAgencyAiSettings(input: {
     enabled: boolean;
@@ -2701,6 +2844,12 @@ export interface WorkspaceView {
    */
   assignedIndividualIds?: string[];
   /**
+   * T773: who works at each house now (home house or a current house-level
+   * assignment), keyed by site id. Every count of a house's staff reads this
+   * through staffAtHouse, so the house and its people's charts agree.
+   */
+  houseStaffIds?: Record<string, string[]>;
+  /**
    * T456: discharged people the viewer may read (agency-wide readers and
    * holders of individuals.discharge). Never in `individuals`, house counts,
    * readiness or the scorecard; their charts open read-only.
@@ -2743,6 +2892,8 @@ export interface WorkspaceView {
     hiredOn: string | null;
     /** profiles.supervisor_id — who supervises this staff member. */
     supervisorId?: string | null;
+    /** Houses they are assigned to today besides their home house (rows the viewer may read). */
+    assignedSiteIds?: string[];
     /** T664: absent = active. "deactivated" only appears in deactivatedStaff. */
     accountStatus?: "active" | "not_started" | "deactivated";
   }[];
@@ -3972,6 +4123,8 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     individualId: individual.id,
     uploadedAt: version.createdAt ?? null,
     hasFile: Boolean(version.storagePath),
+    kind: document.kind,
+    ...planExpiry(version, document.kind, individual.profile),
   };
 }
 
@@ -4709,6 +4862,7 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
               (s) => s.id === membership.siteId && s.agencyId === session.agencyId,
             )?.name ?? null)
           : null,
+        assignedSiteIds: assignedHouseIds(store.db.assignments, profile.id, today),
         email: profile.email,
         username: profile.username,
         appRole: membership.role,
@@ -4788,6 +4942,12 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
     branding: { logoUrl: null },
     assignmentSiteIds,
     assignedIndividualIds: assignedIndividualIds.filter((id) => personIds.has(id)),
+    houseStaffIds: houseStaffIdsBySite(
+      sites.map((row) => row.id),
+      store.db.memberships.filter((row) => row.agencyId === session.agencyId),
+      store.db.assignments.filter((row) => row.agencyId === session.agencyId),
+      today,
+    ),
   };
 }
 
@@ -6025,6 +6185,36 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = assertSession(this.store);
+    assertMessaging(session);
+    this.ensureMessaging();
+    await this.syncMessagingForSession(session);
+    const { thread } = this.requireParticipant(threadId, session);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_NAME_MESSAGE);
+    if (!canRenameThread({ ...thread, participants: this.threadParticipants(threadId) })) {
+      throw new Error(GROUP_NAME_NEEDS_GROUP);
+    }
+    const next = validateGroupName(name);
+    if (next === thread.subject) return;
+    thread.subject = next;
+    this.pushSystemNote(thread, threadRenamedBody(session.fullName, next));
+    // The names stay in the conversation: the log is read by people who are
+    // not in it (mirrors rename_message_thread).
+    this.store.db.audit.unshift({
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      actorId: session.userId,
+      action: "message_group.renamed",
+      targetType: "message_thread",
+      targetId: thread.id,
+      detail: `${session.fullName} renamed a staff group conversation.`,
+      createdAt: new Date().toISOString(),
+      metadata: { thread_id: thread.id, actor: "staff", source: "member_rename" },
+    });
+    await persistMeta(this.store);
+  }
+
   async hideMessageThread(threadId: string) {
     const session = assertSession(this.store);
     assertMessaging(session);
@@ -6062,8 +6252,7 @@ export class LocalApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
-    const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    return unreadTotal(await this.listMessageThreads());
   }
 
   async searchMessages(query: string) {
@@ -7464,7 +7653,8 @@ export class LocalApi implements ComplyraApi {
     const individual = this.store.db.individuals.find((p) => p.id === input.individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
-    const title = input.title || `${individual.fullName} · PCSP 2026`;
+    const { title, kind } = filedDocumentAs(input, individual.fullName);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let document = this.store.db.documents.find(
       (d) => d.individualId === individual.id && d.title === title,
     );
@@ -7474,10 +7664,10 @@ export class LocalApi implements ComplyraApi {
         agencyId: session.agencyId,
         individualId: individual.id,
         title,
-        kind: input.kind ?? "pcsp",
+        kind,
       };
       this.store.db.documents.unshift(document);
-    }
+    } else assertSameKind(document, kind);
     const nextNumber =
       Math.max(
         0,
@@ -8261,6 +8451,7 @@ export class LocalApi implements ComplyraApi {
     }
     const now = new Date().toISOString();
     let note: ShiftNote;
+    let fallPartsBefore: string[] = [];
     if (input.noteId) {
       const existing = this.store.db.shiftNotes.find(
         (row) => row.id === input.noteId && row.agencyId === session.agencyId && !row.deletedAt,
@@ -8297,6 +8488,7 @@ export class LocalApi implements ComplyraApi {
           "Adopt your signature before saving a progress note. A printed name is not a signature.",
         );
       }
+      fallPartsBefore = this.noteFallPartsOf(existing);
       existing.noteDate = input.noteDate;
       existing.shift = shift;
       existing.beginTime = beginTime;
@@ -8334,6 +8526,23 @@ export class LocalApi implements ComplyraApi {
         updatedAt: now,
         deletedAt: null,
       };
+      // AI Phase 2: link the draft (mirrors shift_notes_ai_draft_guard).
+      if (input.aiDraftId) {
+        const draft = (this.store.db.aiNoteDrafts ?? []).find((d) => d.id === input.aiDraftId);
+        if (
+          !draft ||
+          draft.agencyId !== session.agencyId ||
+          draft.individualId !== input.individualId ||
+          draft.staffUserId !== session.userId ||
+          draft.noteId
+        ) {
+          throw new Error("This AI draft is not yours for this note.");
+        }
+        note.aiDraftId = draft.id;
+        draft.noteId = note.id;
+        draft.usedAt = now;
+        draft.finalSummary = note.summary;
+      }
       this.store.db.shiftNotes.unshift(note);
     }
     for (const score of cleanScores) {
@@ -8374,6 +8583,7 @@ export class LocalApi implements ComplyraApi {
       noteDate: input.noteDate,
       shift,
     });
+    this.checkNoteForFall(session, note, fallPartsBefore);
     await persistMeta(this.store);
     return note.id;
   }
@@ -8824,7 +9034,11 @@ export class LocalApi implements ComplyraApi {
       });
     }
 
-    const items = buildSiteDueItems(shiftNoteItems, medItems);
+    const items = buildSiteDueItems(
+      shiftNoteItems,
+      medItems,
+      canSeeControlledCounts(session.roleKey) ? controlledCountDueItems(await this.getControlledCount(siteId)) : [],
+    );
     return {
       items,
       shiftNoteCount: shiftNoteItems.length,
@@ -10619,7 +10833,7 @@ export class LocalApi implements ComplyraApi {
         Date.parse(event.createdAt) >= weekAgo,
     ).length;
     if (uses >= rules.prnFrequencyReviewCount) {
-      const week = givenAt.slice(0, 10);
+      const week = agencyDay(givenAt);
       this.notifyRole({
         userId: null,
         roleKey: "nurse",
@@ -11757,6 +11971,7 @@ export class LocalApi implements ComplyraApi {
     };
     person.profile = profileWithAdmission(person.profile, input.admission);
     this.store.db.individuals.push(person);
+    this.applyDefaultAdmissionOwner(session, person);
     if (duplicates.length > 0) {
       log(
         this.store,
@@ -12553,6 +12768,7 @@ export class LocalApi implements ComplyraApi {
       person.id,
       { discharge_id: dischargeId, site_id: to.id, site_name: to.name },
     );
+    this.applyDefaultAdmissionOwner(session, person);
     await persistMeta(this.store);
     return { dischargeId, individualId: person.id, siteId: to.id, siteName: to.name, note };
   }
@@ -15021,7 +15237,9 @@ export class LocalApi implements ComplyraApi {
     const cert = this.findCertificate(session, id);
     const store = this.certificatesOf();
     store.splice(store.indexOf(cert), 1);
-    if (cert.filePath) this.store.files.delete(cert.filePath);
+    // A file the staff member sent stays with their submission.
+    if (cert.filePath && !isSubmissionPath(cert.filePath)) this.store.files.delete(cert.filePath);
+    for (const row of this.submissionsOf()) if (row.certificateId === cert.id) row.certificateId = null;
     log(
       this.store,
       session,
@@ -15060,6 +15278,171 @@ export class LocalApi implements ComplyraApi {
     const blob = await readStoredFile(this.store, cert.filePath);
     if (!blob || blob.size === 0) throw new Error("The certificate file is missing.");
     return URL.createObjectURL(blob);
+  }
+
+  // Staff-sent certificates. Mirrors submit_staff_certificate and
+  // decide_staff_certificate (20261224150000).
+  private submissionsOf() {
+    return (this.store.db.certificateSubmissions ??= []);
+  }
+
+  private certificateReviewers(agencyId: string, senderId: string): string[] {
+    const today = centralTodayIso();
+    const members = this.store.db.memberships
+      .filter((m) => m.agencyId === agencyId && m.userId !== senderId && (!m.expiresOn || m.expiresOn >= today))
+      .map((m) => ({
+        userId: m.userId,
+        roleKey: m.roleKey,
+        reviews: this.store.db.agencyRoles.find((r) => r.agencyId === agencyId && r.key === m.roleKey)
+          ?.permissions["certificates.manage"] === true,
+      }));
+    const reviewers = members.filter((m) => m.reviews);
+    return [...new Set((reviewers.length ? reviewers : members.filter((m) => m.roleKey === "administrator")).map((m) => m.userId))];
+  }
+
+  async submitCertificate(input: SubmitCertificateInput): Promise<void> {
+    const session = assertSession(this.store);
+    assertCan(session, "hub.access");
+    validateSubmission(input, centralTodayIso());
+    const certName = input.certName.trim();
+    const sha = await fileSha256(await input.file.arrayBuffer());
+    const same = (name: string) => name.trim().toLowerCase() === certName.toLowerCase();
+    const forSame = (requirementId?: string | null) => Boolean(input.requirementId) && requirementId === input.requirementId;
+    const rows = this.submissionsOf().filter((row) => row.agencyId === session.agencyId);
+    if (rows.some((row) => row.userId === session.userId
+      && (row.status === "pending" || (row.status === "approved" && row.certificateId))
+      && (row.fileSha256 === sha || (row.status === "pending" && row.issuedOn === input.issuedOn
+        && (same(row.certName) || forSame(row.requirementId)))))) {
+      throw new Error(ALREADY_SENT);
+    }
+    if (this.certificatesOf().some((cert) => cert.agencyId === session.agencyId && cert.userId === session.userId
+      && cert.issuedOn === input.issuedOn && (same(cert.certName) || forSame(cert.requirementId)))) {
+      throw new Error(ALREADY_ON_RECORD);
+    }
+    const id = crypto.randomUUID();
+    const filePath = submissionPath(session.agencyId, session.userId, id, input.file.name);
+    await persistFile(filePath, input.file);
+    this.store.files.set(filePath, {
+      mime: input.file.type || "application/pdf",
+      bytes: await input.file.arrayBuffer(),
+    });
+    this.submissionsOf().unshift({
+      id,
+      agencyId: session.agencyId,
+      userId: session.userId,
+      staffName: session.fullName,
+      status: "pending",
+      certName,
+      requirementId: input.requirementId,
+      typeLabel: input.typeLabel,
+      issuedOn: input.issuedOn,
+      expiresOn: input.expiresOn,
+      issuer: input.issuer?.trim() || null,
+      filePath,
+      fileName: input.file.name,
+      fileSha256: sha,
+      sameFileAsOther: rows.some((row) => row.userId !== session.userId && row.fileSha256 === sha),
+      submittedAt: new Date().toISOString(),
+      decidedBy: null,
+      decidedAt: null,
+      decisionReason: null,
+      certificateId: null,
+    });
+    log(this.store, session, "certificate.submitted", `${session.fullName} sent ${certName} for review.`, "certificate_submission", id);
+    for (const userId of this.certificateReviewers(session.agencyId, session.userId)) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId, userId, roleKey: null, type: "certificate.submitted",
+        title: "Certificate to review", body: `${session.fullName} sent ${certName}.`,
+        deepLink: "/certificates", entityType: "certificate_submission", entityId: id,
+        dedupeKey: `certificate.submitted:${id}:${userId}`,
+      });
+    }
+    await persistMeta(this.store);
+  }
+
+  async listMyCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = assertSession(this.store);
+    return structuredClone(this.submissionsOf()
+      .filter((row) => row.agencyId === session.agencyId && row.userId === session.userId));
+  }
+
+  async listCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = assertSession(this.store);
+    this.assertCertificateWrite(session);
+    const rows = this.submissionsOf().filter((row) => row.agencyId === session.agencyId);
+    return structuredClone([
+      ...rows.filter((row) => row.status === "pending").sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)),
+      ...rows.filter((row) => row.status !== "pending")
+        .sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).slice(0, 30),
+    ]);
+  }
+
+  async decideCertificateSubmission(input: DecideCertificateInput): Promise<void> {
+    const session = assertSession(this.store);
+    this.assertCertificateWrite(session);
+    const row = this.submissionsOf().find((s) => s.id === input.submissionId && s.agencyId === session.agencyId);
+    if (!row) throw new Error("You do not have permission to do that.");
+    if (row.userId === session.userId) throw new Error(OWN_CERTIFICATE);
+    if (row.status !== "pending") throw new Error("This certificate was already reviewed.");
+    validateDecision(input, centralTodayIso());
+    const decided = { decidedBy: session.userId, decidedAt: new Date().toISOString() };
+    const tell = (type: "certificate.approved" | "certificate.rejected", title: string, body: string) =>
+      this.pushRecognitionNotification({
+        agencyId: row.agencyId, userId: row.userId, roleKey: null, type, title, body,
+        deepLink: "/hub/compliance", entityType: "certificate_submission", entityId: row.id,
+        dedupeKey: `${type}:${row.id}`,
+      });
+    if (!input.approve) {
+      const reason = input.reason.trim();
+      Object.assign(row, decided, { status: "rejected", decisionReason: reason });
+      log(this.store, session, "certificate.rejected",
+        `${session.fullName} did not approve ${row.certName} for ${row.staffName}: ${reason}`, "certificate_submission", row.id);
+      tell("certificate.rejected", "Certificate not approved", `${row.certName}: ${reason}`);
+      await persistMeta(this.store);
+      return;
+    }
+    const certName = input.certName.trim();
+    const records = this.certificatesOf().filter((c) => c.agencyId === row.agencyId && c.userId === row.userId);
+    const old = input.replaceCertificateId ? records.find((c) => c.id === input.replaceCertificateId) : undefined;
+    if (input.replaceCertificateId && !old) throw new Error("The certificate to replace is no longer on the record.");
+    if (old && old.expiresOn > input.expiresOn) {
+      throw new Error("The certificate on record runs longer than this one, so it was not replaced.");
+    }
+    if (records.some((c) => c !== old && c.issuedOn === input.issuedOn && c.certName.trim().toLowerCase() === certName.toLowerCase())) {
+      throw new Error("This certificate is already on the record.");
+    }
+    const values = {
+      certName, issuedOn: input.issuedOn, expiresOn: input.expiresOn, issuer: input.issuer?.trim() || null,
+      requirementId: input.requirementId, filePath: row.filePath, fileName: row.fileName, enteredBy: session.userId,
+    };
+    const replaced = old ? { certName: old.certName, issuedOn: old.issuedOn, expiresOn: old.expiresOn } : null;
+    const certificateId = old?.id ?? crypto.randomUUID();
+    if (old) Object.assign(old, values);
+    else {
+      this.certificatesOf().unshift({
+        id: certificateId, agencyId: row.agencyId, userId: row.userId, createdAt: decided.decidedAt, ...values,
+      });
+    }
+    Object.assign(row, decided, { status: "approved", certificateId });
+    log(this.store, session, "certificate.approved",
+      `${session.fullName} approved ${certName} for ${row.staffName} (expires ${input.expiresOn}).`,
+      "certificate", certificateId, { submissionId: row.id, replaced });
+    tell("certificate.approved", "Certificate approved",
+      `${certName} is on your record. It is good until ${new Date(`${input.expiresOn}T00:00:00Z`)
+        .toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}.`);
+    await persistMeta(this.store);
+    notifyReadinessChanged();
+  }
+
+  async certificateSubmissionFile(id: string): Promise<CertificateFile> {
+    const session = assertSession(this.store);
+    const row = this.submissionsOf().find((s) => s.id === id && s.agencyId === session.agencyId);
+    if (!row || (row.userId !== session.userId && !hasPermission(session, "certificates.manage"))) {
+      throw new Error("You do not have permission to do that.");
+    }
+    const blob = await readStoredFile(this.store, row.filePath);
+    if (!blob || blob.size === 0) throw new Error("The certificate file is missing.");
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), contentType: blob.type || "application/pdf", fileName: row.fileName };
   }
 
   // ===== AUDIT-READINESS IMPL (corrective actions) =====
@@ -15243,6 +15626,17 @@ export class LocalApi implements ComplyraApi {
     const certificates: ReadinessRecord[] = !canCerts ? [] : this.certificatesOf()
       .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId))
       .map((row) => ({ userId: row.userId, recordKey: row.certName, recordedOn: row.issuedOn, expiresOn: row.expiresOn }));
+    // Certificates HR approved for a mapped requirement count under the name
+    // that mapping accepts, as public.readiness_evidence reports them.
+    const linked = (kind: "certificate" | "training"): ReadinessRecord[] =>
+      this.certificatesOf().flatMap((row) => {
+        const mapping = row.agencyId === session.agencyId && ids.has(row.userId)
+          ? requirements.find((r) => r.kind === kind && r.id === row.requirementId) : undefined;
+        return mapping
+          ? [{ userId: row.userId, recordKey: mapping.recordKeys[0] ?? mapping.key, recordedOn: row.issuedOn, expiresOn: row.expiresOn }]
+          : [];
+      });
+    if (canCerts) certificates.push(...linked("certificate"));
     const trainings: ReadinessRecord[] = !canTrainings ? [] : this.p2Collections().trainingRequirements
       .filter((row) => row.agencyId === session.agencyId && ids.has(row.userId) && row.status !== "waived_na")
       .flatMap((row) => {
@@ -15251,6 +15645,7 @@ export class LocalApi implements ComplyraApi {
           ? [{ userId: row.userId, recordKey: row.topicId, recordedOn: signoff.signedOn, expiresOn: signoff.nextDueOn }]
           : [];
       });
+    if (canTrainings) trainings.push(...linked("training"));
     return {
       staff,
       requirements,
@@ -15512,29 +15907,41 @@ export class LocalApi implements ComplyraApi {
     );
   }
 
-  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline. */
+  private agencyTimezone(agencyId: string): string | undefined {
+    return this.store.db.agencies.find((row) => row.id === agencyId)?.timezone;
+  }
+
+  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline per person. */
   private queueGerDeadlineNotifications(session: SessionUser, report: GerReport) {
     for (const deadline of gerDeadlines(report)) {
-      if (deadline.state !== "overdue") continue;
-      const title =
-        deadline.kind === "approve"
-          ? "Event approval overdue"
-          : deadline.kind === "followUp"
-            ? "Event follow-up overdue"
-            : "Event not closed on time";
-      for (const roleKey of ["program_manager", "administrator"]) {
-        this.queueFollowupAlert({
-          agencyId: session.agencyId,
-          userId: null,
-          roleKey,
-          title,
-          body: `${this.individualName(report.individualId)}: the ${report.severity} event report (${report.eventType}) was due ${formatGerDue(deadline.dueAt)}.`,
-          deepLink: `/plans/${report.individualId}`,
-          entityType: "ger_report",
-          entityId: report.id,
-          dedupeKey: `incident.deadline:${report.id}:${deadline.kind}:${roleKey}`,
-        });
-      }
+      if (deadline.state === "overdue") this.notifyGerDeadline(session, report, deadline.kind, formatGerDue(deadline.dueAt, this.agencyTimezone(report.agencyId)), `incident.deadline:${report.id}:${deadline.kind}:`);
+    }
+  }
+
+  /** Mirror of private.notify_ger_deadline: who is told, and what it says when nobody else can act. */
+  private notifyGerDeadline(session: SessionUser, report: GerReport, kind: GerDeadlineKind, due: string, keyPrefix: string) {
+    const permission = kind === "approve" ? "ger.review" : "ger.resolve";
+    const canAct = this.gerPeople(session, report.siteId, permission);
+    const allowed = kind === "followUp" ? canAct : canAct.filter((p) => p.userId !== report.createdByUserId);
+    const members = this.activeMembers(session.agencyId);
+    const placed = allowed.filter((p) => {
+      const member = members.find((m) => m.userId === p.userId);
+      return !member?.siteId || member.siteId === report.siteId || p.roleKey === "house_manager" || p.userId === report.assignedManagerUserId;
+    });
+    const stuck = allowed.length === 0;
+    const people = placed.length > 0 ? placed : stuck ? members.filter((m) => m.roleKey === "administrator") : allowed;
+    const notice = gerOverdueNotice(this.individualName(report.individualId), report, kind, due, stuck);
+    for (const { userId } of people) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        ...notice,
+        deepLink: `/plans/${report.individualId}`,
+        entityType: "ger_report",
+        entityId: report.id,
+        dedupeKey: keyPrefix + userId,
+      });
     }
   }
 
@@ -15564,6 +15971,161 @@ export class LocalApi implements ComplyraApi {
         dedupeKey: target.dedupeKey,
       });
     }
+  }
+
+  // ----- T791: a fall with an injury in a shift note asks for a report -----
+  // Demo mirror of 20261225180000_t791_fall_report_prompts.sql and
+  // 20261226100000_t791_fall_prompt_followups.sql.
+
+  private fallPromptsOf() {
+    return (this.store.db.fallPrompts ??= []);
+  }
+
+  private noteFallPartsOf(note: Pick<ShiftNote, "id" | "summary">): string[] {
+    return noteFallParts(note.summary, this.store.db.shiftNoteScores.filter((s) => s.noteId === note.id));
+  }
+
+  /** private.forget_unsaid_falls, then private.check_note_for_fall */
+  private checkNoteForFall(session: SessionUser, note: ShiftNote, partsBefore: string[]) {
+    const prompts = this.fallPromptsOf();
+    const parts = this.noteFallPartsOf(note);
+    const own = prompts.filter((p) => p.noteId === note.id);
+    // Set aside by an older version of the demo: it answered what was there.
+    for (const p of own) {
+      if (p.status === "dismissed") p.saidWhenDismissed = (p.saidWhenDismissed ?? partsBefore).filter((part) => partsBefore.includes(part));
+    }
+    if (parts.length === 0 || own.some((p) => p.status !== "dismissed")) return;
+    const answered = own.flatMap((p) => p.saidWhenDismissed ?? []);
+    if (parts.every((part) => answered.includes(part))) return;
+    const waiting = prompts.some(
+      (p) => p.individualId === note.individualId && p.status === "open" && sameFallDay(p.noteDate, note.noteDate),
+    );
+    if (waiting || this.gerReportsOf().some((r) => r.agencyId === note.agencyId && reportCoversFall(r, note.individualId, note.noteDate))) {
+      if (!this.store.db.audit.some((e) => e.action === "fall_prompt.same_fall" && e.targetId === note.id)) {
+        log(this.store, session, "fall_prompt.same_fall",
+          waiting
+            ? "A shift note mentions a fall that is already waiting for an event report"
+            : "A shift note mentions a fall that already has an event report",
+          "shift_note", note.id);
+      }
+      return;
+    }
+    const now = new Date();
+    const prompt: FallPrompt = {
+      id: crypto.randomUUID(),
+      agencyId: note.agencyId,
+      individualId: note.individualId,
+      noteId: note.id,
+      noteDate: note.noteDate,
+      authorUserId: note.staffUserId,
+      authorName: note.staffName,
+      status: "open",
+      dueAt: new Date(now.getTime() + this.rulesForAgency(note.agencyId).eventDeadlines.high.approveHours * 3_600_000).toISOString(),
+      gerReportId: null,
+      dismissedByName: "",
+      dismissReason: "",
+      createdAt: now.toISOString(),
+    };
+    prompts.push(prompt);
+    log(this.store, session, "fall_prompt.opened",
+      "A shift note says someone fell and was hurt: event report asked for", "fall_prompt", prompt.id);
+    this.notifyFallPrompt(session, prompt, "needed");
+  }
+
+  /** private.notify_fall_prompt */
+  private notifyFallPrompt(session: SessionUser, prompt: FallPrompt, kind: "needed" | "overdue" | "dismissed") {
+    const members = this.activeMembers(session.agencyId);
+    const author = members.find(
+      (m) => m.userId === prompt.authorUserId && permissionsFor(this.store, m.agencyId, m.roleKey)["ger.create"] === true,
+    );
+    const siteId = this.store.db.individuals.find((row) => row.id === prompt.individualId)?.siteId ?? "";
+    const managers = this.gerPeople(session, siteId, "ger.resolve").filter((p) => {
+      const member = members.find((m) => m.userId === p.userId);
+      return !member?.siteId || member.siteId === siteId || p.roleKey === "house_manager";
+    });
+    const people = kind === "needed" && author
+      ? [author.userId]
+      : [
+          ...(managers.length > 0 ? managers : members.filter((m) => m.roleKey === "administrator")).map((p) => p.userId),
+          ...(kind === "overdue" && author ? [author.userId] : []),
+        ];
+    const day = new Date(`${prompt.noteDate.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const timezone = this.store.db.agencies.find((row) => row.id === prompt.agencyId)?.timezone;
+    const [title, body] = {
+      needed: ["Event report needed: a fall with an injury",
+        `a shift note for ${day} says this person fell and was hurt. File an event report by ${fallPromptDue(prompt.dueAt, timezone)}, or say why one is not needed.`],
+      overdue: ["Event report overdue: a fall with an injury",
+        `a shift note for ${day} says this person fell and was hurt. No event report has been submitted.`],
+      dismissed: ["A fall was marked as not needing an event report",
+        `the shift note is from ${day}. ${prompt.dismissedByName || "A staff member"} said no report is needed. Open this to check the reason.`],
+    }[kind];
+    for (const userId of new Set(people)) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        title,
+        body: `${this.individualName(prompt.individualId)}: ${body}`,
+        deepLink: shiftNoteDeepLink(prompt.individualId),
+        entityType: "fall_prompt",
+        entityId: prompt.id,
+        dedupeKey: `fall_prompt:${prompt.id}:${kind}:${userId}`,
+      });
+    }
+  }
+
+  /** private.ger_reports_answer_fall_prompt */
+  private answerFallPrompts(session: SessionUser, report: GerReport) {
+    for (const prompt of this.fallPromptsOf()) {
+      if (prompt.status !== "open" || prompt.agencyId !== report.agencyId || !reportCoversFall(report, prompt.individualId, prompt.noteDate)) continue;
+      prompt.status = "reported";
+      prompt.gerReportId = report.id;
+      log(this.store, session, "fall_prompt.reported",
+        "The event report a shift note asked for was submitted", "fall_prompt", prompt.id);
+    }
+  }
+
+  /** The select policy on fall_report_prompts. */
+  private canSeeFallPrompt(session: SessionUser, prompt: FallPrompt): boolean {
+    const siteId = this.store.db.individuals.find((row) => row.id === prompt.individualId)?.siteId;
+    return prompt.agencyId === session.agencyId && !!siteId && this.canAccessGerSite(session, siteId) &&
+      (prompt.authorUserId === session.userId || session.permissions["ger.resolve"] === true || session.roleKey === "auditor");
+  }
+
+  async listFallPrompts(): Promise<FallPrompt[]> {
+    const session = assertSession(this.store);
+    const open = this.fallPromptsOf().filter((p) => p.status === "open" && this.canSeeFallPrompt(session, p));
+    // The database's sweep does this every 15 minutes; the demo has no clock.
+    for (const prompt of open) if (fallPromptOverdue(prompt)) this.notifyFallPrompt(session, prompt, "overdue");
+    return open.sort((a, b) => a.dueAt.localeCompare(b.dueAt)).map((p) => ({ ...p }));
+  }
+
+  async getFallPrompt(id: string): Promise<FallPrompt | null> {
+    const session = assertSession(this.store);
+    const prompt = this.fallPromptsOf().find((p) => p.id === id);
+    return prompt && this.canSeeFallPrompt(session, prompt) ? { ...prompt } : null;
+  }
+
+  async dismissFallPrompt(id: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    const prompt = this.fallPromptsOf().find((p) => p.id === id);
+    if (!prompt || !this.canSeeFallPrompt(session, prompt) || !canDismissFallPrompt(prompt, session)) {
+      throw new Error("This reminder was not found, or it is not yours to close.");
+    }
+    if (prompt.status !== "open") throw new Error("This reminder is already closed.");
+    const text = reason.trim();
+    if (!text) throw new Error(FALL_DISMISS_NEEDS_REASON);
+    if (text.length > FALL_DISMISS_REASON_MAX) throw new Error(`Reasons are limited to ${FALL_DISMISS_REASON_MAX} characters.`);
+    const note = this.store.db.shiftNotes.find((row) => row.id === prompt.noteId);
+    Object.assign(prompt, {
+      status: "dismissed", dismissReason: text, dismissedByName: session.fullName,
+      saidWhenDismissed: note ? this.noteFallPartsOf(note) : [],
+    });
+    log(this.store, session, "fall_prompt.dismissed",
+      "A fall in a shift note was marked as not needing an event report. The reason is on the reminder.",
+      "fall_prompt", prompt.id);
+    if (session.permissions["ger.resolve"] !== true) this.notifyFallPrompt(session, prompt, "dismissed");
+    await persistMeta(this.store);
   }
 
   async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
@@ -15745,6 +16307,7 @@ export class LocalApi implements ComplyraApi {
     }
     report.updatedAt = new Date().toISOString();
     this.queueGerSubmitNotifications(session, report);
+    this.answerFallPrompts(session, report);
     log(
       this.store,
       session,
@@ -15768,6 +16331,8 @@ export class LocalApi implements ComplyraApi {
     if (!canDecideGerReport(report, session)) {
       throw new Error("Only a submitted report can be reviewed.");
     }
+    const refusal = gerDecisionRefusal(report, session, decision, note ?? "");
+    if (refusal) throw new Error(refusal);
     report.status = decision;
     report.reviewNote = (note ?? "").trim();
     report.reviewedByUserId = session.userId;
@@ -15795,10 +16360,16 @@ export class LocalApi implements ComplyraApi {
     if (report.status !== "submitted" && report.status !== "approved") {
       throw new Error("Follow-up starts once a report is submitted.");
     }
+    if (isGerReporter(report, session) && (patch.resolutionStatus ?? report.resolutionStatus) === "resolved") {
+      throw new Error(GER_OWN_REPORT.close);
+    }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
-    if (patch.assignedManagerUserId) {
-      this.requireAgencyProfile(session, patch.assignedManagerUserId);
+    const reassigned =
+      patch.assignedManagerUserId !== undefined && patch.assignedManagerUserId !== report.assignedManagerUserId;
+    if (reassigned && patch.assignedManagerUserId &&
+        !this.gerOwnerCandidates(session, report.siteId).some((c) => c.userId === patch.assignedManagerUserId)) {
+      throw new Error("That person cannot own this follow-up. Choose a manager or nurse who covers this home.");
     }
     if (patch.resolutionStatus !== undefined) {
       report.resolutionStatus = patch.resolutionStatus;
@@ -15822,6 +16393,7 @@ export class LocalApi implements ComplyraApi {
     if (patch.closureNote !== undefined) {
       report.closureNote = patch.closureNote;
     }
+    if (reassigned) this.recordGerOwner(session, report);
     if (report.resolutionStatus === "resolved") {
       report.resolvedByUserId = session.userId;
       report.resolvedAt = new Date().toISOString();
@@ -15837,6 +16409,264 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
     return report;
+  }
+
+  // ----- T777: named owners (mirror of 20261224170000) -----
+
+  /** Members who can sign in today, with their names. */
+  private activeMembers(agencyId: string) {
+    return this.store.db.memberships.flatMap((member) => {
+      const profile = this.store.db.profiles.find((row) => row.id === member.userId);
+      return member.agencyId === agencyId && profile && !profile.deactivatedAt && !profile.deletedAt
+        ? [{ ...member, name: profile.fullName }]
+        : [];
+    });
+  }
+
+  private gerOwnerCandidates(session: SessionUser, siteId: string): OwnerCandidate[] {
+    return this.gerPeople(session, siteId, "ger.resolve");
+  }
+
+  /** Mirror of private.can_act_on_ger: who holds this permission for reports at this home. */
+  private gerPeople(session: SessionUser, siteId: string, permission: "ger.review" | "ger.resolve"): OwnerCandidate[] {
+    return this.activeMembers(session.agencyId)
+      .filter((m) =>
+        canOwnGer(m, siteId, permissionsFor(this.store, m.agencyId, m.roleKey)[permission] === true,
+          this.store.db.assignments, centralTodayIso()))
+      .map((m) => ({ userId: m.userId, name: m.name, roleKey: m.roleKey }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  private currentAdmissionOwner(individualId: string) {
+    return (this.store.db.ownershipAssignments ?? [])
+      .filter((row) => row.individualId === individualId && !row.gerReportId)
+      .at(-1);
+  }
+
+  private canActAsAdmissionOwner(agencyId: string, userId: string | null | undefined): boolean {
+    return this.activeMembers(agencyId).some((m) => m.userId === userId && canOwnAdmission(m, centralTodayIso()));
+  }
+
+  /** Adds the record both kinds share; returns it so the caller can send the notice. */
+  private pushOwnership(
+    session: SessionUser,
+    row: Pick<OwnershipAssignment, "individualId" | "gerReportId" | "ownerUserId" | "source">,
+  ): OwnershipAssignment {
+    const now = new Date().toISOString();
+    const saved: OwnershipAssignment = {
+      ...row,
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      ownerName: this.store.db.profiles.find((p) => p.id === row.ownerUserId)?.fullName ?? "",
+      assignedByUserId: session.userId,
+      assignedByName: session.fullName,
+      notifiedAt: row.ownerUserId && row.ownerUserId !== session.userId ? now : null,
+      createdAt: now,
+    };
+    (this.store.db.ownershipAssignments ??= []).push(saved);
+    return saved;
+  }
+
+  private recordAdmissionOwner(session: SessionUser, individualId: string, ownerUserId: string, source: "default" | "picked") {
+    const before = this.currentAdmissionOwner(individualId);
+    const saved = this.pushOwnership(session, { individualId, gerReportId: null, ownerUserId, source });
+    const name = this.individualName(individualId);
+    log(
+      this.store,
+      session,
+      "individual.admission_owner_set",
+      // The person is the target, never named: HR reads this feed (T535).
+      `${saved.ownerName} is now the ISP admission owner` +
+        (source === "default" ? " (set at admission: the only program manager for this home)" : "") +
+        (before?.ownerName ? `. Before: ${before.ownerName}` : "") + ".",
+      "individual",
+      individualId,
+    );
+    if (saved.notifiedAt) {
+      this.pushRecognitionNotification({
+        agencyId: session.agencyId,
+        userId: ownerUserId,
+        roleKey: null,
+        type: "admission.owner_assigned",
+        ...admissionOwnerNotice(name),
+        deepLink: `/plans/${individualId}#${ADMISSION_OWNER_SECTION}`,
+        entityType: "individual",
+        entityId: individualId,
+        dedupeKey: `admission.owner_assigned:${saved.id}`,
+      });
+    }
+  }
+
+  /** At admission and re-admission. An owner who can still act is kept. */
+  private applyDefaultAdmissionOwner(session: SessionUser, person: Pick<IndividualRecord, "id" | "siteId">) {
+    if (this.canActAsAdmissionOwner(session.agencyId, this.currentAdmissionOwner(person.id)?.ownerUserId)) return;
+    const owner = defaultAdmissionOwner(
+      this.activeMembers(session.agencyId), person.siteId, this.store.db.assignments, centralTodayIso());
+    if (owner) this.recordAdmissionOwner(session, person.id, owner, "default");
+  }
+
+  private recordGerOwner(session: SessionUser, report: GerReport) {
+    const saved = this.pushOwnership(session, {
+      individualId: report.individualId, gerReportId: report.id, ownerUserId: report.assignedManagerUserId, source: "picked",
+    });
+    log(
+      this.store,
+      session,
+      saved.ownerUserId ? "ger.assigned" : "ger.unassigned",
+      saved.ownerUserId ? `Event follow-up assigned to ${saved.ownerName}` : "Event follow-up has no assigned manager",
+      "ger_report",
+      report.id,
+    );
+    if (saved.notifiedAt) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId: saved.ownerUserId,
+        roleKey: null,
+        ...gerAssignedNotice(this.individualName(report.individualId), report),
+        deepLink: `/plans/${report.individualId}`,
+        entityType: "ger_report",
+        entityId: report.id,
+        dedupeKey: `incident.assigned:${saved.id}`,
+      });
+    }
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    const session = assertSession(this.store);
+    const person = accessibleIndividual(this.store, session, individualId);
+    const row = this.currentAdmissionOwner(individualId);
+    const canAssign = person.status !== "discharged" && canChooseAdmissionOwner(session.roleKey);
+    const members = this.activeMembers(session.agencyId);
+    const today = centralTodayIso();
+    return {
+      owner: row
+        ? {
+            userId: row.ownerUserId,
+            name: row.ownerName,
+            roleKey: members.find((m) => m.userId === row.ownerUserId)?.roleKey ?? null,
+            canAct: this.canActAsAdmissionOwner(session.agencyId, row.ownerUserId),
+            source: row.source,
+            assignedByUserId: row.assignedByUserId,
+            assignedByName: row.assignedByName,
+            assignedAt: row.createdAt,
+            notifiedAt: row.notifiedAt,
+          }
+        : null,
+      canAssign,
+      suggestedUserId: canAssign ? defaultAdmissionOwner(members, person.siteId, this.store.db.assignments, today) : null,
+      candidates: canAssign
+        ? members
+            .filter((m) => canOwnAdmission(m, today))
+            .map((m) => ({ userId: m.userId, name: m.name, roleKey: m.roleKey }))
+            .sort((a, b) => b.roleKey.localeCompare(a.roleKey) || a.name.localeCompare(b.name))
+        : [],
+    };
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = assertSession(this.store);
+    const person = accessibleIndividual(this.store, session, individualId);
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    if (person.status === "discharged") {
+      throw new Error("This person is discharged. Re-admit them before choosing an owner.");
+    }
+    if (!this.canActAsAdmissionOwner(session.agencyId, ownerUserId)) {
+      throw new Error("Choose a current program manager or administrator in this agency.");
+    }
+    if (this.currentAdmissionOwner(individualId)?.ownerUserId !== ownerUserId) {
+      this.recordAdmissionOwner(session, individualId, ownerUserId, "picked");
+      await persistMeta(this.store);
+    }
+    return this.getAdmissionOwner(individualId);
+  }
+
+  /** The report, if this person may read its handoff. A DSP reads only their own. */
+  private readableGerHandoff(session: SessionUser, id: string): GerReport {
+    if (!canViewGerReports(session)) throw new Error("Event report not found.");
+    const report = this.findGerReport(session, id);
+    if (session.roleKey === "dsp" && report.createdByUserId !== session.userId) {
+      throw new Error("Event report not found.");
+    }
+    return report;
+  }
+
+  /** Mirror of private.ger_notices. */
+  private gerNotices(id: string): GerHandoffView["notices"] {
+    return (this.store.db.notifications ?? [])
+      .filter((n) => n.entityType === "ger_report" && n.entityId === id &&
+        /^incident\.(followup:ger|deadline):/.test(n.dedupeKey))
+      .map((n) => {
+        const [prefix, , kind] = n.dedupeKey.split(":");
+        const picked = /:overdue:/.test(n.dedupeKey);
+        const clock = prefix === "incident.deadline";
+        return {
+          reason: picked || clock ? ("overdue" as const) : ("submitted" as const),
+          kind: picked ? ("followUp" as const) : clock ? (kind as GerDeadlineKind) : null,
+          roleKey: n.roleKey,
+          name: this.store.db.profiles.find((p) => p.id === n.userId)?.fullName ?? null,
+          sentAt: n.createdAt,
+        };
+      });
+  }
+
+  async getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]> {
+    const session = assertSession(this.store);
+    return ids.flatMap((gerId) => {
+      try {
+        this.readableGerHandoff(session, gerId);
+      } catch {
+        return [];
+      }
+      return this.gerNotices(gerId)
+        .filter((n) => n.reason === "overdue")
+        .map(({ reason: _reason, ...n }) => ({ ...n, gerId }));
+    });
+  }
+
+  async notifyGerOverdue(id: string): Promise<GerHandoffView> {
+    const session = assertSession(this.store);
+    const report = this.readableGerHandoff(session, id);
+    if (session.permissions["ger.resolve"] !== true && session.permissions["ger.review"] !== true) {
+      throw new Error("Only a manager or nurse can send overdue notices.");
+    }
+    const before = this.gerNotices(id).length;
+    this.queueGerDeadlineNotifications(session, report);
+    if (report.resolutionDueOn && report.resolutionDueOn < centralTodayIso() && gerOverdueKinds(report).includes("followUp")) {
+      this.notifyGerDeadline(session, report, "followUp", report.resolutionDueOn,
+        `incident.followup:ger:${report.id}:overdue:${report.resolutionDueOn}:hm:`);
+    }
+    const sent = this.gerNotices(id).length - before;
+    if (sent > 0) {
+      log(this.store, session, "ger.overdue_notified", "Overdue event report: notices sent", "ger_report", id);
+      await persistMeta(this.store);
+    }
+    return this.getGerHandoff(id);
+  }
+
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    const session = assertSession(this.store);
+    const report = this.readableGerHandoff(session, id);
+    const others = (permission: "ger.review" | "ger.resolve") =>
+      this.gerPeople(session, report.siteId, permission).filter((p) => p.userId !== report.createdByUserId);
+    const owner = this.currentAdmissionOwner(report.individualId);
+    return {
+      candidates: session.permissions["ger.resolve"] === true ? this.gerOwnerCandidates(session, report.siteId) : [],
+      admissionOwner: owner?.ownerUserId && this.canActAsAdmissionOwner(session.agencyId, owner.ownerUserId)
+        ? { userId: owner.ownerUserId, name: owner.ownerName }
+        : null,
+      assignments: (this.store.db.ownershipAssignments ?? [])
+        .filter((row) => row.gerReportId === id)
+        .map((row) => ({
+          userId: row.ownerUserId, name: row.ownerName, assignedByName: row.assignedByName,
+          assignedAt: row.createdAt, notifiedAt: row.notifiedAt,
+        })),
+      notices: this.gerNotices(id),
+      approvers: others("ger.review"),
+      closers: others("ger.resolve"),
+      canNotify: session.permissions["ger.resolve"] === true || session.permissions["ger.review"] === true,
+    };
   }
 
   async deleteGerReport(id: string): Promise<void> {
@@ -16835,6 +17665,293 @@ export class LocalApi implements ComplyraApi {
         }),
       )
       .sort(compareMedInventory);
+  }
+
+  // ===== Controlled medication count at shift change =====
+  private controlledCountRows(): StoredControlledCount[] {
+    return (this.store.db.controlledMedCounts ??= []);
+  }
+
+  private controlledCountSite(siteId: string) {
+    const session = assertSession(this.store);
+    const site = this.store.db.sites.find((row) => row.id === siteId && row.agencyId === session.agencyId);
+    if (!site || !canAccessSite(session, siteId) || !canSeeControlledCounts(session.roleKey)) {
+      throw new Error("Home not found or outside your assigned access.");
+    }
+    return { session, site };
+  }
+
+  /** When the person came to live in this home, if the store saw it happen. */
+  private controlledCountArrival(individualId: string, siteId: string): string {
+    const moves = this.store.db.audit
+      .filter((row) => row.action === "individual.transferred" && row.targetId === individualId && row.metadata?.to_site_id === siteId)
+      .map((row) => row.createdAt);
+    const returns = (this.store.db.individualDischarges ?? [])
+      .filter((row) => row.kind === "readmitted" && row.individualId === individualId && row.siteId === siteId)
+      .map((row) => row.createdAt);
+    return [...moves, ...returns].sort().at(-1) ?? "";
+  }
+
+  /** With the expected figure and the start of the obligation, which the page is not given. */
+  private async controlledCountMedications(site: { id: string; agencyId: string }): Promise<{
+    med: ControlledCountMedication; expected: number | null; owedSince: string;
+  }[]> {
+    const { expectedCountNow } = await this.p6lib();
+    const today = todayIso();
+    const orders = this.store.db.medicationOrders ?? [];
+    const rows: { med: ControlledCountMedication; expected: number | null; owedSince: string }[] = [];
+    for (const person of this.store.db.individuals) {
+      if (person.siteId !== site.id || person.agencyId !== site.agencyId || isDischarged(person)) continue;
+      for (const med of this.store.db.medications) {
+        if (med.individualId !== person.id || !med.controlled) continue;
+        const marks = this.medDoseMarkRows().filter((mark) => mark.medicationId === med.id);
+        const expected = expectedCountNow(await this.p6viewForMed(med, today), marks, today);
+        const discontinued = !medicationStaysOnMar(med, orders);
+        if (discontinued && !expected) continue;
+        rows.push({
+          med: {
+            medicationId: med.id, individualId: person.id, individualName: person.fullName,
+            name: med.name, strength: med.strength, kind: med.kind, discontinued,
+          },
+          expected,
+          owedSince: med.controlledSince ? [med.controlledSince, this.controlledCountArrival(person.id, site.id)].sort()[1] : "",
+        });
+      }
+    }
+    return rows.sort(({ med: a }, { med: b }) =>
+      a.individualName.localeCompare(b.individualName) || a.name.localeCompare(b.name) || a.medicationId.localeCompare(b.medicationId));
+  }
+
+  async getControlledCount(siteId: string): Promise<ControlledCountView> {
+    const { session, site } = this.controlledCountSite(siteId);
+    const now = Date.now();
+    const facts = siteFactsFrom(site);
+    const staffed = (slot: { changeAt: string; endsAt: string }) =>
+      site.staffed24h !== false ||
+      [agencyDay(slot.changeAt), agencyDay(slot.endsAt)].some((day) =>
+        readLocalCoverage(session.agencyId, siteId, day).some((shift) =>
+          shift.staffUserId && Date.parse(shift.startsAt) < Date.parse(slot.endsAt) && Date.parse(shift.endsAt) > Date.parse(slot.changeAt)));
+    const open = openControlledCountSlot(facts, now);
+    const medications = await this.controlledCountMedications(site);
+    const counts = this.controlledCountRows().filter((row) => row.siteId === siteId);
+    const at = (slot: { countDate: string; shiftBlock: string }, status: string) =>
+      counts.some((row) => row.countDate === slot.countDate && row.shiftBlock === slot.shiftBlock && row.status === status);
+    const since = medications.map((row) => row.owedSince).filter(Boolean).sort()[0];
+    const missed = since
+      ? controlledCountSlots(facts, Math.max(Date.parse(since), now - 7 * 86_400_000), Date.parse(open.changeAt) - 1000)
+          .filter((slot) => staffed(slot) && !at(slot, "complete"))
+          .map(({ countDate, shiftBlock, changeAt }) => ({ countDate, shiftBlock, changeAt, oneSignature: at({ countDate, shiftBlock }, "awaiting_second") }))
+          .reverse()
+      : [];
+    return structuredClone({
+      siteId,
+      siteName: site.name,
+      slot: { ...open, staffed: staffed(open) },
+      medications: medications.map((row) => row.med),
+      count: counts.find((row) =>
+        row.countDate === open.countDate && row.shiftBlock === open.shiftBlock && row.status !== "replaced") ?? null,
+      openDiscrepancies: counts.flatMap((row) => row.lines)
+        .filter((line) => line.isDiscrepancy && !line.resolvedAt && !line.supersededAt),
+      missed,
+      recent: counts
+        .filter((row) => row.status === "complete" && Date.parse(row.changeAt) > now - 14 * 86_400_000)
+        .sort((a, b) => b.countedAt.localeCompare(a.countedAt)),
+    });
+  }
+
+  private controlledCountSigner(siteId: string) {
+    const found = this.controlledCountSite(siteId);
+    if (!canSignControlledCount(found.session.roleKey)) {
+      throw new Error("You cannot sign the controlled count for this home.");
+    }
+    this.assertFreshReauth(found.session);
+    return found;
+  }
+
+  async submitControlledCount(input: SubmitControlledCountInput): Promise<void> {
+    const { session, site } = this.controlledCountSigner(input.siteId);
+    const view = await this.getControlledCount(site.id);
+    if (input.countDate !== view.slot.countDate || input.shiftBlock !== view.slot.shiftBlock) {
+      throw new Error("This shift's count has closed. Reload to see the count that is due now.");
+    }
+    if (view.count?.status === "complete") throw new Error("This shift's count is already signed by two people.");
+    if (view.medications.length === 0) throw new Error("This home has no controlled medications to count.");
+    const entries = new Map(input.lines.map((line) => [line.medicationId, line]));
+    const expectedBy = new Map(
+      (await this.controlledCountMedications(site)).map((row) => [row.med.medicationId, row.expected]),
+    );
+    if (input.lines.length !== view.medications.length || view.medications.some((med) => !entries.has(med.medicationId))) {
+      throw new Error("Count every controlled medication on the list before signing.");
+    }
+    for (const med of view.medications) {
+      const { counted } = entries.get(med.medicationId)!;
+      if (!Number.isFinite(counted) || counted < 0 || counted > 100000) {
+        throw new Error(`Enter a valid count for ${med.name}.`);
+      }
+    }
+    const unexplained = view.medications.filter((med) => {
+      const entry = entries.get(med.medicationId)!;
+      return countDiffers(expectedBy.get(med.medicationId) ?? null, entry.counted) && !entry.explanation?.trim();
+    });
+    if (unexplained.length > 0) {
+      throw new CountUnexplainedError(
+        `The count does not match the records: ${unexplained.map((med) => med.name).join(", ")}. Count again. If it is still off, write what you know.`,
+        unexplained.map((med) => med.medicationId),
+      );
+    }
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const lines: StoredControlledCount["lines"] = view.medications.map((med) => {
+      const { counted, explanation } = entries.get(med.medicationId)!;
+      const expected = expectedBy.get(med.medicationId) ?? null;
+      const isDiscrepancy = countDiffers(expected, counted);
+      const note = explanation?.trim() || null;
+      return {
+        id: crypto.randomUUID(), countId: id, medicationId: med.medicationId, individualId: med.individualId,
+        individualName: med.individualName, medicationName: med.name, strength: med.strength,
+        expected, counted, isDiscrepancy, explanation: isDiscrepancy ? note : null,
+        resolvedAt: null, resolvedByName: null, finding: null, countedAt: now,
+        shiftBlock: view.slot.shiftBlock, countDate: view.slot.countDate,
+        outgoingUserId: session.userId, outgoingName: session.fullName, oncomingUserId: null, oncomingName: null,
+      };
+    });
+
+    // Nothing below can refuse, so a refused count leaves no trace.
+    const previous = this.controlledCountRows().find((row) => row.id === view.count?.id);
+    if (previous) {
+      previous.status = "replaced";
+      log(this.store, session, "controlled_count.replaced",
+        `${session.fullName} recounted at ${site.name} before the second signature. The first count is kept.`,
+        "controlled_med_count", previous.id);
+    }
+    for (const line of lines) {
+      if (!line.isDiscrepancy) continue;
+      for (const row of this.controlledCountRows()) {
+        if (row.status === "complete" || row.siteId !== site.id) continue;
+        for (const old of row.lines) {
+          if (old.medicationId === line.medicationId && old.isDiscrepancy && !old.resolvedAt) old.supersededAt ??= now;
+        }
+      }
+      const what = `${formatPillCount(line.expected!)} expected, ${formatPillCount(line.counted)} counted. ${session.fullName} wrote: ${line.explanation}`;
+      log(this.store, session, "controlled_count.discrepancy", `${line.medicationName} at ${site.name}: ${what}`, "medication", line.medicationId);
+      for (const userId of this.controlledCountAudience(session, site.id)) {
+        this.pushRecognitionNotification({
+          agencyId: session.agencyId, userId, roleKey: null, type: "med.count_discrepancy",
+          title: "Controlled count is off",
+          body: `${site.name}: ${line.individualName}, ${`${line.medicationName} ${line.strength}`.trim()}. ${what}`,
+          deepLink: controlledCountsLink(site.id), entityType: "medication", entityId: line.medicationId,
+          dedupeKey: `med.count_discrepancy:${id}:${line.medicationId}:${userId}`,
+        });
+      }
+    }
+    this.controlledCountRows().push({
+      id, agencyId: session.agencyId, siteId: site.id, status: "awaiting_second",
+      countDate: view.slot.countDate, shiftBlock: view.slot.shiftBlock, changeAt: view.slot.changeAt, countedAt: now,
+      outgoingUserId: session.userId, outgoingName: session.fullName,
+      oncomingUserId: null, oncomingName: null, oncomingSignedAt: null, lines,
+    });
+    log(this.store, session, "controlled_count.signed",
+      `${session.fullName} signed the ${view.slot.shiftBlock} controlled count at ${site.name}: ${lines.length} counted, ${lines.filter((line) => line.isDiscrepancy).length} off. Waiting for a second signature.`,
+      "controlled_med_count", id);
+    this.pushSignatureAudit(session, "sign_applied", { documentType: "controlled_med_count", documentId: id, fieldName: "outgoing" });
+    await persistMeta(this.store);
+  }
+
+  /** House managers and nurses of the home and the program managers; administrators when there is nobody else. */
+  private controlledCountAudience(session: SessionUser, siteId: string): string[] {
+    const others = (roles: string[]) => this.reminderRecipientIds(siteId, roles).filter((id) => id !== session.userId);
+    const home = others(["house_manager", "nurse", "program_manager"]);
+    return home.length > 0 ? home : others(["administrator"]);
+  }
+
+  async signControlledCount(countId: string): Promise<void> {
+    const count = this.controlledCountRows().find((row) => row.id === countId);
+    const { session, site } = this.controlledCountSigner(count?.siteId ?? "");
+    if (!count) throw new Error("Home not found or outside your assigned access.");
+    if (count.status === "complete") throw new Error("This shift's count is already signed by two people.");
+    if (count.status === "replaced") throw new Error("This count was replaced by a recount. Reload to sign the new one.");
+    if (count.outgoingUserId === session.userId) {
+      throw new Error("A second person has to sign. You already signed this count.");
+    }
+    const slot = openControlledCountSlot(siteFactsFrom(site), Date.now());
+    if (count.countDate !== slot.countDate || count.shiftBlock !== slot.shiftBlock) {
+      throw new Error("This shift's count has closed. Reload to see the count that is due now.");
+    }
+    count.status = "complete";
+    count.oncomingUserId = session.userId;
+    count.oncomingName = session.fullName;
+    count.oncomingSignedAt = new Date().toISOString();
+    for (const line of count.lines) {
+      line.oncomingUserId = session.userId;
+      line.oncomingName = session.fullName;
+      const med = this.store.db.medications.find((row) => row.id === line.medicationId);
+      const deliveries = this.store.db.medicationDeliveries.filter((row) => row.medicationId === line.medicationId);
+      if (!med || deliveries.some((row) => (row.countedAt ?? "") > count.countedAt)) continue;
+      if (!line.isDiscrepancy && line.expected !== null && deliveries.length > 0) continue;
+      const countedOn = agencyDay(count.countedAt);
+      // A PRN dose logged between the two signatures already came off the row.
+      const usedSince = med.kind === "prn" && line.expected !== null ? Math.max(0, line.expected - med.remainingPills) : 0;
+      med.remainingPills = Math.max(0, line.counted - usedSince);
+      med.lastDeliveryOn = countedOn;
+      med.lastCountdownOn = countedOn;
+      this.store.db.medicationDeliveries.push({
+        id: crypto.randomUUID(), medicationId: med.id, countedOn, countedAt: count.countedAt,
+        remainingPills: line.counted, pillsPerDay: med.kind === "prn" ? 0 : med.pillsPerDay,
+        recordedBy: count.outgoingUserId, expectedPills: line.expected, varianceReason: line.explanation,
+      });
+    }
+    log(this.store, session, "controlled_count.second_signed",
+      `${session.fullName} gave the second signature on the ${count.shiftBlock} controlled count at ${site.name}, counted by ${count.outgoingName}.`,
+      "controlled_med_count", count.id);
+    this.pushSignatureAudit(session, "sign_applied", { documentType: "controlled_med_count", documentId: count.id, fieldName: "oncoming" });
+    await persistMeta(this.store);
+  }
+
+  async resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void> {
+    const count = this.controlledCountRows().find((row) => row.lines.some((line) => line.id === lineId));
+    const { session } = this.controlledCountSite(count?.siteId ?? "");
+    const line = count?.lines.find((row) => row.id === lineId);
+    if (!count || !line || !canManageControlledCounts(session.roleKey)) {
+      throw new Error("A house manager, RN, program manager or administrator closes a count discrepancy.");
+    }
+    if (session.userId === count.outgoingUserId || session.userId === count.oncomingUserId) {
+      throw new Error("You signed this count, so someone else has to close it.");
+    }
+    if (!line.isDiscrepancy || line.resolvedAt || line.supersededAt) throw new Error("This discrepancy is already closed.");
+    if (!finding.trim()) throw new Error("Write what you found.");
+    line.resolvedAt = new Date().toISOString();
+    line.resolvedByName = session.fullName;
+    line.finding = finding.trim();
+    log(this.store, session, "controlled_count.discrepancy_closed",
+      `${session.fullName} closed the count discrepancy for ${line.medicationName} (${formatPillCount(line.expected!)} expected, ${formatPillCount(line.counted)} counted). Finding: ${line.finding}`,
+      "medication", line.medicationId);
+    await persistMeta(this.store);
+  }
+
+  async setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void> {
+    const { session, med } = this.p6medicationOrThrow(medicationId);
+    if (med.controlled === controlled) return;
+    if (controlled) {
+      if (!canManageControlledCounts(session.roleKey)) {
+        throw new Error("Only an RN, house manager, program manager or administrator can mark a medication controlled.");
+      }
+    } else {
+      if (!canRemoveFromControlledCount(session.roleKey)) {
+        throw new Error("Only an RN, program manager or administrator can take a medication off the controlled count.");
+      }
+      if (!reason?.trim()) throw new Error("Say why this medication no longer needs a count.");
+      const open = this.controlledCountRows().some((row) =>
+        row.lines.some((line) => line.medicationId === med.id && line.isDiscrepancy && !line.resolvedAt && !line.supersededAt));
+      if (open) throw new Error("Close the open count discrepancy first.");
+    }
+    med.controlled = controlled;
+    med.controlledSince = controlled ? new Date().toISOString() : null;
+    log(this.store, session, "medication.controlled_changed",
+      controlled
+        ? `${med.name} marked controlled. It is counted at every shift change.`
+        : `${med.name} is no longer counted as controlled. Reason: ${reason!.trim()}`,
+      "medication", med.id);
+    await persistMeta(this.store);
   }
 
   async getMedicationSupplyStatus(
@@ -18291,7 +19408,7 @@ export class LocalApi implements ComplyraApi {
     session: SessionUser,
     action: string,
     extra: {
-      documentType?: SignableDocumentType;
+      documentType?: SignableDocumentType | "controlled_med_count";
       documentId?: string;
       fieldName?: string;
       details?: Record<string, unknown>;
@@ -18906,7 +20023,7 @@ export class LocalApi implements ComplyraApi {
     if (!result.added) return;
     this.saveLatenessBook(agencyId, book);
     const dispute =
-      rules.disputeWindowDays > 0 ? ` You can dispute it until ${formatPointDate(result.disputeUntil)}.` : "";
+      rules.disputeWindowDays > 0 ? ` You can dispute it until ${formatPointDate(result.disputeUntil, this.agencyTimezone(agencyId))}.` : "";
     this.notifyLateness(
       agencyId,
       input.userId,
@@ -19705,7 +20822,7 @@ export class LocalApi implements ComplyraApi {
         const p = packetById.get(r.packetId);
         if (!p || !r.signedAt) return false;
         const dueDate = p.endsOn ?? addDays(p.startsOn, 14);
-        return r.signedAt.slice(0, 10) <= dueDate;
+        return agencyDay(r.signedAt) <= dueDate;
       }).length;
       const result = scoreDspWeek({
         trainingShare,
@@ -23212,6 +24329,7 @@ export class LocalApi implements ComplyraApi {
         lastCheckError: null,
         vertexProjectId: null,
         vertexLocation: null,
+        draftingModel: db.platformAiSettings?.draftingModel ?? DEFAULT_DRAFTING_MODEL,
       },
       agencies: [...db.agencies]
         .sort((a, b) => a.name.localeCompare(b.name))
@@ -23229,9 +24347,165 @@ export class LocalApi implements ComplyraApi {
             authorizationConfirmedByName: nameOf(row?.authorizationConfirmedBy),
             updatedAt: row?.updatedAt ?? null,
             updatedByName: nameOf(row?.updatedBy),
+            noteDraftingEnabled: row?.noteDraftingEnabled === true,
+            monthlyAiCapCents: row?.monthlyAiCapCents ?? DEFAULT_MONTHLY_AI_CAP_CENTS,
+            // The demo drafter is not an AI and costs nothing.
+            monthSpendMicroUsd: 0,
+            monthDrafts: (db.aiNoteDrafts ?? []).filter((d) => d.agencyId === agency.id).length,
+            monthDraftsSigned: (db.aiNoteDrafts ?? []).filter((d) => d.agencyId === agency.id && d.noteId).length,
           };
         }),
     };
+  }
+
+  async operatorSetAgencyNoteDrafting(input: OperatorNoteDraftingInput): Promise<void> {
+    const session = assertAiOperator(this.store);
+    ensureDocumentCollections(this.store);
+    const db = this.store.db;
+    if (!db.agencies.some((a) => a.id === input.agencyId)) throw new Error("Agency not found.");
+    if (!Number.isFinite(input.monthlyCapCents) || input.monthlyCapCents < 0 || input.monthlyCapCents > 1_000_000) {
+      throw new Error("Enter a monthly cap between $0 and $10,000.");
+    }
+    const row = db.agencyAiSettings.find((s) => s.agencyId === input.agencyId);
+    if (input.enabled && !row?.aiProcessingEnabled) {
+      throw new Error("Turn AI on for this agency (Google Cloud BAA and agency authorization) before turning on note drafting.");
+    }
+    const target = row ?? this.ensureLocalAiRow(input.agencyId);
+    const from = { enabled: target.noteDraftingEnabled === true, cap: target.monthlyAiCapCents ?? DEFAULT_MONTHLY_AI_CAP_CENTS };
+    target.noteDraftingEnabled = input.enabled;
+    target.monthlyAiCapCents = Math.round(input.monthlyCapCents);
+    target.updatedAt = new Date().toISOString();
+    target.updatedBy = session.userId;
+    recordAiChange(this.store, session.userId, input.agencyId, {
+      note_drafting_enabled: { from: from.enabled, to: input.enabled },
+      monthly_ai_cap_cents: { from: from.cap, to: target.monthlyAiCapCents },
+    });
+    await persistMeta(this.store);
+  }
+
+  async operatorSetDraftingModel(model: string): Promise<void> {
+    const session = assertAiOperator(this.store);
+    const valid = validateAiModel(model);
+    if (!valid) throw new Error("Enter the drafting model.");
+    const db = this.store.db;
+    const from = db.platformAiSettings?.draftingModel ?? DEFAULT_DRAFTING_MODEL;
+    db.platformAiSettings = { defaultModel: localDefaultAiModel(db), draftingModel: valid };
+    recordAiChange(this.store, session.userId, null, { drafting_model: { from, to: valid } });
+    await persistMeta(this.store);
+  }
+
+  private ensureLocalAiRow(agencyId: string): LocalAgencyAiSettings {
+    const row: LocalAgencyAiSettings = {
+      agencyId,
+      aiProcessingEnabled: false,
+      model: localDefaultAiModel(this.store.db),
+      serviceAccountVerifiedAt: null,
+      vertexProjectId: null,
+    };
+    this.store.db.agencyAiSettings.push(row);
+    return row;
+  }
+
+  async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
+    const row = (this.store.db.agencyAiSettings ?? []).find((s) => s.agencyId === session.agencyId);
+    // The demo workspace drafts with the deterministic (no-AI) drafter unless
+    // the operator turned drafting off for the agency.
+    return { enabled: row?.noteDraftingEnabled !== false, capReached: false };
+  }
+
+  async draftShiftNote(input: DraftShiftNoteInput): Promise<ShiftNoteDraft> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) throw new Error(AI_DRAFT_MESSAGES.notAllowed);
+    const status = await this.getNoteDraftingStatus();
+    if (!status.enabled) throw new Error(AI_DRAFT_MESSAGES.off);
+    if (wordCount(input.inputText) < MIN_DRAFT_INPUT_WORDS) throw new Error(AI_DRAFT_MESSAGES.tooShort);
+    const person = accessibleIndividual(this.store, session, input.individualId);
+    // A discharged person's chart is read-only (mirrors the edge function and ai_reserve_note_draft).
+    if (isDischarged(person)) throw new Error(AI_DRAFT_MESSAGES.discharged);
+    const db = this.store.db;
+    const program = db.ispPrograms.find(
+      (row) => row.id === input.programId && row.agencyId === session.agencyId && row.individualId === input.individualId,
+    );
+    if (!program || !ispProgramVisibleToStaff(program)) {
+      throw new Error("Notes can only be drafted against an approved ISP program.");
+    }
+    const tasks = db.ispProgramTasks
+      .filter((task) => task.programId === program.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        instructions: task.instructions,
+        measureTarget: task.measureTarget,
+        levels: (db.ispScoringMethods.find((m) => m.id === (task.scoringMethodId || program.scoringMethodId))?.levels ?? [])
+          .slice()
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((level) => ({ id: level.id, caption: level.caption })),
+      }));
+    const names = this.localDraftNames(session.agencyId, person);
+    const ctx: DraftContext = {
+      inputMode: input.inputMode,
+      inputText: input.inputText,
+      goal: program.goalService ?? "",
+      tasks,
+      pronoun: pronounFromSexCode(person.profile?.sex),
+      names,
+    };
+    const plan = planDraft(ctx);
+    const result = verifyDraft(deterministicRawDraft(plan), plan, ctx);
+    const row: LocalAiNoteDraft = {
+      id: `aid-${crypto.randomUUID().slice(0, 8)}`,
+      agencyId: session.agencyId,
+      individualId: person.id,
+      programId: program.id,
+      staffUserId: session.userId,
+      status: "drafted",
+      inputMode: input.inputMode,
+      result,
+      createdAt: new Date().toISOString(),
+      noteId: null,
+      usedAt: null,
+      finalSummary: null,
+    };
+    db.aiNoteDrafts = [...(db.aiNoteDrafts ?? []), row];
+    return { ...result, draftId: row.id, model: LOCAL_DEMO_MODEL };
+  }
+
+  /**
+   * The drafting scrubber's name list (mirrors collectNames in the
+   * draft-shift-note edge function): this person and their cover page, every
+   * other individual of the agency with their goes-by name (same house →
+   * roommate, else peer), and every staff member.
+   */
+  private localDraftNames(agencyId: string, person: (typeof this.store.db.individuals)[number]): NameEntry[] {
+    const db = this.store.db;
+    const roleFor = (row: (typeof db.individuals)[number]) =>
+      row.id === person.id ? ("individual" as const) : person.siteId && row.siteId === person.siteId ? ("roommate" as const) : ("peer" as const);
+    return [
+      { name: person.fullName, role: "individual" as const },
+      ...(person.profile?.goesBy ? [{ name: person.profile.goesBy, role: "individual" as const }] : []),
+      ...(person.profile?.guardians ?? []).map((g) => ({ name: g.name, role: "family" as const })),
+      ...(person.profile?.serviceCoordinator ? [{ name: person.profile.serviceCoordinator, role: "contact" as const }] : []),
+      ...(person.profile?.providerContacts ?? []).map((c) => ({ name: c.name, role: "contact" as const })),
+      ...db.individuals
+        .filter((row) => row.agencyId === agencyId && row.id !== person.id)
+        .flatMap((row) => [
+          { name: row.fullName, role: roleFor(row) },
+          ...(row.profile?.goesBy ? [{ name: row.profile.goesBy, role: roleFor(row) }] : []),
+        ]),
+      ...db.memberships
+        .filter((m) => m.agencyId === agencyId)
+        .map((m) => ({ name: db.profiles.find((p) => p.id === m.userId)?.fullName ?? "", role: "staff" as const })),
+    ].filter((n) => n.name);
+  }
+
+  async checkNoteNames(input: NoteNameCheckInput): Promise<NameRole[]> {
+    const session = assertSession(this.store);
+    if (!canEnterShiftNotes(session.roleKey)) return [];
+    const person = accessibleIndividual(this.store, session, input.individualId);
+    return findNames(input.text.slice(0, 8000), this.localDraftNames(session.agencyId, person));
   }
 
   async operatorSetPlatformAi(defaultModel: string): Promise<void> {

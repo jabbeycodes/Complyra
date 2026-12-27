@@ -272,7 +272,7 @@
   color: var(--tl-ink);
   white-space: nowrap;
 }
-/* T746: one line per medication, with its dose, route and directions. */
+/* T746, T757: each medication with its labelled dose, route and directions. */
 .msh-tl-meds {
   display: grid;
   gap: 6px;
@@ -293,12 +293,24 @@
   border-color: transparent;
   color: var(--color-status-good);
 }
-.msh-mar .msh-med-facts {
+.msh-tl-time small {
   display: block;
+  font: 500 0.95rem var(--font-body);
+  letter-spacing: normal;
+}
+/* A narrow card: the label column is only as wide as "Directions". */
+.msh-tl-med .med-fact {
+  grid-template-columns: 5.4em minmax(0, 1fr);
+}
+/* On the green cards the facts take the card's own ink. */
+.msh-tl-item.is-due .msh-tl-med :is(.med-fact-label, .med-fact-value),
+.msh-tl-med.is-recorded :is(.med-fact-label, .med-fact-value) {
+  color: inherit;
+}
+.msh-mar .msh-med-row .med-facts {
+  margin-block: 4px;
   font-size: 0.95rem;
   line-height: 1.35;
-  color: var(--color-ink);
-  overflow-wrap: anywhere;
 }
 .msh-tl-summary {
   color: var(--color-muted);

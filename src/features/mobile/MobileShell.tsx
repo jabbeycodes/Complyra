@@ -1,3 +1,4 @@
+import { initials, plainText } from "../../data/plainText";
 import { APPOINTMENTS_TAB_ID } from "../sectionLinks";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import {
   Bell,
   Briefcase,
   CalendarDays,
+  Check,
   ChevronDown,
   ClipboardList,
   Clock,
@@ -22,6 +24,8 @@ import {
   PenLine,
   Search,
   IdCard,
+  Settings as SettingsIcon,
+  TriangleAlert,
   Users,
   Wallet,
   Zap,
@@ -37,7 +41,6 @@ import type { PersonalWorkItem } from "../../data/dashboard";
 import { pageVisible, roleLabel } from "../../data/status";
 import { sitesVisibleTo } from "../../data/dashboard";
 import {
-  groupNotifications,
   isUnread,
   notificationCategory,
   notificationCategoryCounts,
@@ -45,8 +48,8 @@ import {
   type NotificationCategory,
 } from "../notifications/notify";
 import { AppSelect } from "../../components/AppSelect";
-import { routeHash } from "../../navigation/routes";
-import { scheduleAddress } from "./desktopSwitch";
+import { parseRouteHash, routeHash } from "../../navigation/routes";
+import { PAGE_OVER_SHELL, scheduleAddress } from "./desktopSwitch";
 import type { WorkspaceNotifications } from "../notifications/useWorkspaceNotifications";
 import { checklistsTilePage, mobileTiles, type MobileTile, type MobileTileId } from "./tiles";
 import {
@@ -55,6 +58,7 @@ import {
   currentTileFor,
   moreSheetTiles,
   shellBottomNavVisible,
+  startsWithoutHome,
   type BottomNavId,
 } from "./bottomNav";
 import BottomNavPill from "./BottomNavPill";
@@ -68,9 +72,12 @@ import {
   queueItemsForHome,
   type TrackingCategoryId,
 } from "./today";
-import { centralNowHhmm, formatCentralTime } from "./mar";
+import { centralNowHhmm } from "./mar";
 import { startAtTop } from "../../navigation/scrollPlace";
 import { taskHouseSuffix } from "./taskText";
+import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
+import { homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
+import { canSeeMeds } from "../../data/chart";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
@@ -79,8 +86,10 @@ import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
+import MobileEventReports from "./MobileEventReports";
+import MobileHomePicker from "./MobileHomePicker";
 import MobileMessages from "./MobileMessages";
-import { eventReportNoticeId, messageNoticeThreadId } from "../notifications/notify";
+import { eventReportNoticeId, messageNoticeThreadId, notificationDestination } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
 import MobileScheduling, { MobileYourShiftDetail } from "./MobileScheduling";
 import { useYourShift } from "./useYourShift";
@@ -91,6 +100,8 @@ import MobileCarePlans from "./MobileCarePlans";
 import MobileConsents from "./MobileConsents";
 import MobileLifeEvents from "./MobileLifeEvents";
 import MobileHub, { type HubSection } from "./MobileHub";
+import MobileTimeClock from "./MobileTimeClock";
+import { createHrStore } from "../../data/hrStore";
 import MobileReports from "./MobileReports";
 import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
@@ -104,7 +115,7 @@ import MobileOpenPriorities, { openPrioritiesForHome } from "./MobileOpenPriorit
 import type { Requirement } from "../../domain";
 import "./mobile.css";
 import { roleDashboardKind } from "../../data/dashboard";
-import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
+import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements, individualsInScope } from "../../data/siteCapacity";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 
 export type ShellView =
@@ -114,6 +125,7 @@ export type ShellView =
   | "isp"
   | "health"
   | "quicklog"
+  | "eventreports"
   | "messages"
   | "scheduling"
   | "yourshift"
@@ -125,6 +137,7 @@ export type ShellView =
   | "consents"
   | "lifeevents"
   | "hub"
+  | "timeclock"
   | "reports"
   | "qa"
   | "notifications";
@@ -133,6 +146,7 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   ispData: ClipboardList,
   health: HeartPulse,
   quickLog: Zap,
+  eventReports: TriangleAlert,
   messages: MessageSquare,
   scheduling: CalendarDays,
   timeClock: Clock,
@@ -157,6 +171,7 @@ const VIEW_TITLES: Partial<Record<ShellView, string>> = {
   isp: "ISP Data",
   health: "Health",
   quicklog: "Quick log",
+  eventreports: "Event Reports",
   messages: "Messages",
   scheduling: "Scheduling",
   yourshift: "Your shift",
@@ -168,6 +183,7 @@ const VIEW_TITLES: Partial<Record<ShellView, string>> = {
   consents: "Consents",
   lifeevents: "Life events",
   hub: "My Hub",
+  timeclock: "Time clock",
   reports: "Report Library",
   qa: "QA Review",
   notifications: "Notifications",
@@ -181,13 +197,6 @@ const TONE_LABELS: Record<PersonalWorkItem["tone"], string> = {
 
 function siteStorageKey(userId: string) {
   return `complyrer.mobileSite.${userId}`;
-}
-
-function initialsOf(fullName: string) {
-  const parts = fullName.trim().split(/\s+/);
-  const first = parts[0]?.[0] ?? "";
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return `${first}${last}`.toUpperCase();
 }
 
 /**
@@ -209,11 +218,11 @@ export default function MobileShell({
   queueItems,
   priorities = [],
   notifications,
+  messageUnread = 0,
   onSignOut,
   onDesktopView,
   nav,
   startView,
-  startHubSection,
   messageThreadId = null,
   messagesRouted = false,
   homeHash,
@@ -237,6 +246,8 @@ export default function MobileShell({
    * the phone list and badge cannot drift from the desktop's.
    */
   notifications: WorkspaceNotifications;
+  /** T784: unread messages (App's one useMessageUnread), for the badges. */
+  messageUnread?: number;
   onSignOut: () => void;
   /**
    * Switch to the desktop layout, preserving the current screen and
@@ -249,12 +260,11 @@ export default function MobileShell({
    * Where the platform bottom navigation (on the desktop-layout pages)
    * asked the shell to open. Read once at mount — the shell remounts on
    * every return from a deep-linked page, so a fresh intent always lands
-   * on a fresh mount. The home picker still wins when a multi-home user
-   * has no remembered home: nothing is scoped until a home is picked.
+   * on a fresh mount. A house-scoped screen asks for its own home when none
+   * is picked; for the rest, the home picker still comes first for a
+   * multi-home user with no remembered home.
    */
   startView?: ShellView;
-  /** Which part of My Hub to open on, when startView is the hub. */
-  startHubSection?: HubSection;
   /**
    * T592/T618: the conversation the address names (#/messages/<id>), from
    * App's single route state; null = the inbox list. The phone inbox and
@@ -307,16 +317,45 @@ export default function MobileShell({
   // the home picker does not stand in front of a conversation.
   // T653: Scheduling has its own house picker, so a link to it opens it.
   const openOnSchedule = scheduleRouted && pageVisible(session, "Scheduling");
+  const tiles = useMemo(
+    () =>
+      mobileTiles({
+        roleKey: session.roleKey,
+        permissions: session.permissions,
+        canPage: (page) => pageVisible(session, page),
+      }),
+    [session],
+  );
+  // T658: the screen the address names (#/health, #/time-clock, …), when
+  // this person's own tiles offer it. Read from the address itself, so a
+  // link, a reload, a new tab and Back all open the same screen.
+  const viewer = { tiles: tiles.map((tile) => tile.id), canSeeMeds: canSeeMeds(session.roleKey) };
+  const readRoutedView = (): ShellView | null => {
+    const named = parseRouteHash(window.location.hash)?.shellView;
+    return named && phoneViewAllowed(named, viewer) ? (named as ShellView) : null;
+  };
+  const readRoutedViewRef = useRef(readRoutedView);
+  readRoutedViewRef.current = readRoutedView;
+  // A house-scoped screen opened from a full page's More sheet, or restored
+  // by a reload or Back, asks for its home itself like a linked one does.
+  const startAsks =
+    startView && homeAskFor(startView) && phoneViewOffered(startView, viewer) ? startView : null;
   const [view, setView] = useState<ShellView>(() =>
-    messagesRouted
+    // Asked for by a full page's bar or More, a reload or Back, with no
+    // address naming another screen: one that is not about a home opens
+    // as it is, and the home picker does not stand in front of it.
+    startView && !messagesRouted && !openOnSchedule && !readRoutedView() && startsWithoutHome(startView, tiles)
+      ? startView
+      : messagesRouted
       ? "messages"
       : openOnSchedule
         ? "scheduling"
-        : (sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
-          ? "sites"
-          : (startView ?? "home"),
+        : (readRoutedView() ??
+          startAsks ??
+          ((sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
+            ? "sites"
+            : (startView ?? "home"))),
   );
-  const [siteQuery, setSiteQuery] = useState("");
   const [ispPersonId, setIspPersonId] = useState<string | null>(null);
   const [spendingPersonId, setSpendingPersonId] = useState<string | null>(
     null,
@@ -326,7 +365,7 @@ export default function MobileShell({
   const [chartPersonId, setChartPersonId] = useState<string | null>(null);
   // Where the next hub entry should land: the home compliance band
   // deep-links to My Compliance; the hub tile starts at the hub home.
-  const [hubStartSection, setHubStartSection] = useState<HubSection>(startHubSection ?? "home");
+  const [hubStartSection, setHubStartSection] = useState<HubSection>("home");
   const staffNames = useMemo(
     () => new Map(everyStaff(workspace).map((member) => [member.id, member.name])),
     [workspace],
@@ -347,15 +386,6 @@ export default function MobileShell({
   const [peopleSearchFocus, setPeopleSearchFocus] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  const tiles = useMemo(
-    () =>
-      mobileTiles({
-        roleKey: session.roleKey,
-        permissions: session.permissions,
-        canPage: (page) => pageVisible(session, page),
-      }),
-    [session],
-  );
   const navItems = useMemo(
     () =>
       bottomNavItems(tiles, { dashboard: pageVisible(session, "Dashboard") }),
@@ -371,6 +401,17 @@ export default function MobileShell({
           )
         : [],
     [workspace.individuals, scopedSite],
+  );
+  // T775: the people in this viewer's other homes, by the rule the desktop
+  // list uses, so a name search on the phone finds them too.
+  const peopleElsewhere = useMemo(
+    () =>
+      scopedSite
+        ? individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds).filter(
+            (person) => person.siteId !== scopedSite.id,
+          )
+        : [],
+    [workspace.individuals, workspace.assignedIndividualIds, sites, scopedSite],
   );
   // T538: discharged people whose last home is this one (archive readers only;
   // the workspace carries none for anyone else).
@@ -396,12 +437,18 @@ export default function MobileShell({
   // inbox (#/messages[/<id>]) or leaves it (back to the landing page), so
   // a reload, Back/Forward and a copied link name what is on screen.
   const viewFromHistory = useRef(false);
+  const firstScreen = useRef(true);
   const viewRef = useRef(view);
   viewRef.current = view;
   // T727: written before the new screen paints or scrolls. Written later, the
   // old entry was still current while the window went to the top, so Back
   // found "top" as the place the person had left.
   useLayoutEffect(() => {
+    // The screen the shell starts on belongs to the entry already there. A
+    // reload that starts on another one (Home, then the picker) used to add
+    // an entry, and Back had to be pressed twice.
+    const starting = firstScreen.current;
+    firstScreen.current = false;
     if (viewFromHistory.current) {
       viewFromHistory.current = false;
       return;
@@ -415,10 +462,10 @@ export default function MobileShell({
     });
     const sameAddress = address === undefined || address === window.location.hash;
     if (current !== view || !sameAddress) {
-      if (current === undefined) {
+      if (current === undefined || starting) {
         window.history.replaceState({ mobileView: view }, "", address);
       } else {
-        window.history.pushState({ mobileView: view }, "", address);
+        window.history.pushState({ mobileView: view, from: current }, "", address);
       }
     }
     if (view === "messages") onMessagesRouteRef.current?.(messageThreadRef.current);
@@ -439,6 +486,36 @@ export default function MobileShell({
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  // T658: a phone address pasted or followed while the shell is up. Its
+  // entry has no state yet (Back/Forward entries do, and onPop owns those).
+  useEffect(() => {
+    const onHash = () => {
+      const state = window.history.state as { mobileView?: string; [PAGE_OVER_SHELL]?: boolean } | null;
+      if (state?.mobileView || state?.[PAGE_OVER_SHELL]) return;
+      const hash = window.location.hash;
+      const named = parseRouteHash(hash)?.shellView;
+      if (!named && hash !== homeHashRef.current) return;
+      const next = readRoutedViewRef.current() ?? "home";
+      setMenuOpen(false);
+      if (next === viewRef.current) {
+        const address = next === "home" ? homeHashRef.current : hash;
+        window.history.replaceState({ mobileView: next }, "", address);
+      } else setView(next);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  // T658: "‹ Health" and "‹ My Hub" step back to the screen the person came
+  // from (like the system Back); reached by a link, they open the parent.
+  const goToParent = () => {
+    const parent = phoneParentOf(view);
+    const from = (window.history.state as { from?: string } | null)?.from;
+    if (parent !== "home" && from === parent) window.history.back();
+    else {
+      if (parent === "hub") setHubStartSection("home");
+      setView(parent);
+    }
+  };
   // T592: a message link pasted or followed while the shell is up (App
   // reads the address and names the Messages page) opens the inbox.
   useEffect(() => {
@@ -552,6 +629,12 @@ export default function MobileShell({
     </button>
   ) : null;
 
+  const clockStore = useMemo(
+    () => createHrStore({ agencyId: session.agencyId, userId: session.userId }),
+    [session.agencyId, session.userId],
+  );
+  const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
+
   // Houses the Scheduling board may show this viewer — the desktop
   // page's own scoping (an HM's houses; PM/admin every house).
   const schedSites = useMemo(
@@ -574,23 +657,18 @@ export default function MobileShell({
   const unreadCount = notifications.unread;
   const refreshNotifications = notifications.refresh;
   const markNotificationsRead = (ids: string[]) => notifications.markManyRead(ids);
+  // T652: one type at a time. T660: search and an unread filter over it.
   const [notifType, setNotifType] = useState<NotificationCategory | "all">("all");
   const notifTypeCounts = notificationCategoryCounts(notifRows);
-  const shownNotifs =
-    notifType === "all" || !notifTypeCounts.some((type) => type.id === notifType) ? notifRows : notifRows.filter((row) => notificationCategory(row.type) === notifType);
-  const notifGroups = groupNotifications(shownNotifs);
+  const typeFilter = notifTypeCounts.some((type) => type.id === notifType) ? notifType : "all";
+  const [noticeQuery, setNoticeQuery] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const shownNotices = filterNotices(
+    typeFilter === "all" ? notifRows : notifRows.filter((row) => notificationCategory(row.type) === typeFilter),
+    { query: noticeQuery, unreadOnly },
+  );
 
-  const filteredSites = useMemo(() => {
-    const q = siteQuery.trim().toLowerCase();
-    if (!q) return sites;
-    return sites.filter(
-      (site) =>
-        site.name.toLowerCase().includes(q) ||
-        session.agencyName.toLowerCase().includes(q),
-    );
-  }, [sites, siteQuery, session.agencyName]);
-
-  const pickSite = (id: string) => {
+  const rememberSite = (id: string) => {
     setSiteId(id);
     setSchedPickId(null);
     try {
@@ -598,8 +676,12 @@ export default function MobileShell({
     } catch {
       // Storage unavailable (private mode) — the pick still applies.
     }
+  };
+  const pickSite = (id: string) => {
+    rememberSite(id);
     setView("home");
   };
+  const homeAsk = scopedSite ? null : homeAskFor(view);
 
   const openTile = (id: MobileTileId) => {
     switch (id) {
@@ -613,6 +695,9 @@ export default function MobileShell({
         break;
       case "quickLog":
         setView("quicklog");
+        break;
+      case "eventReports":
+        setView("eventreports");
         break;
       case "messages":
         // PR #523 review: through the one address writer, so a tap while a
@@ -628,8 +713,8 @@ export default function MobileShell({
         // The Time Clock stays in the mobile experience (batches
         // 29–30: it used to leave the shell for the desktop Employee
         // Hub and land on My Schedule).
-        setHubStartSection("timeclock");
-        setView("hub");
+        // T658: its own screen, with its own address (#/time-clock).
+        setView("timeclock");
         break;
       case "myHub":
         setHubStartSection("home");
@@ -737,7 +822,7 @@ export default function MobileShell({
   );
 
   const greeting = greetingForHour(centralHour());
-  const firstName = session.fullName.split(" ")[0];
+  const firstName = plainText(session.fullName).split(" ")[0];
   const summaryParts: string[] = [];
   if (!tracking.loading && tracking.medsLeft !== null) {
     summaryParts.push(
@@ -760,7 +845,7 @@ export default function MobileShell({
   }
 
   return (
-    <div className={`msh-shell${view === "mar" ? " with-mar-tabs" : ""}`}>
+    <div className={`msh-shell${view === "mar" && scopedSite ? " with-mar-tabs" : ""}`}>
       <header className="msh-header">
         {/* The agency leads; Complyrer is the small mark beside it
             (founder, 2026-12-05). A logo usually carries the agency's
@@ -815,8 +900,8 @@ export default function MobileShell({
             <MobileAccountMenu
               open={menuOpen}
               onOpenChange={setMenuOpen}
-              fullName={session.fullName}
-              initials={initialsOf(session.fullName)}
+              fullName={plainText(session.fullName)}
+              initials={initials(session.fullName)}
               roleLine={`${roleLabel(session.roleKey, session.jobTitle)} · ${session.agencyName}`}
               canSwitchHome={sites.length > 1}
               onSwitchHome={() => setView("sites")}
@@ -835,9 +920,9 @@ export default function MobileShell({
           <button
             type="button"
             className="msh-text-button"
-            onClick={() => setView("home")}
+            onClick={goToParent}
           >
-            ‹ Home
+            {`‹ ${{ home: "Home", health: "Health", hub: "My Hub" }[phoneParentOf(view)]}`}
           </button>
           <strong>{VIEW_TITLES[view]}</strong>
         </div>
@@ -859,7 +944,7 @@ export default function MobileShell({
                   : "Nothing outstanding right now."}
               </p>
               <p className="msh-greeting-identity">
-                {session.fullName} ·{" "}
+                {plainText(session.fullName)} ·{" "}
                 {roleLabel(session.roleKey, session.jobTitle)} ·{" "}
                 {session.agencyName}
               </p>
@@ -898,7 +983,7 @@ export default function MobileShell({
 
             {/* T581: find a person straight from Home. Opens the
                 Individuals tab with the cursor in its name search. */}
-            {scopedSite && people.length > 1 && canReadPlacements(session) && (
+            {scopedSite && people.length + peopleElsewhere.length > 1 && canReadPlacements(session) && (
               <button
                 type="button"
                 className="msh-search msh-home-find"
@@ -944,6 +1029,9 @@ export default function MobileShell({
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}
+                onOpenControlledCount={() =>
+                  nav.openControlledCounts ? nav.openControlledCounts(scopedSite.id) : nav.openPage("Controlled counts")
+                }
                 yourShift={ownShiftStrip}
                 medWindowAfterMinutes={operatingRules.medWindowAfterMinutes}
                 complianceBand={
@@ -1018,6 +1106,12 @@ export default function MobileShell({
                     </span>
                     <strong>{tile.label}</strong>
                     <small>{tile.hint}</small>
+                    {tile.id === "messages" && messageUnread > 0 && (
+                      <span className="msh-badge">
+                        {unreadBadgeText(messageUnread)}
+                        <span className="sr-only"> unread</span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1030,45 +1124,12 @@ export default function MobileShell({
             <p className="msh-section-note">
               Everything in the mobile view is scoped to the home you pick.
             </p>
-            {sites.length > 6 && (
-              <label className="msh-search">
-                <Search size={18} aria-hidden="true" />
-                <input
-                  type="search"
-                  value={siteQuery}
-                  onChange={(event) => setSiteQuery(event.target.value)}
-                  placeholder="Search homes"
-                  aria-label="Search homes"
-                />
-              </label>
-            )}
-            <div className="msh-list">
-              {filteredSites.map((site) => (
-                <button
-                  key={site.id}
-                  type="button"
-                  className="msh-row"
-                  onClick={() => pickSite(site.id)}
-                >
-                  <span className="msh-tile-icon" aria-hidden="true">
-                    <House size={22} />
-                  </span>
-                  <span className="msh-row-main">
-                    <strong>{site.name}</strong>
-                    <small>
-                      {session.agencyName} · {site.program}
-                    </small>
-                    <small>{site.address}</small>
-                  </span>
-                  {scopedSite?.id === site.id && (
-                    <span className="msh-current">Current home</span>
-                  )}
-                </button>
-              ))}
-              {filteredSites.length === 0 && (
-                <p className="msh-empty">No homes match your search.</p>
-              )}
-            </div>
+            <MobileHomePicker
+              sites={sites}
+              agencyName={session.agencyName}
+              currentId={scopedSite?.id ?? null}
+              onPick={pickSite}
+            />
           </div>
         )}
 
@@ -1090,6 +1151,7 @@ export default function MobileShell({
             people={people}
             siteId={scopedSite.id}
             siteName={scopedSite.name}
+            site={scopedSite}
             initialPersonId={ispPersonId}
             onOpenChart={nav.openPersonChart}
             onFormActiveChange={setIspFormActive}
@@ -1106,6 +1168,11 @@ export default function MobileShell({
             onOpenSupplyForecast={
               pageVisible(session, "Supply forecast")
                 ? () => nav.openPage("Supply forecast")
+                : undefined
+            }
+            onOpenControlledCounts={
+              pageVisible(session, "Controlled counts")
+                ? () => nav.openPage("Controlled counts")
                 : undefined
             }
             onOpenSpending={(person) => {
@@ -1181,6 +1248,7 @@ export default function MobileShell({
             session={session}
             siteId={scopedSite.id}
             siteName={scopedSite.name}
+            site={scopedSite}
             people={people}
             drills={workspace.monthly.drills.filter(
               (drill) => drill.siteId === scopedSite.id,
@@ -1193,6 +1261,35 @@ export default function MobileShell({
               setView("spending");
             }}
           />
+        )}
+
+        {view === "eventreports" && scopedSite && (
+          <MobileEventReports
+            key={scopedSite.id}
+            api={api}
+            session={session}
+            siteId={scopedSite.id}
+            siteName={scopedSite.name}
+            people={people}
+          />
+        )}
+
+        {/* #604/#608 follow-up: a house-scoped screen asks for its home when
+            none is picked, so its address, its name and its row stay put. */}
+        {homeAsk && (
+          <div>
+            <h3 className="msh-pass-title">{homeAsk}</h3>
+            <MobileHomePicker
+              sites={sites}
+              agencyName={session.agencyName}
+              currentId={null}
+              onPick={(id) => {
+                rememberSite(id);
+                // The list may have been scrolled; the screen opens at its top.
+                startAtTop();
+              }}
+            />
+          </div>
         )}
 
         {view === "messages" && (
@@ -1220,7 +1317,7 @@ export default function MobileShell({
           <MobileScheduling
             api={api}
             session={session}
-            sites={schedSites.map((site) => ({ id: site.id, name: site.name }))}
+            sites={schedSites}
             staff={workspace.staff}
             siteId={schedSite?.id ?? null}
             onSiteChange={setSchedPickId}
@@ -1286,6 +1383,16 @@ export default function MobileShell({
             onOpenFullHub={() => nav.openPage("Employee Hub")}
             onOpenHubTab={nav.openHubTab}
             startSection={hubStartSection}
+            onOpenTimeClock={() => setView("timeclock")}
+          />
+        )}
+
+        {view === "timeclock" && (
+          <MobileTimeClock
+            store={clockStore}
+            session={session}
+            sites={workspace.sites}
+            phoneClockAllowed={phoneClockCheck}
           />
         )}
 
@@ -1335,10 +1442,11 @@ export default function MobileShell({
           </div>
         )}
 
-        {view === "people" && (
+        {view === "people" && scopedSite && (
           <>
             <MobilePeopleList
               people={people}
+              elsewhere={peopleElsewhere}
               onPick={(person) => nav.openPersonChart(person.name)}
               emptyText="No Individuals at this home."
               showCount
@@ -1366,7 +1474,9 @@ export default function MobileShell({
           <div>
             <div className="msh-notif-head">
               <p className="msh-section-note">
-                Reminders and updates for you at {session.agencyName}.
+                <strong className="msh-notif-count" role="status">{unreadLine(unreadCount)}</strong>
+                Reminders and updates for you at {session.agencyName}. The
+                list updates by itself.
               </p>
               {unreadCount > 0 && (
                 <button
@@ -1386,7 +1496,7 @@ export default function MobileShell({
               <label className="msh-field">
                 <span>Show</span>
                 <AppSelect
-                  value={notifType}
+                  value={typeFilter}
                   onChange={(next) => setNotifType(next as NotificationCategory | "all")}
                   ariaLabel="Show notification type"
                   options={[
@@ -1395,6 +1505,29 @@ export default function MobileShell({
                   ]}
                 />
               </label>
+            )}
+            {notifRows.length > 0 && (
+              <div className="msh-notif-tools">
+                <label className="msh-search">
+                  <Search size={18} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={noticeQuery}
+                    onChange={(event) => setNoticeQuery(event.target.value)}
+                    placeholder="Search"
+                    aria-label="Search notifications"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="msh-chip-button msh-notif-unread"
+                  aria-pressed={unreadOnly}
+                  onClick={() => setUnreadOnly((only) => !only)}
+                >
+                  {unreadOnly && <Check size={18} aria-hidden="true" />}
+                  Unread only
+                </button>
+              </div>
             )}
             <div className="msh-list">
               {notifications.error && (
@@ -1415,7 +1548,19 @@ export default function MobileShell({
               {notifRows.length === 0 && !notifications.loading && !notifications.error && (
                 <p className="msh-empty">You&rsquo;re all caught up.</p>
               )}
-              {notifGroups.map((group) => {
+              {notifRows.length > 0 && shownNotices.length === 0 && (
+                <p className="msh-empty" role="status">
+                  {noticeQuery.trim()
+                    ? "No notifications match your search."
+                    : typeFilter === "all" ? "Nothing unread." : "Nothing unread of this type."}
+                </p>
+              )}
+            </div>
+            {noticeDays(shownNotices).map((day) => (
+            <section key={day.label} className="msh-notif-day" aria-label={day.label}>
+              <h2>{day.label}</h2>
+              <div className="msh-list">
+              {day.groups.map((group) => {
                 const row = group.head;
                 const unreadIds = group.rows.filter(isUnread).map((member) => member.id);
                 const unread = unreadIds.length > 0;
@@ -1449,6 +1594,18 @@ export default function MobileShell({
                       } else if (row.type.startsWith("hr.open_shift")) {
                         if (nav.openHubTab) nav.openHubTab("open-shifts");
                         else nav.openPage("Employee Hub");
+                      } else if (row.type === "med.count_discrepancy") {
+                        const siteId = notificationDestination(row.deep_link)?.siteId;
+                        if (siteId && nav.openControlledCounts) nav.openControlledCounts(siteId);
+                        else nav.openPage("Controlled counts");
+                      } else if (row.type === "certificate.submitted") {
+                        nav.openPage("Certificates");
+                      } else if (row.type === "certificate.approved" || row.type === "certificate.rejected") {
+                        setHubStartSection("compliance");
+                        setView("hub");
+                      } else if (row.type === "document.requested") {
+                        setHubStartSection("binder");
+                        setView("hub");
                       } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);
@@ -1468,13 +1625,15 @@ export default function MobileShell({
                             ? `Unread · ${unreadIds.length} of ${group.rows.length} · `
                             : "Unread · "
                           : ""}
-                        {formatCentralTime(row.created_at)} Central
+                        {noticeTimeLabel(row.created_at)}
                       </small>
                     </span>
                   </button>
                 );
               })}
-            </div>
+              </div>
+            </section>
+            ))}
           </div>
         )}
       </main>
@@ -1484,6 +1643,7 @@ export default function MobileShell({
           items={navItems}
           activeId={activeNav}
           taskCount={queueItems.length}
+          messageCount={messageUnread}
           onSelect={goNav}
         />
       )}
@@ -1491,10 +1651,12 @@ export default function MobileShell({
       {sheetOpen && (
         <MoreSheet
           tiles={sheetTiles}
+          messageCount={messageUnread}
           currentTile={currentTile}
-          userName={session.fullName}
+          userName={plainText(session.fullName)}
           onTile={openTile}
           onSwitchHome={sites.length > 1 ? () => setView("sites") : undefined}
+          onSettings={pageVisible(session, "Settings") ? () => nav.openPage("Settings") : undefined}
           onDesktopView={() => onDesktopView({ view, siteId: scopedSite?.id ?? null })}
           onSignOut={onSignOut}
           onClose={() => setSheetOpen(false)}
@@ -1511,21 +1673,27 @@ export default function MobileShell({
  */
 export function MoreSheet({
   tiles,
+  messageCount = 0,
   currentTile,
   userName,
   onTile,
   onSwitchHome,
+  onSettings,
   onDesktopView,
   onSignOut,
   onClose,
 }: {
   tiles: MobileTile[];
+  /** Unread messages, said on the Messages row. */
+  messageCount?: number;
   /** The row for the screen underneath, marked "You are here". */
-  currentTile: MobileTileId | null;
+  currentTile: MobileTileId | "settings" | null;
   userName: string;
   onTile: (id: MobileTileId) => void;
   /** Absent when the person has only one home. */
   onSwitchHome?: () => void;
+  /** Absent when the person may not open Settings. */
+  onSettings?: () => void;
   onDesktopView: () => void;
   onSignOut: () => void;
   onClose: () => void;
@@ -1553,6 +1721,9 @@ export function MoreSheet({
               <span className="msh-row-main">
                 <strong>{tile.label}</strong>
                 <small>{tile.hint}</small>
+                {tile.id === "messages" && messageCount > 0 && (
+                  <span className="msh-msg-unread">Unread · {messageCount}</span>
+                )}
               </span>
               {tile.id === currentTile && <span className="msh-current">You are here</span>}
               <span className="msh-chevron" aria-hidden="true">
@@ -1572,6 +1743,27 @@ export function MoreSheet({
             </span>
           </button>
         )}
+        {/* T661: Settings was only behind the initials button. */}
+        {onSettings && (
+          <button
+            type="button"
+            className="msh-row"
+            aria-current={currentTile === "settings" ? "page" : undefined}
+            onClick={closeThen(onSettings)}
+          >
+            <span className="msh-tile-icon" aria-hidden="true">
+              <SettingsIcon size={22} />
+            </span>
+            <span className="msh-row-main">
+              <strong>Settings</strong>
+              <small>Your account and your agency&rsquo;s choices</small>
+            </span>
+            {currentTile === "settings" && <span className="msh-current">You are here</span>}
+            <span className="msh-chevron" aria-hidden="true">
+              ›
+            </span>
+          </button>
+        )}
         <button type="button" className="msh-row" onClick={closeThen(onDesktopView)}>
           <span className="msh-row-main">
             <strong>Desktop view</strong>
@@ -1581,7 +1773,10 @@ export function MoreSheet({
             ›
           </span>
         </button>
-        {/* T653: signing out was only behind the initials button. */}
+      </div>
+      {/* T653: signing out was only behind the initials button.
+          T778: and then a full scroll below the fold; it stays on screen. */}
+      <div className="msh-sheet-foot">
         <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
           <span className="msh-tile-icon" aria-hidden="true">
             <LogOut size={22} />

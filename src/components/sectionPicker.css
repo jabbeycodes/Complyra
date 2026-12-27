@@ -5,9 +5,10 @@
   min-width: 0;
   min-height: 56px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
   padding: 6px 8px 6px 16px;
   border: 0;
   border-radius: calc(var(--radius-card-lg) - 4px);
@@ -22,7 +23,10 @@
   outline-offset: 1px;
 }
 .section-picker-current {
-  min-width: 0;
+  /* T765: at least as wide as its longest word, so on a narrow phone
+     "Sections" moves to its own line before the name is cut. */
+  flex: 1 1 min-content;
+  min-width: min-content;
   display: flex;
   flex-direction: column;
   line-height: 1.2;
@@ -47,6 +51,53 @@
   background: var(--color-moss-deep);
   color: var(--band-ink);
   font: 700 0.9375rem var(--font-display);
+}
+/* T778: back to where the last jump left from. */
+.section-picker-back {
+  flex: none;
+  align-self: center;
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.section-picker-back:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.section-picker-back + .section-picker {
+  padding-left: 12px;
+}
+/* With Back beside it, a narrow phone keeps the bar on one row by showing the
+   list icon alone; the word stays for screen readers. */
+@media (max-width: 420px) {
+  .section-picker-back + .section-picker .section-picker-all {
+    padding: 0 14px;
+  }
+  .section-picker-back + .section-picker .section-picker-all span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* The list stops mid-row at the foot of the screen; a shade there says it goes
+   on. The cover scrolls with the rows and hides it at the end (as AppSelect;
+   the sheet's own title marks the top edge). */
+.section-picker-sheet {
+  background:
+    linear-gradient(transparent, var(--sand) 60%) bottom / 100% 56px no-repeat local,
+    linear-gradient(transparent, var(--color-h-39513320)) bottom / 100% 24px no-repeat,
+    var(--sand);
 }
 .section-picker-list {
   margin: 0;

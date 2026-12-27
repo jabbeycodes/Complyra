@@ -97,10 +97,11 @@ select is(pg_temp.bal('d6100000-0000-0000-0000-000000000001'), 0, 'Issuing reset
 select is((select count(*) from hr_staff_corrective_actions where staff_id='d6100000-0000-0000-0000-000000000001' and issuer_id='d6100000-0000-0000-0000-000000000003' and ack_state='pending'), 1::bigint, 'The staff member has a record to sign');
 select is((select count(*) from lateness_events where user_id='d6100000-0000-0000-0000-000000000001'), 5::bigint, 'History is kept');
 
--- Clock-in.
+-- Clock-in. The shift is seed data: a signed-in person would need a reason to
+-- write someone onto a shift that has ended.
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
 insert into hr_shifts (id,agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
  ('96100000-0000-0000-0000-000000000001','a6100000-0000-0000-0000-000000000001','c6100000-0000-0000-0000-000000000001','d6100000-0000-0000-0000-000000000002','Day','2026-09-10 13:00+00','2026-09-10 21:00+00','published','d6100000-0000-0000-0000-000000000003');
-select set_config('request.jwt.claims', '{"role":"anon"}', true);
 insert into hr_punches (id,agency_id,site_id,staff_id,kind,punched_at,source,created_by,verification_method) values
  ('86100000-0000-0000-0000-000000000001','a6100000-0000-0000-0000-000000000001','c6100000-0000-0000-0000-000000000001','d6100000-0000-0000-0000-000000000002','in','2026-09-10 13:20+00','kiosk','d6100000-0000-0000-0000-000000000002','kiosk_pin');
 select is(pg_temp.bal('d6100000-0000-0000-0000-000000000002'), 1, 'Clocking in 20 minutes late costs a point');

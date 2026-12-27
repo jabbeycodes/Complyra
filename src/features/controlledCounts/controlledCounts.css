@@ -1,0 +1,181 @@
+/* Controlled counts. Tokens only. One column: the sheet is filled in standing
+ * at the med cabinet, usually on a phone. */
+.cc-page {
+  display: grid;
+  gap: 16px;
+  max-width: 46rem;
+}
+.cc-home {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.cc-home select {
+  min-height: var(--tap-min);
+}
+.panel.cc-panel {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 20px;
+  border-radius: var(--radius-card-lg);
+}
+.cc-panel h2 {
+  margin: 0;
+  font: var(--display-weight) var(--text-display-sm) / var(--leading-display) var(--font-display);
+  color: var(--color-ink);
+}
+.cc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.cc-chip svg {
+  flex: none;
+}
+.cc-chip.is-good {
+  color: var(--color-status-good);
+  background: var(--color-status-good-bg);
+}
+.cc-chip.is-due {
+  color: var(--color-status-due);
+  background: var(--color-status-due-bg);
+}
+.cc-chip.is-overdue {
+  color: var(--color-status-missing);
+  background: var(--color-status-missing-bg);
+}
+.cc-sheet {
+  display: grid;
+  gap: 16px;
+}
+.cc-lines,
+.cc-missed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cc-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 14px 0;
+}
+.cc-line + .cc-line,
+.cc-off + .cc-off,
+.cc-missed li + li,
+.cc-recent + .cc-recent {
+  border-top: 1px solid var(--color-line);
+}
+.cc-line small,
+.cc-off small,
+.cc-recent small {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 400;
+  color: var(--color-text-quiet);
+}
+.cc-line-figure {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cc-page .cc-count {
+  width: 6.5rem;
+  min-height: 52px;
+  text-align: center;
+  font: 700 1.25rem var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.cc-page [aria-invalid="true"] {
+  border-color: var(--color-status-missing);
+}
+.cc-result,
+.cc-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cc-result:empty {
+  display: none;
+}
+.cc-explain {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+}
+.cc-explain label {
+  display: grid;
+  gap: 8px;
+}
+.cc-explain textarea {
+  width: 100%;
+  min-height: 72px;
+  font-size: 1rem;
+}
+.cc-off {
+  display: grid;
+  gap: 8px;
+  padding: 14px 0;
+}
+.cc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cc-page .button {
+  min-height: var(--tap-min);
+}
+.cc-missed li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+  padding: 12px 0;
+}
+.cc-recent summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  min-height: 60px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .cc-line-figure {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  .panel.cc-panel {
+    padding: 16px;
+  }
+  .cc-actions .button {
+    flex: 1 1 100%;
+  }
+}
+/* On the chart, beside the script line: same size and weight. */
+.cc-counted {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0;
+  font-weight: 500;
+}
+.cc-counted svg {
+  flex: none;
+  margin-top: 0.25em;
+}

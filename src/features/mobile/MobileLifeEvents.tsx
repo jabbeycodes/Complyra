@@ -12,6 +12,7 @@ import { PersonHeader } from "./MobileMar";
 import MobileSheet from "./MobileSheet";
 import { groupLifeEventsByYear } from "./chartSections";
 import { useRecordChartView } from "../useRecordChartView";
+import { formatIsoDay } from "./mar";
 import type { WorkspaceIndividual } from "./types";
 
 /**
@@ -100,7 +101,7 @@ export default function MobileLifeEvents({
                 <span className="msh-row-main">
                   <strong>{row.title}</strong>
                   <small className="msh-status-text">
-                    {row.categoryLabel} · {row.eventDate}
+                    {row.categoryLabel} · {formatIsoDay(row.eventDate)}
                     {row.voided ? " · Voided" : ""}
                   </small>
                   {row.note && <small>{row.note}</small>}

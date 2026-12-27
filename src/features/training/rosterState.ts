@@ -1,6 +1,28 @@
 import type { StaffClearanceRow } from "../../data/types";
 
 /**
+ * T773: the two training readiness sentences. The Training page counts staff
+ * cleared at every house they work in; a house's Training tab counts who is
+ * ready at that house. Both count each person once, checklist or not.
+ */
+export function clearedLine(cleared: number, total: number): string {
+  return `${cleared} of ${total} staff ${cleared === 1 ? "is" : "are"} cleared to work in-ratio.`;
+}
+
+export function siteReadyLine(
+  { ready, withChecklist, unread, total }: { ready: number; withChecklist: number; unread: number; total: number },
+  siteName: string,
+): string {
+  if (total === 0) return `No staff work at ${siteName} yet.`;
+  const without = total - withChecklist - unread;
+  return [
+    `${ready} of ${total} staff ${ready === 1 ? "is" : "are"} ready to work in-ratio at ${siteName}.`,
+    without > 0 ? `${without} ${without === 1 ? "has" : "have"} no in-home checklist here yet.` : "",
+    unread > 0 ? `${unread} training ${unread === 1 ? "record" : "records"} could not be read.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+/**
  * Wave 7S (simulation batches 75/76 + batch 103 / Pass 7 roll-up): the
  * Training page's clearance verdict is derived from the staff roster
  * through this one selector, so no surface can print a verdict the

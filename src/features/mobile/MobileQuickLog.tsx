@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Car,
   ClipboardList,
@@ -174,6 +174,7 @@ export default function MobileQuickLog({
   session,
   siteId,
   siteName,
+  site,
   people,
   drills,
   onOpenChart,
@@ -185,10 +186,11 @@ export default function MobileQuickLog({
   session: SessionUser;
   siteId: string;
   siteName: string;
+  site?: ComponentProps<typeof MobileIsp>["site"];
   people: WorkspaceIndividual[];
   /** The current home's scheduled drill rows (workspace monthly data). */
   drills: EmergencyDrill[];
-  onOpenChart: (name: string) => void;
+  onOpenChart: (name: string, sectionId?: string) => void;
   /** The Health flow's Medications row deep-links to the MAR. */
   onOpenMedications: () => void;
   /** The full mobile House Card view (Today / This month / print). */
@@ -379,6 +381,7 @@ export default function MobileQuickLog({
           people={people}
           siteId={siteId}
           siteName={siteName}
+          site={site}
           onOpenChart={onOpenChart}
           onBack={() => setScreen("chooser")}
           backLabel="Quick log"

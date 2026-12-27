@@ -1,3 +1,4 @@
+import { agencyDay } from "../data/agencyDay";
 import ReadinessDonut from "../features/personalCompliance/ReadinessDonut";
 import { complianceScoreSlices, dmhReadinessSlices } from "./scoreSlices";
 import { Modal } from "../components";
@@ -104,6 +105,7 @@ export interface CommandCenterData {
   readinessSources?: ReadinessSources;
   /** Missed shift notes as named facts for the attention feed (batch 9). */
   missingShiftNotes?: import("../data/attentionFeed").MissingShiftNoteFact[];
+  controlledCounts?: import("../data/attentionFeed").AttentionInput["controlledCounts"];
   medications?: MedInventoryView[];
   planStacks?: WorkspaceView["planStacks"];
   rightsPackets?: import("../data/rightsPackets").RightsPacket[];
@@ -424,9 +426,9 @@ export function CommandCenterView({
           id: status.packet.id,
           individualName: person.name,
           siteName: person.site,
-          dueOn: status.packet.createdAt.slice(0, 10),
+          dueOn: agencyDay(status.packet.createdAt),
           unsigned: true,
-          detail: `Not yet signed — awaiting signature since ${status.packet.createdAt.slice(0, 10)}`,
+          detail: `Not yet signed — awaiting signature since ${agencyDay(status.packet.createdAt)}`,
         }];
       }),
     }),
@@ -441,8 +443,9 @@ export function CommandCenterView({
         riskContext,
         timelineFacts,
         missingShiftNotes: data.missingShiftNotes ?? [],
+        controlledCounts: data.controlledCounts,
       }),
-    [riskContext, timelineFacts, data.missingShiftNotes],
+    [riskContext, timelineFacts, data.missingShiftNotes, data.controlledCounts],
   );
 
   /* ---------------- DMH readiness (honest evidence) ---------------- */
@@ -500,7 +503,7 @@ export function CommandCenterView({
       checklists: checklists.map((list) => ({
         siteName: siteNameById.get(list.siteId) ?? "Unknown site",
         checklistTitle: "Weekly checklist",
-        dueOn: list.dueAt ? list.dueAt.slice(0, 10) : todayIso(),
+        dueOn: list.dueAt ? agencyDay(list.dueAt) : todayIso(),
         submitted: list.status === "submitted",
       })),
     });
@@ -990,7 +993,7 @@ export function CommandCenterView({
                   r={4}
                   className="cc-chart-dot"
                 >
-                  <title>{`${snap.computedAt.slice(0, 10)}: ${snap.score}`}</title>
+                  <title>{`${agencyDay(snap.computedAt)}: ${snap.score}`}</title>
                 </circle>
               ))}
             </svg>
@@ -1106,6 +1109,7 @@ export default function CommandCenter() {
               staffName: item.shift!.staffName,
             })),
         );
+      if (dueItemGroups.some((group) => group.controlledCountUnavailable)) unavailable.push("Controlled counts");
       if (request !== loadSequence.current) return;
       setData({
         actions: sortCorrectiveActions(actions, new Date()),
@@ -1122,6 +1126,13 @@ export default function CommandCenter() {
         planStacks: workspace?.planStacks ?? [],
         rightsPackets,
         missingShiftNotes,
+        controlledCounts: dueItemGroups.flatMap((group, index) =>
+          group.items
+            .filter((item) => item.kind === "controlled_count" && item.severity === "overdue")
+            .map((item) => ({
+              item, siteId: workspace?.sites[index]?.id ?? "", siteName: workspace?.sites[index]?.name ?? "",
+            })),
+        ),
         physicianOrderLetters,
         readinessSources,
       });
