@@ -4,7 +4,7 @@
  * A tile renders ONLY when the signed-in role can actually use the surface
  * behind it; gates reuse the same helpers the desktop app uses, so the grid
  * can never offer a door the API would refuse. Tiles whose module does not
- * exist on main (Event Reports, Time Off) are deliberately absent rather
+ * exist on main (Time Off) are deliberately absent rather
  * than dead links.
  *
  * There is deliberately no separate "Shift Notes" tile: in ComplyRer's
@@ -26,6 +26,7 @@ export type MobileTileId =
   | "ispData"
   | "health"
   | "quickLog"
+  | "eventReports"
   | "messages"
   | "scheduling"
   | "timeClock"
@@ -39,7 +40,9 @@ export type MobileTileId =
   | "reports"
   | "documents"
   | "binderBoard"
-  | "qaReview";
+  | "qaReview"
+  | "pcspReviews"
+  | "signatureSheets";
 
 export interface MobileTile {
   id: MobileTileId;
@@ -97,6 +100,14 @@ const TILE_DEFS: {
     label: "Quick log",
     hint: "Menu, mileage, drills & incidents",
     visible: (ctx) => fieldLogAccess(ctx.roleKey, ctx.permissions).any,
+  },
+  {
+    // T789: event reports were only inside Quick log. Same gate as the
+    // desktop's Event reports tab and page (canViewGerReports).
+    id: "eventReports",
+    label: "Event Reports",
+    hint: "Incident reports for this home",
+    visible: (ctx) => ctx.canPage("Event report"),
   },
   {
     // MESSAGES: staff-to-staff conversations. The gate restates
@@ -234,6 +245,20 @@ const TILE_DEFS: {
     label: "QA Review",
     hint: "Quarterly audits for this home",
     visible: (ctx) => ctx.canPage("QA Review"),
+  },
+  {
+    // F-541-1: the two PCSP pages had no door on a phone. Each follows its
+    // own desktop page gate (documents.review; sign_own / manage / audit).
+    id: "pcspReviews",
+    label: "PCSP reviews",
+    hint: "Check what was read from an uploaded plan",
+    visible: (ctx) => ctx.canPage("Extraction review"),
+  },
+  {
+    id: "signatureSheets",
+    label: "Signature sheets",
+    hint: "Read a PCSP, sign it, see who has signed",
+    visible: (ctx) => ctx.canPage("Acknowledgments"),
   },
 ];
 

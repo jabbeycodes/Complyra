@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   SegmentedControl,
   SegmentedControlIndicator,
@@ -26,11 +26,17 @@ import {
   canRecordDelivery,
 } from "../../data/chart";
 import { hhmmToMinutes } from "../../data/dueItems";
-import { deliveryHistoryLabel } from "../../data/medInventory";
+import {
+  countUnknownNote,
+  deliveryHistoryLabel,
+  expectedCountNow,
+  supplyCountdown,
+} from "../../data/medInventory";
+import { CountUnknownForm } from "../medInventory/CountUnknownForm";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../../data/medClearance";
 import { AppSelect } from "../../components/AppSelect";
 import { useMedAdminLockState } from "../medAdminLock";
-import { formatPillCount, medCountdown, type MedCountdown } from "./medcount";
+import { formatPillCount, type MedCountdown } from "./medcount";
 import MobilePeopleList, { PersonAvatar } from "./MobilePeopleList";
 import type { WorkspaceIndividual } from "./types";
 import { chartSectionId } from "../sectionLinks";
@@ -52,8 +58,8 @@ import {
   type MarPassMed,
 } from "./mar";
 import MarMonthGrid from "../MarMonthGrid";
-import { AllergyLine, MedFacts } from "../MedVerify";
-import { medFactsLine } from "../../data/medVerify";
+import { AllergyLine, MedFactLines, MedFacts } from "../MedVerify";
+import { startAtTop } from "../../navigation/scrollPlace";
 import { pairMarksWithExceptions } from "../../data/marMonth";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
@@ -233,6 +239,24 @@ function VerifyPanel({
       </h3>
       <MedFacts med={med} time={time} />
     </div>
+  );
+}
+
+/**
+ * T758: the open pass's heading. Opened from far down the list, or returned to
+ * from a dose form, the page keeps its scroll; the heading comes into view if
+ * the header or the navigation would cut it, and nothing moves otherwise.
+ */
+function PassTitle({ doseTime }: { doseTime: string }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  // Braces: current browsers return a promise here, which is not a cleanup.
+  useLayoutEffect(() => {
+    title.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  return (
+    <h3 className="msh-pass-title" ref={title}>
+      {formatDoseTime(doseTime)} pass
+    </h3>
   );
 }
 
@@ -446,7 +470,7 @@ function AdministerForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -522,6 +546,7 @@ function RefillCountForm({
   med,
   individualName,
   countdown,
+  expected,
   onDone,
   onCancel,
 }: {
@@ -529,6 +554,8 @@ function RefillCountForm({
   med: MedInventoryView;
   individualName: string;
   countdown: MedCountdown;
+  /** The figure a new count is checked against; kept while a count is unknown. */
+  expected: number | null;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -539,7 +566,6 @@ function RefillCountForm({
   const pills = Number(pillsText);
   // A count that disagrees with the countdown's expected on-hand figure
   // must carry an explanation — the API refuses it otherwise.
-  const expected = countdown.hasBaseline ? countdown.pillsLeft : null;
   const differs =
     expected !== null &&
     pillsText.trim() !== "" &&
@@ -572,7 +598,20 @@ function RefillCountForm({
     }
   };
 
+  const markUnknown = async (reason: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.markMedCountUnknown({ medicationId: med.medicationId, reason });
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
   return (
+    <>
     <form
       className="msh-form"
       onSubmit={(event) => {
@@ -595,6 +634,11 @@ function RefillCountForm({
           <dd>{countdown.countedLabel ?? "No count recorded yet"}</dd>
         </div>
       </dl>
+      {med.countUnknown && (
+        <p className="msh-section-note" role="note">
+          {countUnknownNote(med.countUnknown)}
+        </p>
+      )}
 
       <label className="msh-field">
         <span>Pills now on hand</span>
@@ -611,7 +655,7 @@ function RefillCountForm({
       </label>
       {expected !== null && (
         <p className="msh-section-note">
-          Expected on hand: {formatPillCount(expected)} pills
+          {countdown.hasBaseline ? "Expected" : "Last known"} on hand: {formatPillCount(expected)} pills
         </p>
       )}
       {differs && (
@@ -649,7 +693,7 @@ function RefillCountForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -658,6 +702,10 @@ function RefillCountForm({
         </button>
       </div>
     </form>
+    {!med.countUnknown && (
+      <CountUnknownForm phone onMark={(reason) => void markUnknown(reason)} />
+    )}
+    </>
   );
 }
 
@@ -733,7 +781,7 @@ function PrnDoseForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -797,6 +845,8 @@ export default function MobileMar({
   }, [personId, dateIso, tab, passTime]);
 
   const person = people.find((row) => row.id === personId) ?? null;
+  // T758: a person's page starts at its top, not where the list was scrolled.
+  useLayoutEffect(startAtTop, [personId]);
   // The agency's med-pass window places each pass on the timeline.
   const rules = useOperatingRules(session);
   const nowMinutes = hhmmToMinutes(centralNowHhmm());
@@ -862,7 +912,7 @@ export default function MobileMar({
   const countdowns = useMemo(() => {
     const map = new Map<string, MedCountdown>();
     for (const view of inventory) {
-      map.set(view.medicationId, medCountdown(view, marksRange, todayIso));
+      map.set(view.medicationId, supplyCountdown(view, marksRange, todayIso));
     }
     return map;
   }, [inventory, marksRange, todayIso]);
@@ -1089,7 +1139,9 @@ export default function MobileMar({
                       <span className="msh-tl-node" aria-hidden="true" />
                       <span className="msh-tl-body">
                         <span className="msh-tl-head">
-                          <span className="msh-tl-time">{formatDoseTime(pass.doseTime)}</span>
+                          <span className="msh-tl-time">
+                            <small>Scheduled time</small> {formatDoseTime(pass.doseTime)}
+                          </span>
                           <span className="msh-tl-state">{PASS_STATE_LABEL[state]}</span>
                         </span>
                         <span className="msh-tl-meds">
@@ -1098,10 +1150,8 @@ export default function MobileMar({
                               key={med.inventory.medicationId}
                               className={med.mark ? "msh-tl-med is-recorded" : "msh-tl-med"}
                             >
-                              <strong>
-                                {med.inventory.medicationName} {med.inventory.strength}
-                              </strong>
-                              <span>{medFactsLine(med.inventory)}</span>
+                              <strong>{med.inventory.medicationName}</strong>{" "}
+                              <MedFactLines med={med.inventory} />
                             </span>
                           ))}
                         </span>
@@ -1126,7 +1176,7 @@ export default function MobileMar({
           >
             ‹ All passes
           </button>
-          <h3 className="msh-pass-title">{formatDoseTime(activePass.doseTime)} pass</h3>
+          <PassTitle doseTime={activePass.doseTime} />
           <p className="msh-pass-summary">{passSummaryText(activePass)}</p>
           <div className="msh-list">
             {activePass.meds.map((med) => {
@@ -1157,10 +1207,11 @@ export default function MobileMar({
                       <Pill size={22} />
                     </span>
                     <span className="msh-row-main">
-                      <strong>
-                        {med.inventory.medicationName} {med.inventory.strength}
-                      </strong>
-                      <span className="msh-med-facts">{medFactsLine(med.inventory)}</span>
+                      <strong>{med.inventory.medicationName}</strong>
+                      <MedFactLines
+                        med={med.inventory}
+                        time={`${formatDoseTime(activePass.doseTime)} Central`}
+                      />
                       <small>{frequencyText(med.inventory.doseTimes)}</small>
                       <small className="msh-status-text">
                         {doseStatusText(med.mark)}
@@ -1246,8 +1297,9 @@ export default function MobileMar({
           individualName={person.name}
           countdown={
             countdowns.get(refillMed.medicationId) ??
-            medCountdown(refillMed, marksRange, todayIso)
+            supplyCountdown(refillMed, marksRange, todayIso)
           }
+          expected={expectedCountNow(refillMed, marksRange, todayIso)}
           onCancel={() => setRefillMed(null)}
           onDone={() => {
             setRefillMed(null);
@@ -1286,10 +1338,8 @@ export default function MobileMar({
                   <Pill size={22} />
                 </span>
                 <span className="msh-row-main">
-                  <strong>
-                    {item.medicationName} {item.strength}
-                  </strong>
-                  <span className="msh-med-facts">{medFactsLine(item)}</span>
+                  <strong>{item.medicationName}</strong>
+                  <MedFactLines med={item} />
                   <small>As needed (PRN)</small>
                   <small>
                     {item.prnDosesSinceDelivery} dose

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ComplyRerWordmark } from "../brand/ComplyrerBrand";
 import { CircleAlert, Clock, House, Mail, ShieldCheck } from "lucide-react";
+import { rememberedProviderCode, rememberProviderCode } from "./rememberedProvider";
 import PasswordField from "../components/PasswordField";
 import { useData } from "../data/DataProvider";
 import { DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "../data/seed";
@@ -19,7 +20,7 @@ export default function LoginScreen({
   prefill?: CreateAgencyResult | null;
 }) {
   const { signIn, api } = useData();
-  const [agencyCode, setAgencyCode] = useState(prefill?.agencyCode ?? "");
+  const [agencyCode, setAgencyCode] = useState(() => prefill?.agencyCode ?? rememberedProviderCode());
   const [username, setUsername] = useState(prefill?.username ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -80,6 +81,7 @@ export default function LoginScreen({
                   setRequested(true);
                 } else {
                   await signIn({ agencyCode, username, password });
+                  rememberProviderCode(agencyCode);
                 }
               } catch (err) {
                 setError((err as Error).message);
@@ -95,7 +97,7 @@ export default function LoginScreen({
                 autoComplete="organization"
                 value={agencyCode}
                 onChange={(e) => setAgencyCode(normalizeAgencyCode(e.target.value))}
-                placeholder="EVERGREEN-MO"
+                placeholder="Your agency’s code"
                 required
               />
             </label>

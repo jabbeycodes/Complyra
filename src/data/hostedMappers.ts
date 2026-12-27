@@ -1,3 +1,4 @@
+import { agencyDay } from "./agencyDay";
 import { normalizeReminders } from "./appointmentReminders";
 import type { Appointment } from "./appointments";
 import type {
@@ -224,7 +225,7 @@ export function mapChartFile(row: Row): ChartFile {
     renewalId: (row.renewal_id as string | null) ?? null,
     evidenceKind: (row.evidence_kind as string | null) ?? null,
     title: (row.title as string | null) ?? null,
-    uploadedOn: row.created_at ? str(row.created_at).slice(0, 10) : null,
+    uploadedOn: row.created_at ? agencyDay(str(row.created_at)) : null,
   };
 }
 
@@ -307,10 +308,14 @@ export function mapMedication(row: Row): Medication {
     strength: str(row.strength),
     kind: (row.kind as Medication["kind"]) ?? "scheduled",
     controlled: bool(row.controlled),
+    controlledSince: strOrNull(row.controlled_since),
     pillsPerDay: num(row.pills_per_day),
     remainingPills: num(row.remaining_pills),
     lastDeliveryOn: isoDate(row.last_delivery_on),
     lastCountdownOn: isoDate(row.last_countdown_on),
+    countUnknownAt: strOrNull(row.count_unknown_at),
+    countUnknownBy: strOrNull(row.count_unknown_by),
+    countUnknownReason: strOrNull(row.count_unknown_reason),
     sourceOrderId: strOrNull(row.source_order_id),
     prescriptionFileId: strOrNull(row.prescription_file_id),
     route: strOrNull(row.route),

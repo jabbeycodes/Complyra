@@ -31,7 +31,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock3, Plus, Send, Trash2 } from "lucide-react";
 import { Badge } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { useData } from "../../data/DataProvider";
+import { planForReadiness } from "../../data/planStaff";
 import {
   ISP_FREQUENCY_LABELS,
   ISP_SCALE_KEYS,
@@ -111,7 +113,7 @@ export default function IspConfigurationWorkspace({
   /** T135: called after a draft is discarded (the host closes / refreshes). */
   onDiscarded?: (message: string) => void;
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const canConfigure = Boolean(session && canConfigureIspData(session));
   const [view, setView] = useState<IspConfigurationView | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -127,6 +129,14 @@ export default function IspConfigurationWorkspace({
   const [revising, setRevising] = useState(startRevision);
   const [discarding, setDiscarding] = useState(false);
   const [discardReason, setDiscardReason] = useState("");
+  const returnFocus = useReturnFocus(busy);
+
+  function closeDiscard() {
+    // Once discarded there is no Discard button: the heading stands in.
+    returnFocus("isp-config-discard", "isp-config-heading");
+    setDiscarding(false);
+    setDiscardReason("");
+  }
 
   const load = useCallback(async () => {
     setError("");
@@ -276,8 +286,7 @@ export default function IspConfigurationWorkspace({
     setNotice("");
     try {
       await api.discardIspConfigurationDraft(programId, discardReason);
-      setDiscarding(false);
-      setDiscardReason("");
+      closeDiscard();
       setRevising(false);
       await load();
       setNotice(done);
@@ -293,7 +302,7 @@ export default function IspConfigurationWorkspace({
   return (
     <section className="panel isp-config" style={{ marginTop: 16 }} aria-labelledby="isp-config-heading">
       <div className="panel-heading">
-        <h2 id="isp-config-heading">{title}</h2>
+        <h2 id="isp-config-heading" tabIndex={-1}>{title}</h2>
         <p>
           The draft ISP data staff will write notes against. Edit anything, then publish.
         </p>
@@ -429,6 +438,7 @@ export default function IspConfigurationWorkspace({
               )}
               {view.isDraft && (
                 <button
+                  id="isp-config-discard"
                   type="button"
                   className="button"
                   disabled={busy}
@@ -443,13 +453,12 @@ export default function IspConfigurationWorkspace({
             </div>
           )}
           {editable && view.isDraft && discarding && (
-            <form
+            <OrderForm
               className="renewal-upload med-discard-confirm isp-config-pad"
-              aria-label={view.published ? "Discard the draft revision" : "Discard the draft ISP data"}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void discard();
-              }}
+              label={view.published ? "Discard the draft revision" : "Discard the draft ISP data"}
+              busy={busy}
+              onSubmit={() => void discard()}
+              onClose={closeDiscard}
             >
               <p className="med-discard-question">
                 <Trash2 size={16} aria-hidden="true" />
@@ -476,15 +485,12 @@ export default function IspConfigurationWorkspace({
                 <button
                   className="button"
                   type="button"
-                  onClick={() => {
-                    setDiscarding(false);
-                    setDiscardReason("");
-                  }}
+                  onClick={closeDiscard}
                 >
                   Keep draft
                 </button>
               </div>
-            </form>
+            </OrderForm>
           )}
           {view.isDraft && !canConfigure && (
             <p className="doc-hint isp-config-pad">
@@ -494,7 +500,12 @@ export default function IspConfigurationWorkspace({
 
           {/* T135: readiness follows the live published version, also while a revision is open. */}
           {(view.published || !view.isDraft) && (
-            <IspReadinessPanel api={api} programId={view.published?.id ?? view.program.id} version={version} />
+            <IspReadinessPanel
+              api={api}
+              programId={view.published?.id ?? view.program.id}
+              version={version}
+              planSignatures={planForReadiness(workspace, view.program.individualId)}
+            />
           )}
         </>
       )}
@@ -514,6 +525,14 @@ export default function IspConfigurationWorkspace({
   );
 }
 
+/** What a task's link is called in each section; staff see the same word. */
+const BELONGS_TO: Record<DraftTask["section"], { label: string; hint: string }> = {
+  outcome: { label: "Goal or outcome", hint: "What this task works toward" },
+  protocol: { label: "Protocol", hint: "The protocol this step is from" },
+  behavior: { label: "Behavior", hint: "The behavior being tracked" },
+  standing_order: { label: "Order", hint: "The order this task is from" },
+};
+
 function TaskRow({
   task,
   editable,
@@ -532,9 +551,13 @@ function TaskRow({
     return (
       <div className="isp-config-task" data-readonly="true">
         <div className="isp-config-task-title">
-          {task.groupTitle && <span className="doc-hint">{task.groupTitle} · </span>}
           <strong>{task.title}</strong>
         </div>
+        <p className="doc-hint">
+          {task.groupTitle.trim()
+            ? `${BELONGS_TO[task.section].label}: ${task.groupTitle}`
+            : "No goal recorded for this task"}
+        </p>
         <p className="doc-hint">
           {ISP_SCALES[task.scaleKey].name} · {ISP_FREQUENCY_LABELS[task.frequency]}
           {task.measureTarget ? ` · Target: ${task.measureTarget}` : ""}
@@ -549,11 +572,11 @@ function TaskRow({
       <legend className="sr-only">{label}</legend>
       <div className="isp-config-task-grid">
         <label>
-          Belongs to
+          {BELONGS_TO[task.section].label}
           <input
             value={task.groupTitle}
             onChange={(e) => onPatch({ groupTitle: e.target.value })}
-            placeholder="Outcome, protocol or behavior"
+            placeholder={BELONGS_TO[task.section].hint}
           />
         </label>
         <label className="isp-config-span">

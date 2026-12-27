@@ -83,7 +83,9 @@ test("assigned staff see required docs as a list with the PCSP first", async () 
   assert.equal(offDelegation?.item.enabled, false);
 });
 
-test("staff sign each required document then submit the packet", async () => {
+test("staff sign each required document then submit the packet", async (t) => {
+  // Before the seeded plan ends on 2027-01-14 and closes for signature.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   const client = api();
   const dsp = await client.signIn({
     agencyCode: DEMO_AGENCY_CODE,

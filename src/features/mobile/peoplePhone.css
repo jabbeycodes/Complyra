@@ -110,6 +110,22 @@
   color: var(--color-muted);
 }
 
+/* T775: people who live in the viewer's other homes. */
+.msh-people-elsewhere {
+  margin-top: 16px;
+}
+.msh-people-elsewhere h2 {
+  margin: 0 2px 10px;
+  font: 700 1rem var(--font-display);
+  color: var(--color-ink);
+}
+.msh-people-more {
+  margin: 14px 2px 0;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--color-ink-2);
+}
+
 /* T538: discharged people of this home, under the active list. */
 .msh-discharged {
   display: grid;

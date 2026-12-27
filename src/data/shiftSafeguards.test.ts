@@ -11,7 +11,6 @@ import {
   acknowledgementLine,
   dueReminderKinds,
   findShiftOverlaps,
-  notesWithOverlapReason,
   notesWithPublishOverride,
   overlapMessage,
   planShiftNotices,
@@ -19,6 +18,7 @@ import {
   safeShiftDefaultDate,
   shiftChangeKind,
   shiftDeepLink,
+  shiftHasEnded,
   shiftIdFromLink,
   shiftWhen,
   weekPublishLine,
@@ -69,13 +69,16 @@ test("T585: an overlapping shift for the same person is found at any house; draf
   assert.deepEqual(findShiftOverlaps({ id: null, staffId: null, startsAt: DAY_START, endsAt: DAY_END }, pool), []);
 });
 
-test("T585: the overlap error says who, when and what to do; the reason is kept in the notes once", () => {
+test("the overlap error says who, when and what to do, and offers no way around it", () => {
   const err = new ShiftOverlapError([shift({ id: "x" })]);
   assert.match(err.message, /already on Tue, Dec 22, 7:00 AM to 3:00 PM/);
-  assert.match(err.message, /enter the reason for the overlap/);
-  const once = notesWithOverlapReason("Bring keys", "Covering a sick call until relief arrives");
-  assert.equal(once, "Bring keys · Overlap reason: Covering a sick call until relief arrives");
-  assert.equal(notesWithOverlapReason(once, "Covering a sick call until relief arrives"), once);
+  assert.match(err.message, /Change the time or the person\.$/);
+  assert.doesNotMatch(err.message, /reason/);
+});
+
+test("a shift is past once it has ended, not while it is under way", () => {
+  assert.equal(shiftHasEnded(DAY_END, new Date("2026-12-22T20:59:00.000Z")), false);
+  assert.equal(shiftHasEnded(DAY_END, new Date(DAY_END)), true);
 });
 
 test("T587: a new shift never defaults into the past", () => {
@@ -111,10 +114,26 @@ test("T586: the publish gate holds NOT READY, overlapping and past drafts back w
   assert.equal(held.get("notready")?.[0].text, "Sam is NOT READY: CPR certificate missing; TB test expired.");
   assert.equal(held.get("notready")?.[0].overridable, true);
   assert.equal(held.get("clash")?.[0].kind, "overlap");
+  assert.equal(held.get("clash")?.[0].overridable, false, "a double booking never publishes, whatever is written");
   assert.equal(held.get("past")?.[0].kind, "past");
   assert.equal(held.get("past")?.[0].overridable, false);
-  const notes = notesWithPublishOverride(null, ["not_ready", "overlap"], "Shadowing a trainer");
-  assert.equal(notes, "Published while NOT READY: Shadowing a trainer · Overlap reason: Shadowing a trainer");
+  const notes = notesWithPublishOverride(null, ["not_ready", "outside"], "Shadowing a trainer");
+  assert.equal(notes, "Published while NOT READY: Shadowing a trainer · Covering from outside this house: Shadowing a trainer");
+});
+
+test("a draft for someone from outside the house waits for a written reason", () => {
+  const draft = shift({ id: "d", status: "scheduled" });
+  const gate = publishGate({
+    drafts: [draft],
+    allShifts: [],
+    notReady: new Map([["dsp-1", []]]),
+    nameOf: () => "Sam",
+    outsideNote: () => "Works at Oak House, not assigned here. Needs a written reason.",
+    now: new Date("2026-12-21T12:00:00.000Z"),
+  });
+  assert.deepEqual(gate.held[0].holds, [
+    { kind: "outside", text: "Sam: Works at Oak House, not assigned here. Needs a written reason.", overridable: true },
+  ]);
 });
 
 test("T590: week status is graded, never binary", () => {

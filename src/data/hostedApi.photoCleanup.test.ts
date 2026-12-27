@@ -12,6 +12,7 @@ import type { SessionUser } from "./types";
 
 interface Faults {
   uploadError?: boolean;
+  uploadRefused?: boolean;
   rpcError?: boolean;
   removeError?: boolean;
 }
@@ -27,6 +28,13 @@ function fakeSupabase(faults: Faults = {}) {
       from: () => ({
         async upload(key: string) {
           calls.push("upload");
+          if (faults.uploadRefused) {
+            // What the Storage API returns when the insert policy says no.
+            return {
+              data: null,
+              error: { message: "new row violates row-level security policy", status: 400, statusCode: "403" },
+            };
+          }
           if (faults.uploadError) return { data: null, error: { message: "bucket unavailable" } };
           objects.add(key);
           return { data: { path: key }, error: null };
@@ -87,6 +95,20 @@ test("hosted: a saved photo record keeps the uploaded file", async () => {
 test("hosted: a failed upload stores nothing and never reaches the record write", async () => {
   const fake = hostedApi({ uploadError: true });
   await assert.rejects(() => fake.api.addIndividualPhoto(INDIVIDUAL, jpeg(), "2026-01-01"), /bucket unavailable/);
+  assert.equal(fake.objects.size, 0);
+  assert.deepEqual(fake.calls, ["upload"]);
+});
+
+test("hosted: an upload refused by the consent gate says what to check, never database text", async () => {
+  const fake = hostedApi({ uploadRefused: true });
+  await assert.rejects(
+    () => fake.api.addIndividualPhoto(INDIVIDUAL, jpeg(), "2026-01-01"),
+    (error: Error) => {
+      assert.match(error.message, /photograph consent/);
+      assert.doesNotMatch(error.message, /row-level security|violates|policy/i);
+      return true;
+    },
+  );
   assert.equal(fake.objects.size, 0);
   assert.deepEqual(fake.calls, ["upload"]);
 });
