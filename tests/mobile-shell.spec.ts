@@ -1,4 +1,4 @@
-import { test, expect, type Page, openMobileMar } from "./fixtures";
+import { test, expect, reloadWithDemoEdit, type Page, openMobileMar } from "./fixtures";
 
 // Mobile shell + MAR + ISP flows at a phone viewport, in local/demo mode.
 // The clock is pinned to 08:30 Central on the seed's service day so Ellis
@@ -351,11 +351,7 @@ test("mobile ISP data: the entries list is the shift-notes record", async ({
   // store: 31 extra notes for Ellis Hart across August 2026. His
   // per-person read then holds only the newest 30 — the oldest backlog
   // entries must still be reachable in the history.
-  await page.evaluate(() => {
-    const raw = localStorage.getItem("complyra-v2-meta");
-    if (!raw) throw new Error("demo store was not persisted");
-    const meta = JSON.parse(raw);
-    const db = meta.db;
+  await reloadWithDemoEdit(page, (db) => {
     const ellis = db.individuals.find(
       (p: { fullName: string }) => p.fullName === "Ellis Hart",
     );
@@ -384,9 +380,7 @@ test("mobile ISP data: the entries list is the shift-notes record", async ({
         deletedAt: null,
       });
     }
-    localStorage.setItem("complyra-v2-meta", JSON.stringify(meta));
   });
-  await page.reload();
   // T171 shell leg: a reload comes back to the shell screen it left (ISP
   // Data), unless the home picker has to ask for a home first.
   const picker = page.getByText("Select your home");
