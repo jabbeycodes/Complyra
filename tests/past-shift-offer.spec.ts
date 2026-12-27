@@ -96,7 +96,13 @@ for (const size of VIEWS) {
     }
     await shot(page, `started-${view}`);
 
-    await lookAgainAt(central("12", "12:00"));
+    // The person keeps the page in use until then: 15 idle minutes sign them out.
+    const later = central("12", "12:00");
+    for (let at = central("11", "15:10"); at < later; at = new Date(at.getTime() + 10 * 60_000)) {
+      await page.clock.setFixedTime(at);
+      await page.mouse.move(100 + (at.getTime() / 600_000) % 2, 100);
+    }
+    await lookAgainAt(later);
     await expect(friday).toContainText("Ended with nobody assigned");
     await expect(offers(friday)).toHaveCount(0);
     await expect(friday.getByRole("button", { name: "Correct past shift" }).first()).toBeVisible();

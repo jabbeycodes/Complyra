@@ -84,10 +84,11 @@ for (const width of [320, 390]) {
 
 test("phone: once the shift's grace has passed, the same empty day reads as due", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  // Set before sign-in: a jump this long under a signed-in page is 15 idle
+  // minutes and more, and the automatic sign-out may see it before a reload.
+  await page.clock.setFixedTime(new Date("2026-09-12T14:45:00-05:00"));
   await signIn(page, "alex.morgan");
   await asPcspPlan(page);
-  await page.clock.setFixedTime(new Date("2026-09-12T14:45:00-05:00"));
-  await page.reload();
   if (await homePickerShown(page)) await page.getByRole("button", { name: /Cedar House/ }).first().click();
   await page.getByRole("button", { name: /ISP Data/ }).first().click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
