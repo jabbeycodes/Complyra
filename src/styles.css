@@ -5942,6 +5942,8 @@ th {
   border-radius: 12px;
   padding: 14px 16px;
   display: grid;
+  /* minmax(0, …): one wide form in a card must not widen every row of it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   max-width: 100%;
@@ -6155,9 +6157,40 @@ th {
   border-radius: 8px;
   padding: 8px 10px;
 }
+/* Fields fill their label and shrink with it: an input's own width is about
+   210px, wider than the room in a card on a small phone. Not tick boxes. */
+.renewal-upload :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap-min);
+}
+.renewal-upload :is(.checkbox-row, .button) {
+  min-height: var(--tap-min);
+}
 .renewal-upload button {
   grid-column: 1 / -1;
   justify-self: start;
+}
+:is(.order-form, .renewal-upload) input[type="file"] {
+  max-width: 100%;
+  padding: 3px 10px 3px 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--color-h-faf6ef);
+  color: var(--color-h-241e18);
+  cursor: pointer;
+}
+:is(.order-form, .renewal-upload) input[type="file"]::file-selector-button {
+  min-height: 40px;
+  margin-right: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--moss);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--moss);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 .rn-gate {
   background: var(--color-h-f3e6dc);
@@ -6317,9 +6350,6 @@ th {
 .individual-chart .renewal-upload {
   grid-template-columns: minmax(0, 1fr);
 }
-.individual-chart .renewal-upload input,
-.individual-chart .renewal-upload select,
-.individual-chart .renewal-upload input[type="file"],
 .individual-chart .plan-stack input[type="file"] {
   width: 100%;
   max-width: 100%;
@@ -6338,11 +6368,16 @@ th {
    ran together with their inputs (chart tabs repair). */
 .individual-chart .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .individual-chart .stack label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+}
+.individual-chart .stack :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
 }
 .chart-widget h2 {
   font-size: 18px;
@@ -7125,7 +7160,6 @@ th {
   .obligation-card p {
     overflow-wrap: anywhere;
   }
-  .renewal-upload input[type="file"],
   .plan-stack input[type="file"] {
     max-width: 100%;
     width: 100%;
