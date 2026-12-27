@@ -105,6 +105,7 @@ import { createHrStore } from "../../data/hrStore";
 import MobileReports from "./MobileReports";
 import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
+import { keepOpenRecord } from "./openRecord";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
 import FirstStepsCard from "../firstSteps/FirstStepsCard";
@@ -686,6 +687,9 @@ export default function MobileShell({
   const openTile = (id: MobileTileId) => {
     switch (id) {
       case "ispData":
+        // Tapped while already there, it starts over: not at the open note.
+        // From another screen, that screen's open note stays for Back.
+        if (view === "isp") keepOpenRecord("openShiftNote", null);
         setIspPersonId(null);
         setIspKey((value) => value + 1);
         setView("isp");
