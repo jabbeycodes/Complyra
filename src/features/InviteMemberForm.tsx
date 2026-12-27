@@ -124,7 +124,7 @@ export default function InviteMemberForm({ onCreated, candidate }: {
       <label>Shift period <input name="shift" maxLength={80} placeholder="Day shift" required /></label>
       <label>Shift starts <input name="shiftStart" type="time" required /></label>
       <label>Shift ends <input name="shiftEnd" type="time" required /></label>
-      <div>{weekdays.map((day, index) => <label className="candidate-intake-check" key={day}>
+      <div className="candidate-intake-days">{weekdays.map((day, index) => <label className="candidate-intake-check" key={day}>
         <input type="checkbox" name="days" value={index} /> {day}
       </label>)}</div>
     </fieldset>}

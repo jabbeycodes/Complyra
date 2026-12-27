@@ -12,6 +12,8 @@ export interface MobileNav {
    * section (e.g. the medication board) instead of the chart top. */
   openPersonChart: (name: string, sectionId?: string, fromTasks?: boolean) => void;
   openSite: (siteId: string) => void;
+  /** Opens the controlled count of one home. */
+  openControlledCounts?: (siteId: string) => void;
   /** T663: opens one event report (GER) from its notice. */
   openEventReport?: (reportId: string) => void;
   /** Opens one requirement's detail (the desktop drawer) — the phone

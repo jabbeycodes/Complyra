@@ -25,7 +25,7 @@ function checklistBadge(row: ChartTrainingChecklistView) {
   if (row.staffSignedAt) {
     return <StatusBadge status="pending" size="sm" label="Awaiting House Manager" />;
   }
-  return <StatusBadge status="attention" size="sm" label="Not signed yet" />;
+  return <StatusBadge status="attention" size="sm" label="Checklist not signed yet" />;
 }
 
 export default function ChartChecklistList({

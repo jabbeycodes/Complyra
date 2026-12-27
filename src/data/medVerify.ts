@@ -41,22 +41,6 @@ export function medFacts(med: MedFactSource): MedFact[] {
   ];
 }
 
-/**
- * Route and directions on one line, for rows whose title already carries the
- * dose: "By mouth · Twice daily with food", "Route and directions not on file".
- */
-export function medFactsLine(med: MedFactSource): string {
-  const facts = medFacts(med);
-  const known = facts.filter((fact) => !fact.missing && fact.label !== "Dose").map((fact) => fact.value);
-  const missing = facts.filter((fact) => fact.missing).map((fact) => fact.label.toLowerCase());
-  if (missing.length > 0) {
-    const last = missing.pop()!;
-    const words = missing.length > 0 ? `${missing.join(", ")} and ${last}` : last;
-    known.push(`${words.charAt(0).toUpperCase()}${words.slice(1)} not on file`);
-  }
-  return known.join(" · ");
-}
-
 export interface AllergyStatement {
   state: "listed" | "none" | "not_recorded";
   text: string;

@@ -81,7 +81,7 @@
 }
 
 .dsv-band-sub {
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--dsv-muted);
 }
 
@@ -109,7 +109,7 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.22);
   color: var(--color-h-ffffff);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -186,14 +186,14 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--shift-deep);
   font-weight: 600;
 }
 
 .dsv-fraction {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--dsv-muted);
   background: var(--dsv-row);
@@ -216,7 +216,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   border-radius: 999px;
   padding: 3px 9px;
@@ -238,7 +238,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--dsv-muted);
 }
 
@@ -323,7 +323,7 @@
 }
 
 .dsv-drill-sub {
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--dsv-muted);
 }
 
@@ -366,7 +366,7 @@
 }
 
 .dsv-facts dt {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -383,7 +383,7 @@
 
 .dsv-drill-empty {
   margin: 8px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--dsv-muted);
 }
 

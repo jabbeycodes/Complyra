@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * Employee Hub "In-Home Training": the signed-in employee's own in-home
  * sheets (status, progress, hours, site readiness) and — for HR and managers
@@ -170,7 +171,7 @@ export default function InHomeTrainingHubTab({
                     <tbody>
                       {shown.map((sheet) => (
                         <tr key={`${sheet.userId}:${sheet.siteId}`}>
-                          <td>{sheet.staffName}</td>
+                          <td>{plainText(sheet.staffName)}</td>
                           <td>{sheet.siteName}</td>
                           <td>{sheet.statusLabel}{sheet.overdue && sheet.status !== "approved" ? " · overdue" : ""}</td>
                           <td>{sheetItemProgress(sheet).percent}%</td>

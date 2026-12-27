@@ -156,6 +156,7 @@
   font-weight: 700;
 }
 .cover-section-icon {
+  flex: none;
   display: inline-grid;
   place-items: center;
   width: 36px;
@@ -209,7 +210,7 @@
   font-weight: 600;
 }
 .cover-required {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-overdue-text);
 }
@@ -234,7 +235,8 @@
   gap: 8px;
 }
 .cover-choices legend { width: 100%; margin-bottom: 6px; }
-.cover-choice {
+/* Two classes: styles.css stacks every ".cover-grid label". */
+.cover-choices > .cover-choice {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -283,7 +285,11 @@
 .cover-disclosure summary {
   min-height: var(--tap-min);
   display: flex;
+  /* The version goes under the title when both do not fit on one line. */
+  flex-wrap: wrap;
   align-items: center;
+  align-content: center;
+  column-gap: 6px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -366,7 +372,7 @@
 }
 .cover-grid > .cover-attest,
 .cover-grid > .cover-choices { grid-column: 1 / -1; }
-.cover-field > label,
+.cover-field > label:not(.cover-choice),
 .cover-field > legend {
   display: flex;
   flex-wrap: wrap;

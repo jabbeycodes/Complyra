@@ -1,3 +1,4 @@
+import { agencyDay } from "./data/agencyDay";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -18,7 +19,7 @@ import {
 } from "lucide-react";
 import type { Requirement, Status } from "./domain";
 import { AppSelect } from "./components/AppSelect";
-import { plainText } from "./data/plainText";
+import { initials } from "./data/plainText";
 export function Badge({ status }: { status: string }) {
   return (
     <span className={`badge ${status.toLowerCase().replaceAll(" ", "-")}`}>
@@ -42,14 +43,9 @@ export function Avatar({
   // A photo link can expire while a page stays open: fall back to initials.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const photo = src && src !== failedSrc ? src : null;
-  const initials = plainText(name)
-    .split(" ")
-    .map((x) => x[0])
-    .slice(0, 2)
-    .join("");
   return (
     <span className={`avatar ${color} ${small ? "small" : ""} ${photo ? "has-photo" : ""}`}>
-      {photo ? <img src={photo} alt="" onError={() => setFailedSrc(photo)} /> : initials}
+      {photo ? <img src={photo} alt="" onError={() => setFailedSrc(photo)} /> : initials(name)}
     </span>
   );
 }
@@ -249,13 +245,13 @@ export function RequirementTable({
   );
 }
 export function formatDate(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDay(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
   });
 }
 export function formatDateLong(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDay(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -263,7 +259,7 @@ export function formatDateLong(date: string) {
 }
 
 export function dateParts(date: string) {
-  const parsed = new Date(`${date.slice(0, 10)}T12:00:00`);
+  const parsed = new Date(`${agencyDay(date)}T12:00:00`);
   return {
     month: parsed.toLocaleDateString("en-US", { month: "short" }),
     day: String(parsed.getDate()),

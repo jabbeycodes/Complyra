@@ -522,7 +522,7 @@ export default function QaAuditsPage() {
                       <strong>{r.siteName}</strong>
                       <span className="qa-row-sub">
                         {r.finalizedAt
-                          ? `Last audit ${formatDate(r.finalizedAt.slice(0, 10))}`
+                          ? `Last audit ${formatDate(r.finalizedAt)}`
                           : "Never audited"}
                         {r.criticalFails > 0 &&
                           ` · ${r.criticalFails} critical failure${r.criticalFails === 1 ? "" : "s"}`}

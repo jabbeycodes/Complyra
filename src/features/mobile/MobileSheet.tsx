@@ -36,6 +36,10 @@ import {
  * per-surface. That is also why there is no drag handle: a handle would
  * promise a gesture the sheet refuses. `closeButton` puts a visible Close
  * beside the title instead, for a sheet with no Cancel of its own.
+ *
+ * Only the body between the title and the foot scrolls. When the whole sheet
+ * did, its scrollbar ran up through the round corner and down beside the
+ * pinned foot, and rows passed underneath both.
  */
 export default function MobileSheet({
   title,
@@ -43,6 +47,7 @@ export default function MobileSheet({
   className,
   initialFocus,
   closeButton = false,
+  foot,
   onClose,
   children,
 }: {
@@ -61,6 +66,8 @@ export default function MobileSheet({
   initialFocus?: string;
   /** Show a labelled Close beside the title (the More sheet). */
   closeButton?: boolean;
+  /** Stays on screen under the scrolling body (the More sheet's Sign out). */
+  foot?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -121,7 +128,8 @@ export default function MobileSheet({
             {title}
           </DrawerTitle>
         )}
-        {children}
+        <div className="msh-sheet-body">{children}</div>
+        {foot && <div className="msh-sheet-foot">{foot}</div>}
       </DrawerContent>
     </Drawer>
   );

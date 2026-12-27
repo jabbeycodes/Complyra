@@ -34,7 +34,11 @@ export type NotificationType =
   | "training.reopened"
   | "certificate.expiring"
   | "certificate.expired"
+  | "certificate.submitted"
+  | "certificate.approved"
+  | "certificate.rejected"
   | "med.low_stock"
+  | "med.count_discrepancy"
   | "med.refusal_review"
   | "med.prn_followup"
   | "med.prn_frequency"
@@ -100,7 +104,9 @@ export type NotificationType =
   | "cover_sheet.completed"
   | "document.extraction_ready"
   | "document.extraction_approved"
-  | "document.item_activated";
+  | "document.item_activated"
+  | "document.requested"
+  | "admission.owner_assigned";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "password_reset",
@@ -115,7 +121,11 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "training.reopened",
   "certificate.expiring",
   "certificate.expired",
+  "certificate.submitted",
+  "certificate.approved",
+  "certificate.rejected",
   "med.low_stock",
+  "med.count_discrepancy",
   "med.refusal_review",
   "med.prn_followup",
   "med.prn_frequency",
@@ -182,6 +192,8 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "document.extraction_ready",
   "document.extraction_approved",
   "document.item_activated",
+  "document.requested",
+  "admission.owner_assigned",
 ];
 
 export function isNotificationType(value: unknown): value is NotificationType {
@@ -275,6 +287,7 @@ export function notificationPage(link: string): string | null {
   if (/^\/certificates(?:\/|$)/.test(path)) return "Certificates";
   if (/^\/consents(?:\/|$)/.test(path)) return "Consents";
   if (/^\/meds(?:\/|$)/.test(path)) return "Supply forecast";
+  if (/^\/controlled-counts(?:\/|$)/.test(path)) return "Controlled counts";
   if (/^\/medication-orders(?:\/|$)/.test(path)) return "Medication orders";
   if (/^\/(?:checklists|weekly-checklist)(?:\/|$)/.test(path)) return "Weekly checklist";
   if (/^\/hub(?:\/|$)/.test(path)) return "Employee Hub";
@@ -300,6 +313,8 @@ export function notificationDestination(link: string): {
   hash: string | null;
   /** T591: the conversation a `/messages/<threadId>` link names. */
   threadId?: string | null;
+  /** The home a `/controlled-counts/<siteId>` link names. */
+  siteId?: string | null;
 } | null {
   const page = notificationPage(link);
   if (!page) return null;
@@ -327,6 +342,16 @@ export function notificationDestination(link: string): {
     }
     return { page, individualId, hash, threadId };
   }
+  const count = /^\/controlled-counts\/([^/]+)$/.exec(path);
+  if (count) {
+    let siteId: string | null;
+    try {
+      siteId = decodeURIComponent(count[1]);
+    } catch {
+      siteId = null;
+    }
+    return { page, individualId, hash, siteId };
+  }
   return { page, individualId, hash };
 }
 
@@ -352,15 +377,18 @@ export function messageNoticeThreadId(row: {
  * layers and the database's deadline sweep) stores the report as the row's
  * entity while the link only names the person's chart, so the entity
  * decides, and notices already stored open their report too.
+ *
+ * T791: a notice asking for a report opens the form that starts it
+ * (fallReportStartId; not imported, because an edge function bundles this file).
  */
 export function eventReportNoticeId(row: {
   type: string;
   entity_type: string | null;
   entity_id: string | null;
 }): string | null {
-  return row.type === "incident.followup" && row.entity_type === "ger_report" && row.entity_id
-    ? row.entity_id
-    : null;
+  if (row.type !== "incident.followup" || !row.entity_id) return null;
+  if (row.entity_type === "fall_prompt") return `fall-${row.entity_id}`;
+  return row.entity_type === "ger_report" ? row.entity_id : null;
 }
 
 /** DB row as the client reads it. */
@@ -424,6 +452,10 @@ export const NOTIFICATION_META: Record<
   "training.reopened": { status: "pending", label: "New training items assigned" },
   "certificate.expiring": { status: "expiring", label: "Certificate expiring" },
   "certificate.expired": { status: "expired", label: "Certificate expired" },
+  "certificate.submitted": { status: "pending", label: "Certificate to review" },
+  "certificate.approved": { status: "compliant", label: "Certificate approved" },
+  "certificate.rejected": { status: "late", label: "Certificate not approved" },
+  "med.count_discrepancy": { status: "missing", label: "Count is off" },
   "med.low_stock": { status: "expiring", label: "Medication low stock" },
   "med.refusal_review": { status: "late", label: "Nurse review — refusals" },
   "med.prn_followup": { status: "pending", label: "PRN follow-up" },
@@ -496,6 +528,9 @@ export const NOTIFICATION_META: Record<
   "document.extraction_ready": { status: "pending", label: "Document ready to review" },
   "document.extraction_approved": { status: "compliant", label: "Document approved" },
   "document.item_activated": { status: "compliant", label: "Now being tracked" },
+  "document.requested": { status: "pending", label: "Document requested" },
+  // T777: written by the database when someone is named, never by the browser.
+  "admission.owner_assigned": { status: "pending", label: "ISP admission owner" },
 };
 
 /**
@@ -526,6 +561,7 @@ const CATEGORY_BY_PREFIX: Record<string, NotificationCategory> = {
   delegation: "training",
   consent: "records",
   care: "records",
+  admission: "records",
   screening: "records",
   isp: "records",
   incident: "records",

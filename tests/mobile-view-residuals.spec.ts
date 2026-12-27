@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, reloadWithDemoEdit, type Page } from "./fixtures";
 
 // Mobile view residuals (T583, T584, T634, T636, T649, T655). Each check
 // runs at phone width and in the 760px mobile column on a desktop window,
@@ -157,15 +157,12 @@ for (const width of [390, 1280]) {
     await openMobile(page, width);
     const band = page.locator(".msh-band-houses");
     // The demo has two houses. Six saved ones take the real path past four.
-    await page.evaluate((key) => {
-      const saved = JSON.parse(window.localStorage.getItem(key)!);
-      const [first] = saved.db.sites;
+    await reloadWithDemoEdit(page, (db) => {
+      const [first] = db.sites;
       const extra = ["Aspen House", "Birch House", "Elm House", "Hazel House"];
-      const have = saved.db.sites.filter((s: { agencyId: string }) => s.agencyId === first.agencyId).length;
-      extra.slice(0, 6 - have).forEach((name, n) => saved.db.sites.push({ ...first, id: `site-extra-${n}`, name }));
-      window.localStorage.setItem(key, JSON.stringify(saved));
-    }, "complyra-v2-meta");
-    await page.reload();
+      const have = db.sites.filter((s: { agencyId: string }) => s.agencyId === first.agencyId).length;
+      extra.slice(0, 6 - have).forEach((name, n) => db.sites.push({ ...first, id: `site-extra-${n}`, name }));
+    });
     const cards = band.locator(".msh-band-house");
     await expect(cards).toHaveCount(4, { timeout: 30_000 });
     const firstFour = await cards.locator(".msh-band-house-name").allTextContents();

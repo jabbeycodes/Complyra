@@ -5,6 +5,7 @@ import {
   FileHeart,
   FileSignature,
   HeartPulse,
+  ClipboardList,
   PackageSearch,
   Pill,
   Plus,
@@ -44,6 +45,7 @@ import {
 import MobilePeopleList from "./MobilePeopleList";
 import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
 
 /**
@@ -130,6 +132,7 @@ export default function MobileHealth({
   onOpenConsents,
   onOpenLifeEvents,
   onOpenSupplyForecast,
+  onOpenControlledCounts,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -169,6 +172,8 @@ export default function MobileHealth({
    * desktop page gate (pageVisible "Supply forecast") lets the person in.
    */
   onOpenSupplyForecast?: () => void;
+  /** Same rule, for the shift-change count. */
+  onOpenControlledCounts?: () => void;
 }) {
   const todayIso = centralTodayIso();
   const [personId, setPersonId] = useState<string | null>(null);
@@ -184,6 +189,7 @@ export default function MobileHealth({
 
   const person = people.find((row) => row.id === personId) ?? null;
   const visible = canViewHealthTrack(session);
+  useRecordChartView(api, person?.id ?? "", visible);
   const medsVisible = canSeeMeds(session.roleKey);
   const canRecord = session.permissions["health.record"] === true;
   const spendingVisible = canViewPersonalSpending(session.roleKey);
@@ -253,6 +259,14 @@ export default function MobileHealth({
           </button>
         )}
         {medsVisible && <MedicationsEntry band onOpen={onOpenMedications} />}
+        {medsVisible && onOpenControlledCounts && (
+          <DoorRow
+            icon={<ClipboardList size={20} />}
+            title="Controlled counts"
+            detail="Two people count at every shift change"
+            onOpen={onOpenControlledCounts}
+          />
+        )}
         {medsVisible && onOpenSupplyForecast && (
           <DoorRow
             icon={<PackageSearch size={20} />}

@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { everyStaff } from "../../data/staffDeactivation";
 import { EmergencySheetGapsFor } from "../emergencySheet/EmergencySheetGaps";
 import { useEffect, useMemo, useState } from "react";
@@ -287,7 +288,7 @@ function ReportEntryCard({
               )}
               {recordOptions.map((option) => (
                 <option key={option.id} value={option.id}>
-                  {option.label}
+                  {plainText(option.label)}
                 </option>
               ))}
             </select>
