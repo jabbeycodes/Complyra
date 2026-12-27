@@ -25,7 +25,7 @@ import { useData } from "../../data/DataProvider";
 import { canManageMedicationOrders, canViewMedicationOrders } from "../../data/permissions";
 import MedicationScriptLink from "./MedicationScriptLink";
 import { orderActiveWithoutScript } from "../../data/medicationOrders";
-import { openPrintable } from "../../data/openFile";
+import { runPrintable } from "../../data/openFile";
 import {
   buildMedicationOrdersReportPdf,
   medicationOrdersReportFileName,
@@ -120,19 +120,22 @@ export default function MedicationOrdersPage({
   const isRn = canManageMedicationOrders(session.roleKey);
 
   async function printReport(mode: "download" | "print") {
-    const generatedAt = new Date().toISOString();
-    const doc = buildMedicationOrdersReportPdf({
-      agencyName: viewer.agencyName,
-      orders: expiring,
-      generatedByName: viewer.fullName,
-      generatedAt,
-      logoDataUrl: workspace?.branding.logoUrl ?? null,
-    });
-    await openPrintable(
-      medicationOrdersReportFileName(generatedAt),
-      doc.output("blob") as Blob,
-      mode,
-    );
+    setError("");
+    try {
+      await runPrintable(mode, () => {
+        const generatedAt = new Date().toISOString();
+        const doc = buildMedicationOrdersReportPdf({
+          agencyName: viewer.agencyName,
+          orders: expiring,
+          generatedByName: viewer.fullName,
+          generatedAt,
+          logoDataUrl: workspace?.branding.logoUrl ?? null,
+        });
+        return { name: medicationOrdersReportFileName(generatedAt), blob: doc.output("blob") as Blob };
+      });
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   return (

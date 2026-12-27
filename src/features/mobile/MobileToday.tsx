@@ -87,6 +87,7 @@ export default function MobileToday({
   onOpenTasks,
   onOpenMedications,
   onOpenQueueItem,
+  onOpenControlledCount,
   complianceCard,
   yourShift,
   complianceBand,
@@ -112,6 +113,7 @@ export default function MobileToday({
    */
   onOpenMedications: () => void;
   onOpenQueueItem: (item: PersonalWorkItem) => void;
+  onOpenControlledCount?: () => void;
   /**
    * The personal compliance card, rendered directly below the tracking
    * card — a separate clock (credentials and acknowledgments) from the
@@ -177,13 +179,24 @@ export default function MobileToday({
         : `${item.detail} · Your own task`,
       open: () => onOpenQueueItem(item),
     }));
-    const open = [...duePasses, ...queue];
+    const counts: UpItem[] = onOpenControlledCount
+      ? tracking.controlledCount.map((item) => ({
+          id: item.id,
+          state: "due",
+          tone: item.severity,
+          timeLabel: "Count",
+          title: item.title,
+          detail: item.line2,
+          open: onOpenControlledCount,
+        }))
+      : [];
+    const open = [...counts, ...duePasses, ...queue];
     return [
       ...open.filter((item) => item.tone === "overdue"),
       ...open.filter((item) => item.tone !== "overdue"),
       ...donePasses,
     ];
-  }, [tracking.passes, queueItems, onOpenMedications, onOpenQueueItem, medWindowAfterMinutes]);
+  }, [tracking.passes, tracking.controlledCount, onOpenControlledCount, queueItems, onOpenMedications, onOpenQueueItem, medWindowAfterMinutes]);
 
   const hasBothStates =
     items.some((item) => item.state === "due") &&

@@ -6,6 +6,8 @@
 import type { Plan } from "../../domain";
 import type { ConsentPacket } from "../../data/consentPackets";
 import { packetStatus } from "../../data/consentPackets";
+import { DUE_SOON_DAYS } from "../../data/hr";
+import { addCalendarDays } from "../../data/appointments";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
 
@@ -15,6 +17,35 @@ export function documentDateLabel(value: string | null | undefined): string {
   const at = new Date(`${value.slice(0, 10)}T12:00:00`);
   if (Number.isNaN(at.getTime())) return "Not recorded";
   return at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** T785: "Expires Jun 30, 2027", flagged when it is close or past. An archived version is history, so it is never flagged. */
+export function expiryNote(
+  plan: Pick<Plan, "expires" | "status">,
+  today: string,
+): { text: string; tone: "none" | "soon" | "expired" } | null {
+  if (!plan.expires) return null;
+  const past = plan.expires < today;
+  const soon = !past && plan.expires <= addCalendarDays(today, DUE_SOON_DAYS);
+  const flagged = plan.status !== "Archived";
+  return {
+    text: `${past ? "Expired" : "Expires"} ${documentDateLabel(plan.expires)}${soon && flagged ? " (soon)" : ""}`,
+    tone: !flagged ? "none" : past ? "expired" : soon ? "soon" : "none",
+  };
+}
+
+/** T785: the Documents search. Every word typed must be found in the name, the person, or the expiry. */
+export function documentMatches(plan: Plan, query: string, today: string): boolean {
+  const note = expiryNote(plan, today);
+  const expiry = note && plan.expires
+    ? [
+        note.text, plan.expires, "expiry expiration date",
+        note.tone === "soon" ? "expiring" : "",
+        new Date(`${plan.expires}T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }),
+      ].join(" ")
+    : "";
+  const words = `${plan.name} ${plan.person} ${expiry}`.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => words.includes(word));
 }
 
 /**

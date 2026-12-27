@@ -33,12 +33,14 @@ import {
 } from "./chartSectionList";
 
 /**
- * How far under the bar a card's top counts as reached. A jump leaves the
- * card some 35 to 60px below the bar (scroll-margin-top in chartRefresh.css;
- * the bar's height follows its name), so the section jumped to is the one
- * named, and stays named through a small scroll.
+ * How far under the bar a card's top counts as reached. A jump or a link
+ * leaves the card 8 to 58px below the bar (scroll-margin-top in
+ * chartRefresh.css; the bar's height follows its name), so the section jumped
+ * to is the one named, and stays named through a small scroll.
  */
 const REACH = 64;
+/** A phone jump's gap under the bar, less than the 16px between cards. */
+const JUMP_GAP = "8px";
 /** No scroll event for this long: a jump has landed. */
 const LANDED_MS = 150;
 
@@ -98,7 +100,9 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
       if (topbar) {
         const style = window.getComputedStyle(topbar);
         if (style.position === "sticky" || style.position === "fixed") {
-          top = Math.round((parseFloat(style.top) || 0) + topbar.getBoundingClientRect().height);
+          // Down, not to the nearest: a header 88.5px tall put the bar at 89,
+          // and the page showed through the half pixel between them.
+          top = Math.floor((parseFloat(style.top) || 0) + topbar.getBoundingClientRect().height);
         }
       }
       root.style.setProperty("--chart-nav-top", `${top}px`);
@@ -273,7 +277,10 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     if (root) writeBarHeight(root);
     // The chart is some 50,000px tall on a phone; gliding across it only blurs.
     const instant = compact || prefersReducedMotion();
+    // The bar already has its height for this name, so no room to grow is kept.
+    if (compact) root?.style.setProperty("--chart-nav-gap", JUMP_GAP);
     target.el.scrollIntoView({ behavior: instant ? "instant" : "smooth", block: "start" });
+    root?.style.removeProperty("--chart-nav-gap");
     focusHeading(target.el);
     picked.current = { key, landedAt: instant ? window.scrollY : null };
     if (!instant) awaitLanding();

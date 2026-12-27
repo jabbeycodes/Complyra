@@ -70,6 +70,7 @@ export interface RoleDashboardProps {
   consentScore?: ConsentScoreInput;
   onNavigate: (page: string, status?: string) => void;
   onOpenHouse: (siteId: string) => void;
+  onOpenControlledCounts?: (siteId: string) => void;
   onOpenPerson: (name: string, section?: string) => void;
   onOpenRequirement?: (requirementId: string) => void;
   onOpenStaff?: (name: string) => void;
@@ -88,6 +89,7 @@ export default function RoleDashboardPage({
   consentScore = CONSENT_SCORE_EXCLUDED,
   onNavigate,
   onOpenHouse,
+  onOpenControlledCounts,
   onOpenPerson,
   onOpenRequirement,
   onOpenStaff,
@@ -173,7 +175,10 @@ export default function RoleDashboardPage({
     } else if (target.kind === "chart") onOpenPerson(target.name, target.section);
     else if (target.kind === "staff") (onOpenStaff ? onOpenStaff(target.name) : onNavigate("Staff"));
     else if (target.kind === "site") onOpenHouse(target.siteId);
-    else onNavigate(target.page);
+    else if (target.kind === "controlled_count") {
+      if (onOpenControlledCounts) onOpenControlledCounts(target.siteId);
+      else onNavigate("Controlled counts");
+    } else onNavigate(target.page);
   };
   const openItem = (item: WorkItem) => drill(item.drill);
   const openPerson = (row: PersonRow) => {

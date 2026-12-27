@@ -84,7 +84,7 @@ const SHARED_ROW = ".appointments-cell, .dash-trend-column";
 const PAGES = [
   "dashboard", "individuals", "appointments", "consents", "sites", "intake", "staff", "requirements",
   "documents", "audit-center", "audit-me", "reports", "activity", "ai-settings", "training",
-  "weekly-checklist", "mileage", "recognition", "settings", "help",
+  "weekly-checklist", "controlled-counts", "mileage", "recognition", "settings", "help",
   "hub/schedule", "hub/binder", "hub/performance", "hub/payroll",
 ];
 

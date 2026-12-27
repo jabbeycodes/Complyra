@@ -5,9 +5,11 @@ import {
   isLateShiftNote,
   LATE_SHIFT_NOTE_LABEL,
   type IspProgramView,
+  type IspScoringMethod,
   type ShiftNoteView,
   type SiteShiftNoteView,
 } from "../../data/shiftNotes";
+import { scoreCaption } from "../../data/ispConfiguration";
 import { canEnterShiftNotes } from "../../data/permissions";
 import MobilePeopleList from "./MobilePeopleList";
 import { NoteReadView } from "./MobileIsp";
@@ -47,9 +49,10 @@ export default function MobileSiteNotes({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<SiteShiftNoteView | null>(null);
-  const [levelsProgram, setLevelsProgram] = useState<IspProgramView | null>(
-    null,
-  );
+  const [scoring, setScoring] = useState<{
+    program?: IspProgramView;
+    methods: IspScoringMethod[];
+  } | null>(null);
   const [picking, setPicking] = useState(false);
   const canEnter = canEnterShiftNotes(session.roleKey);
 
@@ -83,13 +86,14 @@ export default function MobileSiteNotes({
 
   const openNote = async (note: SiteShiftNoteView) => {
     setSelected(note);
-    setLevelsProgram(null);
+    setScoring(null);
     try {
-      // Resolve score captions from the note's own plan (one read on tap).
+      // Score captions come from the tasks' own scales (one read on tap).
       const data = await api.getIspData(note.individualId);
-      setLevelsProgram(
-        data.programs.find((program) => program.id === note.programId) ?? null,
-      );
+      setScoring({
+        program: data.programs.find((program) => program.id === note.programId),
+        methods: data.scoringMethods,
+      });
     } catch {
       // Captions fall back to a generic label; the note itself still reads.
     }
@@ -97,9 +101,7 @@ export default function MobileSiteNotes({
 
   if (selected) {
     const levelCaption = (levelId: string) =>
-      levelsProgram?.scoringMethod?.levels.find(
-        (level) => level.id === levelId,
-      )?.caption ?? "Scored";
+      scoreCaption(levelId, scoring?.program, scoring?.methods ?? []);
     return (
       <div>
         <button

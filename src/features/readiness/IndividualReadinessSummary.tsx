@@ -69,11 +69,11 @@ function dueText(iso: string) {
 }
 
 /** Owner, due date and the link to the exact chart section (admission command center). */
-function ItemMeta({ item }: { item: ReadinessItem }) {
+function ItemMeta({ item, planOwner }: { item: ReadinessItem; planOwner?: string }) {
   const due = dueText(item.dueOn);
   return (
     <span className="individual-readiness-meta">
-      <span>{`Owner: ${item.owner}`}</span>
+      <span>{`Owner: ${item.group === "plan" && planOwner ? planOwner : item.owner}`}</span>
       {due && <span>{`${item.state === "overdue" ? "Was due" : "Due"} ${due}`}</span>}
       <a href={`#${item.anchor}`} onClick={sectionClickHandler(item.anchor)} className="individual-readiness-go">
         Go to it<span className="sr-only">{`: ${item.label}`}</span>
@@ -165,10 +165,13 @@ export function individualReadinessLine(readiness: IndividualReadiness): string 
  */
 export function IndividualReadinessPanel({
   readiness,
+  planOwner,
   canExclude,
   onExclude,
 }: {
   readiness: IndividualReadiness;
+  /** T777: the named ISP admission owner, shown on the care plan item. */
+  planOwner?: string;
   canExclude: boolean;
   onExclude: (itemKey: string, reason: string | null) => Promise<void>;
 }) {
@@ -239,7 +242,7 @@ export function IndividualReadinessPanel({
                       <span aria-hidden="true">{item.state === "overdue" ? "✕ " : "! "}</span>
                       <strong>{item.label}</strong>
                       {missingLine(item)}
-                      <ItemMeta item={item} />
+                      <ItemMeta item={item} planOwner={planOwner} />
                     </span>
                     {canExclude && editing !== item.key && (
                       <button type="button" className="button ghost small" onClick={() => { setEditing(item.key); setReason(""); setError(""); setSaved(""); }}>

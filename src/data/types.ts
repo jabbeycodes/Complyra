@@ -302,8 +302,9 @@ export interface PacketDetail {
 
 export interface UploadDocumentInput {
   individualId: string;
+  /** May be left out for a PCSP only; anything else must be named (T785). */
   title?: string;
-  kind?: DocumentKind;
+  kind: DocumentKind;
   file: File;
   pageCount: number;
   effectiveOn: string;

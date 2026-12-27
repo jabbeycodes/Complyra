@@ -543,6 +543,8 @@ describe("Evergreen showcase: Today's tracking on the phone's Home", () => {
           getMedDoseMarks: async (id: string, date: string) => rowsOf("med_dose_marks", from).filter((row) => row.individual_id === id && row.dose_date === date).map((row) => ({ medicationId: row.medication_id, doseTime: row.dose_time, status: row.status })),
           getIspData: async (id: string) => ({ programs: rowsOf("isp_programs", from).filter((row) => row.individual_id === id).map((row) => ({ status: row.status, effectiveOn: row.effective_on, expiresOn: row.expires_on })) }),
           listWeeklyChecklists: async () => rowsOf("hm_weekly_checklists", from).filter((row) => row.site_id === site).map((row) => ({ weekOf: row.week_of, weekStart: row.week_start, items: row.items })),
+          // Counts are work listed beside the card, never part of its percent. The seed writes none.
+          getControlledCount: async () => ({ siteId: site, slot: { countDate: iso.slice(0, 10), shiftBlock: "day", changeAt: iso }, medications: [], count: null, openDiscrepancies: [], missed: [] }),
         } as unknown as Parameters<typeof loadTodayTracking>[0]["api"],
       });
       return summary;
