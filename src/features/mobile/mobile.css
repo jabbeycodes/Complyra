@@ -2469,7 +2469,7 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   margin-top: 12px;
 }
 
-.msh-ger-chart {
+.msh-chart-link {
   display: flex;
   align-items: center;
   justify-content: center;
