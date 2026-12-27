@@ -56,6 +56,8 @@ let shifts: HrShift[];
 let fail: { shifts: boolean; timeOff: boolean; list: boolean; profile: boolean };
 let saved: string[];
 beforeEach(() => {
+  // Each test opens the page anew: the phone keeps its week on the history entry.
+  window.history.replaceState(null, "");
   fail = { shifts: false, timeOff: false, list: false, profile: false };
   saved = [];
   shifts = [existing];

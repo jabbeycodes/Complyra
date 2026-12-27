@@ -4,6 +4,9 @@ import "./orderForms.css";
 
 const FIELDS = ":is(input, select, textarea):not(:disabled)";
 
+/** An open list takes Escape for itself: it closes, and the form stays. */
+const OPEN_LIST = '[role="listbox"], [role="combobox"][aria-expanded="true"]';
+
 const focusIsLost = () => !document.activeElement || document.activeElement === document.body;
 
 /**
@@ -88,6 +91,7 @@ export default function OrderForm({
       }}
       onKeyDown={(event: KeyboardEvent) => {
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if ((event.target as HTMLElement).closest(OPEN_LIST)) return;
         event.stopPropagation();
         if (!busy) void escape();
       }}
