@@ -5897,10 +5897,13 @@ th {
   gap: 10px 14px;
   margin-bottom: 12px;
 }
+/* One column that may shrink (here, .monthly-form and the overview editors): an
+   automatic one grows to a select's longest option and runs off a phone. */
 .cover-grid label,
 .add-protocol label,
 .obligation-list > label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -6023,6 +6026,10 @@ th {
 .form-error {
   color: var(--color-h-8a5340);
   font-weight: 600;
+}
+/* "Count is unknown" sits apart from the count form's own save button. */
+.count-unknown {
+  margin-top: 16px;
 }
 .supply-uncharted-note {
   /* T549: an on-hand figure that has not moved because doses were never
@@ -6998,6 +7005,7 @@ th {
   border-radius: 10px;
   padding: 14px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   background: var(--sand);
   margin-top: 10px;
@@ -7009,6 +7017,7 @@ th {
 }
 .overview-form-grid label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   font-weight: 500;
@@ -7042,6 +7051,7 @@ th {
    the ISP plan editor's narrative textareas used to stop at ~2/3 width. */
 .overview-editor > label:not(.overview-diagnosis-label) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   font-weight: 500;
@@ -7200,6 +7210,7 @@ th {
 .monthly-form label,
 .safety-line label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -7405,6 +7416,13 @@ main,
 }
 body.nav-open {
   overflow: clip;
+}
+/* The page scrolls on html, so the rule above did not hold it still: it moved
+   behind the open drawer, with its own scrollbar beside the drawer's. No
+   scrollbar-gutter here: the strip it keeps is not the backdrop's, so a tap
+   there would not close the drawer. */
+html:has(> body.nav-open) {
+  overflow: hidden;
 }
 @media (max-width: 720px) {
   html {
@@ -9010,7 +9028,10 @@ button.qa-row:hover {
   border-radius: 10px;
   padding: 10px 12px 12px;
   margin: 0;
+  /* A fieldset is otherwise never narrower than its widest field. */
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .isp-score-field legend {
@@ -9053,6 +9074,7 @@ button.qa-row:hover {
 }
 .isp-comment-label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 /* Note cards. */

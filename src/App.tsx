@@ -4479,6 +4479,7 @@ function WorkspaceApp() {
         packet === null &&
         certStaff === null &&
         !tourOpen && (
+          <WhileDrawerClosed>
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
@@ -4493,6 +4494,7 @@ function WorkspaceApp() {
             onDesktopView={() => pickViewMode("desktop")}
             onSignOut={() => void signOut()}
           />
+          </WhileDrawerClosed>
         )}
     </div>
     </InactivityGuard>
