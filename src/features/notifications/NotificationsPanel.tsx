@@ -48,6 +48,8 @@ function iconForType(type: NotificationType) {
       return GraduationCap;
     case "certificate.expiring":
     case "certificate.expired":
+    case "certificate.submitted":
+    case "certificate.rejected":
       return FileWarning;
     case "med.low_stock":
       return Pill;
@@ -62,6 +64,7 @@ function iconForType(type: NotificationType) {
     case "checklist.missed":
       return AlertTriangle;
     case "checklist.submitted":
+    case "certificate.approved":
       return BadgeCheck;
     default:
       return CircleAlert;

@@ -369,8 +369,9 @@ test("overnight coverage agrees across the week and schedule views", async ({ pa
   await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · Not covered/)).toHaveCount(0);
   await expect(board.getByText(/Overtime approved/i)).toHaveCount(0);
   // D72/T586: the demo DSP has unmet readiness requirements, so the board
-  // records both overrides the manager's one reason covered.
-  await expect(saturday.getByText("Overtime reason · Published while NOT READY: Coverage gap")).toBeVisible();
+  // records every override the manager's one reason covered. An administrator
+  // is not one of the house's staff, so that is recorded too.
+  await expect(saturday.getByText("Overtime reason · Covering from outside this house · Published while NOT READY: Coverage gap")).toBeVisible();
   await expect(board.getByText(/48 h · Overtime/)).toBeVisible();
 
   await saturday.getByRole("button", { name: "Change" }).click();

@@ -30,6 +30,7 @@
  * workstream — it is referenced by string here so this UI does not touch the
  * shared permissions.ts.
  */
+import { agencyDay } from "../../data/agencyDay";
 import { formatDateLong } from "../../components";
 import { isoDay } from "../../data/planPlacement";
 import type { SessionUser } from "../../data/types";
@@ -438,7 +439,7 @@ export function aiServiceAccountStatusLabel(settings: AiSettings): string {
   // The app cannot inspect the server-side service-account secret: the only
   // honest signal is whether a verification succeeded and was recorded.
   if (settings.serviceAccountVerifiedAt) {
-    return `Configured — verified ${settings.serviceAccountVerifiedAt.slice(0, 10)}`;
+    return `Configured — verified ${agencyDay(settings.serviceAccountVerifiedAt)}`;
   }
   return "Not configured";
 }

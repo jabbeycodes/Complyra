@@ -145,29 +145,29 @@ describe("useWorkspaceNotifications (jsdom)", () => {
   it("T622 / PR #523: shows the remembered count while loading; a failed first read drops it", async () => {
     // Same agency + person ("a"/"u") as the mounted session; another
     // agency's count for the same person is never read.
-    window.sessionStorage.setItem("complyrer.bellUnread:other-agency:u", "9");
-    window.sessionStorage.setItem("complyrer.bellUnread:a:u", "4");
+    window.localStorage.setItem("complyrer.bellUnread:other-agency:u", "9");
+    window.localStorage.setItem("complyrer.bellUnread:a:u", "4");
     const first = await mount();
     assert.equal(first.state.current!.unread, 4, "loading: this agency's remembered count");
     await act(async () => first.calls[0].reject(new Error("offline")));
     assert.equal(first.state.current!.unread, 0, "a failed first read never keeps a stale count");
-    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), null, "and forgets it");
-    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:other-agency:u"), "9");
+    assert.equal(window.localStorage.getItem("complyrer.bellUnread:a:u"), null, "and forgets it");
+    assert.equal(window.localStorage.getItem("complyrer.bellUnread:other-agency:u"), "9");
     await first.unmount();
-    window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   it("PR #523: changing agency under a mounted bell never files one agency's count under the other", async () => {
-    window.sessionStorage.clear();
+    window.localStorage.clear();
     const { calls, state, show, unmount } = await mount();
     await act(async () => calls[0].resolve([row("a"), row("b")]));
-    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), "2");
+    assert.equal(window.localStorage.getItem("complyrer.bellUnread:a:u"), "2");
     await show("b");
     assert.equal(state.current!.unread, 0, "agency b starts with nothing remembered");
-    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:b:u"), null);
-    assert.equal(window.sessionStorage.getItem("complyrer.bellUnread:a:u"), "2");
+    assert.equal(window.localStorage.getItem("complyrer.bellUnread:b:u"), null);
+    assert.equal(window.localStorage.getItem("complyrer.bellUnread:a:u"), "2");
     await unmount();
-    window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   it("opening while a read is in flight joins it instead of restarting it", async () => {

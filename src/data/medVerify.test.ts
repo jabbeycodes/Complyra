@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allergyStatement, directionsText, medFacts, medFactsLine } from "./medVerify";
+import { allergyStatement, directionsText, medFacts } from "./medVerify";
 import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE, DEMO_DSP_USERNAME, DEMO_NURSE_USERNAME } from "./seed";
 import { DEMO_PASSWORD } from "./types";
@@ -25,19 +25,6 @@ test("facts read from the medication, and a blank one says it is not on file", (
   const blank = medFacts({ strength: " ", route: null });
   assert.deepEqual(blank.map((fact) => fact.missing), [true, true, true]);
   assert.ok(blank.every((fact) => fact.value === "Not on file"));
-});
-
-test("the one-line form keeps what is known and names what is missing", () => {
-  assert.equal(
-    medFactsLine({ strength: "500 mg", route: "By mouth", directions: "Twice daily with food" }),
-    "By mouth · Twice daily with food",
-  );
-  assert.equal(
-    medFactsLine({ strength: "500 mg", route: "By mouth", directions: "" }),
-    "By mouth · Directions not on file",
-  );
-  assert.equal(medFactsLine({ strength: "500 mg" }), "Route and directions not on file");
-  assert.equal(medFactsLine({ strength: "" }), "Dose, route and directions not on file");
 });
 
 test("shorthand is said in words beside the original; everything else is left as written", () => {

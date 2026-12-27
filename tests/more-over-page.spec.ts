@@ -102,6 +102,56 @@ for (const { name, viewport, pick: picked } of SIZES) {
   });
 }
 
+// T765: the button names the open section in full. At 320px the longest words
+// ("Performance", "Compliance") ran out of their space towards "Sections".
+for (const width of [320, 360, 390]) {
+  test.describe(`hub sections at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test("T765: every section opens from the list and its name is never cut", async ({ page }) => {
+      await signIn(page);
+      await pick(page, "Binder Board");
+      const button = page.getByRole("navigation", { name: "Employee Hub sections" }).getByRole("button");
+      const rows = page.getByRole("dialog", { name: "Employee Hub sections" }).locator("li button");
+      await button.click();
+      await expect(rows.first()).toBeVisible();
+      const total = await rows.count();
+      expect(total).toBeGreaterThan(15);
+      const cut: string[] = [];
+      for (let i = 0; i < total; i += 1) {
+        if (i > 0) await button.click();
+        const row = rows.nth(i);
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeInViewport({ ratio: 1 });
+        await expect(row.locator(".section-picker-name svg")).toBeVisible();
+        const name = (await row.locator(".section-picker-name").evaluate((el) => el.childNodes[1].textContent))!;
+        await row.click();
+        await expect(rows).toHaveCount(0);
+        await expect(hubSection(page)).toHaveText(name);
+        const seen = await button.evaluate((el) => {
+          const label = el.querySelector(".section-picker-current strong")!;
+          const text = document.createRange();
+          text.selectNodeContents(label);
+          const words = text.getBoundingClientRect();
+          const all = el.querySelector(".section-picker-all")!.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return {
+            past: Math.round(words.right - label.getBoundingClientRect().right),
+            touches: words.right > all.left && words.bottom > all.top,
+            outside: words.right > box.right || all.right > box.right || all.left < box.left,
+            tap: all.height,
+            page: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        expect(seen.tap).toBeGreaterThanOrEqual(48);
+        expect(seen.page).toBeLessThanOrEqual(0);
+        if (seen.past > 0 || seen.touches || seen.outside) cut.push(`${name} (${seen.past}px past its space)`);
+      }
+      expect(cut).toEqual([]);
+    });
+  });
+}
+
 test.describe("rows picked over a page", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -116,6 +166,7 @@ test.describe("rows picked over a page", () => {
       ["Messages", /Messages/],
       ["Scheduling", /Scheduling/],
       ["My Hub", /My Hub/],
+      ["Time Clock", /Time clock/],
       ["House Card", /House Card/i],
       ["Report Library", /Report Library/],
       ["QA Review", /QA Review/],
@@ -127,8 +178,32 @@ test.describe("rows picked over a page", () => {
       await expect(page).toHaveURL(/#\/appointments$/);
       await expect(page.locator(".breadcrumb strong")).toHaveText("Appointments");
     }
-    await pick(page, "Time Clock");
-    await expect(page.getByRole("heading", { name: /time clock/i }).first()).toBeVisible();
+  });
+
+  // T658/T661 (#532) through this sheet: the clock is a screen with its own
+  // address, and Settings is a row beside the Staff row, over a page too.
+  test("Time Clock, Settings and Staff open from a page, are marked, and Back returns", async ({ page }) => {
+    await signIn(page);
+    await pick(page, "Appointments");
+    for (const [row, address, title] of [
+      ["Time Clock", "#/time-clock", page.locator(".msh-subheader strong")],
+      ["Settings", "#/settings", page.locator(".breadcrumb strong")],
+      ["Staff", "#/staff", page.locator(".breadcrumb strong")],
+    ] as const) {
+      await pick(page, row);
+      await expect(page).toHaveURL(new RegExp(`${address}$`));
+      await expect(title).toHaveText(new RegExp(row, "i"));
+      await more(page).click();
+      const here = sheet(page).locator('[aria-current="page"]');
+      await expect(here).toHaveCount(1);
+      await expect(here).toContainText(row);
+      await expect(here).toContainText("You are here");
+      expect((await here.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      await sheet(page).getByRole("button", { name: "Close", exact: true }).click();
+      await page.goBack();
+      await expect(page).toHaveURL(/#\/appointments$/);
+      await expect(page.locator(".breadcrumb strong")).toHaveText("Appointments");
+    }
   });
 
   test("Desktop view keeps the page, and the hub gets its tabs back", async ({ page }) => {

@@ -16,6 +16,7 @@
  * the timecard auto-approval decision (Worker 1 scores only; the app decides).
  */
 
+import { agencyDay } from "../../data/agencyDay";
 import {
   DEFAULT_PUNCH_RULES,
   detectPunchExceptions as hrDetectPunchExceptions,
@@ -166,7 +167,7 @@ export function scheduledVsActual(input: ScheduledVsActualInput): ScheduleVarian
   const labelsByDay = new Map<string, string[]>();
   for (const s of shifts) {
     if (s.staffId !== staffId || s.status !== "published") continue;
-    const day = s.startsAt.slice(0, 10);
+    const day = agencyDay(s.startsAt);
     const list = labelsByDay.get(day) ?? [];
     list.push(s.title);
     labelsByDay.set(day, list);

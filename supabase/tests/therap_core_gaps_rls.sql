@@ -65,7 +65,7 @@ select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-00
   'Another DSP cannot edit the author''s draft');
 select lives_ok($$delete from ger_reports where id='f2700000-0000-0000-0000-000000000001'$$,
   'Cross-user delete runs without error but must touch no row');
--- Reporter-only read (20261206120000): this second DSP is assigned to the
+-- Reporter-only read (20261224020000): this second DSP is assigned to the
 -- same Individual, so individual scope passes — only the tightened SELECT
 -- policy can keep the house-mate's report out of their hands.
 select is((select count(*)::int from ger_reports where id='f2700000-0000-0000-0000-000000000001'),0,

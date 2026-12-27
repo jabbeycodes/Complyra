@@ -5,7 +5,7 @@ import {
   ToastTitle,
   createToaster,
 } from "@ui-sdk/react/toast";
-import { CheckCheck, X } from "lucide-react";
+import { CheckCheck, CircleAlert, X } from "lucide-react";
 
 export type ToastVariant = "success" | "error" | "info" | "warning" | "default";
 
@@ -60,9 +60,9 @@ export function ToastHost() {
       maxVisible={3}
       expanded
     >
-      {() => (
+      {(toast) => (
         <Toast className="toast">
-          <CheckCheck size={18} />
+          {toast.type === "error" ? <CircleAlert size={18} /> : <CheckCheck size={18} />}
           <ToastTitle />
           <ToastClose aria-label="Dismiss notification">
             <X size={14} />

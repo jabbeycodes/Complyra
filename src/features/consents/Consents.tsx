@@ -9,8 +9,7 @@ import { consentDeclinedText, consentProblemsText, individualConsentStanding } f
 import { todayStamp } from '../../data/status';
 import { formatDateLong } from '../../components';
 import { startBrandedDoc, stampRecordMark, type ReportBrand } from '../../pdf/brandHeader';
-import { openPrintable } from '../../data/openFile';
-import { Printer } from 'lucide-react';
+import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import StatusBadge from '../../components/StatusBadge';
 import { consentBadge } from './consentsView';
 import { ConsentTypesForm } from './ConsentTypesForm';
@@ -40,7 +39,7 @@ export function consentVersionNumbers(register: ConsentRegister) {
     }
     return numbers;
 }
-function printSummary(register: ConsentRegister, individualId: string, brand: ReportBrand) {
+function summaryFile(register: ConsentRegister, individualId: string, brand: ReportBrand) {
     const person = consentRegisterPerson(register, individualId);
     const versionNumbers = consentVersionNumbers(register);
     const { doc: pdf, margin, y: titleBottom } = startBrandedDoc(`Consent summary: ${person?.fullName ?? 'Individual'}`, brand);
@@ -76,7 +75,7 @@ function printSummary(register: ConsentRegister, individualId: string, brand: Re
         }
     }
     stampRecordMark(pdf);
-    void openPrintable('Consent summary.pdf', pdf.output('blob'), 'print');
+    return { name: 'Consent summary.pdf', blob: pdf.output('blob') };
 }
 export default function Consents({ individualId, attentionOnly = false, siteId, embedded = false, onChanged }: {
     individualId?: string;
@@ -167,7 +166,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         ? [data && consentRegisterPerson(data, individualId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
         : data?.individuals.filter(p => !site || p.siteId === site)) ?? [];
     const versionNumbers = data ? consentVersionNumbers(data) : new Map<string, number>();
-    const staffName = (userId: string) => everyStaff(workspace).find(s => s.id === userId)?.name ?? (userId === session?.userId ? session?.fullName : undefined) ?? 'A team member';
+    const staffName = (userId: string) => everyStaff(workspace).find(s => s.id === userId)?.name ?? (userId === session?.userId ? plainText(session?.fullName ?? "") : undefined) ?? 'A team member';
     const standingFor = (personId: string) => {
         // The chart's per-Individual verdict (founder decision,
         // 2026-11-02): consent currency counts, so an Individual
@@ -195,7 +194,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
       </div>
       <div className="cx-form-actions"><button type="button" className="button" disabled={busy} onClick={() => setDraft(null)}>Cancel</button><button className="button primary" disabled={busy}>Save draft</button></div>
     </form>;
-    const revokeForm = revoking && <form ref={formRef} className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.revokeConsent(revoking, revokedOn, reason)); }}><h4>Record revocation</h4><p>Recorded by {session?.fullName}. The signed consent stays in history.</p><div className="cx-form-grid"><label>Revocation date<input type="date" required value={revokedOn} onChange={e => setRevokedOn(e.target.value)}/></label></div><label>Reason<textarea required value={reason} onChange={e => setReason(e.target.value)}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setRevoking(null)}>Cancel</button><button className="button danger" disabled={busy}>Record revocation</button></div></form>;
+    const revokeForm = revoking && <form ref={formRef} className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.revokeConsent(revoking, revokedOn, reason)); }}><h4>Record revocation</h4><p>Recorded by {plainText(session?.fullName ?? "")}. The signed consent stays in history.</p><div className="cx-form-grid"><label>Revocation date<input type="date" required value={revokedOn} onChange={e => setRevokedOn(e.target.value)}/></label></div><label>Reason<textarea required value={reason} onChange={e => setReason(e.target.value)}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setRevoking(null)}>Cancel</button><button className="button danger" disabled={busy}>Record revocation</button></div></form>;
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
     <RightsPackets individualId={individualId} onChanged={onChanged}/>
@@ -217,7 +216,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         <div className="cx-person-head">
           {!individualId && <h3>{person.fullName}</h3>}
           <p role="status" className={`cx-standing ${standing.ok ? 'is-ok' : 'is-gap'}`}>{standing.text}</p>
-          <button className="button ghost cx-print" onClick={() => printSummary(data, person.id, { agencyName: session?.agencyName ?? 'Agency', agencyIdentity: session?.agencyIdentity, logoDataUrl: workspace?.branding.logoUrl ?? null })}><Printer size={16} aria-hidden="true"/>Print consent summary</button>
+          <PrintDownloadButtons what="consent summary" printOnly printLabel="Print consent summary" className="button ghost cx-print" load={async () => summaryFile(data, person.id, { agencyName: session?.agencyName ?? 'Agency', agencyIdentity: session?.agencyIdentity, logoDataUrl: workspace?.branding.logoUrl ?? null })}/>
         </div>
         {draftFor(person.id) && draftForm}
         {revokingFor(person.id) && revokeForm}
@@ -231,7 +230,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
             {manage && <button className={`button ${status.kind === 'current' || status.kind === 'declined' ? 'ghost' : ''}`} disabled={busy} onClick={() => start(person.id, type.id, row && row.activatedAt ? row : undefined)}>{row?.activatedAt ? 'Renew' : 'New draft'}</button>}
             <details><summary>{role === 'dsp' ? (status.kind === 'declined' ? 'Consent details' : 'Active consent details') : `Version history (${history.length})`}</summary>{history.map(r => <div className="consent-version" key={r.id}>
               <p><strong>{consentStatus(r, data.records, data.revocations)}</strong> · Version {versionNumbers.get(r.id) ?? 1}</p><p>{r.covers}</p>{r.outcome && <p><strong>Recorded choice: {r.outcome}</strong>{["no", "none"].includes(r.outcome) ? " — Permission not given" : ""}</p>}<p>Given by {r.giverName} — {r.giver}; {r.relationship}</p>
-              <p>Signed {r.signedOn ? formatDateLong(r.signedOn) : 'Not signed'}; effective {formatDateLong(r.effectiveOn)}; expiry/review {formatDateLong(r.reviewOn)}</p><p>Recorded by {staffName(r.createdBy)}; {r.activatedAt ? `activated ${formatConsentTimestamp(r.activatedAt)} by ${r.activatedBy ? staffName(r.activatedBy) : r.giverName}` : 'Draft'}</p>
+              <p>Signed {r.signedOn ? formatDateLong(r.signedOn) : 'Not signed'}; effective {formatDateLong(r.effectiveOn)}; expiry/review {formatDateLong(r.reviewOn)}</p><p>Recorded by {staffName(r.createdBy)}; {r.activatedAt ? `activated ${formatConsentTimestamp(r.activatedAt)} by ${r.activatedBy ? staffName(r.activatedBy) : plainText(r.giverName ?? "")}` : 'Draft'}</p>
               {r.supersedesId && <p>Renews version {versionNumbers.get(r.supersedesId) ?? ''}</p>}
               {data.revocations.filter(v => v.consentId === r.id).map(v => <p key={v.consentId}>Revoked {formatDateLong(v.revokedOn)} by {v.revokedByName}: {v.reason}</p>)}
               {manage && !r.activatedAt && r.createdBy === session?.userId && <div className="cx-version-actions"><button className="button" disabled={busy} onClick={() => { setEditId(r.id); setDraft({ ...r }); }}>Edit draft</button><button className="button primary" disabled={busy} onClick={() => void run(() => api.activateConsent(r.id))}>Activate signed consent</button></div>}

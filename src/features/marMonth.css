@@ -155,6 +155,12 @@
   font-size: 0.66rem;
   opacity: 0.75;
 }
+/* Screen only: the printed sheet keeps its own small type. */
+@media screen {
+  .mar-month-dow {
+    font-size: 13px;
+  }
+}
 .mar-month-medcol {
   position: sticky;
   left: 0;
@@ -226,7 +232,7 @@ tr.is-prn .mar-month-medcol {
   font: 800 0.8rem var(--font-display);
 }
 .mar-month-initials {
-  font-size: 0.6rem;
+  font-size: 13px;
   opacity: 0.8;
 }
 .mar-month-cell.is-given,

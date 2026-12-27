@@ -167,7 +167,7 @@ export default function RolesAccessPage({
               {error}
             </p>
           )}
-          <div className="role-save">
+          <div className="role-save clear-of-nav">
             <span aria-live="polite">
               {dirty ? `${added.length} added, ${removed.length} removed. Not saved yet.` : "No unsaved changes."}
             </span>

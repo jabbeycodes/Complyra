@@ -13,6 +13,7 @@ import {
   formatPillCount,
   medCountdown,
   newestCountRecord,
+  type MedCountdown,
 } from "../features/mobile/medcount";
 import { formatCentralTime, formatIsoDay } from "../features/mobile/mar";
 import type { MedDoseMark } from "./types";
@@ -20,6 +21,7 @@ import {
   DEFAULT_MED_LOW_THRESHOLD_DAYS,
   type AddMedDoseExceptionInput,
   type DoseExceptionKind,
+  type MedCountUnknown,
   type MedDeliverySummary,
   type MedDoseException,
   type MedInventoryRecord,
@@ -216,6 +218,17 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     reorderAcknowledgedOn: input.inventory?.reorderAcknowledgedOn ?? null,
   });
 
+  const countUnknown: MedCountUnknown | null = med.countUnknownAt
+    ? {
+        markedAt: med.countUnknownAt,
+        markedByName: med.countUnknownByName ?? null,
+        reason: med.countUnknownReason ?? "",
+      }
+    : null;
+  const lastCountedOn = latest
+    ? latest.countedOn.slice(0, 10)
+    : (med.lastDeliveryOn ?? null);
+
   return {
     id: input.inventory?.id ?? `pending-${med.id}`,
     agencyId: med.agencyId,
@@ -236,14 +249,19 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     // The countdown baseline's date: the newest delivery/count row wins;
     // meds counted before delivery rows existed fall back to the
     // medication row's last-delivery date. Null = never counted.
-    lastCountedOn: latest
-      ? latest.countedOn.slice(0, 10)
-      : (med.lastDeliveryOn ?? null),
+    lastCountedOn,
+    countUnknown,
     lowThresholdDays:
       input.inventory?.lowThresholdDays ?? DEFAULT_MED_LOW_THRESHOLD_DAYS,
     reorderAcknowledgedOn: input.inventory?.reorderAcknowledgedOn ?? null,
     updatedAt: input.inventory?.updatedAt ?? null,
     ...projection,
+    // With no count to rely on, the projection's band is made up (a
+    // never-counted med projects to zero). Say so here, at the source, so no
+    // reader of `status` can call it stocked or out.
+    ...(countUnknown || lastCountedOn === null
+      ? { status: "unknown" as const, daysRemaining: null, alertActive: false }
+      : {}),
     prnDosesSinceDelivery: inWindow.length,
     deliveries: [...input.deliveries]
       .sort(compareDeliveryRecency)
@@ -269,7 +287,9 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
  * The figure a fresh count is expected to match: the countdown's
  * baseline-and-burn-down number for this med (newest count baseline minus
  * recorded administrations since it). Null when the med has never been
- * counted — a first count has no expectation to disagree with.
+ * counted — a first count has no expectation to disagree with. A count marked
+ * unknown keeps its last figure here: marking it unknown must not be a way to
+ * skip explaining missing pills (the server's count RPC checks the same).
  */
 export function expectedCountNow(
   view: MedInventoryView,
@@ -299,8 +319,9 @@ export function countVarianceProblem(
 const SEVERITY: Record<MedInventoryStatus, number> = {
   out: 0,
   critical: 1,
-  low: 2,
-  ok: 3,
+  unknown: 2,
+  low: 3,
+  ok: 4,
 };
 
 /** Worst status first, then fewest days remaining. */
@@ -340,20 +361,28 @@ export function summarizeMedSupply(
   // make the home read as stocked or as needing a reorder. It is surfaced
   // as "No count recorded yet" on the per-med surfaces instead.
   const counted: MedInventoryView[] = [];
+  const needsCount: MedInventoryView[] = [];
   let uncounted = 0;
   let unknown = 0;
   for (const view of views) {
+    if (view.countUnknown) {
+      needsCount.push(view);
+      continue;
+    }
     if (!medHasCountOnFile(view)) {
       uncounted += 1;
+      needsCount.push(view);
       continue;
     }
     if (!onHandByMed) {
-      counted.push(view);
+      if (view.status === "unknown") needsCount.push(view);
+      else counted.push(view);
       continue;
     }
     const onHand = onHandByMed.get(view.medicationId);
     if (!onHand || onHand.kind === "never-counted") {
       uncounted += 1;
+      needsCount.push(view);
       continue;
     }
     if (onHand.kind !== "counted") {
@@ -361,6 +390,10 @@ export function summarizeMedSupply(
       continue;
     }
     const status = medOnHandStatus(view, onHand) ?? view.status;
+    if (status === "unknown") {
+      needsCount.push({ ...view, status, daysRemaining: null, alertActive: false });
+      continue;
+    }
     counted.push({
       ...view,
       status,
@@ -381,7 +414,8 @@ export function summarizeMedSupply(
   const alerts = counted
     .filter((view) => view.status !== "ok")
     .sort(compareMedInventory);
-  const allClear = alerts.length === 0 && unknown === 0;
+  // A home is all clear only when every medication has a count to rely on.
+  const allClear = alerts.length === 0 && unknown === 0 && needsCount.length === 0;
   const unknownNote =
     unknown > 0
       ? ` On-hand counts are unavailable for ${unknown} medication${unknown === 1 ? "" : "s"} — check the chart.`
@@ -392,6 +426,11 @@ export function summarizeMedSupply(
   const meds = (n: number) => `${n} medication${n === 1 ? "" : "s"}`;
   const uncountedNote =
     uncounted > 0 ? ` ${meds(uncounted)} not counted yet.` : "";
+  const outdated = needsCount.length - uncounted;
+  const recountNote =
+    outdated > 0
+      ? ` ${meds(outdated)} ${outdated === 1 ? "needs" : "need"} a new count (unknown or out of date).`
+      : "";
   const summary = (
     views.length === 0
       ? `${siteName}: no medications on file for this home.`
@@ -400,12 +439,12 @@ export function summarizeMedSupply(
           ` (${counts.out} out, ${counts.critical} critical, ${counts.low} low).` +
           uncountedNote
         : counted.length === 0
-          ? uncounted > 0
+          ? uncounted > 0 && outdated === 0
             ? `${siteName}: no medication counts recorded yet (${meds(uncounted)} not counted).`
-            : `${siteName}:` // only unavailable figures: the note below says so
+            : `${siteName}:${uncountedNote}` // the notes below say the rest
           : `${siteName}: ${counted.length === 1 ? "the 1 counted medication is" : `all ${counted.length} counted medications are`} stocked.` +
             uncountedNote
-  ) + unknownNote;
+  ) + recountNote + unknownNote;
   return {
     siteId,
     siteName,
@@ -416,6 +455,7 @@ export function summarizeMedSupply(
     criticalCount: counts.critical,
     outCount: counts.out,
     allClear,
+    needsCount,
     alerts,
     summary,
   };
@@ -446,6 +486,8 @@ export type MedSupplyDisplayState =
   | { kind: "unavailable" }
   /** Loaded, and the med has no count on file (or no inventory view). */
   | { kind: "never-counted" }
+  /** Loaded, and staff marked the count unknown. */
+  | { kind: "unknown" }
   /** Loaded, counted, with the projection's supply status. */
   | { kind: "counted"; status: MedInventoryView["status"] };
 
@@ -455,6 +497,7 @@ export function medSupplyDisplayState(
 ): MedSupplyDisplayState {
   if (loadState === "loading") return { kind: "loading" };
   if (loadState === "failed") return { kind: "unavailable" };
+  if (view?.countUnknown) return { kind: "unknown" };
   if (!view || !medHasCountOnFile(view)) return { kind: "never-counted" };
   return { kind: "counted", status: view.status };
 }
@@ -513,12 +556,20 @@ export type MedOnHand =
   | { kind: "loading" }
   | { kind: "unavailable" }
   | { kind: "never-counted" }
+  /** Marked unknown. `lastKnown` is only for checking the next count. */
+  | { kind: "unknown"; lastKnown: number | null }
   | {
       kind: "counted";
       pillsLeft: number;
       /** Whole days at the scheduled rate (floored); null for PRN. */
       daysLeft: number | null;
       outOfStock: boolean;
+      /**
+       * Doses since the count that nobody charted could have used every pill
+       * on hand. The figure is then only the most there can be: it cannot
+       * back a stocked claim, days left or a run-out date.
+       */
+      stale?: boolean;
     };
 
 export function medOnHand(
@@ -527,6 +578,13 @@ export function medOnHand(
   today: string,
   marksLoad: "loading" | "ready" | "failed" = marks ? "ready" : "loading",
 ): MedOnHand {
+  if (view?.countUnknown) {
+    const ready = view.kind === "prn" || (marks !== null && marksLoad === "ready");
+    return {
+      kind: "unknown",
+      lastKnown: ready ? expectedCountNow(view, marks ?? [], today) : null,
+    };
+  }
   if (!view || !medHasCountOnFile(view)) return { kind: "never-counted" };
   if (view.kind === "scheduled" && (!marks || marksLoad !== "ready")) {
     return { kind: marksLoad === "failed" ? "unavailable" : "loading" };
@@ -535,11 +593,14 @@ export function medOnHand(
   if (!countdown.hasBaseline || countdown.pillsLeft === null) {
     return { kind: "never-counted" };
   }
+  const pillsPerDose = view.dosesPerDay / Math.max(1, view.doseTimes.length);
+  const uncharted = unchartedDosesSinceCount(view, marks, today) * pillsPerDose;
   return {
     kind: "counted",
     pillsLeft: countdown.pillsLeft,
     daysLeft: countdown.daysLeft,
     outOfStock: countdown.outOfStock,
+    ...(uncharted > 0 && uncharted >= countdown.pillsLeft ? { stale: true } : {}),
   };
 }
 
@@ -548,13 +609,17 @@ export function medOnHand(
  * projectInventory applies to its projection (out at zero; critical at
  * <= 2 days — or <= 2 pills for PRN; low at or under the med's reorder
  * threshold; else ok). Null when the on-hand state carries no figure —
- * a loading or unavailable count makes NO status claim.
+ * a loading or unavailable count makes NO status claim. "unknown" when there
+ * is no count to rely on. A stale figure is the most there can be, so low,
+ * critical and out still stand; only "ok" is withheld.
  */
 export function medOnHandStatus(
   view: MedInventoryView,
   onHand: MedOnHand,
 ): MedInventoryStatus | null {
+  if (onHand.kind === "unknown" || onHand.kind === "never-counted") return "unknown";
   if (onHand.kind !== "counted") return null;
+  const enough = onHand.stale ? "unknown" : "ok";
   const threshold = Math.max(
     1,
     Math.floor(view.lowThresholdDays ?? DEFAULT_MED_LOW_THRESHOLD_DAYS),
@@ -565,13 +630,13 @@ export function medOnHandStatus(
       ? "critical"
       : onHand.daysLeft <= threshold
         ? "low"
-        : "ok";
+        : enough;
   }
   return onHand.pillsLeft <= 2
     ? "critical"
     : onHand.pillsLeft <= threshold
       ? "low"
-      : "ok";
+      : enough;
 }
 
 export interface MedSupplyClaim {
@@ -588,9 +653,9 @@ export interface MedSupplyClaim {
  * Given: wave-4 retest batch 318 showed an "Out of stock" badge and an
  * "Acknowledge reorder" button on forecasts carrying 10 pills / 10 days
  * and 28 pills / 14 days of actual stock. Null when the on-hand state
- * carries no figure — a loading, unavailable, or never-counted med
- * makes NO supply claim (the honest-load rule), so no badge, status
- * line, or reorder button may render from it. This is the same
+ * is loading or unavailable (the honest-load rule), so no badge, status
+ * line, or reorder button may render from it. A never-counted, unknown or
+ * stale count claims "unknown" with no reorder alert. This is the same
  * reclassification summarizeMedSupply applies to the site tallies
  * (PR #261); the forecast card and the chart board read it from here so
  * every surface bands a med the same way.
@@ -606,21 +671,66 @@ export function medSupplyClaim(
     status,
     alertActive:
       status !== "ok" &&
+      status !== "unknown" &&
       (view.reorderAcknowledgedOn == null || view.reorderAcknowledgedOn < today),
+  };
+}
+
+export const COUNT_UNKNOWN_LABEL = "Count unknown, needs a count";
+
+/** "Marked unknown Fri, Dec 25 · 9:30 AM by Harper Lane: bottle at the pharmacy" */
+export function countUnknownNote(mark: MedCountUnknown): string {
+  const at = new Date(mark.markedAt);
+  const when = Number.isNaN(at.getTime())
+    ? ""
+    : ` ${formatIsoDay(todayIso(at))} · ${formatCentralTime(at)}`;
+  return `Marked unknown${when} by ${mark.markedByName?.trim() || "Staff member"}: ${mark.reason}`;
+}
+
+/**
+ * The phone's supply line: the countdown, unless there is no count to rely
+ * on. Same rule as the desktop surfaces (medOnHand), in the phone's words.
+ */
+export function supplyCountdown(
+  view: MedInventoryView,
+  marks: MedDoseMark[],
+  today: string,
+): MedCountdown {
+  const base = medCountdown(view, marks, today);
+  if (view.countUnknown) {
+    return {
+      hasBaseline: false,
+      pillsLeft: null,
+      daysLeft: null,
+      outOfStock: false,
+      label: COUNT_UNKNOWN_LABEL,
+      countedLabel: base.countedLabel,
+    };
+  }
+  const state = medOnHand(view, marks, today);
+  if (state.kind !== "counted" || !state.stale || state.outOfStock) return base;
+  return {
+    ...base,
+    daysLeft: null,
+    label: `${formatPillCount(state.pillsLeft)} ${state.pillsLeft === 1 ? "pill" : "pills"} left at most, needs a count`,
   };
 }
 
 /** The headline text for an on-hand state — "On hand: N pills" when counted. */
 export function onHandHeadline(state: MedOnHand): string {
-  if (state.kind === "counted") return onHandLabel(state.pillsLeft);
+  if (state.kind === "counted") {
+    const label = onHandLabel(state.pillsLeft);
+    return state.stale && !state.outOfStock ? `${label} at most, needs a count` : label;
+  }
   if (state.kind === "never-counted") return "No count recorded yet";
+  if (state.kind === "unknown") return COUNT_UNKNOWN_LABEL;
   if (state.kind === "unavailable") return "On-hand count unavailable";
   return "Loading on-hand count…";
 }
 
 /** "14 days left" from the on-hand figure; null when there is no figure or no daily rate. */
 export function onHandDaysLeftLabel(state: MedOnHand): string | null {
-  if (state.kind !== "counted" || state.daysLeft === null) return null;
+  if (state.kind !== "counted" || state.daysLeft === null || state.stale) return null;
   return `${state.daysLeft} ${state.daysLeft === 1 ? "day" : "days"} left`;
 }
 
@@ -643,20 +753,30 @@ export function boardSupplyText(
       ? "Loading supply…"
       : display.kind === "unavailable"
         ? "Supply count unavailable"
-        : display.kind === "never-counted" || !onHand
+        : display.kind === "unknown"
+          ? COUNT_UNKNOWN_LABEL
+          : display.kind === "never-counted" || !onHand
           ? "No count recorded yet"
           : onHandHeadline(onHand);
   if (kind !== "scheduled") return `${head} · PRN, no automatic drop`;
   if (onHand?.kind !== "counted") return head;
-  return `${head} · ${formatPillCount(dosesPerDay)} per day · ${onHandDaysLeftLabel(onHand) ?? "—"}`;
+  const rate = `${head} · ${formatPillCount(dosesPerDay)} per day`;
+  return onHand.stale ? rate : `${rate} · ${onHandDaysLeftLabel(onHand) ?? "—"}`;
 }
 
 /**
  * The count-entry prefill: the expected figure a fresh count is checked
  * against, i.e. the on-hand figure. Null (an empty box) when there is no
- * figure yet — never the stored row or the projection.
+ * figure yet — never the stored row or the projection — and when the count is
+ * unknown or stale, so nobody saves the old figure back without counting.
  */
 export function countEntryPrefill(state: MedOnHand): number | null {
+  return state.kind === "counted" && !state.stale ? state.pillsLeft : null;
+}
+
+/** The figure a new count is checked against; a difference needs a note. */
+export function countEntryExpected(state: MedOnHand): number | null {
+  if (state.kind === "unknown") return state.lastKnown;
   return state.kind === "counted" ? state.pillsLeft : null;
 }
 
@@ -678,7 +798,7 @@ export function scheduledRateOutlook(
   today: string,
 ): string | null {
   if (state.kind !== "counted" || dosesPerDay <= 0 || state.daysLeft === null) return null;
-  if (state.outOfStock) return null;
+  if (state.outOfStock || state.stale) return null;
   const runsOutOn = addIsoDays(today, state.daysLeft);
   return `At the scheduled rate (${formatPillCount(dosesPerDay)} per day), this supply runs out around ${formatIsoDay(runsOutOn)}.`;
 }
@@ -696,7 +816,8 @@ export const MED_ON_HAND_EXPLANATION =
   "On hand is the last recorded count minus the doses charted Given on the MAR since then. " +
   "Logged PRN doses and wasted doses come off too. " +
   "It does not go down by itself as days pass: a dose that was given but not charted is not taken off. " +
-  "Days left and the run-out date assume the scheduled daily rate from today.";
+  "Days left and the run-out date assume the scheduled daily rate from today. " +
+  "They are not shown when the count is unknown or too old to rely on.";
 
 /** Upper bound on days scanned for uncharted doses (a stale count). */
 const UNCHARTED_SCAN_DAYS = 400;
@@ -761,6 +882,11 @@ export function unchartedDosesNote(count: number): string | null {
     : `${count} doses since the last count are not charted yet, so on hand has not gone down for them. Chart them on the MAR, or count the bottle.`;
 }
 
+/** Replaces the note above when those doses could have emptied the bottle. */
+export function staleCountNote(count: number): string {
+  return `${count} ${count === 1 ? "dose since the last count is" : "doses since the last count are"} not charted, enough to have used up everything on hand. Count the bottle.`;
+}
+
 /**
  * T550: the reorder threshold in the SAME unit the status band uses
  * (medOnHandStatus): days left for scheduled meds, pills left for PRN.
@@ -800,9 +926,10 @@ export function reorderThresholdFieldLabel(
  * number is printed here (Wave 4C).
  */
 export function supplyAlertDetail(
-  view: Pick<MedInventoryView, "deliveries" | "lastCountedOn">,
+  view: Pick<MedInventoryView, "deliveries" | "lastCountedOn" | "countUnknown">,
 ): string {
   if (view.lastCountedOn === null) return "No count recorded yet";
+  if (view.countUnknown) return countUnknownNote(view.countUnknown);
   const recorded = lastRecordedCount(view);
   const base = recorded
     ? recordedCountLabel(recorded)
