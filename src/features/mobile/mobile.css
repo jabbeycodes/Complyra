@@ -2455,6 +2455,16 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   margin-top: 12px;
 }
 
+.msh-ger-chart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
 .msh-ger-detail .msh-facts {
   margin-top: 4px;
 }

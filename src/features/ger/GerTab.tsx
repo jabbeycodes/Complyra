@@ -26,7 +26,6 @@ import {
   type GerSeverity,
 } from "../../data/ger";
 import {
-  ADMISSION_OWNER_SECTION,
   gerNoticeLines,
   gerOwnerText,
   gerSomeoneElseText,
@@ -36,10 +35,10 @@ import {
   type GerHandoffView,
 } from "../../data/ownership";
 import { everyStaff } from "../../data/staffDeactivation";
-import { routeHash } from "../../navigation/routes";
 import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
 import GerRowNotes from "./GerRowNotes";
 import FallPromptList from "./FallPromptList";
+import ReportChartLink from "./ReportChartLink";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
 import "../ownership/ownership.css";
 
@@ -186,13 +185,14 @@ export default function GerTab({
     void load();
   }, [load]);
 
-  const nameOf = useCallback(
+  const personOf = useCallback(
     (id: string) =>
       // A discharged person's report is still worked until it is closed.
       [...individuals, ...(workspace?.individuals ?? []), ...(workspace?.dischargedIndividuals ?? [])]
-        .find((p) => p.id === id)?.name ?? "An Individual",
+        .find((p) => p.id === id),
     [individuals, workspace],
   );
+  const nameOf = useCallback((id: string) => personOf(id)?.name ?? "An Individual", [personOf]);
 
   const selected = useMemo(
     () => reports?.find((r) => r.id === selectedId) ?? null,
@@ -687,12 +687,7 @@ export default function GerTab({
                 </>
               )}
             </p>
-            <a
-              className="button"
-              href={routeHash({ page: "Individual chart", individualId: selected.individualId, anchor: ADMISSION_OWNER_SECTION })}
-            >
-              {`Open chart: ${nameOf(selected.individualId)}`}
-            </a>
+            <ReportChartLink className="button" person={personOf(selected.individualId)} roleKey={session.roleKey} />
           </div>
           <dl className="ger-fields">
             <dt>Severity</dt>
