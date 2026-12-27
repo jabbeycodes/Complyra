@@ -149,6 +149,20 @@ export function currentTileFor(view: string): MobileTileId | null {
   return TILE_BY_VIEW[view] ?? null;
 }
 
+/** On every phone, so no tile offers them. */
+const ALWAYS_OFFERED = new Set(["tasks", "notifications"]);
+/** Screens about the person or the agency, or with a home choice of their own (Scheduling). */
+const NOT_ABOUT_ONE_HOME = new Set([...ALWAYS_OFFERED, "messages", "hub", "timeclock", "scheduling", "reports"]);
+
+/**
+ * True when the phone shell can start on this screen before a home is
+ * picked: it is not about one home, and the person's own tiles offer it.
+ */
+export function startsWithoutHome(view: string, tiles: readonly { id: MobileTileId }[]): boolean {
+  if (!NOT_ABOUT_ONE_HOME.has(view)) return false;
+  return ALWAYS_OFFERED.has(view) || tiles.some((tile) => tile.id === currentTileFor(view));
+}
+
 /**
  * Where a More row leads when it is tapped on a full page (Appointments, the
  * Employee Hub, …) instead of inside the phone shell: another full page, or

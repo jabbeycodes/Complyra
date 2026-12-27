@@ -1456,7 +1456,7 @@ button.msh-site-chip:active,
 
 .msh-field-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -2313,11 +2313,25 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   border: 2px solid var(--moss);
 }
 
+/* Back, this week, on: one line at any width. */
 .msh-weeknav {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
+}
+@media (max-width: 380px) {
+  .msh-weeknav .msh-chip-button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+/* "‹ Prev", "Next ›": still "week" to a screen reader. */
+@media (max-width: 350px) {
+  .msh-week-word {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 .msh-sched-card {
@@ -2447,6 +2461,10 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   margin: 0 0 12px;
 }
 
+.msh-list + .msh-form-actions {
+  margin-top: 12px;
+}
+
 .msh-sched-pick.selected {
   outline: 2px solid var(--moss);
   outline-offset: -2px;
@@ -2460,6 +2478,16 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   box-shadow: 0 6px 22px rgba(36, 30, 24, 0.07);
   padding: 16px;
   margin-top: 12px;
+}
+
+.msh-chart-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
 .msh-ger-detail .msh-facts {

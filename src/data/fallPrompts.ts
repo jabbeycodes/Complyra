@@ -4,7 +4,8 @@
  *
  * The database is the authority: a trigger on shift_notes reads the note and
  * opens one prompt, a trigger on ger_reports closes it, and the event sweep
- * escalates it (supabase/migrations/20261225180000_t791_fall_report_prompts.sql).
+ * escalates it (supabase/migrations/20261225180000_t791_fall_report_prompts.sql and
+ * 20261226100000_t791_fall_prompt_followups.sql).
  * This module is the demo store's copy of those rules plus what the screens
  * say. The word rules below are the same strings the migration runs;
  * fallPrompts.test.ts fails if one side changes alone.
@@ -12,6 +13,8 @@
  * The reader is deliberately generous. A wrong prompt costs one tap and a
  * reason; a missed one leaves an injury unreported.
  */
+import { zoneSuffix } from "./appointmentSafeguards";
+import { DEFAULT_APPOINTMENT_TIMEZONE } from "./appointments";
 import { addDaysIso } from "./menuRecords";
 import type { GerReport, GerReportDraft } from "./ger";
 
@@ -54,6 +57,17 @@ export function saysFallWithInjury(text: string): boolean {
   );
 }
 
+/**
+ * The parts of a note that say a fall with an injury: "summary", a task's id
+ * for its comment, and "note" when it only shows with all of them together.
+ * private.note_fall_parts is the database's copy.
+ */
+export function noteFallParts(summary: string, scores: ReadonlyArray<{ taskId: string; comment: string }>): string[] {
+  const said = new Map([["note", [summary, ...scores.map((s) => s.comment)].join("\n")], ["summary", summary]]);
+  for (const { taskId, comment } of scores) said.set(taskId, `${said.get(taskId) ?? ""}\n${comment}`);
+  return [...said].filter(([, text]) => saysFallWithInjury(text)).map(([part]) => part);
+}
+
 /** Report types that answer the prompt. */
 export const FALL_REPORT_TYPES: readonly string[] = ["Fall", "Injury", "ER/Hospital visit"];
 export const FALL_DISMISS_REASON_MAX = 500;
@@ -74,6 +88,8 @@ export interface FallPrompt {
   dismissedByName: string;
   dismissReason: string;
   createdAt: string;
+  /** Demo store: the note's fallParts when this was set aside. */
+  saidWhenDismissed?: string[];
 }
 
 export function fallPromptFromRow(row: Record<string, unknown>): FallPrompt {
@@ -112,6 +128,22 @@ export function reportCoversFall(
     (report.individualId === individualId || report.linkedIndividualIds.includes(individualId)) &&
     sameFallDay(report.eventDate, noteDate)
   );
+}
+
+/**
+ * "Dec 26, 7:05 AM Mountain time": when the report is due, on the agency's own
+ * clock (agencies.timezone). None set, or one that is not a time zone,
+ * reads Central. Same words as private.agency_clock_time.
+ */
+export function fallPromptDue(iso: string, agencyTimezone: string | null | undefined): string {
+  const at = (timeZone: string) =>
+    new Date(iso).toLocaleString("en-US", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const zone = agencyTimezone || DEFAULT_APPOINTMENT_TIMEZONE;
+  try {
+    return at(zone) + zoneSuffix(zone);
+  } catch {
+    return at(DEFAULT_APPOINTMENT_TIMEZONE);
+  }
 }
 
 export function fallPromptOverdue(prompt: Pick<FallPrompt, "status" | "dueAt">, now = new Date()): boolean {

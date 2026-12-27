@@ -3,9 +3,9 @@ import { CircleAlert } from "lucide-react";
 import { formatDate } from "../../components";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
-import { formatGerDue } from "../../data/ger";
 import {
   canDismissFallPrompt,
+  fallPromptDue,
   fallPromptOverdue,
   fallReportStartId,
   FALL_DISMISS_REASON_MAX,
@@ -94,6 +94,7 @@ function FallPromptCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const overdue = fallPromptOverdue(prompt);
+  const due = fallPromptDue(prompt.dueAt, session.agencyIdentity?.timezone);
   const canFile = session.permissions["ger.create"] === true;
   const canDismiss = canDismissFallPrompt(prompt, session);
   const card = useRef<HTMLDivElement>(null);
@@ -129,7 +130,7 @@ function FallPromptCard({
         <strong>{name}</strong>
         {`: the shift note for ${formatDate(prompt.noteDate)}${prompt.authorName ? ` by ${prompt.authorName}` : ""} says this person fell and was hurt.`}
       </p>
-      <p>{overdue ? `It was due ${formatGerDue(prompt.dueAt)}.` : `Due ${formatGerDue(prompt.dueAt)}. After that, the managers are told.`}</p>
+      <p>{overdue ? `It was due ${due}.` : `Due ${due}. After that, the managers are told.`}</p>
       {error && (
         <p className="form-error" role="alert">
           {error}

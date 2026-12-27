@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { initialPageForHash, PAGE_SLUGS, parseRouteHash, PHONE_VIEW_SLUGS, routeHash } from "../../navigation/routes";
 import { shellEntryHash } from "./messageRoute";
 import { opensPageFromPhone, restoredShellView } from "./desktopSwitch";
-import { asksForItsHome, desktopRouteForPhoneView, needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
+import { desktopRouteForPhoneView, homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
 
 test("T658: each phone screen's address round-trips and never shadows a desktop page", () => {
   const pageSlugs = new Set(Object.values(PAGE_SLUGS));
@@ -67,12 +67,24 @@ test("T658: a link opens only what the person's own tiles offer", () => {
   assert.equal(phoneViewAllowed("nowhere", dsp), false);
 });
 
-test("T658: only house-scoped screens wait for a home to be picked", () => {
-  assert.equal(needsHomePicked("health"), true);
-  assert.equal(needsHomePicked("mar"), true);
-  assert.equal(needsHomePicked("tasks"), false);
-  assert.equal(needsHomePicked("notifications"), false);
-  assert.equal(needsHomePicked("timeclock"), false);
+test("each house-scoped screen asks for its home in its own words; the others need none", () => {
+  const scoped = ["health", "mar", "isp", "quicklog", "eventreports", "housecard", "people", "qa"];
+  const asks = scoped.map(homeAskFor);
+  for (const ask of asks) assert.match(ask ?? "", /^Pick a home to /);
+  assert.equal(new Set(asks).size, scoped.length);
+  for (const view of ["tasks", "notifications", "timeclock", "hub", "home", "sites", "messages", "scheduling", "reports"]) {
+    assert.equal(homeAskFor(view), null, view);
+  }
+  // Every screen with an address is one or the other on purpose.
+  const free = new Set(["tasks", "notifications", "timeclock", "hub"]);
+  for (const view of Object.keys(PHONE_VIEW_SLUGS)) assert.equal(homeAskFor(view) === null, free.has(view), view);
+});
+
+test("QA Review has no address of its own, and is offered only with its tile", () => {
+  const qa = { tiles: ["qaReview"], canSeeMeds: false };
+  assert.equal(phoneViewOffered("qa", qa), true);
+  assert.equal(phoneViewOffered("qa", { tiles: ["health"], canSeeMeds: true }), false);
+  assert.equal(phoneViewAllowed("qa", qa), false);
 });
 
 test("T658: the same link on a computer opens the matching desktop page", () => {
@@ -92,10 +104,6 @@ test("T789: Event Reports has its own phone address, beside one report's address
   assert.deepEqual(parseRouteHash("#/event-reports/r-1"), { page: "Event report", reportId: "r-1" });
   assert.equal(phoneViewAllowed("eventreports", { tiles: ["eventReports"], canSeeMeds: false }), true);
   assert.equal(phoneViewAllowed("eventreports", { tiles: ["quickLog"], canSeeMeds: true }), false);
-  assert.equal(needsHomePicked("eventreports"), true);
-  // With no home picked it asks on its own screen; the others wait behind the picker.
-  assert.equal(asksForItsHome("eventreports"), true);
-  assert.equal(asksForItsHome("health"), false);
   assert.equal(restoredShellView({ mobileView: "eventreports" }), "eventreports");
   // On a computer the reports are a tab of each home.
   assert.deepEqual(desktopRouteForPhoneView("eventreports", { canPage: () => true, landingPage: "Overview" }), {

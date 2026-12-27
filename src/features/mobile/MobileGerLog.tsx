@@ -5,6 +5,7 @@ import {
   GER_EVENT_TYPES,
   GER_SEVERITIES,
   deriveGerResolutionDisplay,
+  gerEventTime,
   gerMissingDetails,
   gerOverdueText,
   validateGerDraft,
@@ -20,8 +21,11 @@ import {
   newGerDraft,
   parseNotificationsText,
 } from "./fieldLogs";
+import { keepOpenRecord, openRecordOn } from "./openRecord";
 import type { WorkspaceIndividual } from "./types";
 import FallPromptList from "../ger/FallPromptList";
+import ReportChartLink from "../ger/ReportChartLink";
+import "../ownership/ownership.css";
 
 /**
  * Mobile incident reports (GER) — file a general event report from the
@@ -68,12 +72,17 @@ export default function MobileGerLog({
   listNotice?: ReactNode;
 }) {
   const [mode, setMode] = useState<"list" | "form">("list");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState(() => openRecordOn("openEventReport", onBack ? "quicklog" : "eventreports"));
+  const open = (id: string | null) => {
+    setSelectedId(id);
+    keepOpenRecord("openEventReport", id);
+  };
 
-  const nameOf = useMemo(() => {
-    const names = new Map(people.map((person) => [person.id, person.name]));
-    return (id: string) => names.get(id) ?? "An Individual";
+  const personOf = useMemo(() => {
+    const byId = new Map(people.map((person) => [person.id, person]));
+    return (id: string) => byId.get(id);
   }, [people]);
+  const nameOf = (id: string) => personOf(id)?.name ?? "An Individual";
 
   const selected = reports.find((report) => report.id === selectedId) ?? null;
   const recent = reports.slice(0, 8);
@@ -88,7 +97,7 @@ export default function MobileGerLog({
         onCancel={() => setMode("list")}
         onSaved={(reportId) => {
           setMode("list");
-          setSelectedId(reportId);
+          open(reportId);
           onLogged();
         }}
       />
@@ -133,7 +142,7 @@ export default function MobileGerLog({
                 type="button"
                 className="msh-row"
                 onClick={() =>
-                  setSelectedId(selectedId === report.id ? null : report.id)
+                  open(selectedId === report.id ? null : report.id)
                 }
               >
                 <span className="msh-row-main">
@@ -141,8 +150,11 @@ export default function MobileGerLog({
                     {report.eventType} — {nameOf(report.individualId)}
                   </strong>
                   <small>
-                    {formatIsoDay(report.eventDate)}
-                    {report.eventTime ? ` · ${report.eventTime}` : ""} ·
+                    <span className="ger-when">
+                      {formatIsoDay(report.eventDate)}
+                      {report.eventTime ? ` · ${gerEventTime(report.eventTime)}` : ""}
+                    </span>{" "}
+                    ·
                     Severity: {report.severity}
                   </small>
                   <small className="msh-status-text">
@@ -163,7 +175,9 @@ export default function MobileGerLog({
               desktop view to see the rest.
             </p>
           )}
-          {selected && <GerReportDetail report={selected} nameOf={nameOf} />}
+          {selected && (
+            <GerReportDetail report={selected} person={personOf(selected.individualId)} roleKey={session.roleKey} />
+          )}
           {!canCreate && (
             <p className="msh-section-note">
               Read-only — your role can review reports but not file new
@@ -178,10 +192,12 @@ export default function MobileGerLog({
 
 function GerReportDetail({
   report,
-  nameOf,
+  person,
+  roleKey,
 }: {
   report: GerReport;
-  nameOf: (id: string) => string;
+  person: WorkspaceIndividual | undefined;
+  roleKey: string;
 }) {
   const notifications = report.notificationsMade.length
     ? report.notificationsMade
@@ -191,8 +207,9 @@ function GerReportDetail({
   return (
     <section className="msh-ger-detail" aria-label="Report detail">
       <h4 className="msh-pass-title">
-        {report.eventType} — {nameOf(report.individualId)}
+        {report.eventType} — {person?.name ?? "An Individual"}
       </h4>
+      <ReportChartLink className="msh-button secondary msh-chart-link" person={person} roleKey={roleKey} />
       <div className="msh-facts">
         <div>
           <h4>Severity</h4>
@@ -202,7 +219,7 @@ function GerReportDetail({
           <h4>When</h4>
           <p>
             {formatIsoDay(report.eventDate)}
-            {report.eventTime ? ` at ${report.eventTime}` : ""}
+            {report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}
             {report.location ? ` · ${report.location}` : ""}
           </p>
         </div>
