@@ -153,6 +153,9 @@ import {
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
+import { useWeekOffset, weeksFromNow } from "../coverage/useWeekOffset";
+import { useEntryState } from "../../navigation/entryState";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import {
   TimecardDecisionRecord,
@@ -1223,7 +1226,7 @@ function MyScheduleTab({
   /** Batch 47: staffVisibleTo-scoped coworkers for the swap target picker. */
   swapPickerStaffList?: HubStaffEntry[];
 }) {
-  const [weekOffset, setWeekOffset] = useState(0);
+  const [weekOffset, setWeekOffset] = useWeekOffset("mySchedule");
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1236,15 +1239,17 @@ function MyScheduleTab({
   const [extraSiteNames, setExtraSiteNames] = useState<Map<string, string>>(new Map());
   const [reloadKey, setReloadKey] = useState(0);
   // A notification link (#/hub/schedule#shift-<id>) names one shift.
-  const [focusId, setFocusId] = useState<string | null>(() => takeShiftFocus());
+  // A new object per link, so following the same one again goes there again.
+  const [focus, setFocus] = useState(() => ({ id: takeShiftFocus() }));
+  const focusId = focus.id;
   useEffect(() => {
     const onHash = () => {
       const id = shiftIdFromLink(window.location.hash);
-      if (id) setFocusId(id);
+      if (id) setFocus({ id });
     };
     const onFocus = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (typeof id === "string" && id) setFocusId(id);
+      if (typeof id === "string" && id) setFocus({ id });
     };
     window.addEventListener("hashchange", onHash);
     window.addEventListener(SHIFT_FOCUS_EVENT, onFocus);
@@ -1324,17 +1329,17 @@ function MyScheduleTab({
     };
   }, [shifts, upcoming, sites, store, extraSiteNames]);
 
-  // A deep-linked shift outside this week: jump to its week.
+  // A deep-linked shift outside this week: jump to its week, once. Jumping
+  // again on every change of week left the week buttons doing nothing.
+  const jumpedFor = useRef<typeof focus | null>(null);
   useEffect(() => {
-    if (!focusId) return;
-    const target = upcoming.find((s) => s.id === focusId) ?? shifts.find((s) => s.id === focusId);
+    if (!focus.id || jumpedFor.current === focus) return;
+    const target = upcoming.find((s) => s.id === focus.id) ?? shifts.find((s) => s.id === focus.id);
     if (!target) return;
-    const targetWeek = currentWeekStart(new Date(target.startsAt));
-    const offset = Math.round(
-      (Date.parse(`${targetWeek}T12:00:00Z`) - Date.parse(`${currentWeekStart()}T12:00:00Z`)) / (7 * 86_400_000),
-    );
-    if (offset !== weekOffset) setWeekOffset(offset);
-  }, [focusId, upcoming, shifts, weekOffset]);
+    jumpedFor.current = focus;
+    setWeekOffset(weeksFromNow(currentWeekStart(new Date(target.startsAt))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, upcoming, shifts]);
   useEffect(() => {
     if (!focusId || loading) return;
     const el = document.getElementById(`shift-${focusId}`);
@@ -3889,6 +3894,9 @@ const CANDIDATE_GROUPS: Array<{ group: CandidateGroup; label: string }> = [
   { group: "unavailable", label: "Cannot work this shift" },
 ];
 
+/** Focus returns here once the shift form saves. */
+const ADD_SHIFT_ID = "team-schedule-add-shift";
+
 function TeamScheduleTab({
   session,
   store,
@@ -3914,11 +3922,13 @@ function TeamScheduleTab({
 }) {
   const assignableStaff = formStaffList ?? staffList;
   const formSiteOptions = formSites ?? sites;
-  const [weekOffset, setWeekOffset] = useState(0);
-  const [siteFilter, setSiteFilter] = useState("");
+  const [weekOffset, setWeekOffset] = useWeekOffset("teamSchedule");
+  const [keptSite, setSiteFilter] = useEntryState("teamSchedule.site", "");
+  const siteFilter = formSiteOptions.some((s) => s.id === keptSite) ? keptSite : "";
   // Design sample (2026-12-06): filter the week by person — multi-select,
   // applied live, no Apply step (see components/PersonFilter.tsx).
-  const [staffFilter, setStaffFilter] = useState<string[]>([]);
+  const [keptStaff, setStaffFilter] = useEntryState<string[]>("teamSchedule.staff", []);
+  const staffFilter = keptStaff.filter((id) => assignableStaff.some((s) => s.userId === id));
   const [shifts, setShifts] = useState<HrShift[]>([]);
   // T585: every house's shifts around this week, for the overlap check.
   // Null = could not be read; the database still refuses an overlap.
@@ -3934,6 +3944,8 @@ function TeamScheduleTab({
   const [patterns, setPatterns] = useState<HrStaffingPattern[]>([]);
   // T587: a new shift starts as a draft on today or later.
   const [form, setForm] = useState({ title: "Shift", siteId: "", staffId: "", date: centralTodayIso(), start: "08:00", end: "16:00", notes: "", status: SAFE_DEFAULT_STATUS });
+  /** What the form opened with, so Escape asks only when something was entered. */
+  const [formStart, setFormStart] = useState(form);
   // T586: the written reason for a held publish, or for correcting a past shift.
   const [publishReason, setPublishReason] = useState("");
   // T588: the shift waiting on "Yes, cancel the shift".
@@ -4129,9 +4141,28 @@ function TeamScheduleTab({
     ...(formUnchecked ? (["unchecked"] as const) : formNotReady.length > 0 ? (["not_ready"] as const) : []),
   ];
 
+  const formOpener = useRef(ADD_SHIFT_ID);
+  const openForm = (shift: HrShift | null, start: typeof form, openedBy: string) => {
+    formOpener.current = openedBy;
+    setEditing(shift);
+    setForm(start);
+    setFormStart(start);
+    setPublishReason("");
+    setSaved("");
+    setError("");
+    setShowForm(true);
+  };
+  // Cancel goes back to the button that opened the form; a save goes to Add
+  // shift, with what was saved said beside it.
+  const returnFocus = useReturnFocus(busy);
+  const closeForm = () => {
+    returnFocus(formOpener.current, ADD_SHIFT_ID);
+    setShowForm(false);
+    setError("");
+  };
+
   const openCreate = () => {
-    setEditing(null);
-    setForm({
+    openForm(null, {
       title: "Shift",
       siteId: siteFilter,
       staffId: "",
@@ -4140,25 +4171,18 @@ function TeamScheduleTab({
       end: "16:00",
       notes: "",
       status: SAFE_DEFAULT_STATUS,
-    });
-    setPublishReason("");
-    setSaved("");
-    setShowForm(true);
+    }, ADD_SHIFT_ID);
   };
 
-  const openEdit = (s: HrShift) => {
-    setEditing(s);
-    setForm({
+  const openEdit = (s: HrShift, openedBy: string) => {
+    openForm(s, {
       title: s.title,
       siteId: s.siteId ?? "",
       staffId: s.staffId ?? "",
       ...shiftFormFromSpan(s.startsAt, s.endsAt),
       notes: shiftNotesForDisplay(s.notes) ?? "",
       status: s.status,
-    });
-    setPublishReason("");
-    setSaved("");
-    setShowForm(true);
+    }, openedBy);
   };
 
   const save = async () => {
@@ -4249,6 +4273,7 @@ function TeamScheduleTab({
             ? "Saved as a draft. Staff cannot see it until you publish it."
             : "Saved. The shift is cancelled.",
       );
+      returnFocus(ADD_SHIFT_ID);
       setShowForm(false);
       setEditing(null);
       load();
@@ -4347,7 +4372,7 @@ function TeamScheduleTab({
           <h2>Team Schedule</h2>
           <p className="hub-sub">Week of {fmtDate(weekStart)}. Add shifts as drafts, then publish: staff are notified the moment a shift is published to them, and reminded before it starts.</p>
         </div>
-        <button className="hub-btn primary" onClick={openCreate}>
+        <button id={ADD_SHIFT_ID} className="hub-btn primary" onClick={openCreate}>
           <Plus size={18} /> Add shift
         </button>
       </div>
@@ -4357,43 +4382,18 @@ function TeamScheduleTab({
           <Check size={18} aria-hidden="true" /> {saved}
         </p>
       )}
-      <div className="hub-form" style={{ marginBottom: 16 }}>
-        <div className="hub-week-nav">
-          <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">
-            <ChevronLeft size={18} />
-          </button>
-          <button className="hub-btn" onClick={() => setWeekOffset(0)}>This week</button>
-          <button className="hub-btn" onClick={() => setWeekOffset((o) => o + 1)} aria-label="Next week">
-            <ChevronRight size={18} />
-          </button>
-        </div>
-        <label>
-          Site
-          <AppSelect
-            value={siteFilter}
-            onChange={setSiteFilter}
-            options={[
-              { value: "", label: "All sites" },
-              ...formSiteOptions.map((s) => ({ value: s.id, label: s.name })),
-            ]}
-          />
-        </label>
-      </div>
-      {!loading && (
-        <WeekPublishBanner
-          state={weekState}
-          busy={busy}
-          onPublish={drafts.length > 0 ? () => { setSaved(""); setReviewOpen(true); } : undefined}
-        />
-      )}
-      <h3 style={{ margin: "20px 0 8px" }}>Recurring coverage this week</h3>
-      <p className="hub-sub">
-        The recurring plan (from staffing patterns) next to the one-off shifts
-        below. Dated shifts remain the source of truth for actual coverage.
-      </p>
-      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={recurringWeekStart} />
+      {/* Under the button that opens it. Below the recurring plan it opened several
+          phone screens down, so Add shift looked like it did nothing. */}
       {showForm && (
-        <div className="hub-inline-form" style={{ marginBottom: 20 }}>
+        <OrderForm
+          key={editing?.id ?? "new"}
+          as="div"
+          className="hub-inline-form hub-shift-form"
+          label={correcting ? "Correct a past shift" : editing ? "Edit shift" : "Add shift"}
+          busy={busy}
+          unsaved={publishReason.trim() !== "" || JSON.stringify(form) !== JSON.stringify(formStart)}
+          onClose={closeForm}
+        >
           <h3>{correcting ? "Correct a past shift" : editing ? "Edit shift" : "Add shift"}</h3>
           <div className="hub-form">
             <label>
@@ -4541,10 +4541,45 @@ function TeamScheduleTab({
             <button className="hub-btn primary" disabled={busy || formOverlaps.length > 0} onClick={save}>
               <Check size={16} /> {correctsRecord ? "Save correction" : correcting ? "Save shift" : form.status === "published" ? "Save and notify" : "Save shift"}
             </button>
-            <button className="hub-btn" onClick={() => { setShowForm(false); setError(""); }}>Cancel</button>
+            <button className="hub-btn" onClick={closeForm}>Cancel</button>
           </div>
-        </div>
+        </OrderForm>
       )}
+      <div className="hub-form" style={{ marginBottom: 16 }}>
+        <div className="hub-week-nav">
+          <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">
+            <ChevronLeft size={18} />
+          </button>
+          <button className="hub-btn" onClick={() => setWeekOffset(0)}>This week</button>
+          <button className="hub-btn" onClick={() => setWeekOffset((o) => o + 1)} aria-label="Next week">
+            <ChevronRight size={18} />
+          </button>
+        </div>
+        <label>
+          Site
+          <AppSelect
+            value={siteFilter}
+            onChange={setSiteFilter}
+            options={[
+              { value: "", label: "All sites" },
+              ...formSiteOptions.map((s) => ({ value: s.id, label: s.name })),
+            ]}
+          />
+        </label>
+      </div>
+      {!loading && (
+        <WeekPublishBanner
+          state={weekState}
+          busy={busy}
+          onPublish={drafts.length > 0 ? () => { setSaved(""); setReviewOpen(true); } : undefined}
+        />
+      )}
+      <h3 style={{ margin: "20px 0 8px" }}>Recurring coverage this week</h3>
+      <p className="hub-sub">
+        The recurring plan (from staffing patterns) next to the one-off shifts
+        below. Dated shifts remain the source of truth for actual coverage.
+      </p>
+      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={recurringWeekStart} />
       {/* The person filter sits directly above the dated shifts it filters
           (the recurring strip above is the plan, not filtered). */}
       <h3 style={{ margin: "20px 0 8px" }}>Shifts this week</h3>
@@ -4599,7 +4634,7 @@ function TeamScheduleTab({
                           inside their houses (see hubRowActionScope). */}
                       {rowActionAllowed(rowActionScope ?? null, s.siteId) && (
                         <>
-                          <button className="hub-btn" aria-label={`${shiftHasEnded(s.endsAt) ? "Correct past" : "Edit"} shift ${s.title}`} onClick={() => openEdit(s)}>
+                          <button id={`team-schedule-edit-${stamp}-${s.id}`} className="hub-btn" aria-label={`${shiftHasEnded(s.endsAt) ? "Correct past" : "Edit"} shift ${s.title}`} onClick={(event) => openEdit(s, event.currentTarget.id)}>
                             <Pencil size={16} />
                           </button>
                           {!shiftHasEnded(s.endsAt) && (

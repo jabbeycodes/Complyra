@@ -25,6 +25,7 @@ import {
   shiftTouchesDate,
   weekDates,
 } from "../coverage/coverageWeek";
+import { useWeekOffset } from "../coverage/useWeekOffset";
 import { centralTodayIso, formatCentralTime } from "./mar";
 import AddShiftSheet from "./AddShiftSheet";
 import MobileSheet from "./MobileSheet";
@@ -95,7 +96,8 @@ export default function MobileScheduling({
   onSiteChange: (siteId: string) => void;
 }) {
   const todayIso = centralTodayIso();
-  const [weekStart, setWeekStart] = useState<string>(() => currentWeekStart());
+  const [weekOffset, setWeekOffset] = useWeekOffset("phoneSchedule");
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
   // Every house's shifts (T724), so an empty house can say where they are.
   const [allShifts, setAllShifts] = useState<HrShift[]>([]);
   const [accountability, setAccountability] = useState<
@@ -383,23 +385,23 @@ export default function MobileScheduling({
         <button
           type="button"
           className="msh-chip-button"
-          onClick={() => setWeekStart(addIsoDays(weekStart, -7))}
+          onClick={() => setWeekOffset((o) => o - 1)}
         >
-          ‹ Prev week
+          ‹ Prev<span className="msh-week-word"> week</span>
         </button>
         <button
           type="button"
           className="msh-chip-button"
-          onClick={() => setWeekStart(currentWeekStart())}
+          onClick={() => setWeekOffset(0)}
         >
           This week
         </button>
         <button
           type="button"
           className="msh-chip-button"
-          onClick={() => setWeekStart(addIsoDays(weekStart, 7))}
+          onClick={() => setWeekOffset((o) => o + 1)}
         >
-          Next week ›
+          Next<span className="msh-week-word"> week</span> ›
         </button>
       </div>
       <p className="msh-section-note">

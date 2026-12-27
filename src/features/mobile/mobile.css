@@ -2302,11 +2302,25 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   border: 2px solid var(--moss);
 }
 
+/* Back, this week, on: one line at any width. */
 .msh-weeknav {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
+}
+@media (max-width: 380px) {
+  .msh-weeknav .msh-chip-button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+/* "‹ Prev", "Next ›": still "week" to a screen reader. */
+@media (max-width: 350px) {
+  .msh-week-word {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 .msh-sched-card {

@@ -2020,6 +2020,14 @@ button.hub-chip:focus-visible {
   font-size: 1.1rem;
 }
 
+.hub-shift-form {
+  margin-bottom: 16px;
+}
+/* Focus brings the form's title and first label into view with the field. */
+.hub-shift-form input {
+  scroll-margin-top: 88px;
+}
+
 /* ---------------------------------------------------------------------------
  * Time exception system (2026-12-18): tiles, queue rows, score help, the
  * approval warning and the missed-punch kind picker. Paper surfaces and the
