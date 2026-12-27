@@ -2042,8 +2042,9 @@ button.hub-chip:focus-visible {
   margin-bottom: 16px;
 }
 /* The chosen person or "Open shift (unassigned)" wraps on a narrow phone
-   instead of being cut short; the hidden sizer stays on one line. */
-.hub-shift-form .app-select-value-stack > :not(.app-select-sizer) {
+   instead of being cut short; the hidden sizer stays on one line. So do a
+   timecard's pay period, which ends with whether it is open, and its person. */
+:is(.hub-shift-form, .hub-timecard-filters, .hub-exc-filters) .app-select-value-stack > :not(.app-select-sizer) {
   white-space: normal;
   overflow-wrap: anywhere;
 }

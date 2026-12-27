@@ -2421,7 +2421,7 @@ export function MyTimecardTab({
       <h2>My Timecard</h2>
       <p className="hub-sub">Review your hours, then submit for approval.</p>
       {error && <div className="hub-error" role="alert">{error}</div>}
-      <div className="hub-form" style={{ marginBottom: 16 }}>
+      <div className="hub-form hub-timecard-filters" style={{ marginBottom: 16 }}>
         <label>
           Pay period
           <AppSelect
@@ -2429,7 +2429,7 @@ export function MyTimecardTab({
             onChange={setPeriodId}
             options={periods.map((p) => ({
               value: p.id,
-              label: `${fmtDate(p.startsOn)} – ${fmtDate(p.endsOn)} (${p.status})`,
+              label: describePayPeriod(p),
             }))}
           />
         </label>
@@ -5314,7 +5314,7 @@ function TimecardsTab({
       <h2>Timecards</h2>
       <p className="hub-sub">Review hours, decide punch corrections, and approve timecards.</p>
       {error && <div className="hub-error" role="alert">{error}</div>}
-      <div className="hub-form" style={{ marginBottom: 16 }}>
+      <div className="hub-form hub-timecard-filters" style={{ marginBottom: 16 }}>
         <label>
           Pay period
           <AppSelect
@@ -5322,7 +5322,7 @@ function TimecardsTab({
             onChange={setPeriodId}
             options={periods.map((p) => ({
               value: p.id,
-              label: `${fmtDate(p.startsOn)} – ${fmtDate(p.endsOn)} (${p.status})`,
+              label: describePayPeriod(p),
             }))}
           />
         </label>
