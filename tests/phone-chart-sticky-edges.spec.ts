@@ -138,7 +138,7 @@ for (const [width, height] of [[320, 568], [360, 740], [390, 844]] as const) {
       await expect(last).not.toBeInViewport();
       await shot(page, `sheet-open-${width}`);
       const more = await foot();
-      await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" }));
+      await list.locator(".msh-sheet-body").evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" }));
       await expect(last).toBeInViewport({ ratio: 1 });
       expect(height - (await box(last)).bottom, "room under the last row").toBeGreaterThanOrEqual(16);
       await expect.poll(foot, { message: "more rows below shade the edge; the end does not" }).toBeGreaterThan(more + 20);
