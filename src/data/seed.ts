@@ -162,6 +162,8 @@ export interface LocalDatabase {
   packets: AcknowledgmentPacket[];
   rows: AcknowledgmentRow[];
   audit: AuditEvent[];
+  /** Who opened which chart; created on the first view. */
+  chartViews?: import("./chartViews").ChartViewRecord[];
   obligations: ObligationItem[];
   obligationSignatures: ObligationSignature[];
   packetSubmissions: PacketSubmission[];
