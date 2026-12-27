@@ -9229,7 +9229,8 @@ button.qa-row:hover {
   color: var(--color-h-5f5145);
   line-height: 1.3;
 }
-.badge > span {
+/* The status dot is an empty span; a mark or words in a span keep their size. */
+.badge > span:empty {
   width: 4px;
   height: 4px;
   border-radius: 100%;

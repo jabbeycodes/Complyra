@@ -2023,6 +2023,12 @@ button.hub-chip:focus-visible {
 .hub-shift-form {
   margin-bottom: 16px;
 }
+/* The chosen person or "Open shift (unassigned)" wraps on a narrow phone
+   instead of being cut short; the hidden sizer stays on one line. */
+.hub-shift-form .app-select-value-stack > :not(.app-select-sizer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* Focus brings the form's title and first label into view with the field. */
 .hub-shift-form input {
   scroll-margin-top: 88px;
