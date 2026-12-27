@@ -198,8 +198,7 @@ begin
          and v_renewal.file_id is distinct from v_file.id) then
     raise exception 'The signed copy is not filed on this Individual''s physician orders renewal.';
   end if;
-  if v_file.evidence_kind is not null
-     and v_file.evidence_kind <> 'physician_orders' then
+  if v_file.evidence_kind is distinct from 'physician_orders' then
     raise exception 'The signed copy is not filed as physician order evidence.';
   end if;
   if v_row.printed_at is not null and v_file.created_at < v_row.printed_at then
