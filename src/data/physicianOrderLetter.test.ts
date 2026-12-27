@@ -194,6 +194,10 @@ test("letter lifecycle: draft -> printed -> edited -> reprinted -> signed", asyn
     mode: "renewal",
   });
   await assert.rejects(api.recordPhysicianOrderSigned(draft.id, "2999-01-01"), /future/);
+  const filed = s.db.chartFiles.find((file) => file.id === renewal.fileId)!;
+  filed.evidenceKind = null;
+  await assert.rejects(api.recordPhysicianOrderSigned(draft.id, "2026-11-20"), /not filed as physician order evidence/);
+  filed.evidenceKind = "physician_orders";
   const signed = await api.recordPhysicianOrderSigned(draft.id, "2026-11-20");
   assert.equal(signed.status, "signed");
   assert.equal(signed.signedByPhysician, "Jordan Lee");
