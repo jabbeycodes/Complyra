@@ -16,33 +16,44 @@ const TILE_FOR_VIEW: Record<string, string> = {
   isp: "ispData",
   housecard: "houseCard",
   people: "individuals",
+  qa: "qaReview",
 };
 const ALWAYS_OPEN = new Set(["tasks", "notifications"]);
 
-/** A link opens a screen only when the person's own tiles offer it. */
-export function phoneViewAllowed(
-  view: string,
-  who: { tiles: readonly string[]; canSeeMeds: boolean },
-): boolean {
-  if (!PHONE_VIEW_SLUGS[view]) return false;
+type Viewer = { tiles: readonly string[]; canSeeMeds: boolean };
+
+/** True when the person's own tiles offer the screen. */
+export function phoneViewOffered(view: string, who: Viewer): boolean {
   if (ALWAYS_OPEN.has(view)) return true;
   if (view === "mar" && !who.canSeeMeds) return false;
   return who.tiles.includes(TILE_FOR_VIEW[view]);
 }
 
-const NOT_HOUSE_SCOPED = new Set(["tasks", "notifications", "timeclock", "hub"]);
-
-/** True when the screen shows one home's people, so a home comes first. */
-export function needsHomePicked(view: string): boolean {
-  return !NOT_HOUSE_SCOPED.has(view);
+/** A link opens a screen only when it has an address and their tiles offer it. */
+export function phoneViewAllowed(view: string, who: Viewer): boolean {
+  return Boolean(PHONE_VIEW_SLUGS[view]) && phoneViewOffered(view, who);
 }
 
 /**
- * Screens that ask for the home themselves, at their own address, so the
- * home picker does not stand in front of them.
+ * The screens that show one home's work, and what each says when no home is
+ * picked. They ask in place, so the address, the title and the row in the
+ * navigation stay put and the pick opens the screen itself. A new
+ * house-scoped screen needs a line here, or it opens blank.
  */
-export function asksForItsHome(view: string): boolean {
-  return view === "eventreports";
+const HOME_ASKS: Record<string, string> = {
+  health: "Pick a home to see its health records",
+  mar: "Pick a home to see its medications",
+  isp: "Pick a home to see its ISP data",
+  quicklog: "Pick a home to open its quick log",
+  eventreports: "Pick a home to see its event reports",
+  housecard: "Pick a home to see its house card",
+  people: "Pick a home to see its Individuals",
+  qa: "Pick a home to see its QA reviews",
+};
+
+/** What the screen asks when no home is picked; null when it needs none. */
+export function homeAskFor(view: string): string | null {
+  return HOME_ASKS[view] ?? null;
 }
 
 /** Where the subheader's back button goes. */

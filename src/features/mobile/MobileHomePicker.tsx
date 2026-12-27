@@ -5,7 +5,7 @@ type Home = { id: string; name: string; program: string; address: string };
 
 /**
  * The list of homes a person can open on the phone: "Select your home", and
- * Event Reports when no home is picked yet. Searchable once it is long.
+ * each house-scoped screen when no home is picked yet. Searchable once it is long.
  */
 export default function MobileHomePicker({
   sites,
