@@ -10,10 +10,11 @@ import type { SiteFacts } from "../../data/siteReview";
 import { readinessReasonText } from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
 import { addIsoDays, coverageQueryWindow, dayHeading, weekDates } from "../coverage/coverageWeek";
-import { checkAssignment, formatHours, overrideNote } from "../coverage/scheduleChecks";
+import { checkAssignment, formatHours, overrideNote, unreadChecksMessage } from "../coverage/scheduleChecks";
 import { useOvertimeLines } from "../employeeHub/useOvertimeLines";
 import { useStaffReadiness } from "../readiness/useStaffReadiness";
-import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { UnreadChecksNotice } from "../scheduling/UnreadChecksNotice";
+import { useAssigneeClearance } from "../training/clearanceWarning";
 import MobileSheet from "./MobileSheet";
 import { PICK_GROUP_LABELS, staffPicksForShift, type SchedStaffChoice } from "./scheduling";
 
@@ -21,7 +22,7 @@ import { PICK_GROUP_LABELS, staffPicksForShift, type SchedStaffChoice } from "./
 type Checks = {
   shifts: HrShift[] | null;
   timeOff: HrTimeOffRequest[] | null;
-  unclearedIds: ReadonlySet<string>;
+  unclearedIds: ReadonlySet<string> | null;
 };
 
 /**
@@ -29,8 +30,9 @@ type Checks = {
  * someone", through the same store call and the same checks
  * (scheduleChecks). Double-booking blocks; overtime, not cleared, NOT READY
  * and coming from outside the house need a written reason, kept with the
- * shift. Hours that are already over are saved as a correction. As in the
- * phone's own Change sheet, people on approved time off are not listed.
+ * shift. A check that could not be read refuses the save. Hours that are
+ * already over are saved as a correction. As in the phone's own Change
+ * sheet, people on approved time off are not listed.
  */
 export default function AddShiftSheet({
   api,
@@ -67,6 +69,7 @@ export default function AddShiftSheet({
   const [picked, setPicked] = useState("");
   const [reason, setReason] = useState("");
   const [checks, setChecks] = useState<Checks | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -82,19 +85,20 @@ export default function AddShiftSheet({
         )
         .catch(() => null),
       store.listTimeOffRequests({}).catch(() => null),
-      api.listStaffNeedingClearance(site.id).catch(() => []),
+      api.listStaffNeedingClearance(site.id).catch(() => null),
     ]).then(([shifts, timeOff, clearance]) => {
       if (!current) return;
       setChecks({
         shifts: shifts?.filter((row) => row.status !== "cancelled") ?? null,
         timeOff,
-        unclearedIds: new Set(clearance.filter((row) => !row.clearedForInRatio).map((row) => row.userId)),
+        unclearedIds:
+          clearance && new Set(clearance.filter((row) => !row.clearedForInRatio).map((row) => row.userId)),
       });
     });
     return () => {
       current = false;
     };
-  }, [api, store, site.id, weekStart]);
+  }, [api, store, site.id, weekStart, attempt]);
 
   const span = shiftSpanFromForm(date, start, end);
   const spanProblem = span
@@ -118,13 +122,14 @@ export default function AddShiftSheet({
   // A new day or time can take the picked person off the list.
   const pick = picks.find((row) => row.id === picked);
   const person = pick ? staff.find((row) => row.id === pick.id) : undefined;
-  const clearanceWarning = useAssigneeClearanceWarning(api, person?.id ?? null, person?.roleKey ?? null);
+  // A correction does not ask about clearance, so it is not read.
+  const clearance = useAssigneeClearance(api, correcting ? null : (person?.id ?? null), person?.roleKey ?? null);
   const readiness = useStaffReadiness(
     person ? session : null,
     person?.roleKey ? [{ userId: person.id, roleKey: person.roleKey }] : [],
   );
   const lines = useOvertimeLines(session);
-  const checking = !checks || (Boolean(person) && !correcting && readiness.loading);
+  const checking = !checks || (Boolean(person) && !correcting && (readiness.loading || clearance.loading));
   const check =
     person && span && checks && !checking
       ? checkAssignment({
@@ -140,7 +145,7 @@ export default function AddShiftSheet({
             siteName: siteNames.find((house) => house.id === row.siteId)?.name,
           })),
           approvedLeave: [],
-          uncleared: Boolean(clearanceWarning) || (person.roleKey === "dsp" && checks.unclearedIds.has(person.id)),
+          uncleared: Boolean(clearance.warning) || (person.roleKey === "dsp" && Boolean(checks.unclearedIds?.has(person.id))),
           lines,
           notReady: publishReadiness(readiness.byStaff, person.id, readinessReasonText),
           outsideNote: pick?.group === "outside" ? pick.note : null,
@@ -148,16 +153,43 @@ export default function AddShiftSheet({
         })
       : null;
   const needsReason = Boolean(check?.needsReason.length);
-  // Without the shift list, a double-booking could not be seen.
+  // Nobody is saved past a check that could not be read. Clearance is a DSP's.
+  const unread =
+    checks &&
+    unreadChecksMessage({
+      shifts: !checks.shifts,
+      timeOff: !checks.timeOff,
+      clearance: person?.roleKey === "dsp" && (!checks.unclearedIds || clearance.unread),
+      correction: correcting,
+    });
   const canSave =
     !busy &&
     !spanProblem &&
-    Boolean(check && checks?.shifts && check.blockers.length === 0) &&
+    !unread &&
+    Boolean(check && check.blockers.length === 0) &&
     (!needsReason || Boolean(reason.trim()));
 
   const close = () => {
     if (!saving.current) onClose();
   };
+
+  function retryChecks() {
+    setChecks(null);
+    setAttempt((n) => n + 1);
+    clearance.retry();
+  }
+
+  /**
+   * A reason answers the checks for one day and time, so a new one starts
+   * blank. Why a past shift is corrected does not depend on the time.
+   */
+  function changeSpan(next: { date?: string; start?: string; end?: string }) {
+    const times = shiftSpanFromForm(next.date ?? date, next.start ?? start, next.end ?? end);
+    if (next.date !== undefined) setDate(next.date);
+    if (next.start !== undefined) setStart(next.start);
+    if (next.end !== undefined) setEnd(next.end);
+    if (!(correcting && times && shiftHasEnded(times.endsAt))) setReason("");
+  }
 
   async function save() {
     if (!canSave || !span || !person || !check || saving.current) return;
@@ -203,7 +235,7 @@ export default function AddShiftSheet({
           <AppSelect
             ariaLabel="Day"
             value={date}
-            onChange={setDate}
+            onChange={(next) => changeSpan({ date: next })}
             options={dates.map((day) => ({
               value: day,
               label: `${dayHeading(day)}${day === todayIso ? " · Today" : ""}`,
@@ -222,10 +254,7 @@ export default function AddShiftSheet({
               key={block}
               type="button"
               className="msh-chip-button"
-              onClick={() => {
-                setStart(from ?? start);
-                setEnd(to ?? end);
-              }}
+              onClick={() => changeSpan({ start: from ?? start, end: to ?? end })}
             >
               Use {block} hours
             </button>
@@ -234,11 +263,11 @@ export default function AddShiftSheet({
         <div className="msh-field-pair">
           <label className="msh-field">
             <span>Starts</span>
-            <input type="time" required value={start} onChange={(event) => setStart(event.target.value)} />
+            <input type="time" required value={start} onChange={(event) => changeSpan({ start: event.target.value })} />
           </label>
           <label className="msh-field">
             <span>Ends</span>
-            <input type="time" required value={end} onChange={(event) => setEnd(event.target.value)} />
+            <input type="time" required value={end} onChange={(event) => changeSpan({ end: event.target.value })} />
           </label>
         </div>
         {spanProblem ? (
@@ -276,18 +305,10 @@ export default function AddShiftSheet({
             ]}
           />
         </label>
-        {!correcting && (
-          <p className="msh-section-note">
-            {checks && !checks.timeOff
-              ? "Approved time off could not be read. Check it before you save."
-              : "Staff on approved time off for this shift are not listed."}
-          </p>
+        {!correcting && checks?.timeOff && (
+          <p className="msh-section-note">Staff on approved time off for this shift are not listed.</p>
         )}
-        {checks && !checks.shifts && (
-          <p className="msh-alert" role="alert">
-            Other shifts could not be read, so double-booking cannot be checked. Close this and try again.
-          </p>
-        )}
+        <UnreadChecksNotice phone message={unread} retrying={false} onRetry={retryChecks} />
         {checking && (
           <p className="msh-section-note" role="status">
             Checking {person ? `${person.name}’s readiness` : "this week’s schedule"}…

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keyEntries, movedByPerson, readPlaces, rememberPlace, stateEntryKey } from "./scrollPlace";
+import { keyEntries, movedByPerson, readPlaces, rememberPlace, stateEntryKey, watchOpenedByLink } from "./scrollPlace";
 
 test("T727: a place is kept per entry, newest last, and the oldest drop off", () => {
   const places = new Map<string, number>();
@@ -48,4 +48,43 @@ test("T727: only a move the app or a shorter page did not make counts as the per
   assert.equal(movedByPerson(14, 500, 14), false, "the rows are gone while they load again");
   assert.equal(movedByPerson(300, 500, 900), true, "scrolled up");
   assert.equal(movedByPerson(12, 0, 14), true, "scrolled down a page still loading");
+});
+
+test("T727: a followed link opens a new screen; Back and Forward return to one", () => {
+  const navigation = new EventTarget();
+  const openedByLink = watchOpenedByLink({} as History, navigation);
+  const move = (navigationType: string) =>
+    navigation.dispatchEvent(Object.assign(new Event("currententrychange"), { navigationType }));
+  move("push");
+  assert.equal(openedByLink(), true, "a link");
+  move("traverse");
+  assert.equal(openedByLink(), false, "Back, straight after a link");
+  move("push");
+  move("replace");
+  assert.equal(openedByLink(), false, "an address rewritten in place");
+});
+
+test("T727: without the Navigation API, a link's entry is new once and a return after that", () => {
+  let made = 0;
+  let state: unknown = { mobileView: "home" };
+  const history = {
+    get state() {
+      return state;
+    },
+    pushState: (next: unknown) => void (state = next),
+    replaceState: (next: unknown) => void (state = next),
+  } as unknown as History;
+  keyEntries(history, () => `k${(made += 1)}`);
+  const openedByLink = watchOpenedByLink(history, undefined);
+  const home = state;
+  assert.equal(openedByLink(), false, "the entry the page arrived on");
+  // The browser makes a link's entry itself, with no state.
+  state = null;
+  assert.equal(openedByLink(), true);
+  const linked = state;
+  assert.notEqual(stateEntryKey("#/a", linked), stateEntryKey("#/a", home));
+  state = home;
+  assert.equal(openedByLink(), false, "Back");
+  state = linked;
+  assert.equal(openedByLink(), false, "Forward to the link's screen");
 });

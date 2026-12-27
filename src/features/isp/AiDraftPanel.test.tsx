@@ -127,6 +127,7 @@ describe("AI draft panel in the shift-note form", () => {
     const saves: Array<Record<string, unknown>> = [];
     const drafts: Array<Record<string, unknown>> = [];
     const api = {
+      listFallPrompts: async () => [],
       getMySignature: async () => ({ signaturePath: "u/s.png", initialsPath: "u/i.png", adoptedAt: "", consentAt: "", consentTextVersion: "v1" }),
       getSignatureImageUrl: async () => PNG_1X1,
       listAloneTime: async () => [],

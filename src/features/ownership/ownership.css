@@ -34,7 +34,8 @@
   font-weight: 400;
 }
 .admission-owner .button,
-.ger-handoff .button {
+.ger-handoff .button,
+.ger-escalation .button {
   min-height: 48px;
 }
 .ger-handoff a.button {
@@ -68,7 +69,8 @@
 .owner-reports a:hover {
   border-color: var(--color-h-3f5c3b);
 }
-.ger-handoff {
+.ger-handoff,
+.ger-escalation {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -79,8 +81,28 @@
   border: 1px solid var(--color-h-b59a74);
   border-radius: 12px;
 }
-.ger-handoff p {
+.ger-handoff p,
+.ger-escalation p {
   margin: 0;
+}
+/* An overdue report: what is late and who was told. */
+.ger-escalation {
+  border-color: var(--color-h-8f5237);
+}
+.ger-escalation p {
+  display: grid;
+  gap: 4px;
+}
+/* A date and its time stay on one line. */
+.ger-when {
+  white-space: nowrap;
+}
+.ger-row-note {
+  display: flex;
+  margin-top: 4px;
+}
+.ger-overdue svg {
+  flex: none;
 }
 .ger-notices {
   margin: 0;
@@ -88,6 +110,14 @@
   list-style: none;
 }
 @media (max-width: 640px) {
+  /* The words take the whole row; the badge goes under them. */
+  .ger-dashboard-panel .record-row {
+    flex-wrap: wrap;
+  }
+  .ger-dashboard-panel .record-row-main {
+    flex-basis: 100%;
+    min-height: var(--tap-min);
+  }
   .ger-resolution :is(select, input:not([type="checkbox"])),
   .ger-detail .button,
   .ger-filters .chip {

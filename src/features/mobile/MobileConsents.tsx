@@ -25,7 +25,8 @@ import {
 } from "../../data/consentPackets";
 import { buildConsentPacketPdf } from "../../pdf/consentPacketPdf";
 import { buildRightsPacketPdf } from "../../pdf/rightsPacketPdf";
-import { downloadBlob, openPrintable } from "../../data/openFile";
+import { downloadBlob } from "../../data/openFile";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import MobileSheet from "./MobileSheet";
 import { todayStamp } from "../../data/status";
 import PacketForm from "../consents/PacketForm";
@@ -233,43 +234,14 @@ export default function MobileConsents({
                 ))}
                 <span className="msh-row-actions">
                   {rightsPrintable && (
-                    <>
-                      <button
-                        type="button"
-                        className="msh-chip-button"
-                        onClick={() =>
-                          downloadBlob(
-                            "Rights packet.pdf",
-                            buildRightsPacketPdf(
-                              rightsPrintable,
-                              person.name,
-                              session.agencyName,
-                              { logoDataUrl: logoDataUrl ?? null },
-                            ).output("blob") as Blob,
-                          )
-                        }
-                      >
-                        Download packet
-                      </button>
-                      <button
-                        type="button"
-                        className="msh-chip-button"
-                        onClick={() =>
-                          void openPrintable(
-                            "Rights packet.pdf",
-                            buildRightsPacketPdf(
-                              rightsPrintable,
-                              person.name,
-                              session.agencyName,
-                              { logoDataUrl: logoDataUrl ?? null },
-                            ).output("blob") as Blob,
-                            "print",
-                          )
-                        }
-                      >
-                        Print packet
-                      </button>
-                    </>
+                    <PrintDownloadButtons
+                      what="packet"
+                      className="msh-chip-button"
+                      load={async () => ({
+                        name: "Rights packet.pdf",
+                        blob: buildRightsPacketPdf(rightsPrintable, person.name, session.agencyName, { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
+                      })}
+                    />
                   )}
                   {rightsSummary.latest?.status === "filed" && (
                     <button
@@ -577,43 +549,14 @@ export default function MobileConsents({
                       </button>
                     )}
                     {packet.generatedAt && (
-                      <>
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          onClick={() =>
-                            downloadBlob(
-                              "Consent packet.pdf",
-                              buildConsentPacketPdf(
-                                packet.snapshot,
-                                packet.choices,
-                                packet.signer,
-                                { logoDataUrl: logoDataUrl ?? null },
-                              ).output("blob") as Blob,
-                            )
-                          }
-                        >
-                          Download packet
-                        </button>
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          onClick={() =>
-                            void openPrintable(
-                              "Consent packet.pdf",
-                              buildConsentPacketPdf(
-                                packet.snapshot,
-                                packet.choices,
-                                packet.signer,
-                                { logoDataUrl: logoDataUrl ?? null },
-                              ).output("blob") as Blob,
-                              "print",
-                            )
-                          }
-                        >
-                          Print packet
-                        </button>
-                      </>
+                      <PrintDownloadButtons
+                        what="packet"
+                        className="msh-chip-button"
+                        load={async () => ({
+                          name: "Consent packet.pdf",
+                          blob: buildConsentPacketPdf(packet.snapshot, packet.choices, packet.signer, { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
+                        })}
+                      />
                     )}
                     {manage && packet.generatedAt && !packet.signedAt && (
                       <>

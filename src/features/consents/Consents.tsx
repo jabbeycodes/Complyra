@@ -9,8 +9,7 @@ import { consentDeclinedText, consentProblemsText, individualConsentStanding } f
 import { todayStamp } from '../../data/status';
 import { formatDateLong } from '../../components';
 import { startBrandedDoc, stampRecordMark, type ReportBrand } from '../../pdf/brandHeader';
-import { openPrintable } from '../../data/openFile';
-import { Printer } from 'lucide-react';
+import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import StatusBadge from '../../components/StatusBadge';
 import { consentBadge } from './consentsView';
 import { ConsentTypesForm } from './ConsentTypesForm';
@@ -40,7 +39,7 @@ export function consentVersionNumbers(register: ConsentRegister) {
     }
     return numbers;
 }
-function printSummary(register: ConsentRegister, individualId: string, brand: ReportBrand) {
+function summaryFile(register: ConsentRegister, individualId: string, brand: ReportBrand) {
     const person = consentRegisterPerson(register, individualId);
     const versionNumbers = consentVersionNumbers(register);
     const { doc: pdf, margin, y: titleBottom } = startBrandedDoc(`Consent summary: ${person?.fullName ?? 'Individual'}`, brand);
@@ -76,7 +75,7 @@ function printSummary(register: ConsentRegister, individualId: string, brand: Re
         }
     }
     stampRecordMark(pdf);
-    void openPrintable('Consent summary.pdf', pdf.output('blob'), 'print');
+    return { name: 'Consent summary.pdf', blob: pdf.output('blob') };
 }
 export default function Consents({ individualId, attentionOnly = false, siteId, embedded = false, onChanged }: {
     individualId?: string;
@@ -217,7 +216,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         <div className="cx-person-head">
           {!individualId && <h3>{person.fullName}</h3>}
           <p role="status" className={`cx-standing ${standing.ok ? 'is-ok' : 'is-gap'}`}>{standing.text}</p>
-          <button className="button ghost cx-print" onClick={() => printSummary(data, person.id, { agencyName: session?.agencyName ?? 'Agency', agencyIdentity: session?.agencyIdentity, logoDataUrl: workspace?.branding.logoUrl ?? null })}><Printer size={16} aria-hidden="true"/>Print consent summary</button>
+          <PrintDownloadButtons what="consent summary" printOnly printLabel="Print consent summary" className="button ghost cx-print" load={async () => summaryFile(data, person.id, { agencyName: session?.agencyName ?? 'Agency', agencyIdentity: session?.agencyIdentity, logoDataUrl: workspace?.branding.logoUrl ?? null })}/>
         </div>
         {draftFor(person.id) && draftForm}
         {revokingFor(person.id) && revokeForm}

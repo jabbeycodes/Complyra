@@ -40,7 +40,7 @@ export function desktopTargetFor(input: {
     case "consents":
       return named("Consents");
     default:
-      // home, tasks, people, health, mar, isp, quicklog, housecard,
+      // home, tasks, people, health, mar, isp, quicklog, housecard, eventreports,
       // spending, careplans, lifeevents, sites, notifications: all
       // site-scoped work lives on the house's Site detail page.
       return siteDetail;
@@ -137,6 +137,7 @@ const RESTORABLE_SHELL_VIEWS = new Set([
   "isp",
   "health",
   "quicklog",
+  "eventreports",
   "messages",
   "scheduling",
   "tasks",

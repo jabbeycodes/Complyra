@@ -13,7 +13,7 @@ import {
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -144,6 +144,7 @@ import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
 import { ToastHost, showToast } from "./components/AppToast";
 import BrandLoader from "./components/BrandLoader";
+import { lazyPage } from "./navigation/pageImport";
 import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
@@ -173,22 +174,24 @@ import {
 import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
-const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
-const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
-const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
+const QaAuditsPage = lazyPage(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazyPage(() => import("./features/dashboards/RoleDashboardPage"));
+const ScoresGuidePage = lazyPage(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award, ShieldAlert } from "lucide-react";
 import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
 import CertificateManager from "./features/certificates/CertificateManager";
-const CommandCenter = lazy(() => import("./components/CommandCenter"));
+const CommandCenter = lazyPage(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
 // LIFEPATH-P5-IMPORT (HM weekly checklist)
 import HmWeeklyChecklistPage from "./features/hmChecklist/HmWeeklyChecklistPage";
 import ChecklistAssigner from "./features/hmChecklist/ChecklistAssigner";
 // LIFEPATH-P6-IMPORT (med inventory)
+import { ClipboardList as ControlledCountNavIcon } from "lucide-react";
 import { Pill as MedInventoryNavIcon } from "lucide-react";
 import { ClipboardPlus as MedOrdersNavIcon } from "lucide-react";
+import ControlledCountsPage from "./features/controlledCounts/ControlledCountsPage";
 import MedInventoryPage from "./features/medInventory/MedInventoryPage";
 import MedicationOrdersPage from "./features/medicationOrders/MedicationOrdersPage";
 // LIFEPATH-P7-IMPORT (mileage tracking)
@@ -273,14 +276,14 @@ function download(name: string, body: string, type = "text/csv;charset=utf-8") {
  * as the "Could not open the workspace" error card, so a wedged session
  * restore or workspace request is escapable instead of an endless
  * spinner.
+ *
+ * F-621-1: Try again loads the page afresh. Asking again in the same page
+ * cannot recover: when the sign-in client never finished starting, every call
+ * waits on it, and when only the first load hung, `loading` stays set because
+ * that load is what clears it. Nothing is open yet, so a fresh page loses
+ * nothing, and the address keeps the screen.
  */
-function WorkspaceStallCard({
-  onRetry,
-  onSignOut,
-}: {
-  onRetry: () => void;
-  onSignOut: () => void;
-}) {
+function WorkspaceStallCard({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div className="login-shell">
       <div className="login-card">
@@ -291,7 +294,7 @@ function WorkspaceStallCard({
         <p role="alert">
           This is taking longer than usual. Your connection or session may be stuck.
         </p>
-        <button className="button primary full" type="button" onClick={onRetry}>
+        <button className="button primary full" type="button" onClick={() => window.location.reload()}>
           <RotateCcw size={16} /> Try again
         </button>
         <div className="login-demo">
@@ -399,6 +402,8 @@ function WorkspaceApp() {
   const [messageThreadId, setMessageThreadId] = useState<string | null>(
     () => parseRouteHash(window.location.hash)?.threadId ?? null,
   );
+  // The home the Controlled counts page is on (#/controlled-counts/<siteId>).
+  const [countSiteId, setCountSiteId] = useState<string | null>(null);
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
   // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
@@ -571,6 +576,8 @@ function WorkspaceApp() {
             ? "people"
             : "home",
     });
+    // Like a More row: the page keeps its own entry, so Back returns to it.
+    window.history.pushState(null, "", window.location.hash);
     giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
@@ -904,6 +911,7 @@ function WorkspaceApp() {
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
       if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
+      if (route.page === "Controlled counts") setCountSiteId(route.siteId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -1027,7 +1035,6 @@ function WorkspaceApp() {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
@@ -1073,7 +1080,6 @@ function WorkspaceApp() {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
@@ -1336,6 +1342,7 @@ function WorkspaceApp() {
     if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
     // Opening the page lands on the list, not on the review last opened.
     if (next === "Extraction review") setExtractionUploadId(null);
+    if (next === "Controlled counts") setCountSiteId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -1389,6 +1396,14 @@ function WorkspaceApp() {
     if (window.location.hash === hash) return;
     if (options.replace) window.history.replaceState(null, "", hash);
     else window.history.pushState(null, "", hash);
+  }
+  // One home's controlled count, with its own address. Opening it is one
+  // history entry; picking another home on the page replaces it.
+  function openControlledCounts(siteId: string) {
+    if (!pageVisible(session!, "Controlled counts")) return;
+    if (page !== "Controlled counts") navigate("Controlled counts");
+    setCountSiteId(siteId);
+    window.history.replaceState(window.history.state, "", routeHash({ page: "Controlled counts", siteId }));
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
   // extraction review page with the new upload selected — for roles that
@@ -1729,6 +1744,7 @@ function WorkspaceApp() {
         ["Checklist assignments", ClipboardList],
         // LIFEPATH-P6-NAV (med supply forecast)
         ["Supply forecast", MedInventoryNavIcon],
+        ["Controlled counts", ControlledCountNavIcon],
         // Medication orders worklist + expiring review report
         ["Medication orders", MedOrdersNavIcon],
         // LIFEPATH-P7-NAV (mileage tracking)
@@ -1840,6 +1856,10 @@ function WorkspaceApp() {
             openSite: (siteId) => {
               setForceDesktop(true);
               openSiteDetail(siteId);
+            },
+            openControlledCounts: (siteId) => {
+              setForceDesktop(true);
+              openControlledCounts(siteId);
             },
             openEventReport: (reportId) => {
               setForceDesktop(true);
@@ -2435,6 +2455,7 @@ function WorkspaceApp() {
                   consentScore={consentScore}
                   onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
                   onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenPerson={(name, section) => openPersonChart(name, section)}
                   onOpenRequirement={(id) => {
                     const row = visibleRequirements.find((r) => r.id === id);
@@ -2472,6 +2493,7 @@ function WorkspaceApp() {
                   }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenReports={(siteId) => {
                     rememberPrint(session, { siteId }, workspace?.individuals ?? []);
                     navigate("Report Library");
@@ -3441,6 +3463,12 @@ function WorkspaceApp() {
               {page === "Checklist assignments" && <ChecklistAssigner />}
               {/* LIFEPATH-P6-PAGE (med supply forecast) */}
               {page === "Supply forecast" && <MedInventoryPage />}
+              {page === "Controlled counts" && (
+                <ControlledCountsPage
+                  initialSiteId={countSiteId ?? workspace?.sites.find((row) => row.name === site)?.id}
+                  onSiteChange={openControlledCounts}
+                />
+              )}
               {page === "Medication orders" && (
                 <MedicationOrdersPage onOpenPerson={openPersonChart} />
               )}
@@ -4252,6 +4280,10 @@ function WorkspaceApp() {
                 openPersonChart(person.name, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
                 if (hash) scrollWhenPresent(hash);
+                return;
+              }
+              if (target.page === "Controlled counts" && target.siteId) {
+                openControlledCounts(target.siteId);
                 return;
               }
               if (target.page === "Employee Hub") {

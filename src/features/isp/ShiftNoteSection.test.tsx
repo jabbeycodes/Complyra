@@ -98,6 +98,7 @@ describe("ShiftNoteSection submit gating", () => {
   async function renderSection(saveShiftNote: () => Promise<string>) {
     const act = React.act;
     const api = {
+      listFallPrompts: async () => [],
       getMySignature: async () => ({
         signaturePath: "user-1/signature.png",
         initialsPath: "user-1/initials.png",

@@ -3,7 +3,7 @@ import { test, expect, type Page } from "./fixtures";
 /**
  * Simulator findings, 2026-12-23. The phone schedule names what is open (or
  * says nothing is) and a shift opens its details; a PDF preview on a phone
- * starts without the viewer's page pictures; the Employee Hub's header link
+ * starts with the page alone; the Employee Hub's header link
  * can be read.
  */
 test.setTimeout(120_000);
@@ -127,18 +127,17 @@ for (const [name, viewport, pick] of [
 ] as const) {
   test(`a PDF preview starts with the page alone at ${name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    // The test browser has no PDF viewer; the app only makes the frame when told there is one.
-    await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { get: () => true }));
     if (pick) await page.addInitScript(() => localStorage.setItem("complyrer.viewMode", "mobile"));
     await toShellHome(page);
     await openMore(page, "Report Library");
     await page.locator(".msh-main .msh-row", { hasText: /emergency sheet/i }).first().click();
     await page.getByRole("button", { name: "Preview", exact: true }).first().click();
-    await expect(page.getByRole("dialog").locator("iframe")).toHaveAttribute(
-      "src",
-      /^blob:.+#navpanes=0&pagemode=none&view=FitH$/,
-      { timeout: 30_000 },
-    );
+    // The page fills the document area: nothing stands beside it.
+    const sheet = page.getByRole("dialog").locator(".pdf-page").first();
+    await expect(sheet.locator("canvas")).toBeVisible({ timeout: 30_000 });
+    const [area, shown] = [await page.locator(".pdf-pages-scroll").boundingBox(), await sheet.boundingBox()];
+    expect(shown!.width).toBeGreaterThan(area!.width * 0.85);
+    await expect(page.getByRole("dialog").locator("iframe")).toHaveCount(0);
   });
 }
 
