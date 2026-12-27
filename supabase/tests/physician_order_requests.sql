@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(25);
+select plan(26);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -93,10 +93,14 @@ select throws_ok($$select record_physician_order_signed((select id from t_req),'
 -- the letter was printed. The letter closes and links that exact file.
 set local role service_role;
 insert into chart_files(id,agency_id,individual_id,kind,name,storage_path,renewal_id,evidence_kind) values
- ('f1000000-0000-0000-0000-0000000000b3','a0000000-0000-0000-0000-0000000000b1','e0000000-0000-0000-0000-0000000000b1','renewal','signed-a.pdf','fixture/signed-a.pdf','f0000000-0000-0000-0000-0000000000b1','physician_orders');
+ ('f1000000-0000-0000-0000-0000000000b3','a0000000-0000-0000-0000-0000000000b1','e0000000-0000-0000-0000-0000000000b1','renewal','signed-a.pdf','fixture/signed-a.pdf','f0000000-0000-0000-0000-0000000000b1',null);
 update clinical_renewals set file_id='f1000000-0000-0000-0000-0000000000b3' where id='f0000000-0000-0000-0000-0000000000b1';
 set local role authenticated;
-select lives_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'Signed copy recorded against filed evidence');
+select throws_ok($select record_physician_order_signed((select id from t_req),'2026-09-22')$,'P0001',null,'A file without an explicit physician-order evidence type cannot close the letter');
+set local role service_role;
+update chart_files set evidence_kind='physician_orders' where id='f1000000-0000-0000-0000-0000000000b3';
+set local role authenticated;
+select lives_ok($select record_physician_order_signed((select id from t_req),'2026-09-22')$,'Signed copy recorded against filed evidence');
 select is((select status from physician_order_requests where id=(select id from t_req)),'signed','Letter is signed');
 select is((select signed_file_id from physician_order_requests where id=(select id from t_req)),'f1000000-0000-0000-0000-0000000000b3'::uuid,'The letter links the exact filed copy');
 select is((select count(*)::int from individual_physician_orders where individual_id='e0000000-0000-0000-0000-0000000000b1' and status='active' and source='annual_order' and last_signed_on='2026-09-22'),3,'Every signed line is on the order list with its signed date');
