@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
+import { plainReads } from "./plainReads";
 import { plainWorkspace } from "./plainWorkspace";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
+import { clearRememberedUnread } from "./bellMemory";
 import { clearAllMessageDrafts } from "./messageDrafts";
 import { clearAllPrintChoices } from "./printChoices";
 import type { LoginInput, SessionUser } from "./types";
@@ -53,7 +55,7 @@ function asErrorMessage(err: unknown, fallback: string) {
 }
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const api = useMemo(() => createApi(), []);
+  const api = useMemo(() => plainReads(createApi()), []);
   const usingHostedBackend = isSupabaseConfigured();
   const [session, setSession] = useState<SessionUser | null>(null);
   const [viewer, setViewer] = useState<ViewerHome | null>(null);
@@ -85,6 +87,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     // T596 follow-up: message drafts outlive a reload, never a session.
     clearAllMessageDrafts();
     clearAllPrintChoices();
+    clearRememberedUnread();
     setSession(null);
     setViewer(null);
     setWorkspace(null);

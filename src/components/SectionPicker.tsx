@@ -5,7 +5,7 @@
  * of the screen and every section is two taps away.
  */
 import { useLayoutEffect, useState } from "react";
-import { Check, List, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, List, type LucideIcon } from "lucide-react";
 import MobileSheet from "../features/mobile/MobileSheet";
 import "./sectionPicker.css";
 
@@ -43,6 +43,7 @@ export default function SectionPicker({
   label,
   sections,
   currentKey,
+  back,
   onPick,
 }: {
   className: string;
@@ -50,6 +51,8 @@ export default function SectionPicker({
   label: string;
   sections: readonly PickerSection[];
   currentKey: string;
+  /** T778: a way back to where the last jump left from, named in full. */
+  back?: { label: string; onBack: () => void };
   onPick: (key: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -57,6 +60,17 @@ export default function SectionPicker({
   return (
     <>
       <nav className={className} aria-label={label}>
+        {back && (
+          <button
+            type="button"
+            className="section-picker-back"
+            aria-label={back.label}
+            title={back.label}
+            onClick={back.onBack}
+          >
+            <ArrowLeft size={22} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           className="section-picker"
@@ -70,7 +84,7 @@ export default function SectionPicker({
           </span>
           <span className="section-picker-all">
             <List size={20} aria-hidden="true" />
-            Sections
+            <span>Sections</span>
           </span>
         </button>
       </nav>

@@ -261,6 +261,7 @@
 /* ── Filters ── */
 .dash-filters {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 14px var(--panel-inline, 18px);
 }
@@ -287,6 +288,7 @@
   gap: 8px;
   padding: 0 12px;
   flex: 1 1 14rem;
+  min-width: 0;
   color: var(--color-muted);
 }
 .dash-filter-search input {
@@ -635,6 +637,27 @@
 .dash-type-bar strong { grid-area: count; text-align: right; font-variant-numeric: tabular-nums; }
 .dash-type-bar small { grid-area: foot; font-size: 13px; color: var(--color-text-quiet); }
 
+/* A narrow card (any phone, or two cards across): the name and count share a
+   line and the bar takes the full width under them (T748). Beside the name it
+   had 26px at best, and nothing at all in the type chart. The card's own width
+   decides, not the page's. */
+.dash-chart { container: dash-chart / inline-size; }
+@container dash-chart (max-width: 420px) {
+  /* The panel is already padded; a second inset only shortens the bars. */
+  .dash-chart > :is(.dash-due, .dash-type-bars) { margin-inline: 0; }
+  .dash-due-bar,
+  .dash-type-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 4px 8px;
+    padding: 6px 4px;
+  }
+  .dash-due-bar { grid-template-areas: "label count" "track track"; }
+  .dash-type-bar { grid-template-areas: "label count" "track track" "foot foot"; }
+  .dash-due-track { grid-area: track; }
+  .dash-due-bar strong { grid-area: count; }
+}
+
 /* Completion trend */
 .dash-trend { display: grid; gap: 6px; }
 .dash-trend-columns { align-items: end; height: 120px; }
@@ -729,6 +752,9 @@
   .dash-person-counts { justify-content: flex-start; }
   .dash-row { flex-wrap: wrap; }
   .dash-row .work-status { order: 3; }
+  /* The words take the first line with the arrow (16px + gap), so the status
+     wraps under them instead of squeezing them. */
+  .dash-row-main { flex-basis: calc(100% - 26px); }
 }
 
 /* ── House managers and their houses ── */
@@ -771,6 +797,12 @@
   font-size: 16px;
 }
 .dash-manager-name small { font-size: 13px; color: var(--color-text-quiet); }
+/* As the rows above: the name has the line beside its 36px icon, and Focus
+   goes under it. */
+@container role-dashboard (max-width: 520px) {
+  .dash-manager-head { flex-wrap: wrap; }
+  .dash-manager-name { flex-basis: calc(100% - 46px); }
+}
 .dash-manager-houses {
   list-style: none;
   margin: 0;

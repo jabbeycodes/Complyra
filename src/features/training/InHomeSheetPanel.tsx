@@ -270,7 +270,7 @@ export default function InHomeSheetPanel({
                   <strong>{formatDate(row.sessionDate)}</strong> · {formatHours(row.hours)}h
                   {row.hoursWithHm > 0 ? ` (${formatHours(row.hoursWithHm)}h with HM)` : ""} ·{" "}
                   {SESSION_TYPES.find((t) => t.value === row.sessionType)?.label ?? row.sessionType} ·{" "}
-                  {row.trainerName}
+                  {plainText(row.trainerName ?? "")}
                   {row.notes ? <small className="muted"> — {row.notes}</small> : null}
                   {row.voidedAt ? <small className="muted"> — voided: {row.voidReason}</small> : null}
                 </span>

@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
@@ -737,7 +738,7 @@ export default function MobilePersonalSpending({
                 <div className="ps-section">
                   <h3>Close {monthLabel(month)}</h3>
                   <p className="stack-help">
-                    Closing signs the month off as {session.fullName}, with{" "}
+                    Closing signs the month off as {plainText(session.fullName)}, with{" "}
                     {individualName}&rsquo;s sign-off recorded alongside.
                     After closing, only managers can record or void entries
                     in this month, and what they write is marked as a
@@ -749,7 +750,7 @@ export default function MobilePersonalSpending({
                       <input
                         type="text"
                         value={signature}
-                        placeholder={session.fullName}
+                        placeholder={plainText(session.fullName)}
                         onChange={(e) => setSignature(e.target.value)}
                       />
                     </label>

@@ -62,6 +62,15 @@
   --radius-card-lg: 20px;
   --tap-min: 48px;
 
+  /* The phone's bottom navigation, sized once.
+   * --nav-room:  what the open bar takes up. It never changes, so page and
+   *              scroll padding built on it cannot shift the page.
+   * --nav-clear: how high the bar reaches right now. Anything pinned to the
+   *              bottom sits on it (.clear-of-nav in mobile.css). It drops to
+   *              the slim bar's height when the bar collapses. */
+  --nav-room: calc(90px + env(safe-area-inset-bottom, 0px));
+  --nav-clear: var(--nav-room);
+
   /* Header band: deep moss with paper ink, used for screen and card heads. */
   --band-bg: var(--color-moss-deep);
   --band-bg-strong: var(--color-moss-deeper);
@@ -255,6 +264,7 @@
   --color-h-a3b598: #a3b598;
   --color-h-a40e26: #a40e26;
   --color-h-a48174: #a48174;
+  --color-h-a571261a: #a571261a;
   --color-h-a85a42: #a85a42;
   --color-h-a89c8c: #a89c8c;
   --color-h-acbba5: #acbba5;

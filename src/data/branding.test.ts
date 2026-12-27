@@ -102,7 +102,9 @@ test("an agency administrator can edit optional organization details and they pr
     agencyName: admin.agencyName, agencyIdentity: saved?.agencyIdentity,
   });
   const pdf = doc.output();
-  for (const value of Object.values(identity)) assert.ok(pdf.includes(value), value);
+  // The zone prints by the name Settings shows, not its stored code.
+  for (const value of [...Object.values({ ...identity, timezone: "Central time" })]) assert.ok(pdf.includes(value), value);
+  assert.ok(!pdf.includes("America/Chicago"));
   await client.signIn({
     agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD,
   });

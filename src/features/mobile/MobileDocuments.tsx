@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUser } from "../../data/types";
@@ -118,7 +119,7 @@ export default function MobileDocuments({
                   {doc.body && <small>{doc.body}</small>}
                   {ack ? (
                     <small>
-                      Acknowledged by {ack.signatureName} on{" "}
+                      Acknowledged by {plainText(ack.signatureName)} on{" "}
                       {agencyDay(ack.ackedAt)}. Digital record generated
                       by Complyrer.
                     </small>

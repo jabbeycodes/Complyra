@@ -208,7 +208,8 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   ).toBeVisible({ timeout: 30_000 });
   await openMobileMar(page);
   await expect(nav).toBeVisible();
-  await page.getByRole("button", { name: "‹ Home" }).click();
+  // T658: Medications' own back button goes to Health.
+  await nav.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: /ISP Data/ }).first().click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await page

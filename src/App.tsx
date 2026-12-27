@@ -13,7 +13,7 @@ import {
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -66,6 +66,8 @@ import PlatformBottomNav from "./features/mobile/PlatformBottomNav";
 import { activeBottomNavForPage, currentTileForPage, tileTarget, type BottomNavId } from "./features/mobile/bottomNav";
 import type { MobileTileId } from "./features/mobile/tiles";
 import { desktopTargetFor, opensPageFromPhone, PAGE_OVER_SHELL, restoredShellView, shellOwnsRoute, staysOpenInMobileView } from "./features/mobile/desktopSwitch";
+import { desktopRouteForPhoneView } from "./features/mobile/phoneRoutes";
+import MobileLoading from "./features/mobile/MobileLoading";
 import "./features/mobile/mobile.css";
 import GlobalSearch from "./components/GlobalSearch";
 import NotificationBell from "./features/notifications/NotificationBell";
@@ -142,6 +144,7 @@ import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
 import { ToastHost, showToast } from "./components/AppToast";
 import BrandLoader from "./components/BrandLoader";
+import { lazyPage } from "./navigation/pageImport";
 import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
@@ -151,8 +154,12 @@ import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
-import { documentDateLabel, versionsOf } from "./features/documents/documentRecords";
-import DocumentFileActions, { EarlierNameNote } from "./features/documents/DocumentFileActions";
+import ExpiryNote from "./features/documents/ExpiryNote";
+import { readContentWarning } from "./features/documents/documentContent";
+import { FILED_DOCUMENT_KINDS } from "./data/documentFiling";
+import type { DocumentKind } from "./data/types";
+import { documentDateLabel, documentMatches, versionsOf } from "./features/documents/documentRecords";
+import DocumentFileActions, { ContentWarning, EarlierNameNote } from "./features/documents/DocumentFileActions";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
@@ -167,22 +174,25 @@ import {
 import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
-const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
-const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
-const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
+const QaAuditsPage = lazyPage(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazyPage(() => import("./features/dashboards/RoleDashboardPage"));
+const ScoresGuidePage = lazyPage(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award, ShieldAlert } from "lucide-react";
 import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
+import ActivityTabs from "./features/ActivityTabs";
 import CertificateManager from "./features/certificates/CertificateManager";
-const CommandCenter = lazy(() => import("./components/CommandCenter"));
+const CommandCenter = lazyPage(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
 // LIFEPATH-P5-IMPORT (HM weekly checklist)
 import HmWeeklyChecklistPage from "./features/hmChecklist/HmWeeklyChecklistPage";
 import ChecklistAssigner from "./features/hmChecklist/ChecklistAssigner";
 // LIFEPATH-P6-IMPORT (med inventory)
+import { ClipboardList as ControlledCountNavIcon } from "lucide-react";
 import { Pill as MedInventoryNavIcon } from "lucide-react";
 import { ClipboardPlus as MedOrdersNavIcon } from "lucide-react";
+import ControlledCountsPage from "./features/controlledCounts/ControlledCountsPage";
 import MedInventoryPage from "./features/medInventory/MedInventoryPage";
 import MedicationOrdersPage from "./features/medicationOrders/MedicationOrdersPage";
 // LIFEPATH-P7-IMPORT (mileage tracking)
@@ -199,7 +209,7 @@ import SchedulingPage from "./features/scheduling/SchedulingPage";
 // MESSAGING: staff-to-staff internal messaging (auditors excluded by design).
 import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
-import { messageNoticeThreadId } from "./features/notifications/notify";
+import { messageNoticeThreadId, unreadBadgeText } from "./features/notifications/notify";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
@@ -267,14 +277,14 @@ function download(name: string, body: string, type = "text/csv;charset=utf-8") {
  * as the "Could not open the workspace" error card, so a wedged session
  * restore or workspace request is escapable instead of an endless
  * spinner.
+ *
+ * F-621-1: Try again loads the page afresh. Asking again in the same page
+ * cannot recover: when the sign-in client never finished starting, every call
+ * waits on it, and when only the first load hung, `loading` stays set because
+ * that load is what clears it. Nothing is open yet, so a fresh page loses
+ * nothing, and the address keeps the screen.
  */
-function WorkspaceStallCard({
-  onRetry,
-  onSignOut,
-}: {
-  onRetry: () => void;
-  onSignOut: () => void;
-}) {
+function WorkspaceStallCard({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div className="login-shell">
       <div className="login-card">
@@ -285,7 +295,7 @@ function WorkspaceStallCard({
         <p role="alert">
           This is taking longer than usual. Your connection or session may be stuck.
         </p>
-        <button className="button primary full" type="button" onClick={onRetry}>
+        <button className="button primary full" type="button" onClick={() => window.location.reload()}>
           <RotateCcw size={16} /> Try again
         </button>
         <div className="login-demo">
@@ -393,6 +403,8 @@ function WorkspaceApp() {
   const [messageThreadId, setMessageThreadId] = useState<string | null>(
     () => parseRouteHash(window.location.hash)?.threadId ?? null,
   );
+  // The home the Controlled counts page is on (#/controlled-counts/<siteId>).
+  const [countSiteId, setCountSiteId] = useState<string | null>(null);
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
   // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
@@ -511,6 +523,21 @@ function WorkspaceApp() {
   // desktop layout, with no mobile context, exactly as picked.
   const inMobileContext =
     viewMode === "mobile" || (viewMode === "auto" && narrowViewport);
+  // T658: where the phone shell can open its own addresses (#/health, …).
+  const phoneLayout = inMobileContext && !session?.platformAdmin;
+  const phoneLayoutRef = useRef(phoneLayout);
+  phoneLayoutRef.current = phoneLayout;
+  const settlePhoneAddress = useRef<(shellView: string) => void>(() => {});
+  settlePhoneAddress.current = (shellView) => {
+    if (!session) return;
+    const route = desktopRouteForPhoneView(shellView, {
+      canPage: (next) => pageVisible(session, next),
+      landingPage: defaultLandingPage(session),
+    });
+    setPage(route.page);
+    if (route.hubTab) setHubFocusTab(route.hubTab);
+    window.history.replaceState(null, "", routeHash(route));
+  };
   // A desktop page opened from the phone shell (a tile, a task, the
   // bottom nav): the top bar carries the way back to the shell.
   const returnToShell =
@@ -520,7 +547,6 @@ function WorkspaceApp() {
   // this once at mount; it remounts on every return from a deep link.
   const [shellStart, setShellStart] = useState<{
     view: ShellView;
-    hubSection?: "timeclock";
   }>(() => ({
     // T171 shell leg: a reload comes back to the shell screen it left
     // (kept in the reloaded entry's history.state, see restoredShellView).
@@ -551,14 +577,16 @@ function WorkspaceApp() {
             ? "people"
             : "home",
     });
+    // Like a More row: the page keeps its own entry, so Back returns to it.
+    window.history.pushState(null, "", window.location.hash);
     giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
   };
   // A screen picked in the More sheet over a full page. The page keeps its
   // own history entry, so Back returns to it.
-  const openShellFromPage = (view: ShellView, hubSection?: "timeclock") => {
-    setShellStart({ view, hubSection });
+  const openShellFromPage = (view: ShellView) => {
+    setShellStart({ view });
     setMessageThreadId(null);
     window.history.pushState(null, "", window.location.hash);
     giveAddressToShell();
@@ -567,7 +595,7 @@ function WorkspaceApp() {
   const openTileFromPage = (id: MobileTileId) => {
     const target = tileTarget(id, (next) => pageVisible(session!, next));
     if ("view" in target) {
-      openShellFromPage(target.view as ShellView, target.hubSection);
+      openShellFromPage(target.view as ShellView);
       return;
     }
     if (target.hubTab) setHubFocusTab(target.hubTab);
@@ -686,6 +714,16 @@ function WorkspaceApp() {
   }, [session, page, api, operating.certificationReminderDays]);
   useEffect(() => {
     if (!session) return;
+    const shellView = parseRouteHash(window.location.hash)?.shellView;
+    if (shellView) {
+      // T658: the address names a phone screen. The phone shell reads it
+      // itself, so only the page behind the shell settles here; a computer
+      // opens the matching desktop page instead.
+      if (phoneLayout) {
+        if (!pageVisible(session, page)) setPage(defaultLandingPage(session));
+      } else settlePhoneAddress.current(shellView);
+      return;
+    }
     if (!pageVisible(session, page)) {
       // NAV-AUDIT: a refused direct URL is replaced (not stacked), so the
       // address bar shows where the user actually is and Back does not
@@ -697,7 +735,7 @@ function WorkspaceApp() {
       // The first page after sign-in gets its address too.
       window.history.replaceState(null, "", routeHash({ page }));
     }
-  }, [session, page]);
+  }, [session, page, phoneLayout]);
   // A link that names a page, opened at phone width (on arrival or while
   // the shell is up), opens that page under the top bar's "Home" return
   // instead of stopping on the shell's home picker.
@@ -783,6 +821,10 @@ function WorkspaceApp() {
         setForceDesktop(true);
         return true;
       }
+      // T658: a phone screen's own address, followed while a full page is
+      // open over the shell, reopens the shell, which reads the address.
+      // (Back onto one of the shell's entries is the T727 handler below.)
+      if (route?.shellView) setForceDesktop(false);
       return false;
     };
     if (arrivalHash.current) {
@@ -859,13 +901,18 @@ function WorkspaceApp() {
       setPerson(null);
       setChartSection(null);
       setDetailSiteId(null);
+      // Back from a sheet closes it; its own address opens it.
+      setPacket(null);
+      setPendingSheetId(route.packetId ?? null);
+      if (route.shellView && !phoneLayoutRef.current) {
+        settlePhoneAddress.current(route.shellView);
+        return;
+      }
       setPage(route.page);
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
       if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
-      // Back from a sheet closes it; its own address opens it.
-      setPacket(null);
-      setPendingSheetId(route.packetId ?? null);
+      if (route.page === "Controlled counts") setCountSiteId(route.siteId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -974,16 +1021,26 @@ function WorkspaceApp() {
   if (kioskToken !== null) {
     return <KioskClockPage token={kioskToken} />;
   }
+  // T622: on a phone the header, with the bell and its last known count,
+  // stays up while the workspace loads.
+  const workspaceLoading =
+    session &&
+    phoneLayout &&
+    !session.mustChangePassword &&
+    session.agencyStatus === "active" ? (
+      <MobileLoading agencyName={session.agencyName} unread={notifications.unread} />
+    ) : (
+      <BrandLoader status="Loading workspace…" />
+    );
   if (loading) {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
     }
-    return <BrandLoader status="Loading workspace…" />;
+    return workspaceLoading;
   }
   // PHASE 8: a family-access viewer gets the read-only family view and
   // nothing else — no staff shell, no navigation, no write controls.
@@ -1024,12 +1081,11 @@ function WorkspaceApp() {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
     }
-    return <BrandLoader status="Loading workspace…" />;
+    return workspaceLoading;
   }
   if (
     needsLogoStep(session, workspace) &&
@@ -1103,8 +1159,7 @@ function WorkspaceApp() {
     (p) =>
       (site === "All sites" || p.site === site) &&
       (status === "All statuses" || p.status === status) &&
-      // T572: the box says "Search documents or individuals", so both match.
-      `${p.name} ${p.person}`.toLowerCase().includes(query.toLowerCase()),
+      documentMatches(p, query, centralTodayIso()),
   );
   const selected = selectedId
     ? (data.requirements.find((r) => r.id === selectedId) ?? null)
@@ -1288,6 +1343,7 @@ function WorkspaceApp() {
     if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
     // Opening the page lands on the list, not on the review last opened.
     if (next === "Extraction review") setExtractionUploadId(null);
+    if (next === "Controlled counts") setCountSiteId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -1299,13 +1355,12 @@ function WorkspaceApp() {
   // NAV-AUDIT: each page change is a history entry, so the browser's Back
   // and Forward buttons move between pages instead of leaving the app.
   function pushRoute(hash: string) {
+    const overShell = inMobileContext && restoredShellView(window.history.state) !== null;
     if (window.location.hash === hash) {
       // T727: the phone shell shares the landing page's address, so opening
       // that page over the shell is a new entry all the same. Without one,
       // Back skipped the screen it was opened from.
-      if (inMobileContext && restoredShellView(window.history.state)) {
-        window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
-      }
+      if (overShell) window.history.pushState({ [PAGE_OVER_SHELL]: true }, "", hash);
       return;
     }
     // T171 tab leg: the hub keeps its tab in the address (#/hub/payroll).
@@ -1317,7 +1372,11 @@ function WorkspaceApp() {
     ) {
       return;
     }
-    window.history.pushState(null, "", hash);
+    // T658: a shell screen with its own address (#/tasks) opens the landing
+    // page under another one. It needs the same mark, or Forward would show
+    // the shell's Home instead of the page.
+    const landing = overShell && session && hash === routeHash({ page: defaultLandingPage(session) });
+    window.history.pushState(landing ? { [PAGE_OVER_SHELL]: true } : null, "", hash);
   }
   // T591/T592: open one conversation on the Messages page, with its own
   // address. From another page this is a new history entry; inside
@@ -1338,6 +1397,14 @@ function WorkspaceApp() {
     if (window.location.hash === hash) return;
     if (options.replace) window.history.replaceState(null, "", hash);
     else window.history.pushState(null, "", hash);
+  }
+  // One home's controlled count, with its own address. Opening it is one
+  // history entry; picking another home on the page replaces it.
+  function openControlledCounts(siteId: string) {
+    if (!pageVisible(session!, "Controlled counts")) return;
+    if (page !== "Controlled counts") navigate("Controlled counts");
+    setCountSiteId(siteId);
+    window.history.replaceState(window.history.state, "", routeHash({ page: "Controlled counts", siteId }));
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
   // extraction review page with the new upload selected — for roles that
@@ -1678,6 +1745,7 @@ function WorkspaceApp() {
         ["Checklist assignments", ClipboardList],
         // LIFEPATH-P6-NAV (med supply forecast)
         ["Supply forecast", MedInventoryNavIcon],
+        ["Controlled counts", ControlledCountNavIcon],
         // Medication orders worklist + expiring review report
         ["Medication orders", MedOrdersNavIcon],
         // LIFEPATH-P7-NAV (mileage tracking)
@@ -1718,6 +1786,7 @@ function WorkspaceApp() {
           queueItems={personalItems}
           priorities={alertItems}
           notifications={notifications}
+          messageUnread={messageUnread}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
@@ -1747,7 +1816,6 @@ function WorkspaceApp() {
             }
           }}
           startView={shellStart.view}
-          startHubSection={shellStart.hubSection}
           // T592/T618: the phone inbox reads and writes the same route state
           // as the desktop Messages page (#/messages/<id>).
           messagesRouted={page === "Messages"}
@@ -1755,7 +1823,8 @@ function WorkspaceApp() {
           homeHash={routeHash({ page: defaultLandingPage(session) })}
           onMessagesRoute={(threadId) => {
             if (threadId === undefined) {
-              if (page === "Messages") setPage(defaultLandingPage(session));
+              // The shell's address no longer names this page (T658).
+              setPage(defaultLandingPage(session));
               setMessageThreadId(null);
               return;
             }
@@ -1788,6 +1857,10 @@ function WorkspaceApp() {
             openSite: (siteId) => {
               setForceDesktop(true);
               openSiteDetail(siteId);
+            },
+            openControlledCounts: (siteId) => {
+              setForceDesktop(true);
+              openControlledCounts(siteId);
             },
             openEventReport: (reportId) => {
               setForceDesktop(true);
@@ -1867,7 +1940,10 @@ function WorkspaceApp() {
                       </span>
                     )}
                   {name === "Messages" && messageUnread > 0 && (
-                    <span className="nav-count">{messageUnread}</span>
+                    <span className="nav-count nav-count-unread">
+                      {unreadBadgeText(messageUnread)}
+                      <span className="sr-only"> unread</span>
+                    </span>
                   )}
                   {name === "Acknowledgments" &&
                     visiblePackets.some((p) =>
@@ -1934,7 +2010,7 @@ function WorkspaceApp() {
           >
             <Avatar name={session.fullName} color="peach" />
             <span>
-              <strong>{session.fullName}</strong>
+              <strong>{plainText(session.fullName)}</strong>
               <small>{session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle)}</small>
             </span>
             <ChevronDown size={14} />
@@ -2380,6 +2456,7 @@ function WorkspaceApp() {
                   consentScore={consentScore}
                   onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
                   onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenPerson={(name, section) => openPersonChart(name, section)}
                   onOpenRequirement={(id) => {
                     const row = visibleRequirements.find((r) => r.id === id);
@@ -2417,6 +2494,7 @@ function WorkspaceApp() {
                   }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenReports={(siteId) => {
                     rememberPrint(session, { siteId }, workspace?.individuals ?? []);
                     navigate("Report Library");
@@ -2991,7 +3069,7 @@ function WorkspaceApp() {
                         <Search size={17} />
                         <input
                           aria-label="Search documents"
-                          placeholder="Search documents or individuals…"
+                          placeholder="Search name, individual or expiry…"
                           value={query}
                           onChange={(e) => setQuery(e.target.value)}
                         />
@@ -3003,7 +3081,9 @@ function WorkspaceApp() {
                     {visiblePlans.length === 0 ? (
                       <Empty
                         title="No documents match your search"
-                        text="Try a different search, or clear the search and status filter to see every document."
+                        text={/expir/i.test(query)
+                          ? "Only documents with a recorded expiry date can be found this way. Clear the filters to see every document."
+                          : "Try a different search, or clear the search and status filter to see every document."}
                         mark="quiet"
                         actions={
                           <button
@@ -3029,6 +3109,7 @@ function WorkspaceApp() {
                             <th>Site</th>
                             <th>Version</th>
                             <th>Effective date</th>
+                            <th>Expiry date</th>
                             <th>Uploaded</th>
                             <th>Status</th>
                             <th />
@@ -3061,6 +3142,7 @@ function WorkspaceApp() {
                                   <span className="version">{p.version}</span>
                                 </td>
                                 <td>{documentDateLabel(p.effective)}</td>
+                                <td><ExpiryNote plan={p} /></td>
                                 <td>{documentDateLabel(p.uploadedAt)}</td>
                                 <td>
                                   <Badge status={p.status} />
@@ -3303,7 +3385,7 @@ function WorkspaceApp() {
                                   </td>
                                   <td>
                                     <button
-                                      className="text-button"
+                                      className="button"
                                       onClick={() => openSheet(item)}
                                     >
                                       Open sheet <ArrowRight size={14} />
@@ -3330,6 +3412,7 @@ function WorkspaceApp() {
               {page === "Activity log" && (
                 <>
                   <PageHeading title="Activity" />
+                  <ActivityTabs>
                   <ActivityLog
                     activity={data.activity}
                     search={activitySearch}
@@ -3341,6 +3424,7 @@ function WorkspaceApp() {
                     changed, and when. Entries are append-only and cannot be
                     edited from this page.
                   </p>
+                  </ActivityTabs>
                 </>
               )}
               {page === "Platform" && (
@@ -3382,6 +3466,12 @@ function WorkspaceApp() {
               {page === "Checklist assignments" && <ChecklistAssigner />}
               {/* LIFEPATH-P6-PAGE (med supply forecast) */}
               {page === "Supply forecast" && <MedInventoryPage />}
+              {page === "Controlled counts" && (
+                <ControlledCountsPage
+                  initialSiteId={countSiteId ?? workspace?.sites.find((row) => row.name === site)?.id}
+                  onSiteChange={openControlledCounts}
+                />
+              )}
               {page === "Medication orders" && (
                 <MedicationOrdersPage onOpenPerson={openPersonChart} />
               )}
@@ -3457,6 +3547,7 @@ function WorkspaceApp() {
               {page === "Settings" && !session.platformAdmin && (
                 <AgencySettings
                   session={session}
+                  phone={inMobileContext}
                   content={{
                     organization: (
                       <>
@@ -3552,7 +3643,7 @@ function WorkspaceApp() {
                         <div className="settings-row">
                           <span>
                             <strong>Profile and signature</strong>
-                            <small>Signed in as {session.fullName} ({session.username}).</small>
+                            <small>Signed in as {plainText(session.fullName)} ({session.username}).</small>
                           </span>
                           <button className="button" onClick={() => setModal("profile")}>
                             Open your account
@@ -3907,6 +3998,7 @@ function WorkspaceApp() {
             {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
             {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
+          <ExpiryNote plan={plan} />
           <EarlierNameNote plan={plan} />
           <DocumentFileActions key={plan.id} plan={plan} />
           {demoMode && !plan.hasFile && (
@@ -3929,7 +4021,10 @@ function WorkspaceApp() {
                 <div key={p.id}>
                   <span>
                     <strong>{p.version}</strong>
-                    <small>Effective {documentDateLabel(p.effective)}</small>
+                    <small>
+                      Effective {documentDateLabel(p.effective)}
+                      {p.expires ? ` · Expiry date ${documentDateLabel(p.expires)}` : ""}
+                    </small>
                   </span>
                   <Badge status={p.status} />
                 </div>
@@ -4002,6 +4097,9 @@ function WorkspaceApp() {
               await api.uploadDocument({
                 individualId: payload.individualId,
                 file: payload.file,
+                kind: payload.documentKind,
+                title: payload.documentTitle,
+                expiresOn: payload.expiresOn,
                 pageCount: payload.pageCount,
                 effectiveOn: payload.dueOn,
                 requirementTitle: payload.title,
@@ -4187,10 +4285,14 @@ function WorkspaceApp() {
                 if (hash) scrollWhenPresent(hash);
                 return;
               }
+              if (target.page === "Controlled counts" && target.siteId) {
+                openControlledCounts(target.siteId);
+                return;
+              }
               if (target.page === "Employee Hub") {
                 // D72: shift notices open My Schedule on that shift
                 // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
-                const hubSection = /^\/hub\/(candidates|binder|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
+                const hubSection = /^\/hub\/(candidates|binder|compliance|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
                 if (hubSection) setHubFocusTab(hubSection);
                 rememberShiftFocus(shiftIdFromLink(link));
               }
@@ -4266,7 +4368,7 @@ function WorkspaceApp() {
           <div className="profile-heading">
             <Avatar name={session.fullName} color="peach" />
             <div>
-              <h2>{session.fullName}</h2>
+              <h2>{plainText(session.fullName)}</h2>
               <p>
                 {session.jobTitle} · {session.username}
               </p>
@@ -4377,12 +4479,14 @@ function WorkspaceApp() {
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
+            messageCount={messageUnread}
             activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}
             currentTile={() => currentTileForPage(page, parseRouteHash(window.location.hash)?.hubTab)}
             onTile={openTileFromPage}
             onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
+            onSettings={() => navigate("Settings")}
             onDesktopView={() => pickViewMode("desktop")}
             onSignOut={() => void signOut()}
           />
@@ -4418,6 +4522,9 @@ function CreateForm({
     dueOn: string;
     frequency: string;
     file?: File;
+    documentKind: DocumentKind;
+    documentTitle?: string;
+    expiresOn?: string;
     pageCount: number;
   }) => Promise<void>;
 }) {
@@ -4441,6 +4548,18 @@ function CreateForm({
   const [category, setCategory] = useState<Requirement["category"]>(
     "PCSP acknowledgments",
   );
+  // T785: every upload used to be filed as a PCSP whatever it was. The person says what it is.
+  const [documentKind, setDocumentKind] = useState<DocumentKind | "">("");
+  const [warning, setWarning] = useState<string | null>(null);
+  useEffect(() => {
+    setWarning(null);
+    if (!file || documentKind !== "pcsp") return;
+    let live = true;
+    void file.arrayBuffer()
+      .then((bytes) => readContentWarning({ kind: documentKind, name: "" }, new Uint8Array(bytes)))
+      .then((found) => { if (live) setWarning(found); });
+    return () => { live = false; };
+  }, [file, documentKind]);
   useEffect(() => {
     if (personId && !people.some((row) => row.id === personId)) {
       setPersonId(people[0]?.id ?? "");
@@ -4448,7 +4567,7 @@ function CreateForm({
   }, [personId, people]);
   return (
     <Modal
-      title={upload ? "Upload a PCSP" : "Create a requirement draft"}
+      title={upload ? "Add a document" : "Create a requirement draft"}
       onClose={onClose}
     >
       <p className="form-help">
@@ -4466,7 +4585,7 @@ function CreateForm({
           }
           const title = String(f.get("title")).trim();
           const source = upload
-            ? `${person?.name ?? ""} · PCSP upload`
+            ? `${person?.name ?? ""} · document upload`
             : String(f.get("source"));
           if (!siteName || !person) {
             setError("Choose a program site and an individual.");
@@ -4494,6 +4613,9 @@ function CreateForm({
               dueOn: String(f.get("due")),
               frequency: String(f.get("frequency")),
               file: file ?? undefined,
+              documentKind: documentKind || "other",
+              documentTitle: String(f.get("documentTitle") ?? "").trim() || undefined,
+              expiresOn: String(f.get("expires") ?? "") || undefined,
               pageCount,
             });
           } catch (err) {
@@ -4529,6 +4651,39 @@ function CreateForm({
               }}
             />
           </label>
+        )}
+        {upload && (
+          <label className="form-label">
+            What is this document?
+            <select
+              value={documentKind}
+              onChange={(e) => {
+                const kind = e.target.value as DocumentKind;
+                setDocumentKind(kind);
+                setCategory(kind === "pcsp" ? "PCSP acknowledgments" : "Required forms");
+              }}
+              required
+            >
+              <option value="">Choose…</option>
+              {FILED_DOCUMENT_KINDS.map((row) => (
+                <option key={row.value} value={row.value}>{row.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {upload && documentKind && documentKind !== "pcsp" && (
+          <label className="form-label">
+            Document name
+            <input name="documentTitle" required maxLength={180} placeholder="e.g. Photo consent" />
+          </label>
+        )}
+        {upload && warning && (
+          <>
+            <ContentWarning text={warning} />
+            <label className="document-content-confirm">
+              <input type="checkbox" required /> I checked. This file is the PCSP.
+            </label>
+          </>
         )}
         <div className="form-two">
           <label className="form-label">
@@ -4638,6 +4793,12 @@ function CreateForm({
             </select>
           </label>
         </div>
+        {upload && (
+          <label className="form-label">
+            Expiry date (leave blank if it has none)
+            <input type="date" name="expires" />
+          </label>
+        )}
         <div className="form-two">
           <label className="form-label">
             Source page

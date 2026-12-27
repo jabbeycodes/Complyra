@@ -222,6 +222,8 @@ export async function restoreShiftsForCancelledTimeOff(args: {
       try {
         await hrStore.updateShift(shift.id, {
           status: "published",
+          // Used only when the shift has already ended.
+          correctionReason: "The approved time off was cancelled",
           notes: appendNote(
             shift.notes,
             `Time off cancelled on ${todayStamp()} — shift restored.`,

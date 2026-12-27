@@ -35,10 +35,6 @@ function ReadinessBadge({ readiness }: { readiness: IndividualReadiness }) {
   );
 }
 
-function itemText(item: ReadinessItem) {
-  return `${item.label} — ${item.detail}`;
-}
-
 /*
  * T526: each sentence after the bold label is built as ONE string, so it is
  * one text node. Split JSX pieces ("— Reason: " + {reason}, "approved by X"
@@ -47,7 +43,14 @@ function itemText(item: ReadinessItem) {
  * together: "Donovanon", "Reason:QA", "exam —Missing:".
  */
 export function missingLine(item: ReadinessItem): string {
-  return ` — ${item.state === "overdue" ? "Overdue" : "Missing"}: ${item.detail}`;
+  // T774: a detail that already opens with the word is not told twice.
+  const detail = item.detail.replace(/^Overdue since /, "since ");
+  return ` — ${stateWord(item)}: ${detail}`;
+}
+
+/** The one word for an item that is not done, the same on every surface (T774). */
+function stateWord(item: ReadinessItem): string {
+  return item.state === "overdue" ? "Overdue" : "Missing";
 }
 
 export function excludedLine(item: ReadinessItem): string {
@@ -66,11 +69,11 @@ function dueText(iso: string) {
 }
 
 /** Owner, due date and the link to the exact chart section (admission command center). */
-function ItemMeta({ item }: { item: ReadinessItem }) {
+function ItemMeta({ item, planOwner }: { item: ReadinessItem; planOwner?: string }) {
   const due = dueText(item.dueOn);
   return (
     <span className="individual-readiness-meta">
-      <span>{`Owner: ${item.owner}`}</span>
+      <span>{`Owner: ${item.group === "plan" && planOwner ? planOwner : item.owner}`}</span>
       {due && <span>{`${item.state === "overdue" ? "Was due" : "Due"} ${due}`}</span>}
       <a href={`#${item.anchor}`} onClick={sectionClickHandler(item.anchor)} className="individual-readiness-go">
         Go to it<span className="sr-only">{`: ${item.label}`}</span>
@@ -127,10 +130,10 @@ export function IndividualReadinessCompact({
       </div>
       <ReadinessBadge readiness={readiness} />
       {shown.length > 0 && (
-        <ul className="readiness-reasons" aria-label="Missing required items">
+        <ul className="readiness-reasons" aria-label="Missing or overdue items">
           {shown.map((item) => (
             <li key={item.key} data-item={item.key} data-state={item.state}>
-              {itemText(item)}
+              {`${item.label}${missingLine(item)}`}
             </li>
           ))}
           {hidden > 0 && <li className="readiness-reasons-more">{`+${hidden} more`}</li>}
@@ -150,7 +153,7 @@ export function individualReadinessLine(readiness: IndividualReadiness): string 
   if (readiness.status === "unknown") return "Readiness —";
   if (isAllExcluded(readiness)) return `Readiness: nothing counted — all ${readiness.excluded.length} items not applicable`;
   const missing = readiness.missing.length
-    ? ` · missing ${readiness.missing[0].label}${readiness.missing.length > 1 ? ` +${readiness.missing.length - 1} more` : ""}`
+    ? ` · ${stateWord(readiness.missing[0])}: ${readiness.missing[0].label}${readiness.missing.length > 1 ? ` +${readiness.missing.length - 1} more` : ""}`
     : "";
   return `Readiness ${readiness.countText} (${readiness.percent}%)${missing}`;
 }
@@ -162,10 +165,13 @@ export function individualReadinessLine(readiness: IndividualReadiness): string 
  */
 export function IndividualReadinessPanel({
   readiness,
+  planOwner,
   canExclude,
   onExclude,
 }: {
   readiness: IndividualReadiness;
+  /** T777: the named ISP admission owner, shown on the care plan item. */
+  planOwner?: string;
   canExclude: boolean;
   onExclude: (itemKey: string, reason: string | null) => Promise<void>;
 }) {
@@ -229,14 +235,14 @@ export function IndividualReadinessPanel({
           {readiness.missing.length > 0 && (
             <>
               <h3>{`Missing or overdue (${readiness.missing.length})`}</h3>
-              <ul className="individual-readiness-list" aria-label="Missing required items">
+              <ul className="individual-readiness-list" aria-label="Missing or overdue items">
                 {readiness.missing.map((item) => (
                   <li key={item.key} data-item={item.key} data-state={item.state}>
                     <span>
                       <span aria-hidden="true">{item.state === "overdue" ? "✕ " : "! "}</span>
                       <strong>{item.label}</strong>
                       {missingLine(item)}
-                      <ItemMeta item={item} />
+                      <ItemMeta item={item} planOwner={planOwner} />
                     </span>
                     {canExclude && editing !== item.key && (
                       <button type="button" className="button ghost small" onClick={() => { setEditing(item.key); setReason(""); setError(""); setSaved(""); }}>

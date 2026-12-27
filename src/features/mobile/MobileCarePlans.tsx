@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
@@ -16,6 +17,7 @@ import {
   planAckCount,
   planAwaitingMyAck,
 } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
 
 /**
@@ -48,6 +50,7 @@ export default function MobileCarePlans({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const visible = canViewCare(session.roleKey);
+  useRecordChartView(api, person.id, visible);
   const showScreenings = canViewScreening(session.roleKey);
 
   const load = useCallback(async () => {
@@ -72,7 +75,7 @@ export default function MobileCarePlans({
 
   const nameOf = (id: string | null) =>
     id === session.userId
-      ? session.fullName
+      ? plainText(session.fullName)
       : (staffNames.get(id ?? "") ?? "Staff member");
 
   const acknowledge = async (planId: string) => {

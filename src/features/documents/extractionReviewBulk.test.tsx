@@ -79,3 +79,32 @@ test("Add all with items that did not reach the chart, then Add and publish relo
   rtl.fireEvent.click(await view.findByRole("button", { name: "Publish" }));
   await rtl.waitFor(() => assert.match(tasksRow(), /On the chart.*1 task published to staff/));
 });
+
+test("a refused rejection is said in the form, which keeps the reason and the keyboard", async () => {
+  rtl.cleanup();
+  const s = new MemoryStore(structuredClone(createEvergreenSeed()));
+  const api = new LocalApi(s);
+  const person = s.db.individuals.find((row) => row.fullName === "Ellis Hart")!;
+  const manager = s.db.memberships.find((row) => row.agencyId === person.agencyId && (row.roleKey ?? row.role) === "program_manager")!;
+  await api.signIn({
+    agencyCode: DEMO_AGENCY_CODE, username: s.db.profiles.find((row) => row.id === manager.userId)!.username, password: PASSWORD,
+  });
+  const session = await api.getSession();
+  const upload = await api.registerDocumentUpload({ individualId: person.id, siteId: person.siteId, documentType: "pcsp", originalFilename: "pcsp.pdf" });
+  await api.simulatePcspExtraction(upload.id);
+  api.rejectDocumentUpload = async () => { throw new Error("This upload can no longer be rejected."); };
+
+  const value = { api, session, workspace: await api.loadWorkspace(session!), refresh: async () => undefined } as unknown as DataContextValue;
+  const view = rtl.render(<DataContext.Provider value={value}><Page initialUploadId={upload.id} onSelectUpload={() => {}} /></DataContext.Provider>);
+  rtl.fireEvent.click(await view.findByRole("button", { name: "Reject" }));
+  const form = rtl.within(view.getByRole("form", { name: "Reject this document" }));
+  const reason = form.getByRole("textbox") as HTMLTextAreaElement;
+  assert.equal(document.activeElement, reason);
+  rtl.fireEvent.change(reason, { target: { value: "Pages are missing" } });
+  const confirm = form.getByRole("button", { name: "Confirm rejection" });
+  confirm.focus();
+  rtl.fireEvent.click(confirm);
+  assert.match((await form.findByRole("alert")).textContent!, /can no longer be rejected/);
+  assert.equal(reason.value, "Pages are missing");
+  await rtl.waitFor(() => assert.equal(document.activeElement, confirm));
+});

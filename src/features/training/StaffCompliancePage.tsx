@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * LIFEPATH-P2: Staff compliance profile + training engine UI.
  *
@@ -41,7 +42,7 @@ import {
   type TrainingLineSealState,
 } from "./lineSeal";
 import { can } from "../../data/status";
-import { trainingRosterView } from "./rosterState";
+import { clearedLine, trainingRosterView } from "./rosterState";
 import { downloadBlob } from "../../data/openFile";
 import {
   buildStaffTrainingChecklistPdf,
@@ -323,6 +324,10 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
       {canRoster && roster.kind === "ready" && (
         <section className="panel" aria-label="All staff training status">
           <h2>All staff</h2>
+          <p className="muted">
+            {clearedLine(roster.rows.length - roster.notCleared.length, roster.rows.length)} This counts every staff
+            member you can see. Each house counts its own staff on its Training tab.
+          </p>
           <div className="table-scroll">
           <table className="data-table">
             <thead>
@@ -875,9 +880,9 @@ function ProfilePanel({
                               )}
                               <br />
                               <small className="muted">
-                                Trainer: {signoff.trainerName}
+                                Trainer: {plainText(signoff.trainerName)}
                                 {signoff.selfTraining ? " (self-training — flagged for review)" : ""}{" "}
-                                · Recorded by: {signerName}
+                                · Recorded by: {plainText(signerName ?? "")}
                               </small>
                             </>
                           ) : (

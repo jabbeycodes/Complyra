@@ -12,7 +12,7 @@ import { buildTrackingSummary, type TrackingCategory } from "./today";
 const render = (categories: TrackingCategory[], loading = false) =>
   renderToStaticMarkup(
     <MobileTrackingHero
-      tracking={{ loading, summary: buildTrackingSummary(categories), passes: [], medsLeft: null }}
+      tracking={{ loading, summary: buildTrackingSummary(categories), passes: [], medsLeft: null, controlledCount: [] }}
       onOpenCategory={() => {}}
     />,
   );

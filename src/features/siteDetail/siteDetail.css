@@ -324,6 +324,9 @@
   gap: 8px;
   padding: 0 var(--panel-inline) 16px;
 }
+.site-panel-actions .button {
+  min-height: var(--tap-min);
+}
 
 .site-qa-body {
   padding: 0 var(--panel-inline) 20px;

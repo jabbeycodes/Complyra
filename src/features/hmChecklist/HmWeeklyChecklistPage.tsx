@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { agencyDay } from "../../data/agencyDay";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
@@ -334,7 +335,7 @@ export default function HmWeeklyChecklistPage() {
                     />
                   </div>
                   {locked ? (
-                    <p className="checklist-auto-note">{item.note}</p>
+                    <p className="checklist-auto-note">{plainText(item.note)}</p>
                   ) : (
                     <input
                       className="input checklist-note"
@@ -432,7 +433,7 @@ export default function HmWeeklyChecklistPage() {
                 <span>{entry.detail}</span>
                 {(entry.staffName || entry.dateTime) && (
                   <span className="cell-sub">
-                    {[entry.staffName, entry.dateTime]
+                    {[plainText(entry.staffName ?? ""), entry.dateTime]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>

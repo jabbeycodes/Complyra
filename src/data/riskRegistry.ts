@@ -84,7 +84,8 @@ export interface RiskContext {
     siteName: string;
     siteId: string;
     daysRemaining: number | null;
-    status: "low" | "critical" | "out";
+    /** "unknown" = no count to rely on; it is not a stock claim. */
+    status: "low" | "critical" | "out" | "unknown";
   }>;
   requirements: Array<{
     id: string;
@@ -211,10 +212,10 @@ const medicationsSource: RiskSource = {
       source: "medications",
       sourceLabel: "Medication supply",
       severity: (row.status === "out" ? "critical" : "warning") as RiskSeverity,
-      title: `${row.medName} — ${row.status === "out" ? "out of stock" : "low stock"} (${row.personName ? `${row.personName} · ` : ""}${row.siteName})`,
+      title: `${row.medName} — ${row.status === "unknown" ? "needs a count" : row.status === "out" ? "out of stock" : "low stock"} (${row.personName ? `${row.personName} · ` : ""}${row.siteName})`,
       detail:
         row.daysRemaining == null
-          ? "No supply projection available. Count the stock to get a forecast."
+          ? "How much is left is not known. Count it and record the count."
           : `About ${row.daysRemaining}d of supply left. Reorder now.`,
       daysRemaining: row.daysRemaining,
       personName: row.personName,

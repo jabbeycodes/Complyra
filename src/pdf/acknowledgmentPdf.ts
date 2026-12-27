@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { PacketDetail } from "../data/types";
 import { stampRecordMark, startBrandedDoc, PDF_IMAGE_COMPRESSION } from "./brandHeader";
@@ -125,7 +126,7 @@ export function buildAcknowledgmentPdf(
     // Initials column: show the staff member's actual initials (derived from
     // their signature name), not the word "initialed".
     const initials = row.signedAt && row.signatureName
-      ? row.signatureName
+      ? plainText(row.signatureName)
           .split(/\s+/)
           .map((part) => part[0])
           .join("")
