@@ -1,4 +1,4 @@
-import { test, expect, homePickerShown, type Page } from "./fixtures";
+import { test, expect, homePickerShown, reloadWithDemoEdit, type Page } from "./fixtures";
 
 /**
  * Sim 2026-12-25: the ISP data view named no goal apart from the task
@@ -23,25 +23,18 @@ async function signIn(page: Page, username: string) {
  * publishing one does: tasks carry the outcome they came from, one does not.
  */
 async function asPcspPlan(page: Page) {
-  await page.evaluate(() => {
-    for (const key of Object.keys(localStorage)) {
-      const saved = localStorage.getItem(key)!;
-      if (!saved.includes('"ispPrograms"')) continue;
-      const meta = JSON.parse(saved);
-      const plan = meta.db.ispPrograms.find((p: { name: string }) => p.name.endsWith("Daily living supports"));
-      plan.sourceUploadId = "demo-pcsp";
-      plan.goalService = "PCSP outcomes: Live more independently at home";
-      const tasks = meta.db.ispProgramTasks.filter((t: { programId: string }) => t.programId === plan.id);
-      tasks.forEach((task: Record<string, unknown>, i: number) => {
-        task.section = "outcome";
-        task.frequency = "per_shift";
-        task.groupTitle = i === 0 ? "" : "Live more independently at home";
-      });
-      meta.db.shiftNotes = meta.db.shiftNotes.filter((n: { noteDate: string }) => n.noteDate !== "2026-09-12");
-      localStorage.setItem(key, JSON.stringify(meta));
-    }
+  await reloadWithDemoEdit(page, (db) => {
+    const plan = db.ispPrograms.find((p: { name: string }) => p.name.endsWith("Daily living supports"));
+    plan.sourceUploadId = "demo-pcsp";
+    plan.goalService = "PCSP outcomes: Live more independently at home";
+    const tasks = db.ispProgramTasks.filter((t: { programId: string }) => t.programId === plan.id);
+    tasks.forEach((task: Record<string, unknown>, i: number) => {
+      task.section = "outcome";
+      task.frequency = "per_shift";
+      task.groupTitle = i === 0 ? "" : "Live more independently at home";
+    });
+    db.shiftNotes = db.shiftNotes.filter((n: { noteDate: string }) => n.noteDate !== "2026-09-12");
   });
-  await page.reload();
 }
 
 async function openPlanOnPhone(page: Page) {

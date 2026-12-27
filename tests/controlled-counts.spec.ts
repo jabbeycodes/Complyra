@@ -1,4 +1,4 @@
-import { test, expect, homePickerShown, type Page } from "./fixtures";
+import { test, expect, homePickerShown, reloadWithDemoEdit, type Page } from "./fixtures";
 
 const PASSWORD = "Evergreen!demo1";
 
@@ -55,17 +55,13 @@ const WILLOW = "00000000-0000-4000-8000-000000000012";
 
 /** Counts owed for two days at Cedar; nothing at Willow is controlled. */
 async function oneHomeOwesCounts(page: Page) {
-  await page.evaluate(() => {
-    const key = "complyra-v2-meta";
-    const meta = JSON.parse(localStorage.getItem(key)!);
-    const homeOf = new Map(meta.db.individuals.map((row: { id: string; siteId: string }) => [row.id, row.siteId]));
-    for (const med of meta.db.medications) {
+  await reloadWithDemoEdit(page, (db) => {
+    const homeOf = new Map(db.individuals.map((row: { id: string; siteId: string }) => [row.id, row.siteId]));
+    for (const med of db.medications) {
       if (homeOf.get(med.individualId) === "00000000-0000-4000-8000-000000000012") med.controlled = false;
       else if (med.controlled) med.controlledSince = new Date(Date.now() - 2 * 86_400_000).toISOString();
     }
-    localStorage.setItem(key, JSON.stringify(meta));
   });
-  await page.reload();
 }
 
 test("desktop: only the home with controlled medications shows counts owed", async ({ page }) => {

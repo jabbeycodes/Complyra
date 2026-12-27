@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, reloadWithDemoEdit, type Page } from "./fixtures";
 import { ROLE_TEMPLATES } from "../src/data/permissions";
 
 /**
@@ -106,18 +106,15 @@ for (const size of VIEWS) {
   test(`nothing is offered without the schedule permission (${view})`, async ({ page }) => {
     await signIn(page, size, central("09", "12:00"));
     await expect(offers(page).first()).toBeVisible();
-    await page.evaluate((templates) => {
-      const saved = JSON.parse(localStorage.getItem("complyra-v2-meta")!);
-      saved.db.agencyRoles = saved.db.agencies.flatMap((agency: { id: string }) =>
+    await reloadWithDemoEdit(page, (db, templates) => {
+      db.agencyRoles = db.agencies.flatMap((agency: { id: string }) =>
         templates.map((row) => ({
           ...row,
           agencyId: agency.id,
           permissions: { ...row.permissions, "hub.manage_schedule": false },
         })),
       );
-      localStorage.setItem("complyra-v2-meta", JSON.stringify(saved));
     }, ROLE_TEMPLATES);
-    await page.reload();
     await openSchedule(page, view);
     const friday = day(page, view, "Fri, Sep 11");
     await expect(friday).toContainText("Open, not offered to staff");
