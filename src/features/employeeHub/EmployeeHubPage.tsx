@@ -2475,8 +2475,8 @@ export function MyTimecardTab({
                         <td>
                           {clockIn}
                           {punch.editedAt && (
-                            <span className="hub-item-sub">
-                              {" "}· Edited {fmtDateTime(punch.editedAt)}
+                            <span className="hub-item-sub hub-punch-edit">
+                              Edited {fmtDateTime(punch.editedAt)}
                               {nameOf(punch.editedBy) ? ` by ${nameOf(punch.editedBy)}` : ""}
                             </span>
                           )}
@@ -2484,19 +2484,22 @@ export function MyTimecardTab({
                         <td>{clockOut}</td>
                         <td>{hours}</td>
                         <td>
-                          <button
-                            className="hub-btn"
-                            onClick={() => {
-                              setCorrectingId(punch.id);
-                              // Corrections target in/out punches only: a
-                              // shift or repeat line's punch is its clock-in,
-                              // a stray line's punch is its clock-out.
-                              setCorrKind(punch.kind === "out" ? "out" : "in");
-                              setCorrAt(toLocalInputValue(punch.punchedAt));
-                            }}
-                          >
-                            Request correction
-                          </button>
+                          {/* Wrapped, so a stacked phone row gives it its own line. */}
+                          <div className="hub-row">
+                            <button
+                              className="hub-btn"
+                              onClick={() => {
+                                setCorrectingId(punch.id);
+                                // Corrections target in/out punches only: a
+                                // shift or repeat line's punch is its clock-in,
+                                // a stray line's punch is its clock-out.
+                                setCorrKind(punch.kind === "out" ? "out" : "in");
+                                setCorrAt(toLocalInputValue(punch.punchedAt));
+                              }}
+                            >
+                              Request correction
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

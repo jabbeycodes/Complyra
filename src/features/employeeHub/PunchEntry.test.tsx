@@ -301,6 +301,18 @@ describe("punch attribution interactions", () => {
       assert.match(text, /My correction requests/, "the correction list renders");
       assert.match(text, /Edited by Marta Manager/, "the entry names the editor");
       assert.match(text, /Edited .* by Marta Manager/, "the timecard row names the editor too");
+
+      // On a phone the row stacks into a card (layout.css data-stack): the
+      // clock-in cell is its title, and a lone button would share that line
+      // and squeeze the name to a few letters. The action sits in a wrapper
+      // so it takes its own line, and the edit reads on a line of its own.
+      const cells = [...container.querySelectorAll("table.hub-table tbody tr td")];
+      const edit = cells[0]?.querySelector(".hub-punch-edit");
+      assert.match(edit?.textContent ?? "", /^Edited .* by Marta Manager$/, "the edit is its own line");
+      const action = [...container.querySelectorAll("tbody button")].find(
+        (b) => b.textContent?.trim() === "Request correction",
+      );
+      assert.notEqual(action?.parentElement?.tagName, "TD", "the action does not share the title's line");
     } finally {
       await unmount(root, container);
     }

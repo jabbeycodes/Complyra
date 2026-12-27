@@ -251,6 +251,16 @@
   font-size: 0.88rem;
 }
 
+/* Who changed a punch: its own quiet line under the time, on every width
+   (a stacked phone row prints the time as the card's bold title). */
+.hub-table .hub-punch-edit {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+}
+
 .hub-clock-btn {
   width: 100%;
   min-height: 72px;
