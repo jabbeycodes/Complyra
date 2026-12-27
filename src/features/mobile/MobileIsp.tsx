@@ -33,6 +33,7 @@ import { useAiDraftLink } from "../isp/useAiDraftLink";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import MobileSiteNotes from "./MobileSiteNotes";
 import { PersonHeader } from "./MobileMar";
+import { openRecordOn } from "./openRecord";
 import type { WorkspaceIndividual } from "./types";
 import { centralTodayIso, formatDoseTime } from "./mar";
 import {
@@ -566,7 +567,14 @@ export default function MobileIsp({
   const [personId, setPersonId] = useState<string | null>(
     initialPersonId ?? null,
   );
-  const [step, setStep] = useState<IspStep>(initialPersonId ? "plans" : "people");
+  const shellView = onBack ? "quicklog" : "isp";
+  const [step, setStep] = useState<IspStep>(() =>
+    initialPersonId
+      ? "plans"
+      : openRecordOn("openShiftNote", shellView) && canSeeShiftNotes(session.roleKey)
+        ? "history"
+        : "people",
+  );
   const [programId, setProgramId] = useState<string | null>(null);
   const [selectedNote, setSelectedNote] = useState<ShiftNoteView | null>(null);
   const [editing, setEditing] = useState(false);
@@ -625,6 +633,7 @@ export default function MobileIsp({
         siteId={siteId}
         siteName={siteName}
         people={people}
+        view={shellView}
         onBack={() => setStep("people")}
         onCreateEntry={(personId) => {
           setPersonId(personId);

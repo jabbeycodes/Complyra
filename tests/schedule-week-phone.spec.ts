@@ -142,8 +142,11 @@ for (const [width, height] of WIDTHS) {
       // Something was entered, so Escape asks before it goes.
       await title.press("Escape");
       await page.getByRole("button", { name: "Keep editing" }).click();
-      // Back to the field it was in. That scrolls, so it comes before the next press.
+      // Back to the field it was in.
       await expect(title).toBeFocused();
+      // Focus is back while the question is still fading, and until it has gone
+      // a press on the page behind it is swallowed.
+      await expect(page.locator(".modal-backdrop")).toHaveCount(0);
       await expect(form).toBeVisible();
       await form.getByRole("button", { name: "Cancel" }).click();
       await expect(form).toHaveCount(0);

@@ -1791,18 +1791,11 @@ button.msh-site-chip:active,
   box-shadow: inset 4px 0 0 var(--color-status-due);
 }
 
-/* Batch 59 (544px): the floating bottom navigation pill is position:fixed
-   at z-index 35 and paints after the app shell's sidebar drawer (also
-   z-index 35, earlier in the tree), so it covered the open drawer's
-   footer — the Settings and Help links — and the foot of the drawer
-   list. While the drawer is open it is modal (backdrop + close button):
-   it now paints above the pill, and its scroll content gets enough
-   bottom room for the last links to clear the pill entirely. The
-   desktop-layout main column already carries its own bottom padding
-   (.app-shell.mobile-context .main-shell in styles.css). */
+/* The open drawer is modal: it paints above everything pinned to the page. The
+   bottom navigation is not drawn while it is open (WhileDrawerClosed), so the
+   drawer keeps no room for it. */
 .app-shell.mobile-context .sidebar.mobile-open {
   z-index: 45;
-  padding-bottom: calc(var(--nav-room) + 14px);
 }
 
 /* T747: the pill floats, so shift buttons and day headings showed around and
@@ -2013,16 +2006,20 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   max-width: 760px;
   margin: 0 auto;
   max-height: 80dvh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  /* The corners cut the parts inside; .msh-sheet-body is what scrolls. */
+  overflow: hidden;
   background: var(--sand);
-  border-radius: 24px 24px 0 0;
-  box-shadow: 0 -12px 34px rgba(36, 30, 24, 0.25);
-  padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
 }
-
-.msh-sheet-title {
-  margin: 0 0 12px;
-  font-size: 19px;
+.msh-sheet-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  /* A row reached by keyboard is clear of both edges. */
+  scroll-padding-block: 12px;
 }
 
 /* Mobile Health: the seizure quick action sits above the tracker list,
@@ -2469,7 +2466,7 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   margin-top: 12px;
 }
 
-.msh-ger-chart {
+.msh-chart-link {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2901,7 +2898,6 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
 
 .msh-packet-sheet {
   max-height: 88vh;
-  overflow-y: auto;
 }
 /* Phase 4b — Employee Hub + manager reads. The hub sections, report   */
 /* scope forms, and QA detail reuse the Phase 4a record-card and the   */

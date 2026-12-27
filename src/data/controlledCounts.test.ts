@@ -251,3 +251,23 @@ test("a home owes counts from the day a person arrives, not from before", async 
   view = await api.getControlledCount("new-home");
   assert.deepEqual(view.missed.map((row) => row.shiftBlock), ["overnight"]);
 });
+
+test("a signed shift count answers a count marked unknown, even when nothing was missing", async (t) => {
+  const { store, api, as, siteId, med, submit } = await setup(t);
+  // With a count on file, a matching shift count adds nothing to supply history.
+  store.db.medicationDeliveries.push({
+    id: "on-file", medicationId: med.id, countedOn: "2026-12-15", countedAt: "2026-12-15T15:00:00.000Z",
+    remainingPills: 12, pillsPerDay: 0, recordedBy: "u",
+  });
+  await as(DEMO_HM_USERNAME);
+  await api.markMedCountUnknown({ medicationId: med.id, reason: "Safe key missing" });
+  await as(DEMO_DSP_USERNAME);
+  await api.verifySigningPassword(DEMO_PASSWORD);
+  await submit(12);
+  assert.ok(med.countUnknownAt, "one signature is not a finished count");
+  await as(DEMO_HM_USERNAME);
+  await api.verifySigningPassword(DEMO_PASSWORD);
+  await api.signControlledCount((await api.getControlledCount(siteId)).count!.id);
+  assert.equal(med.countUnknownAt, null);
+  assert.equal(store.db.medicationDeliveries.filter((row) => row.medicationId === med.id).length, 1);
+});
