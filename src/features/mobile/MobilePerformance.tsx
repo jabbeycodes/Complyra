@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
@@ -130,7 +131,7 @@ export default function MobilePerformance({
                   {entry.review.goals && <small>Goals: {entry.review.goals}</small>}
                   {entry.review.ackSignatureName && (
                     <small>
-                      Acknowledged by {entry.review.ackSignatureName} on{" "}
+                      Acknowledged by {plainText(entry.review.ackSignatureName ?? "")} on{" "}
                       {entry.review.ackAt?.slice(0, 10)}.
                     </small>
                   )}

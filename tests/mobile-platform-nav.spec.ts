@@ -208,7 +208,8 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   ).toBeVisible({ timeout: 30_000 });
   await openMobileMar(page);
   await expect(nav).toBeVisible();
-  await page.getByRole("button", { name: "‹ Home" }).click();
+  // T658: Medications' own back button goes to Health.
+  await nav.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: /ISP Data/ }).first().click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await page
@@ -337,8 +338,28 @@ test("dock: Dashboard tab beside Home routes to the Dashboard page", async ({ pa
     expect(box.width).toBeGreaterThanOrEqual(48);
     expect(box.height).toBeGreaterThanOrEqual(48);
   }
+  // Readable names (PR #569): 13px or larger, each inside its own tab at 390px.
+  const names = () => nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => {
+      const label = el.querySelector(".msh-nav-label")!;
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        size: parseFloat(getComputedStyle(label).fontSize),
+        spill: range.getBoundingClientRect().width - el.getBoundingClientRect().width,
+      };
+    }),
+  );
+  const readable = async () => {
+    for (const name of await names()) {
+      expect(name.size).toBeGreaterThanOrEqual(13);
+      expect(name.spill).toBeLessThanOrEqual(0.5);
+    }
+  };
+  await readable();
   await nav.getByRole("button", { name: "Dashboard", exact: true }).click();
   await expect(page).toHaveURL(/#\/dashboard/, { timeout: 30_000 });
+  await readable();
   await expect(page.locator(".breadcrumb strong")).toHaveText("Dashboard");
   await expect(
     page

@@ -27,7 +27,7 @@ import {
   type ConsultationFormStatus,
 } from "../../data/consultationForms";
 import { centralTodayIso } from "../../data/menuRecords";
-import { openPrintable } from "../../data/openFile";
+import { runPrintable } from "../../data/openFile";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import SignaturePad from "../signatures/SignaturePad";
 import { formatHealthDateTime } from "../../data/appointments";
@@ -141,8 +141,10 @@ export default function ConsultationFormPanel({
         form && signed
           ? form
           : ({ ...(form ?? {}), ...fields, status: "draft" } as ConsultationForm);
-      const file = await buildPacketFile(appointment, visit);
-      await openPrintable(file.name, file, mode);
+      await runPrintable(mode, async () => {
+        const file = await buildPacketFile(appointment, visit);
+        return { name: file.name, blob: file };
+      }, { toast: true });
     } catch (err) {
       setError((err as Error).message);
     }

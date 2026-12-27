@@ -28,6 +28,7 @@ export function desktopTargetFor(input: {
     case "messages":
       return named("Messages");
     case "hub":
+    case "timeclock":
     case "yourshift":
       return named("Employee Hub");
     case "reports":
@@ -39,7 +40,7 @@ export function desktopTargetFor(input: {
     case "consents":
       return named("Consents");
     default:
-      // home, tasks, people, health, mar, isp, quicklog, housecard,
+      // home, tasks, people, health, mar, isp, quicklog, housecard, eventreports,
       // spending, careplans, lifeevents, sites, notifications: all
       // site-scoped work lives on the house's Site detail page.
       return siteDetail;
@@ -88,6 +89,15 @@ export function opensPageFromPhone(input: {
 }
 
 /**
+ * F-541-1: "Mobile view" pressed on a PCSP page stays on that page. The phone
+ * shell has no screen of its own for them, so the switch dropped the person on
+ * Home with the page's address still showing.
+ */
+export function staysOpenInMobileView(page: string): boolean {
+  return ["Extraction review", "Acknowledgments", "Documents", "Document upload"].includes(page);
+}
+
+/**
  * T653: the address a phone screen should carry for the schedule. Scheduling
  * has its own address so a reload, a copied link and Desktop view all name
  * the screen being looked at; leaving it gives the landing page's address
@@ -111,10 +121,10 @@ export function scheduleAddress(input: {
  * Every shell screen is already a history entry (same address, the screen
  * in history.state.mobileView, NAV-AUDIT 2026-12-01), and the browser keeps
  * an entry's state across a reload. The shell only ever read its start
- * screen from App's intent, so a reload on My Hub came back to Home. The
- * screen is not put in the address: there, #/hub names the Employee Hub
- * PAGE, which opens over the shell (opensPageFromPhone); the shell's own
- * address stays the landing page, as #453 set it.
+ * screen from App's intent, so a reload on My Hub came back to Home. T658:
+ * most screens now also carry their own address (#/my-hub, #/health, …;
+ * #/hub still names the full Employee Hub page), which the shell reads
+ * first; this covers the ones that share the landing page's address.
  *
  * Only screens that stand on their own come back. Screens that need a
  * person picked in memory (spending, care plans, consents, life events)
@@ -127,12 +137,14 @@ const RESTORABLE_SHELL_VIEWS = new Set([
   "isp",
   "health",
   "quicklog",
+  "eventreports",
   "messages",
   "scheduling",
   "tasks",
   "people",
   "housecard",
   "hub",
+  "timeclock",
   "reports",
   "qa",
   "notifications",

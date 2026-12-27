@@ -74,7 +74,7 @@
   border-radius: 999px;
   background: var(--color-h-b56a4e);
   color: var(--color-h-fff);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -194,6 +194,19 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+/* Back, this week, on: one line at any width. */
+.hub-week-nav {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 8px;
+}
+.hub-week-nav .hub-btn {
+  justify-content: center;
+  min-width: var(--tap-min);
+  padding-inline: 14px;
+  white-space: nowrap;
 }
 
 .hub-list {
@@ -334,6 +347,13 @@
 }
 .hub-page .hub-head-band p {
   color: var(--band-muted);
+}
+/* T188/T475: the link's own moss disappeared into the band. */
+.hub-page .hub-head-band .how-scored-link {
+  color: var(--band-ink);
+}
+.hub-page .hub-head-band .how-scored-link:focus-visible {
+  outline-color: var(--band-ink);
 }
 
 /* Switching sections fades the new one in; nothing moves on first paint
@@ -568,6 +588,12 @@
   .hub-list-item {
     flex-direction: column;
     align-items: stretch;
+  }
+  .hub-list-item > .hub-status {
+    align-self: flex-start;
+  }
+  .hub-week-nav .hub-btn {
+    padding-inline: 8px;
   }
 }
 
@@ -1255,7 +1281,7 @@
   padding: 1px 8px;
   border: 1px solid var(--color-rule);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1583,7 +1609,7 @@
 }
 
 .binder-editor-section-note {
-  font-size: 12.5px;
+  font-size: 13px;
   opacity: 0.7;
   margin: 6px 0 10px;
 }
@@ -1636,7 +1662,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   flex: 1 1 240px;
   min-width: 0;
@@ -1787,7 +1813,7 @@
     color: #000;
     padding-inline: 0;
   }
-  .hub-page .hub-head-band :is(.eyebrow, h1, p) {
+  .hub-page .hub-head-band :is(.eyebrow, h1, p, .how-scored-link) {
     color: #000;
   }
   .hub-page :is(.hub-card, .hub-list-item, .hub-summary-box, .binder-stat, .binder-person-card, .hub-table, .hub-table th, .hub-table td) {
@@ -1959,7 +1985,7 @@ button.hub-chip:focus-visible {
 /* POP-UPS — the dropdown list (UI SDK Select, rendered in place, no portal).
  * Solid warm sheet, rounded, 16px options on 48px rows. */
 .hub-page .app-select-popup {
-  background: var(--color-sheet);
+  --app-select-surface: var(--color-sheet);
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card-lg);
   padding: 6px;
@@ -1973,10 +1999,12 @@ button.hub-chip:focus-visible {
   border-radius: var(--radius-chip);
   color: var(--color-ink);
   font-size: 16px;
+  /* Long names take two lines, as on the phone's forms. */
+  white-space: normal;
 }
 
 .hub-page .app-select-option[data-highlighted] {
-  background: var(--color-sheet-soft);
+  background: var(--color-h-a571261a);
 }
 
 .hub-page .app-select-option[data-selected] {
@@ -1998,6 +2026,20 @@ button.hub-chip:focus-visible {
 .hub-inline-form > h3 {
   margin: 0;
   font-size: 1.1rem;
+}
+
+.hub-shift-form {
+  margin-bottom: 16px;
+}
+/* The chosen person or "Open shift (unassigned)" wraps on a narrow phone
+   instead of being cut short; the hidden sizer stays on one line. */
+.hub-shift-form .app-select-value-stack > :not(.app-select-sizer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Focus brings the form's title and first label into view with the field. */
+.hub-shift-form input {
+  scroll-margin-top: 88px;
 }
 
 /* ---------------------------------------------------------------------------
