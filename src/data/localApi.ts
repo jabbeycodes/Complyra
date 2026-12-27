@@ -24024,7 +24024,7 @@ export class LocalApi implements ComplyraApi {
     if (!file || file.agencyId !== row.agencyId || file.individualId !== row.individualId) {
       throw new Error("The signed copy on file does not belong to this Individual.");
     }
-    if (file.evidenceKind && file.evidenceKind !== "physician_orders") {
+    if (file.evidenceKind !== "physician_orders") {
       throw new Error("The signed copy is not filed as physician order evidence.");
     }
     for (const item of row.items) {
