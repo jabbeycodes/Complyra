@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Locator, type Page } from "./fixtures";
 
 /**
  * T793 follow-up: a form opened from a medication order's row of buttons must
@@ -87,7 +87,7 @@ const faults = (card: ReturnType<typeof order>, before: Sizes) =>
   }, before);
 
 for (const [view, widths] of [
-  ["mobile", [320, 390, 600, 760, 844]],
+  ["mobile", [320, 360, 390, 600, 760, 844]],
   ["desktop", [1024, 1280, 1440, 1920]],
 ] as const) {
   test(`${view}: a medication order's buttons keep their shape while its forms are open`, async ({ page }) => {
@@ -141,5 +141,79 @@ for (const [view, widths] of [
     }
     await page.keyboard.press("Enter");
     await expect(active.getByRole("button", { name: "Discontinue" })).toBeVisible();
+  });
+}
+
+/**
+ * The medication order rule sizes its column to the fields. The other forms
+ * that share `.renewal-upload` must not pick that up: they fill their card, and
+ * every field fills its column. Returns what is narrower than that.
+ */
+const narrowed = (form: Locator, columns: number) =>
+  form.evaluate((el, expected) => {
+    const inner = (box: Element) => {
+      const css = getComputedStyle(box);
+      return box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    };
+    const found: string[] = [];
+    const css = getComputedStyle(el);
+    const room = inner(el);
+    if (Math.abs(el.getBoundingClientRect().width - inner(el.parentElement!)) > 1) found.push("the form does not fill its card");
+    const tracks = css.gridTemplateColumns.split(" ").map(parseFloat);
+    if (tracks.length !== expected) found.push(`${tracks.length} columns, not ${expected}`);
+    const column = (room - parseFloat(css.columnGap) * (expected - 1)) / expected;
+    const fields = [...el.querySelectorAll<HTMLElement>(":scope > label > :is(input, select, textarea):not([type=checkbox])")];
+    if (fields.length === 0) found.push("no fields measured");
+    for (const field of fields) {
+      const width = field.getBoundingClientRect().width;
+      if (Math.abs(width - column) > 1) found.push(`${field.parentElement!.textContent!.trim().slice(0, 30)}: ${Math.round(width)}px of ${Math.round(column)}px`);
+    }
+    return found;
+  }, columns);
+
+for (const [view, widths] of [
+  ["mobile", [320, 360, 390]],
+  ["desktop", [1024, 1280, 1440]],
+] as const) {
+  const check = async (found: Record<string, string[]>, name: string, form: Locator, columns = 1) => {
+    const page = form.page();
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(form, name).toBeVisible();
+      const wrong = await narrowed(form, columns);
+      if (wrong.length) found[`${name} at ${width}`] = wrong;
+    }
+  };
+
+  test(`${view}: the chart's appointment and document renewal forms keep their full field widths`, async ({ page }) => {
+    const found: Record<string, string[]> = {};
+    await openChart(page, view);
+    const upload = page.locator(".renewal-card form").filter({ has: page.getByLabel("Evidence type") }).first();
+    await upload.getByLabel(/This is a new completed exam/).check();
+    await check(found, "Document renewal", upload);
+
+    const health = page.locator("#chart-appointments");
+    await health.getByRole("tab", { name: "Appointments" }).click();
+    await health.getByRole("button", { name: "New appointment" }).click();
+    const visit = health.locator("form").filter({ has: page.getByLabel("Date", { exact: true }) });
+    await check(found, "New appointment", visit);
+    await visit.getByRole("button", { name: "Cancel" }).click();
+    await health.getByRole("button", { name: "Upload consultation form" }).first().click();
+    await check(found, "Consultation upload", health.locator("form").filter({ has: page.getByLabel("Comments") }));
+    expect(found).toEqual({});
+  });
+
+  test(`${view}: the appointments page's forms keep their full field widths`, async ({ page }) => {
+    const found: Record<string, string[]> = {};
+    await openChart(page, view);
+    await page.goto("/#/appointments");
+    const columns = view === "mobile" ? 1 : 2;
+    await page.getByRole("button", { name: "Add appointment" }).click();
+    const visit = page.locator("form.appointment-form").filter({ has: page.getByLabel("Date", { exact: true }) });
+    await check(found, "New appointment", visit, columns);
+    await visit.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Upload consultation form" }).first().click();
+    await check(found, "Consultation upload", page.locator("form.appointment-form").filter({ has: page.getByLabel("Comments") }), columns);
+    expect(found).toEqual({});
   });
 }
