@@ -82,19 +82,29 @@ const faults = (form: Locator) =>
     return found;
   });
 
-/** Every button in the form can be brought into view with nothing over it. */
-async function covered(form: Locator) {
-  const found: string[] = [];
-  for (const button of await form.getByRole("button").all()) {
-    const clear = await button.evaluate((el) => {
-      // (To the middle: the top bar stays put while the page scrolls under it.)
-      el.scrollIntoView({ block: "center" });
+/**
+ * Brought to the middle of the screen, the button is what a finger would hit.
+ * (To the middle: the top bar stays put while the page scrolls under it.)
+ * The pinned Save row takes taps only once its card has scrolled in, which the
+ * browser works out a few frames after the scroll, so this waits for it. The
+ * page does not move again: a button that stays covered fails.
+ */
+async function reachable(button: Locator) {
+  await button.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const hit = () =>
+    button.evaluate((el) => {
       const at = el.getBoundingClientRect();
       const top = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
       return !!top && el.contains(top);
     });
-    if (!clear) found.push(`${await button.innerText()}: something is over it`);
-  }
+  return expect.poll(hit, { timeout: 1_000 }).toBe(true).then(() => true, () => false);
+}
+
+/** Every button in the form can be brought into view with nothing over it. */
+async function covered(form: Locator) {
+  const found: string[] = [];
+  for (const button of await form.getByRole("button").all())
+    if (!(await reachable(button))) found.push(`${await button.innerText()}: something is over it`);
   return found;
 }
 
@@ -114,6 +124,9 @@ function measurer(page: Page, layout: Layout) {
 const button = (within: Page | Locator, name: string | RegExp) => within.getByRole("button", { name, exact: true });
 const withLabel = (within: Page | Locator, page: Page, label: string) =>
   within.locator("form.renewal-upload").filter({ has: page.getByText(label) });
+/** The allergy, visit and consultation forms share one class, so each is found by its own title. */
+const titled = (within: Page | Locator, page: Page, title: string) =>
+  within.locator("form.appointment-form").filter({ has: page.getByText(title, { exact: true }) });
 
 for (const layout of LAYOUTS) {
   test(`${layout.name}: the chart's medication forms stay inside their cards`, async ({ page }) => {
@@ -183,11 +196,14 @@ for (const layout of LAYOUTS) {
 
     const health = page.locator("#chart-appointments");
     await health.getByRole("tab", { name: "Appointments" }).click();
+    // The Overview panel, with the allergy form still open in it, stays on the
+    // page until its buttons' hover fade ends. Measure the settled chart.
+    await expect(health.locator("#health-panel-overview")).toHaveCount(0);
     await button(health, "New appointment").click();
-    await measure("Chart appointment", health.locator("form.appointment-form"));
+    await measure("Chart appointment", titled(health, page, "New appointment"));
     await button(health, "Cancel").click();
     await button(health, "Upload consultation form").first().click();
-    await measure("Chart consultation upload", health.locator("form.appointment-form"));
+    await measure("Chart consultation upload", titled(health, page, "After the visit"));
 
     await button(page, "New ISP program").click();
     const program = page.locator("form").filter({ has: page.getByRole("heading", { name: "New ISP program" }) });
@@ -204,12 +220,12 @@ for (const layout of LAYOUTS) {
   test(`${layout.name}: the appointment and supply pages' forms stay inside their cards`, async ({ page }) => {
     await signIn(page, layout, "cameron.price", "/#/appointments");
     const { problems, measure } = measurer(page, layout);
-    const form = page.locator("form.appointment-form");
     await button(page, "Add appointment").click();
-    await measure("New appointment", form);
-    await button(form, "Cancel").click();
+    const visit = titled(page, page, "New appointment");
+    await measure("New appointment", visit);
+    await button(visit, "Cancel").click();
     await button(page, "Upload consultation form").first().click();
-    await measure("Consultation upload", form);
+    await measure("Consultation upload", titled(page, page, "After the visit"));
 
     await page.goto("/#/supply-forecast");
     const med = page.locator("article.med-card").filter({ has: page.getByRole("heading", { name: "Lorazepam" }) }).first();
@@ -217,7 +233,7 @@ for (const layout of LAYOUTS) {
     await med.getByLabel("Pills remaining").fill("3");
     await measure("Supply count", withLabel(med, page, "Pills remaining"));
     await button(med, "Threshold & correction").click();
-    await measure("Reorder threshold", med.locator("form.renewal-upload").first());
+    await measure("Reorder threshold", withLabel(med, page, "Save threshold"));
     await measure("Count correction", withLabel(med, page, "Correct count by"));
     await button(med, "Log dose exception").click();
     await measure("Dose exception", withLabel(med, page, "What happened"));

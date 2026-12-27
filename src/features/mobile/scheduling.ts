@@ -115,6 +115,10 @@ export interface StaffPick {
   overlapWarning: string | null;
 }
 
+/** The phone lists nobody who is off, so it has no reason box to point to. */
+export const PHONE_TIME_OFF_REFUSAL =
+  "This person has approved time off then. Choose someone else, or write the reason in Team Schedule on a computer.";
+
 /** The headings `staffPicksForShift` rows sit under, in its order. */
 export const PICK_GROUP_LABELS: Record<CandidateGroup, string> = {
   here: "Staff at this house",
