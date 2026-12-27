@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * HR / Employee Hub.
  *
@@ -112,6 +113,7 @@ import {
   releaseShiftsForApprovedTimeOff,
   restoreShiftsForCancelledTimeOff,
   shiftsForTimeOffRequest,
+  timeOffShiftWindow,
   type TimeOffCoverageOutcome,
 } from "../../data/timeOffCoverage";
 import {
@@ -151,6 +153,9 @@ import {
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import { shiftFormFromSpan, shiftSpanFromForm } from "../../data/shiftForm";
 import { addIsoDays, coverageQueryWindow, currentWeekStart, dayHeading, shiftTimeOnDate, shiftTouchesDate, weekDates } from "../coverage/coverageWeek";
+import { useWeekOffset, weeksFromNow } from "../coverage/useWeekOffset";
+import { useEntryState } from "../../navigation/entryState";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import {
   TimecardDecisionRecord,
@@ -211,6 +216,7 @@ import {
   StaffingPatternRow,
 } from "./StaffingBoard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
+import { useMyCertificates } from "../certificates/MyCertificateUploads";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import {
   NO_ITEMS_ASSIGNED_TEXT,
@@ -234,7 +240,10 @@ import { roleLabel } from "../../data/status";
 import {
   SAFE_DEFAULT_STATUS,
   SHIFT_FOCUS_EVENT,
+  PastShiftError,
   ShiftOverlapError,
+  TimeOffConflictError,
+  approvedTimeOffDuring,
   findShiftOverlaps,
   notesWithPublishOverride,
   overlapMessage,
@@ -242,13 +251,17 @@ import {
   publishReadiness,
   safeShiftDefaultDate,
   shiftIdFromLink,
+  shiftHasEnded,
   shiftIsPast,
   takeShiftFocus,
   shiftWhen,
+  timeOffForShift,
   weekPublishState,
   type OverlapShift,
   type PublishHoldKind,
+  type TimeOffSpan,
 } from "../../data/shiftSafeguards";
+import { outsideHouseNote, shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
 import {
   ConfirmShiftRemoval,
   NextShiftCard,
@@ -304,6 +317,10 @@ export interface HubStaffEntry {
    *  resolve it — the Binder Board labels homes from this, never from
    *  the viewer's own site list alone. */
   siteName?: string | null;
+  /** Houses they are assigned to besides their home house. */
+  assignedSiteIds?: string[];
+  /** Last day of their membership. */
+  expiresOn?: string | null;
   /** T664: account deactivated. Kept here for their timecards, pay and names;
    *  never offered for new work or counted in readiness (workingStaff). */
   deactivated?: boolean;
@@ -1213,7 +1230,7 @@ function MyScheduleTab({
   /** Batch 47: staffVisibleTo-scoped coworkers for the swap target picker. */
   swapPickerStaffList?: HubStaffEntry[];
 }) {
-  const [weekOffset, setWeekOffset] = useState(0);
+  const [weekOffset, setWeekOffset] = useWeekOffset("mySchedule");
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1226,15 +1243,17 @@ function MyScheduleTab({
   const [extraSiteNames, setExtraSiteNames] = useState<Map<string, string>>(new Map());
   const [reloadKey, setReloadKey] = useState(0);
   // A notification link (#/hub/schedule#shift-<id>) names one shift.
-  const [focusId, setFocusId] = useState<string | null>(() => takeShiftFocus());
+  // A new object per link, so following the same one again goes there again.
+  const [focus, setFocus] = useState(() => ({ id: takeShiftFocus() }));
+  const focusId = focus.id;
   useEffect(() => {
     const onHash = () => {
       const id = shiftIdFromLink(window.location.hash);
-      if (id) setFocusId(id);
+      if (id) setFocus({ id });
     };
     const onFocus = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (typeof id === "string" && id) setFocusId(id);
+      if (typeof id === "string" && id) setFocus({ id });
     };
     window.addEventListener("hashchange", onHash);
     window.addEventListener(SHIFT_FOCUS_EVENT, onFocus);
@@ -1314,17 +1333,17 @@ function MyScheduleTab({
     };
   }, [shifts, upcoming, sites, store, extraSiteNames]);
 
-  // A deep-linked shift outside this week: jump to its week.
+  // A deep-linked shift outside this week: jump to its week, once. Jumping
+  // again on every change of week left the week buttons doing nothing.
+  const jumpedFor = useRef<typeof focus | null>(null);
   useEffect(() => {
-    if (!focusId) return;
-    const target = upcoming.find((s) => s.id === focusId) ?? shifts.find((s) => s.id === focusId);
+    if (!focus.id || jumpedFor.current === focus) return;
+    const target = upcoming.find((s) => s.id === focus.id) ?? shifts.find((s) => s.id === focus.id);
     if (!target) return;
-    const targetWeek = currentWeekStart(new Date(target.startsAt));
-    const offset = Math.round(
-      (Date.parse(`${targetWeek}T12:00:00Z`) - Date.parse(`${currentWeekStart()}T12:00:00Z`)) / (7 * 86_400_000),
-    );
-    if (offset !== weekOffset) setWeekOffset(offset);
-  }, [focusId, upcoming, shifts, weekOffset]);
+    jumpedFor.current = focus;
+    setWeekOffset(weeksFromNow(currentWeekStart(new Date(target.startsAt))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, upcoming, shifts]);
   useEffect(() => {
     if (!focusId || loading) return;
     const el = document.getElementById(`shift-${focusId}`);
@@ -1385,7 +1404,7 @@ function MyScheduleTab({
             Week of {fmtDate(weekStart)} — your shifts and open shifts. You get a notification the moment you are scheduled, and reminders the day before and an hour before.
           </p>
         </div>
-        <div className="hub-row">
+        <div className="hub-week-nav">
           <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">
             <ChevronLeft size={18} />
           </button>
@@ -2604,6 +2623,7 @@ export function MyComplianceTab({
   // compliance card and the phone band draw their donut from — no second
   // scoring path, no extra fetch.
   const summary = summarizePersonalCompliance(items);
+  const certificates = useMyCertificates(session, own.readiness);
   // The donut renders wherever this tab renders its population: an empty
   // ring (not assessed) when the population is genuinely empty — never
   // silently absent beside a list.
@@ -2618,6 +2638,7 @@ export function MyComplianceTab({
         {DUE_SOON_DAYS} days are flagged.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
+      {!loading && evidence && certificates.panel}
       <div className={`hub-compliance-layout${showDonut ? " has-donut" : ""}`}>
         {!loading && evidence && (
           <div className="readiness-self hub-compliance-verdict" aria-label="My readiness">
@@ -2665,6 +2686,7 @@ export function MyComplianceTab({
                         {item.evidenceNote ? ` · ${item.evidenceNote}` : ""}
                         {item.dueOn ? ` · due ${fmtDate(item.dueOn)}` : ""}
                       </span>
+                      {certificates.rowAction(item)}
                     </div>
                     <span className={statusClass(item.status)}>{item.status.replace(/_/g, " ")}</span>
                   </li>
@@ -2816,7 +2838,7 @@ function DocumentsTab({
                   {doc.body && <p style={{ margin: "8px 0", whiteSpace: "pre-wrap" }}>{doc.body}</p>}
                   {ack ? (
                     <span className="hub-item-sub">
-                      Acknowledged by {ack.signatureName} on {fmtDateTime(ack.ackedAt)}.
+                      Acknowledged by {plainText(ack.signatureName)} on {fmtDateTime(ack.ackedAt)}.
                       <br />
                       <em>Digital record generated by Complyrer.</em>
                     </span>
@@ -3218,10 +3240,8 @@ function TimeOffTab({
     setDecisionNote("");
     if (!impact[request.id]) {
       try {
-        const shifts = await store.listShifts(
-          `${request.startsOn}T00:00:00`,
-          `${request.endsOn}T23:59:59.999`,
-        );
+        const { from, to } = timeOffShiftWindow(request);
+        const shifts = await store.listShifts(from, to);
         setImpact((prev) => ({
           ...prev,
           [request.id]: shiftsForTimeOffRequest(shifts, request),
@@ -3872,6 +3892,15 @@ function TimeOffTab({
 
 /* ------------------------------ Team Schedule ----------------------------- */
 
+const CANDIDATE_GROUPS: Array<{ group: CandidateGroup; label: string }> = [
+  { group: "here", label: "Staff at this house" },
+  { group: "outside", label: "Not assigned to this house: needs a reason" },
+  { group: "unavailable", label: "Cannot work this shift" },
+];
+
+/** Focus returns here once the shift form saves. */
+const ADD_SHIFT_ID = "team-schedule-add-shift";
+
 function TeamScheduleTab({
   session,
   store,
@@ -3897,15 +3926,20 @@ function TeamScheduleTab({
 }) {
   const assignableStaff = formStaffList ?? staffList;
   const formSiteOptions = formSites ?? sites;
-  const [weekOffset, setWeekOffset] = useState(0);
-  const [siteFilter, setSiteFilter] = useState("");
+  const [weekOffset, setWeekOffset] = useWeekOffset("teamSchedule");
+  const [keptSite, setSiteFilter] = useEntryState("teamSchedule.site", "");
+  const siteFilter = formSiteOptions.some((s) => s.id === keptSite) ? keptSite : "";
   // Design sample (2026-12-06): filter the week by person — multi-select,
   // applied live, no Apply step (see components/PersonFilter.tsx).
-  const [staffFilter, setStaffFilter] = useState<string[]>([]);
+  const [keptStaff, setStaffFilter] = useEntryState<string[]>("teamSchedule.staff", []);
+  const staffFilter = keptStaff.filter((id) => assignableStaff.some((s) => s.userId === id));
   const [shifts, setShifts] = useState<HrShift[]>([]);
   // T585: every house's shifts around this week, for the overlap check.
   // Null = could not be read; the database still refuses an overlap.
   const [agencyShifts, setAgencyShifts] = useState<HrShift[] | null>(null);
+  // Approved time off, plus any the database refused a save for because
+  // this person may not read it (another house's request).
+  const [timeOff, setTimeOff] = useState<TimeOffSpan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // T589-style save feedback: what just happened, in words.
@@ -3916,8 +3950,9 @@ function TeamScheduleTab({
   const [patterns, setPatterns] = useState<HrStaffingPattern[]>([]);
   // T587: a new shift starts as a draft on today or later.
   const [form, setForm] = useState({ title: "Shift", siteId: "", staffId: "", date: centralTodayIso(), start: "08:00", end: "16:00", notes: "", status: SAFE_DEFAULT_STATUS });
-  // T585/T586: written reasons for an overlap or a NOT READY publish.
-  const [overlapReason, setOverlapReason] = useState("");
+  /** What the form opened with, so Escape asks only when something was entered. */
+  const [formStart, setFormStart] = useState(form);
+  // T586: the written reason for a held publish, or for correcting a past shift.
   const [publishReason, setPublishReason] = useState("");
   // T588: the shift waiting on "Yes, cancel the shift".
   const [removing, setRemoving] = useState<HrShift | null>(null);
@@ -4030,6 +4065,18 @@ function TeamScheduleTab({
     };
   }, [store]);
 
+  // Approved time off takes a person off the list of who can be assigned.
+  useEffect(() => {
+    let current = true;
+    store
+      .listTimeOffRequests({})
+      .then((rows) => current && setTimeOff(rows))
+      .catch(() => current && setTimeOff([]));
+    return () => {
+      current = false;
+    };
+  }, [store]);
+
   const withSiteNames = (rows: readonly HrShift[]): OverlapShift[] =>
     rows.map((row) => ({ ...row, siteName: row.siteId ? siteName(sites, row.siteId) : null }));
   const overlapPool: OverlapShift[] = withSiteNames(agencyShifts ?? shifts);
@@ -4056,16 +4103,88 @@ function TeamScheduleTab({
   const formReadiness = form.status === "published" ? notReadyReasons(form.staffId) : [];
   const formNotReady = formReadiness ?? [];
   const formUnchecked = formReadiness === null;
-  const formPublishHold: PublishHoldKind[] = formUnchecked ? ["unchecked"] : formNotReady.length > 0 ? ["not_ready"] : [];
   const formIsPast = Boolean(
     formSpan && shiftIsPast(formSpan.startsAt) &&
       (!editing || editing.startsAt !== formSpan.startsAt || editing.status !== form.status),
   );
   const assigneeName = assignee?.fullName ?? "This person";
+  // A shift that is over is corrected on the record, with a reason.
+  const correcting = Boolean(editing && shiftHasEnded(editing.endsAt));
+  // Its title and notes can be edited without one: the record of who worked when stays the same.
+  const correctsRecord = Boolean(
+    correcting && editing && (
+      !formSpan ||
+      form.staffId !== (editing.staffId ?? "") ||
+      form.siteId !== (editing.siteId ?? "") ||
+      form.status !== editing.status ||
+      Date.parse(formSpan.startsAt) !== Date.parse(editing.startsAt) ||
+      Date.parse(formSpan.endsAt) !== Date.parse(editing.endsAt)
+    ),
+  );
+  const candidateOf = (s: HubStaffEntry) => ({ ...s, id: s.userId, name: s.fullName });
+  const candidates = formSpan
+    ? shiftCandidates({
+        staff: assignableStaff.map(candidateOf),
+        shift: { id: editing?.id ?? "", siteId: form.siteId || null, ...formSpan },
+        todayIso: centralTodayIso(),
+        timeOff,
+        shifts: overlapPool,
+        correction: correcting,
+      })
+    : [];
+  const outsideNoteFor = (staffId: string | null, siteId: string | null) => {
+    const person = staffId ? staffList.find((s) => s.userId === staffId) : undefined;
+    return person ? outsideHouseNote(candidateOf(person), siteId) : null;
+  };
+  const formOutsideNote =
+    form.status === "published" &&
+    (form.staffId !== editing?.staffId || form.siteId !== (editing?.siteId ?? "") || editing?.status !== "published")
+      ? outsideNoteFor(form.staffId || null, form.siteId || null)
+      : null;
+
+  // Approved time off: asked for a draft too, as the database does. A reason
+  // already written for the same person and time still stands.
+  const formSameTime = Boolean(
+    editing && formSpan &&
+      Date.parse(formSpan.startsAt) === Date.parse(editing.startsAt) &&
+      Date.parse(formSpan.endsAt) === Date.parse(editing.endsAt),
+  );
+  const formSamePerson = editing?.staffId === form.staffId;
+  const formTimeOff = Boolean(
+    !correcting && formSpan && form.staffId && form.status !== "cancelled" &&
+      !(formSamePerson && formSameTime &&
+        (editing?.timeOffReason || (form.siteId === (editing?.siteId ?? "") && form.status === editing?.status))) &&
+      approvedTimeOffDuring(timeOff, form.staffId, formSpan),
+  );
+
+  const formPublishHold: PublishHoldKind[] = [
+    ...(formTimeOff ? (["time_off"] as const) : []),
+    ...(formOutsideNote ? (["outside"] as const) : []),
+    ...(formUnchecked ? (["unchecked"] as const) : formNotReady.length > 0 ? (["not_ready"] as const) : []),
+  ];
+
+  const formOpener = useRef(ADD_SHIFT_ID);
+  const openForm = (shift: HrShift | null, start: typeof form, openedBy: string) => {
+    formOpener.current = openedBy;
+    setEditing(shift);
+    setForm(start);
+    setFormStart(start);
+    setPublishReason("");
+    setSaved("");
+    setError("");
+    setShowForm(true);
+  };
+  // Cancel goes back to the button that opened the form; a save goes to Add
+  // shift, with what was saved said beside it.
+  const returnFocus = useReturnFocus(busy);
+  const closeForm = () => {
+    returnFocus(formOpener.current, ADD_SHIFT_ID);
+    setShowForm(false);
+    setError("");
+  };
 
   const openCreate = () => {
-    setEditing(null);
-    setForm({
+    openForm(null, {
       title: "Shift",
       siteId: siteFilter,
       staffId: "",
@@ -4074,27 +4193,18 @@ function TeamScheduleTab({
       end: "16:00",
       notes: "",
       status: SAFE_DEFAULT_STATUS,
-    });
-    setOverlapReason("");
-    setPublishReason("");
-    setSaved("");
-    setShowForm(true);
+    }, ADD_SHIFT_ID);
   };
 
-  const openEdit = (s: HrShift) => {
-    setEditing(s);
-    setForm({
+  const openEdit = (s: HrShift, openedBy: string) => {
+    openForm(s, {
       title: s.title,
       siteId: s.siteId ?? "",
       staffId: s.staffId ?? "",
       ...shiftFormFromSpan(s.startsAt, s.endsAt),
       notes: shiftNotesForDisplay(s.notes) ?? "",
       status: s.status,
-    });
-    setOverlapReason("");
-    setPublishReason("");
-    setSaved("");
-    setShowForm(true);
+    }, openedBy);
   };
 
   const save = async () => {
@@ -4121,15 +4231,28 @@ function TeamScheduleTab({
       );
       return;
     }
-    if (formIsPast && form.status !== "cancelled") {
+    if (formOverlaps.length > 0) {
+      setError(`${overlapMessage(assigneeName, formOverlaps[0])} One person cannot work two shifts at once. Change the time or the person.`);
+      return;
+    }
+    if (correcting) {
+      if (correctsRecord && !publishReason.trim()) {
+        setError(new PastShiftError().message);
+        return;
+      }
+    } else if (formIsPast && form.status !== "cancelled") {
       setError(`${shiftWhen(startsAtIso, endsAtIso)} has already started. Choose today or a later day.`);
       return;
     }
-    if (formOverlaps.length > 0 && !overlapReason.trim()) {
-      setError("This person is already working then. Change the time or the person, or write the reason for the overlap.");
+    if (formTimeOff && !publishReason.trim()) {
+      setError(`${assigneeName} has approved time off then. Write the reason they are working it, or choose someone else.`);
       return;
     }
-    if (formUnchecked && !publishReason.trim()) {
+    if (!correcting && formOutsideNote && !publishReason.trim()) {
+      setError(`${assigneeName}: ${formOutsideNote} Save it as a draft, or write the reason.`);
+      return;
+    }
+    if (!correcting && formUnchecked && !publishReason.trim()) {
       setError(
         assigneeReadiness.loading
           ? `Still checking ${assigneeName}'s readiness. Try again in a moment, or save it as a draft.`
@@ -4137,7 +4260,7 @@ function TeamScheduleTab({
       );
       return;
     }
-    if (formNotReady.length > 0 && !publishReason.trim()) {
+    if (!correcting && formNotReady.length > 0 && !publishReason.trim()) {
       setError(`${assigneeName} is NOT READY. Save it as a draft, or write why they should be published anyway.`);
       return;
     }
@@ -4147,7 +4270,7 @@ function TeamScheduleTab({
     try {
       const baseNotes = form.notes.trim() ? form.notes.trim() : null;
       const notes =
-        formPublishHold.length > 0 && publishReason.trim()
+        !correcting && formPublishHold.length > 0 && publishReason.trim()
           ? notesWithPublishOverride(baseNotes, formPublishHold, publishReason)
           : baseNotes;
       const input: HrShiftInput = {
@@ -4158,13 +4281,18 @@ function TeamScheduleTab({
         endsAt: endsAtIso,
         status: form.status,
         notes,
-        ...(formOverlaps.length > 0 && overlapReason.trim() ? { overlapReason: overlapReason.trim() } : {}),
+        ...(correctsRecord ? { correctionReason: publishReason.trim() } : {}),
+        ...(formTimeOff ? { timeOffReason: publishReason.trim() } : {}),
       };
       if (editing) await store.updateShift(editing.id, input);
       else await store.createShift(input);
       const who = form.staffId ? assigneeName : "Nobody";
       setSaved(
-        form.status === "published"
+        correcting
+          ? correctsRecord
+            ? "Past shift corrected. The reason is in the activity log."
+            : "Saved. Who worked and when did not change."
+          : form.status === "published"
           ? form.staffId
             ? `Saved and published. ${who} was notified just now and will get reminders before the shift.`
             : "Saved and published as an open shift."
@@ -4172,12 +4300,16 @@ function TeamScheduleTab({
             ? "Saved as a draft. Staff cannot see it until you publish it."
             : "Saved. The shift is cancelled.",
       );
+      returnFocus(ADD_SHIFT_ID);
       setShowForm(false);
       setEditing(null);
       load();
     } catch (err) {
+      if (err instanceof TimeOffConflictError && !correcting) {
+        setTimeOff((rows) => [...rows, timeOffForShift(form.staffId, span)]);
+      }
       setError(
-        err instanceof ShiftOverlapError
+        err instanceof ShiftOverlapError || err instanceof TimeOffConflictError
           ? err.message.replace(/^This person/, assigneeName)
           : errMessage(err, "Could not save the shift."),
       );
@@ -4222,6 +4354,8 @@ function TeamScheduleTab({
     allShifts: overlapPool,
     notReady: notReadyMap,
     nameOf: (id) => staffName(staffList, id),
+    outsideNote: (shift) => outsideNoteFor(shift.staffId, shift.siteId),
+    timeOff,
   });
   const publishDrafts = async ({ overrideIds, reason }: { overrideIds: string[]; reason: string }) => {
     setBusy(true);
@@ -4236,6 +4370,10 @@ function TeamScheduleTab({
         published += 1;
         if (shift.staffId) notified.add(shift.staffId);
       } catch (err) {
+        if (err instanceof TimeOffConflictError && shift.staffId) {
+          const row = timeOffForShift(shift.staffId, shift);
+          setTimeOff((rows) => [...rows, row]);
+        }
         failures.push(`${describeShift(shift)}: ${errMessage(err, "could not publish")}`);
       }
     };
@@ -4246,7 +4384,7 @@ function TeamScheduleTab({
       await run(row.shift, {
         status: "published",
         notes: notesWithPublishOverride(row.shift.notes, kinds, reason),
-        ...(kinds.includes("overlap") ? { overlapReason: reason } : {}),
+        ...(kinds.includes("time_off") ? { timeOffReason: reason } : {}),
       });
     }
     setBusy(false);
@@ -4270,7 +4408,7 @@ function TeamScheduleTab({
           <h2>Team Schedule</h2>
           <p className="hub-sub">Week of {fmtDate(weekStart)}. Add shifts as drafts, then publish: staff are notified the moment a shift is published to them, and reminded before it starts.</p>
         </div>
-        <button className="hub-btn primary" onClick={openCreate}>
+        <button id={ADD_SHIFT_ID} className="hub-btn primary" onClick={openCreate}>
           <Plus size={18} /> Add shift
         </button>
       </div>
@@ -4280,44 +4418,19 @@ function TeamScheduleTab({
           <Check size={18} aria-hidden="true" /> {saved}
         </p>
       )}
-      <div className="hub-form" style={{ marginBottom: 16 }}>
-        <div className="hub-row">
-          <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">
-            <ChevronLeft size={18} />
-          </button>
-          <button className="hub-btn" onClick={() => setWeekOffset(0)}>This week</button>
-          <button className="hub-btn" onClick={() => setWeekOffset((o) => o + 1)} aria-label="Next week">
-            <ChevronRight size={18} />
-          </button>
-        </div>
-        <label>
-          Site
-          <AppSelect
-            value={siteFilter}
-            onChange={setSiteFilter}
-            options={[
-              { value: "", label: "All sites" },
-              ...formSiteOptions.map((s) => ({ value: s.id, label: s.name })),
-            ]}
-          />
-        </label>
-      </div>
-      {!loading && (
-        <WeekPublishBanner
-          state={weekState}
-          busy={busy}
-          onPublish={drafts.length > 0 ? () => { setSaved(""); setReviewOpen(true); } : undefined}
-        />
-      )}
-      <h3 style={{ margin: "20px 0 8px" }}>Recurring coverage this week</h3>
-      <p className="hub-sub">
-        The recurring plan (from staffing patterns) next to the one-off shifts
-        below. Dated shifts remain the source of truth for actual coverage.
-      </p>
-      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={recurringWeekStart} />
+      {/* Under the button that opens it. Below the recurring plan it opened several
+          phone screens down, so Add shift looked like it did nothing. */}
       {showForm && (
-        <div className="hub-inline-form" style={{ marginBottom: 20 }}>
-          <h3>{editing ? "Edit shift" : "Add shift"}</h3>
+        <OrderForm
+          key={editing?.id ?? "new"}
+          as="div"
+          className="hub-inline-form hub-shift-form"
+          label={correcting ? "Correct a past shift" : editing ? "Edit shift" : "Add shift"}
+          busy={busy}
+          unsaved={publishReason.trim() !== "" || JSON.stringify(form) !== JSON.stringify(formStart)}
+          onClose={closeForm}
+        >
+          <h3>{correcting ? "Correct a past shift" : editing ? "Edit shift" : "Add shift"}</h3>
           <div className="hub-form">
             <label>
               Title
@@ -4330,17 +4443,33 @@ function TeamScheduleTab({
                 onChange={(next) => setForm({ ...form, staffId: next })}
                 options={[
                   { value: "", label: "Open shift (unassigned)" },
-                  ...assignableStaff.map((s) => ({ value: s.userId, label: pickerLabel(s) })),
+                  ...CANDIDATE_GROUPS.flatMap(({ group, label }) => {
+                    const rows = candidates.filter((row) => row.group === group);
+                    return rows.length === 0
+                      ? []
+                      : [{
+                          label,
+                          options: rows.map((row) => ({
+                            value: row.id,
+                            label: `${pickerLabel(assignableStaff.find((s) => s.userId === row.id)!)}${row.note ? `. ${row.note}` : ""}`,
+                            disabled: group === "unavailable",
+                          })),
+                        }];
+                  }),
+                  // Whoever is on it now stays named, even when they could not be picked today.
+                  ...(form.staffId && !candidates.some((row) => row.id === form.staffId)
+                    ? [{ value: form.staffId, label: staffName(staffList, form.staffId) }]
+                    : []),
                 ]}
               />
             </label>
-            {clearanceWarning && (
+            {!correcting && clearanceWarning && (
               <p className="hub-clearance-warning" role="alert">
                 {clearanceWarning}
               </p>
             )}
             <AssigneeReadinessFlag
-              staffId={assignee?.userId ?? null}
+              staffId={correcting ? null : (assignee?.userId ?? null)}
               roleKey={assignee?.roleKey ?? null}
               className="hub-clearance-warning readiness-flag"
               session={session}
@@ -4386,7 +4515,7 @@ function TeamScheduleTab({
               <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Bring keys" />
             </label>
           </div>
-          {formIsPast && form.status !== "cancelled" && (
+          {!correcting && formIsPast && form.status !== "cancelled" && (
             <div className="sched-overlap" role="alert">
               <p><AlertOctagon size={18} aria-hidden="true" /> {formSpan ? shiftWhen(formSpan.startsAt, formSpan.endsAt) : "This shift"} has already started. Choose today or a later day.</p>
             </div>
@@ -4394,20 +4523,49 @@ function TeamScheduleTab({
           {formOverlaps.length > 0 && (
             <div className="sched-overlap" role="alert" data-testid="shift-overlap-warning">
               {formOverlaps.slice(0, 3).map((clash) => (
-                <p key={clash.id}><AlertOctagon size={18} aria-hidden="true" /> {overlapMessage(assigneeName, clash)} One person cannot work two shifts at once.</p>
+                <p key={clash.id}><AlertOctagon size={18} aria-hidden="true" /> {overlapMessage(assigneeName, clash)} One person cannot work two shifts at once. Change the time or the person.</p>
               ))}
+            </div>
+          )}
+          {correctsRecord && (
+            <div className="sched-overlap" role="status" data-testid="shift-correction">
+              <p><AlertOctagon size={18} aria-hidden="true" /> This shift has already ended, so this is a correction to the record.</p>
               <label className="sched-reason">
-                Reason for the overlap (only if it is truly needed — kept with the shift and in the audit log)
-                <textarea rows={2} value={overlapReason} onChange={(e) => setOverlapReason(e.target.value)} />
+                Reason for the correction (kept with the shift and in the activity log)
+                <textarea rows={2} value={publishReason} onChange={(e) => setPublishReason(e.target.value)} />
               </label>
             </div>
           )}
-          {formUnchecked && assigneeReadiness.loading && (
+          {formTimeOff && (
+            <div className="sched-overlap" role="alert" data-testid="shift-time-off">
+              <p><AlertOctagon size={18} aria-hidden="true" /> {assigneeName} has approved time off then.</p>
+              {!formUnchecked && formNotReady.length === 0 && (
+                <label className="sched-reason">
+                  {formOutsideNote
+                    ? "Reason for putting them on this shift (kept with the shift and in the activity log)"
+                    : "Reason they are working it (kept with the shift and in the activity log)"}
+                  <textarea rows={2} value={publishReason} onChange={(e) => setPublishReason(e.target.value)} />
+                </label>
+              )}
+            </div>
+          )}
+          {!correcting && formOutsideNote && (
+            <div className="sched-overlap" role="alert" data-testid="shift-outside-house">
+              <p><AlertOctagon size={18} aria-hidden="true" /> {assigneeName}: {formOutsideNote}</p>
+              {formPublishHold.length === 1 && (
+                <label className="sched-reason">
+                  Reason for covering from outside this house (kept with the shift)
+                  <textarea rows={2} value={publishReason} onChange={(e) => setPublishReason(e.target.value)} />
+                </label>
+              )}
+            </div>
+          )}
+          {!correcting && formUnchecked && assigneeReadiness.loading && (
             <p className="sched-muted" role="status" data-testid="shift-readiness-checking">
               Checking {assigneeName}&rsquo;s readiness before this can publish…
             </p>
           )}
-          {formUnchecked && !assigneeReadiness.loading && (
+          {!correcting && formUnchecked && !assigneeReadiness.loading && (
             <div className="sched-overlap" role="alert" data-testid="shift-readiness-unchecked">
               <p><AlertOctagon size={18} aria-hidden="true" /> Publishing is held: {assigneeName}&rsquo;s readiness could not be checked.</p>
               <p>Save it as a draft and try again, or write why they should be published anyway.</p>
@@ -4417,7 +4575,7 @@ function TeamScheduleTab({
               </label>
             </div>
           )}
-          {formNotReady.length > 0 && (
+          {!correcting && formNotReady.length > 0 && (
             <div className="sched-overlap" role="alert" data-testid="shift-not-ready-gate">
               <p><AlertOctagon size={18} aria-hidden="true" /> Publishing is held: {assigneeName} is NOT READY — {formNotReady.slice(0, 3).join("; ")}{formNotReady.length > 3 ? `; and ${formNotReady.length - 3} more` : ""}.</p>
               <p>Save it as a draft until they are ready, or write why they should be published anyway.</p>
@@ -4429,13 +4587,48 @@ function TeamScheduleTab({
           )}
           {error && <div className="hub-error" role="alert">{error}</div>}
           <div className="hub-form-actions">
-            <button className="hub-btn primary" disabled={busy} onClick={save}>
-              <Check size={16} /> {form.status === "published" ? "Save and notify" : "Save shift"}
+            <button className="hub-btn primary" disabled={busy || formOverlaps.length > 0} onClick={save}>
+              <Check size={16} /> {correctsRecord ? "Save correction" : correcting ? "Save shift" : form.status === "published" ? "Save and notify" : "Save shift"}
             </button>
-            <button className="hub-btn" onClick={() => { setShowForm(false); setError(""); }}>Cancel</button>
+            <button className="hub-btn" onClick={closeForm}>Cancel</button>
           </div>
-        </div>
+        </OrderForm>
       )}
+      <div className="hub-form" style={{ marginBottom: 16 }}>
+        <div className="hub-week-nav">
+          <button className="hub-btn" onClick={() => setWeekOffset((o) => o - 1)} aria-label="Previous week">
+            <ChevronLeft size={18} />
+          </button>
+          <button className="hub-btn" onClick={() => setWeekOffset(0)}>This week</button>
+          <button className="hub-btn" onClick={() => setWeekOffset((o) => o + 1)} aria-label="Next week">
+            <ChevronRight size={18} />
+          </button>
+        </div>
+        <label>
+          Site
+          <AppSelect
+            value={siteFilter}
+            onChange={setSiteFilter}
+            options={[
+              { value: "", label: "All sites" },
+              ...formSiteOptions.map((s) => ({ value: s.id, label: s.name })),
+            ]}
+          />
+        </label>
+      </div>
+      {!loading && (
+        <WeekPublishBanner
+          state={weekState}
+          busy={busy}
+          onPublish={drafts.length > 0 ? () => { setSaved(""); setReviewOpen(true); } : undefined}
+        />
+      )}
+      <h3 style={{ margin: "20px 0 8px" }}>Recurring coverage this week</h3>
+      <p className="hub-sub">
+        The recurring plan (from staffing patterns) next to the one-off shifts
+        below. Dated shifts remain the source of truth for actual coverage.
+      </p>
+      <RecurringCoverageStrip patterns={patterns} staffList={staffList} weekStart={recurringWeekStart} />
       {/* The person filter sits directly above the dated shifts it filters
           (the recurring strip above is the plan, not filtered). */}
       <h3 style={{ margin: "20px 0 8px" }}>Shifts this week</h3>
@@ -4476,7 +4669,7 @@ function TeamScheduleTab({
                         {staffName(staffList, s.staffId)} · {siteName(sites, s.siteId)}
                         {s.notes ? ` · ${shiftNotesForDisplay(s.notes)}` : ""}
                       </span>
-                      {clash && !s.overlapReason && (
+                      {clash && (
                         <span className="hub-item-sub sched-ack is-unseen">
                           <AlertOctagon size={16} aria-hidden="true" /> Overlaps: {overlapMessage(staffName(staffList, s.staffId), clash)}
                         </span>
@@ -4490,12 +4683,14 @@ function TeamScheduleTab({
                           inside their houses (see hubRowActionScope). */}
                       {rowActionAllowed(rowActionScope ?? null, s.siteId) && (
                         <>
-                          <button className="hub-btn" aria-label={`Edit shift ${s.title}`} onClick={() => openEdit(s)}>
+                          <button id={`team-schedule-edit-${stamp}-${s.id}`} className="hub-btn" aria-label={`${shiftHasEnded(s.endsAt) ? "Correct past" : "Edit"} shift ${s.title}`} onClick={(event) => openEdit(s, event.currentTarget.id)}>
                             <Pencil size={16} />
                           </button>
-                          <button className="hub-btn danger" aria-label={`Cancel shift ${s.title}`} disabled={busy} onClick={() => setRemoving(s)}>
-                            <Trash2 size={16} />
-                          </button>
+                          {!shiftHasEnded(s.endsAt) && (
+                            <button className="hub-btn danger" aria-label={`Cancel shift ${s.title}`} disabled={busy} onClick={() => setRemoving(s)}>
+                              <Trash2 size={16} />
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -6938,6 +7133,8 @@ export default function EmployeeHubPage({
         roleKey: s.roleKey,
         siteId: s.siteId,
         siteName: s.siteName,
+        assignedSiteIds: s.assignedSiteIds,
+        expiresOn: s.expiresOn,
         deactivated: s.accountStatus === "deactivated",
       })),
     [workspace, session],

@@ -210,6 +210,7 @@ describe("showToast on ui-sdk Toast (slice 3)", () => {
     await waitForToastCount(1, "the error toast renders");
     const list = toasts();
     assert.equal(list[0].getAttribute("data-type"), "error");
+    assert.ok(document.querySelector('[data-slot="toast"] .lucide-circle-alert'), "a failure does not carry the done check mark");
     await unmount(root, container);
   });
 

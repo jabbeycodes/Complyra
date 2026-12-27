@@ -89,6 +89,7 @@ test("T174: the #/scores page and the My Hub guide render identical copy", () =>
       api: {} as ComplyraApi,
       session: session(),
       onOpenFullHub: () => {},
+      onOpenTimeClock: () => {},
       startSection: "scores",
     }),
   );

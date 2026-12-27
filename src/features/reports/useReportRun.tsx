@@ -4,7 +4,7 @@
  * a line that says what happened and how many pages it is.
  */
 import { useState, type ReactNode } from "react";
-import { openBlob, openPrintable, pdfPageCount, printableDoneMessage, printableWithin } from "../../data/openFile";
+import { openBlob, pdfPageCount, printableDoneMessage, printableWithin, runPrintable } from "../../data/openFile";
 import { isNativeApp } from "../../mobile/native";
 import DocumentPreviewDialog, { watermarkText } from "../candidates/DocumentPreviewDialog";
 import type { ReportDefinition } from "./reportLibrary";
@@ -25,13 +25,17 @@ export function useReportRun(def: ReportDefinition, ctx: ReportRunContext) {
     setError("");
     setDone("");
     try {
-      const { file, pages } = await printableWithin(async () => {
+      const make = async () => {
         const made = await REPORT_RUNNERS[def.id](ctx, scope);
-        return { file: made, pages: await pdfPageCount(made.blob) };
-      });
+        return { ...made, pages: await pdfPageCount(made.blob) };
+      };
       if (mode !== "preview") {
-        setDone(`${printableDoneMessage(mode, await openPrintable(file.name, file.blob, mode))}${pagesText(pages)}`);
-      } else if (isNativeApp()) {
+        const result = await runPrintable(mode, make);
+        if (result) setDone(`${printableDoneMessage(mode, result.outcome)}${pagesText(result.file.pages)}`);
+        return;
+      }
+      const { pages, ...file } = await printableWithin(make);
+      if (isNativeApp()) {
         // A phone app's web view cannot show a PDF, so the system viewer opens it.
         openBlob(file.name, file.blob);
       } else {

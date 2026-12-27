@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BellRing, TriangleAlert } from "lucide-react";
+import { BellRing, CircleHelp, TriangleAlert } from "lucide-react";
 import { Empty, PageHeading } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
 import {
@@ -91,7 +91,38 @@ export default function MedInventoryPage() {
         </label>
       </p>
 
-      {status && !status.allClear && (
+      {status && status.needsCount.length > 0 && (
+        <section role="status" aria-label="Medications needing a count" className="panel" style={{ marginBottom: 16 }}>
+          <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <CircleHelp size={18} aria-hidden="true" /> Needs a count: {status.needsCount.length}{" "}
+            medication{status.needsCount.length === 1 ? "" : "s"}
+          </h2>
+          <p className="stack-help">
+            How much is left is not known. {canManage
+              ? "Count each one and record it below."
+              : "A house manager, RN, or PM records the count."}
+          </p>
+          <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: 8 }}>
+            {status.needsCount.map((row) => (
+              <li
+                key={row.medicationId}
+                style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
+              >
+                <StatusBadge
+                  status={medSupplyStatusFromInventory("unknown")}
+                  label={medSupplyBadgeLabel("unknown", row.lastCountedOn)}
+                  size="sm"
+                />
+                <span>
+                  <strong>{nameById[row.individualId] ?? "Unknown"}</strong> —{" "}
+                  {row.medicationName} ({row.strength})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {status && status.alerts.length > 0 && (
         <section
           role="alert"
           aria-label="Medications needing reorder"
@@ -130,7 +161,7 @@ export default function MedInventoryPage() {
           </ul>
         </section>
       )}
-      {status?.allClear && (
+      {status && status.alerts.length === 0 && (
         <p className="stack-help" style={{ marginBottom: 16 }}>
           {status.summary}
         </p>

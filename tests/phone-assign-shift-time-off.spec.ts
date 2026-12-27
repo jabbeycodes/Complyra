@@ -104,18 +104,30 @@ test("one person cannot be put on two shifts at once from the phone", async ({ p
   await page.setViewportSize({ width: 390, height: 844 });
   await toMore(page, /^Scheduling/);
   await toEmptyWeek(page);
+  const day = async (index: number) => {
+    await sheet(page).getByRole("combobox", { name: "Day" }).click();
+    await page.getByRole("option").nth(index).click();
+  };
   await assignButton(page).click();
-  await choose(page, "Who is working", /Direct support/);
+  await choose(page, "Who is working", /Alex Morgan/);
   await save(page);
   await expect(page.locator(".msh-sched-card")).toHaveCount(1);
 
+  // Still listed, with the shift they are on, and not pickable.
   await assignButton(page).click();
-  await choose(page, "Who is working", /Direct support/);
+  await sheet(page).getByRole("combobox", { name: "Who is working" }).click();
+  const taken = page.getByRole("option", { name: /Alex Morgan.*Already on/ });
+  await expect(taken).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("option", { name: "Choose a person" }).click();
+
+  // Picked on a day they are free, then moved onto the day they are not.
+  await day(2);
+  await choose(page, "Who is working", /Alex Morgan/);
+  await day(0);
   await expect(sheet(page).getByText(/One person cannot work two shifts at once/)).toBeVisible();
+  await expect(sheet(page).getByLabel(/^Reason/)).toHaveCount(0);
   await expect(sheet(page).getByRole("button", { name: "Save shift" })).toBeDisabled();
-  // Another day is free, so the same person can be saved there.
-  await sheet(page).getByRole("combobox", { name: "Day" }).click();
-  await page.getByRole("option").nth(2).click();
+  await day(2);
   await save(page);
   await expect(page.locator(".msh-sched-card")).toHaveCount(2);
 });

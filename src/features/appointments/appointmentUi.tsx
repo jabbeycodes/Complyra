@@ -239,7 +239,7 @@ function CompleteForm({
           rows={3}
         />
       </label>
-      <div className="chart-actions phone-form-actions">
+      <div className="chart-actions phone-form-actions clear-of-nav">
         <button className="button primary" type="submit" disabled={busy || !file}>
           Upload and complete
         </button>

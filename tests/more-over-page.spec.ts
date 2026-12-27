@@ -166,6 +166,7 @@ test.describe("rows picked over a page", () => {
       ["Messages", /Messages/],
       ["Scheduling", /Scheduling/],
       ["My Hub", /My Hub/],
+      ["Time Clock", /Time clock/],
       ["House Card", /House Card/i],
       ["Report Library", /Report Library/],
       ["QA Review", /QA Review/],
@@ -177,8 +178,32 @@ test.describe("rows picked over a page", () => {
       await expect(page).toHaveURL(/#\/appointments$/);
       await expect(page.locator(".breadcrumb strong")).toHaveText("Appointments");
     }
-    await pick(page, "Time Clock");
-    await expect(page.getByRole("heading", { name: /time clock/i }).first()).toBeVisible();
+  });
+
+  // T658/T661 (#532) through this sheet: the clock is a screen with its own
+  // address, and Settings is a row beside the Staff row, over a page too.
+  test("Time Clock, Settings and Staff open from a page, are marked, and Back returns", async ({ page }) => {
+    await signIn(page);
+    await pick(page, "Appointments");
+    for (const [row, address, title] of [
+      ["Time Clock", "#/time-clock", page.locator(".msh-subheader strong")],
+      ["Settings", "#/settings", page.locator(".breadcrumb strong")],
+      ["Staff", "#/staff", page.locator(".breadcrumb strong")],
+    ] as const) {
+      await pick(page, row);
+      await expect(page).toHaveURL(new RegExp(`${address}$`));
+      await expect(title).toHaveText(new RegExp(row, "i"));
+      await more(page).click();
+      const here = sheet(page).locator('[aria-current="page"]');
+      await expect(here).toHaveCount(1);
+      await expect(here).toContainText(row);
+      await expect(here).toContainText("You are here");
+      expect((await here.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      await sheet(page).getByRole("button", { name: "Close", exact: true }).click();
+      await page.goBack();
+      await expect(page).toHaveURL(/#\/appointments$/);
+      await expect(page.locator(".breadcrumb strong")).toHaveText("Appointments");
+    }
   });
 
   test("Desktop view keeps the page, and the hub gets its tabs back", async ({ page }) => {
