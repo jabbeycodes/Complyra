@@ -17,7 +17,8 @@ describe("candidate record row", () => {
   it("shows the invited identity and the Interview passed chip before any link", () => {
     const html = render(record);
     assert.ok(html.includes("Dana Reyes"));
-    assert.ok(html.includes("dana@example.invalid"));
+    // It may wrap before "@" (softBreaks), and nowhere mid-word.
+    assert.ok(html.includes("dana<wbr/>@example.invalid"));
     assert.ok(html.includes("Direct Support Professional"));
     assert.match(html, /candidate-chip candidate-stage interview_passed[^>]*>.*Interview passed/);
     assert.ok(html.includes("Send application link"));

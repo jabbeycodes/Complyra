@@ -162,6 +162,13 @@ main :is([class*="grid"], [class*="layout"], [class*="dash-"], .agency-settings)
 .hub-table-scroll:not(.is-matrix) {
   container-type: inline-size;
 }
+/* The shift note's three short columns still read at the chart's half-width
+   desktop column, so there it stays a table; phones stack it. */
+@media (min-width: 721px) {
+  .isp-note-card .table-scroll {
+    container-type: normal;
+  }
+}
 /* A table that has less room than its columns need becomes one block per
    row: the first cell is the title, the others read "label  value". The
    labels come from the table's own header (narrowLayout.ts). The roles
@@ -624,8 +631,10 @@ main .checkbox-row input[type="checkbox"],
 .hub-page .hub-day-chip.on {
   background: var(--color-moss-deep);
 }
+/* Not the open list: it sits inside the label but is placed on the screen, so
+   100% there is the whole screen and ran it off the right edge. */
 .hub-page .app-select-trigger,
-.hub-page .hub-form label > *,
+.hub-page .hub-form label > :not(:where(.app-select-popup)),
 .hub-page label:has(> .app-select-trigger) {
   min-width: 0;
   max-width: 100%;
@@ -752,6 +761,10 @@ main .checkbox-row input[type="checkbox"],
   text-overflow: clip;
   white-space: normal;
 }
+/* A reason that does not fit beside the badge goes under it, whole words. */
+.app-shell.mobile-context table[data-stack] .readiness-verdict-block.is-compact {
+  flex-wrap: wrap;
+}
 /* A desktop table column is too narrow for the reason on one line; it wraps.
    Stacked phone rows keep the single line (tests/narrow-layout.spec.ts). */
 @media (min-width: 721px) {
@@ -814,7 +827,8 @@ main .checkbox-row input[type="checkbox"],
     .cc-grid,
     .audit-filters,
     .mileage-form,
-    .monthly-due-form
+    .monthly-due-form,
+    .doc-review-grid
   ) {
   grid-template-columns: minmax(0, 1fr);
 }

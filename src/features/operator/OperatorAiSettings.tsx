@@ -7,6 +7,7 @@
  * the operator's confirmation that the Google Cloud BAA and the agency's
  * authorization are in place; it does not create either.
  */
+import { softBreaks } from "../../components/softBreaks";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, PageHeading } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -163,8 +164,8 @@ function ConnectionPanel({
       </dl>
       <p className="muted">
         The service account, project and region are server secrets
-        (<code>VERTEX_SERVICE_ACCOUNT_JSON</code>, <code>VERTEX_PROJECT_ID</code>,{" "}
-        <code>VERTEX_LOCATION</code>). They are never typed or shown here. Check connection
+        (<code>{softBreaks("VERTEX_SERVICE_ACCOUNT_JSON")}</code>, <code>{softBreaks("VERTEX_PROJECT_ID")}</code>,{" "}
+        <code>{softBreaks("VERTEX_LOCATION")}</code>). They are never typed or shown here. Check connection
         sends a one-word test to the default model and records the result.
         {!hosted && " This is the local demo, so the check cannot reach Google."}
       </p>

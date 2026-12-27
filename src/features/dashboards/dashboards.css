@@ -750,6 +750,9 @@
   .dash-person-counts { justify-content: flex-start; }
   .dash-row { flex-wrap: wrap; }
   .dash-row .work-status { order: 3; }
+  /* The words take the first line with the arrow (16px + gap), so the status
+     wraps under them instead of squeezing them. */
+  .dash-row-main { flex-basis: calc(100% - 26px); }
 }
 
 /* ── House managers and their houses ── */
@@ -792,6 +795,12 @@
   font-size: 16px;
 }
 .dash-manager-name small { font-size: 13px; color: var(--color-text-quiet); }
+/* As the rows above: the name has the line beside its 36px icon, and Focus
+   goes under it. */
+@container role-dashboard (max-width: 520px) {
+  .dash-manager-head { flex-wrap: wrap; }
+  .dash-manager-name { flex-basis: calc(100% - 46px); }
+}
 .dash-manager-houses {
   list-style: none;
   margin: 0;

@@ -1,4 +1,4 @@
-import { test, expect, homePickerShown, type Page } from "./fixtures";
+import { test, expect, homePickerShown, reloadWithDemoEdit, type Page } from "./fixtures";
 
 /**
  * T792, sim 2026-12-25 19:28: "Yes / No / Refused only, no Partial". The tasks
@@ -20,31 +20,24 @@ async function signIn(page: Page, username: string) {
 
 /** Scores the demo plan the way a published PCSP plan is: a scale on each task, Yes / No / Refused as the plan's default. */
 async function scorePlan(page: Page, independenceTasks: number | "all") {
-  await page.evaluate((count) => {
+  await reloadWithDemoEdit(page, (db, count) => {
     const method = (id: string, name: string, scaleKey: string, captions: string[]) => ({
       id, name, scaleKey, createdBy: "", createdByName: "Complyrer", createdAt: "2026-01-01T00:00:00.000Z",
       levels: captions.map((caption, i) => ({ id: `${id}-${i}`, caption, shortLabel: caption[0], reportable: true, sortOrder: i })),
     });
-    for (const key of Object.keys(localStorage)) {
-      const saved = localStorage.getItem(key)!;
-      if (!saved.includes('"ispPrograms"')) continue;
-      const { db, ...rest } = JSON.parse(saved);
-      const plan = db.ispPrograms.find((p: { name: string }) => p.name.endsWith("Daily living supports"));
-      for (const row of [
-        method("ynr", "Yes / No / Refused", "yes_no_refused", ["Yes", "No", "Refused"]),
-        method("ind", "Independence scale", "independence", ["Independent", "Verbal prompt", "Partial assist", "Full assist"]),
-      ]) db.ispScoringMethods.push({ ...row, agencyId: plan.agencyId });
-      plan.scoringMethodId = "ynr";
-      plan.goalService = "Live more independently at home";
-      db.ispProgramTasks
-        .filter((t: { programId: string }) => t.programId === plan.id)
-        .forEach((task: Record<string, unknown>, i: number) => {
-          task.scoringMethodId = count === "all" || i < count ? "ind" : "ynr";
-        });
-      localStorage.setItem(key, JSON.stringify({ ...rest, db }));
-    }
+    const plan = db.ispPrograms.find((p: { name: string }) => p.name.endsWith("Daily living supports"));
+    for (const row of [
+      method("ynr", "Yes / No / Refused", "yes_no_refused", ["Yes", "No", "Refused"]),
+      method("ind", "Independence scale", "independence", ["Independent", "Verbal prompt", "Partial assist", "Full assist"]),
+    ]) db.ispScoringMethods.push({ ...row, agencyId: plan.agencyId });
+    plan.scoringMethodId = "ynr";
+    plan.goalService = "Live more independently at home";
+    db.ispProgramTasks
+      .filter((t: { programId: string }) => t.programId === plan.id)
+      .forEach((task: Record<string, unknown>, i: number) => {
+        task.scoringMethodId = count === "all" || i < count ? "ind" : "ynr";
+      });
   }, independenceTasks);
-  await page.reload();
 }
 
 async function openPlans(page: Page) {

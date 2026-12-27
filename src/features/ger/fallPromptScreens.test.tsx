@@ -44,7 +44,7 @@ describe("event report needed after a fall", () => {
   });
   after(() => dom.window.close());
 
-  async function render(surface: "list" | "page", row: FallPrompt, options: { permissions?: Record<string, boolean>; reports?: unknown[]; fail?: string } = {}) {
+  async function render(surface: "list" | "page", row: FallPrompt, options: { permissions?: Record<string, boolean>; reports?: unknown[]; fail?: string; timezone?: string } = {}) {
     const dismissed: string[][] = [];
     let fail = options.fail;
     const api = {
@@ -56,7 +56,7 @@ describe("event report needed after a fall", () => {
       dismissFallPrompt: async (id: string, reason: string) => { dismissed.push([id, reason]); },
       listGerReports: async () => options.reports ?? [],
     };
-    const session = { userId: "me", fullName: "Staff One", roleKey: "dsp", agencyId: "a", permissions: options.permissions ?? { "ger.create": true } };
+    const session = { userId: "me", fullName: "Staff One", roleKey: "dsp", agencyId: "a", agencyIdentity: { timezone: options.timezone ?? "" }, permissions: options.permissions ?? { "ger.create": true } };
     const people = [{ id: "p", name: "Person One", site: "Home A", siteId: "s" }];
     const workspace = { individuals: people, dischargedIndividuals: [], staff: [], sites: [{ id: "s", name: "Home A" }], branding: {} };
     const container = document.createElement("div");
@@ -84,6 +84,15 @@ describe("event report needed after a fall", () => {
     assert.match(view.text(), /Event report needed.*Person One.*by Staff One says this person fell and was hurt/);
     assert.equal(view.container.querySelector("a")?.getAttribute("href"), "#/event-reports/fall-f1");
     await view.done();
+  });
+
+  it("says when it is due on the agency's clock, as the notice does", async () => {
+    const dueAt = "2999-01-01T18:00:00Z";
+    for (const [timezone, due] of [["America/Denver", "Jan 1, 11:00 AM Mountain time"], ["", "Jan 1, 12:00 PM"]]) {
+      const view = await render("list", prompt({ dueAt }), { timezone });
+      assert.ok(view.text().replaceAll("\u202f", " ").includes(`Due ${due}. After that`), view.text());
+      await view.done();
+    }
   });
 
   it("one just asked for takes focus once, an older one never moves the page", async () => {

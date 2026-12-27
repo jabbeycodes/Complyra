@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
-import { Badge, Empty, formatDate } from "../../components";
+import { Badge, Empty, formatDate, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
 import PrintDownloadButtons from "../../components/PrintDownloadButtons";
@@ -12,6 +12,7 @@ import {
   canEditGerReportBody,
   deriveGerResolutionDisplay,
   formatGerDue,
+  gerEventTime,
   gerDeadlineNames,
   gerDeadlines,
   gerMissingDetails,
@@ -114,13 +115,13 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
     bodyHtml: `<h1>Event report (GER)</h1>
 <p><strong>${esc(individualName)}</strong> · ${esc(report.eventType)} · Severity: ${esc(report.severity)}</p>
 <table>
-<tr><th>Event date / time</th><td>${esc(report.eventDate)} ${esc(report.eventTime)}</td></tr>
+<tr><th>Event date / time</th><td>${esc(`${formatDateLong(report.eventDate)}${report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}`)}</td></tr>
 <tr><th>Location</th><td>${esc(report.location)}</td></tr>
 <tr><th>What happened</th><td>${esc(report.description)}</td></tr>
 <tr><th>Immediate actions</th><td>${esc(report.immediateActions)}</td></tr>
 <tr><th>Notifications made</th><td>${notifications}</td></tr>
 <tr><th>Witnesses</th><td>${esc(report.witnesses)}</td></tr>
-<tr><th>Reported by</th><td>${esc(report.reporterName)} — signed ${esc(report.reporterSignature)} on ${esc(report.reporterDate)}</td></tr>
+<tr><th>Reported by</th><td>${esc(report.reporterName)} — signed ${esc(report.reporterSignature)} on ${esc(report.reporterDate && formatDateLong(report.reporterDate))}</td></tr>
 <tr><th>Status</th><td>${esc(GER_STATUS_LABELS[report.status])}</td></tr>
 <tr><th>Follow-up</th><td>${esc(RESOLUTION_LABELS[deriveGerResolutionDisplay(report)] ?? report.resolutionStatus)}${report.closureNote ? ` — ${esc(report.closureNote)}` : ""}</td></tr>
 </table>`,
@@ -151,6 +152,7 @@ export default function GerTab({
   onReportGone?: () => void;
 }) {
   const { api, session, workspace } = useData();
+  const agencyTimezone = session?.agencyIdentity?.timezone;
   const [reports, setReports] = useState<GerReport[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -227,7 +229,7 @@ export default function GerTab({
   const handoffView = handoff && handoff.id === selected?.id ? handoff.view : null;
   const handoffFailed = handoff !== null && handoff.id === selected?.id && !handoff.view;
   const toldAbout = useGerOverdueNotices(reports);
-  const appNotices = handoffView ? gerNoticeLines(handoffView) : [];
+  const appNotices = handoffView ? gerNoticeLines(handoffView, agencyTimezone) : [];
 
   // T663: opened from a notice or a link, the report itself takes focus, so
   // a screen reader starts at the event instead of the top of the app.
@@ -288,7 +290,7 @@ export default function GerTab({
   if (!session) return null;
 
   const overdue = selected ? gerOverdueKinds(selected) : [];
-  const told = handoffView ? gerToldText(overdue, handoffView.notices) : null;
+  const told = handoffView ? gerToldText(overdue, handoffView.notices, agencyTimezone) : null;
   const missing = selected && selected.status !== "approved" ? gerMissingDetails(selected) : [];
   // Whoever reported an event cannot approve or close it.
   const isReporter = selected !== null && isGerReporter(selected, session);
@@ -391,8 +393,11 @@ export default function GerTab({
                         </strong>
                         <span className="muted">
                           {" "}
-                          · {formatDate(report.eventDate)}
-                          {report.eventTime ? ` ${report.eventTime}` : ""}
+                          ·{" "}
+                          <span className="ger-when">
+                            {formatDate(report.eventDate)}
+                            {report.eventTime ? `, ${gerEventTime(report.eventTime)}` : ""}
+                          </span>
                         </span>
                         <span className="muted">
                           {" "}
@@ -695,7 +700,7 @@ export default function GerTab({
             <dt>When</dt>
             <dd>
               {formatDate(selected.eventDate)}
-              {selected.eventTime ? ` at ${selected.eventTime}` : ""} · {selected.location || "—"}
+              {selected.eventTime ? ` at ${gerEventTime(selected.eventTime)}` : ""} · {selected.location || "—"}
             </dd>
             <dt>What happened</dt>
             <dd>{selected.description}</dd>
@@ -732,7 +737,7 @@ export default function GerTab({
             <dd>
               {GER_STATUS_LABELS[selected.status]}
               {selected.reviewedAt
-                ? `${reviewer ? ` by ${reviewer}` : ""}, ${formatGerDue(selected.reviewedAt)}`
+                ? `${reviewer ? ` by ${reviewer}` : ""}, ${formatGerDue(selected.reviewedAt, agencyTimezone)}`
                 : ""}
               {selected.reviewNote ? ` — ${selected.reviewNote}` : ""}
             </dd>
@@ -740,7 +745,7 @@ export default function GerTab({
               <Fragment key={deadline.kind}>
                 <dt>{deadline.label} due</dt>
                 <dd>
-                  {formatGerDue(deadline.dueAt)} · {GER_DEADLINE_STATE[deadline.state]}
+                  {formatGerDue(deadline.dueAt, agencyTimezone)} · {GER_DEADLINE_STATE[deadline.state]}
                 </dd>
               </Fragment>
             ))}

@@ -31,6 +31,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock3, Plus, Send, Trash2 } from "lucide-react";
 import { Badge } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { useData } from "../../data/DataProvider";
 import { planForReadiness } from "../../data/planStaff";
 import {
@@ -128,6 +129,14 @@ export default function IspConfigurationWorkspace({
   const [revising, setRevising] = useState(startRevision);
   const [discarding, setDiscarding] = useState(false);
   const [discardReason, setDiscardReason] = useState("");
+  const returnFocus = useReturnFocus(busy);
+
+  function closeDiscard() {
+    // Once discarded there is no Discard button: the heading stands in.
+    returnFocus("isp-config-discard", "isp-config-heading");
+    setDiscarding(false);
+    setDiscardReason("");
+  }
 
   const load = useCallback(async () => {
     setError("");
@@ -277,8 +286,7 @@ export default function IspConfigurationWorkspace({
     setNotice("");
     try {
       await api.discardIspConfigurationDraft(programId, discardReason);
-      setDiscarding(false);
-      setDiscardReason("");
+      closeDiscard();
       setRevising(false);
       await load();
       setNotice(done);
@@ -294,7 +302,7 @@ export default function IspConfigurationWorkspace({
   return (
     <section className="panel isp-config" style={{ marginTop: 16 }} aria-labelledby="isp-config-heading">
       <div className="panel-heading">
-        <h2 id="isp-config-heading">{title}</h2>
+        <h2 id="isp-config-heading" tabIndex={-1}>{title}</h2>
         <p>
           The draft ISP data staff will write notes against. Edit anything, then publish.
         </p>
@@ -430,6 +438,7 @@ export default function IspConfigurationWorkspace({
               )}
               {view.isDraft && (
                 <button
+                  id="isp-config-discard"
                   type="button"
                   className="button"
                   disabled={busy}
@@ -444,13 +453,12 @@ export default function IspConfigurationWorkspace({
             </div>
           )}
           {editable && view.isDraft && discarding && (
-            <form
+            <OrderForm
               className="renewal-upload med-discard-confirm isp-config-pad"
-              aria-label={view.published ? "Discard the draft revision" : "Discard the draft ISP data"}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void discard();
-              }}
+              label={view.published ? "Discard the draft revision" : "Discard the draft ISP data"}
+              busy={busy}
+              onSubmit={() => void discard()}
+              onClose={closeDiscard}
             >
               <p className="med-discard-question">
                 <Trash2 size={16} aria-hidden="true" />
@@ -477,15 +485,12 @@ export default function IspConfigurationWorkspace({
                 <button
                   className="button"
                   type="button"
-                  onClick={() => {
-                    setDiscarding(false);
-                    setDiscardReason("");
-                  }}
+                  onClick={closeDiscard}
                 >
                   Keep draft
                 </button>
               </div>
-            </form>
+            </OrderForm>
           )}
           {view.isDraft && !canConfigure && (
             <p className="doc-hint isp-config-pad">

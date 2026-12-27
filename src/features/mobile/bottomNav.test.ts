@@ -5,6 +5,7 @@ import {
   activeBottomNavForPage,
   currentTileFor,
   currentTileForPage,
+  startsWithoutHome,
   tileTarget,
   bottomNavItems,
   moreSheetTiles,
@@ -325,6 +326,20 @@ test("T671: the More sheet can mark the screen on view", () => {
   assert.equal(currentTileFor("timeclock"), "timeClock", "T658: the clock is its own screen");
   assert.equal(currentTileFor("home"), null);
   assert.equal(currentTileFor("notifications"), null);
+});
+
+test("a screen that is not about one home starts without one, only when the person's tiles offer it", () => {
+  const all = (["messages", "myHub", "timeClock", "scheduling", "reports", "health", "ispData", "quickLog", "eventReports", "houseCard", "individuals", "qaReview"] as const).map((id) => ({ id }));
+  for (const view of ["messages", "hub", "timeclock", "scheduling", "reports"]) {
+    assert.equal(startsWithoutHome(view, all), true, view);
+    assert.equal(startsWithoutHome(view, []), false, `${view} without its tile`);
+  }
+  // Tasks and notices are on every phone.
+  assert.equal(startsWithoutHome("tasks", []), true);
+  assert.equal(startsWithoutHome("notifications", []), true);
+  for (const view of ["home", "sites", "health", "mar", "isp", "quicklog", "eventreports", "housecard", "people", "qa", "yourshift", "spending"]) {
+    assert.equal(startsWithoutHome(view, all), false, view);
+  }
 });
 
 test("the More sheet marks the full page under it", () => {

@@ -8,7 +8,7 @@ import { gerToldText, type GerOverdueNotice } from "../../data/ownership";
  * must not look like "nobody was told".
  */
 export function useGerOverdueNotices(reports: GerReport[] | null) {
-  const { api } = useData();
+  const { api, session } = useData();
   const [notices, setNotices] = useState<GerOverdueNotice[] | "failed" | null>(null);
   useEffect(() => {
     if (!reports) return;
@@ -27,6 +27,6 @@ export function useGerOverdueNotices(reports: GerReport[] | null) {
     const overdue = gerOverdueKinds(report);
     if (overdue.length === 0 || notices === null) return { complete: true, text: "" };
     if (notices === "failed") return { complete: true, text: "Who was notified could not be loaded" };
-    return gerToldText(overdue, notices.filter((n) => n.gerId === report.id));
+    return gerToldText(overdue, notices.filter((n) => n.gerId === report.id), session?.agencyIdentity?.timezone);
   };
 }

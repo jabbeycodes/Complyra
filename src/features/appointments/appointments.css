@@ -315,6 +315,8 @@
 .appointment-card.is-agenda .appointment-who { font-size: 14px; color: var(--color-ink-2); }
 .appointment-card.is-agenda .chart-actions { margin-top: 8px; gap: 6px; }
 .appointment-card.is-agenda .chart-actions .button { min-height: 40px; padding: 8px 12px; font-size: 13px; }
+/* The card's own buttons are compact; a form opened in it keeps full targets. */
+.appointment-card.is-agenda .renewal-upload .chart-actions .button { min-height: var(--tap-min); }
 
 /* T589: saved feedback and the visit address on the list card. */
 .appointment-saved {

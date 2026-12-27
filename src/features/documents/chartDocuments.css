@@ -5,11 +5,12 @@
   margin: 0 0 1rem;
   padding: 0;
   list-style: none;
+  container-type: inline-size;
 }
 
 .chart-documents-list > li {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
   min-height: var(--tap-min);
@@ -24,6 +25,18 @@
   display: grid;
   gap: 0.25rem;
   min-width: 0;
+}
+
+/* The status never shrinks, so on a phone it left the name a column two
+   letters wide. Here the name has the row and the status goes under it. */
+@container (max-width: 26rem) {
+  .chart-documents-list > li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .chart-documents-list > li > .badge {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 
 .chart-documents-empty {

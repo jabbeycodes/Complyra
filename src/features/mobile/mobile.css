@@ -1445,7 +1445,7 @@ button.msh-site-chip:active,
 
 .msh-field-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -2434,6 +2434,10 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
 }
 .msh-shift-presets {
   margin: 0 0 12px;
+}
+
+.msh-list + .msh-form-actions {
+  margin-top: 12px;
 }
 
 .msh-sched-pick.selected {

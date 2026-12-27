@@ -1,5 +1,5 @@
 import type { AgencyIdentity } from "../data/agencyIdentity";
-import { deriveGerResolutionDisplay, type GerReport } from "../data/ger";
+import { deriveGerResolutionDisplay, gerEventTime, type GerReport } from "../data/ger";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
 
 /**
@@ -93,7 +93,7 @@ export function buildEventReportsPdf(input: {
     write(`${report.eventType} — ${input.nameOf(report.individualId)}`, { bold: true, size: 12 });
     write(
       [
-        `${day(report.eventDate)}${report.eventTime ? ` at ${report.eventTime}` : ""}`,
+        `${day(report.eventDate)}${report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}`,
         report.location,
         `Severity: ${report.severity}`,
       ]

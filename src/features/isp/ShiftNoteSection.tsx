@@ -511,44 +511,47 @@ function NoteCard({
         />
       ) : (
         <>
-          <table className="clinician-note">
-            <thead>
-              <tr>
-                <th>Task</th>
-                <th>Score</th>
-                <th>Scoring comments</th>
-              </tr>
-            </thead>
-            <tbody>
-              {note.scores.map((score) => (
-                <tr key={score.id}>
-                  <td>{score.taskTitle}</td>
-                  <td>{levelById.get(score.levelId)?.caption ?? "Scored"}</td>
-                  <td>{score.comment}</td>
-                </tr>
-              ))}
-              <tr>
-                <th>Progress note</th>
-                <td colSpan={2}>{note.summary}</td>
-              </tr>
-              {note.waiverService ? (
+          {/* Stacks to one block per task on a phone (layout.css, narrowLayout.ts). */}
+          <div className="table-scroll">
+            <table className="clinician-note">
+              <thead>
                 <tr>
-                  <th>Waiver service</th>
-                  <td colSpan={2}>{note.waiverService}</td>
+                  <th>Task</th>
+                  <th>Score</th>
+                  <th>Scoring comments</th>
                 </tr>
-              ) : null}
-              <tr>
-                <th>Signature</th>
-                <td colSpan={2}>
-                  {note.signatureDataUrl ? (
-                    <img src={note.signatureDataUrl} alt={`Signature of ${note.staffName}`} style={{ maxHeight: 40 }} />
-                  ) : (
-                    "Signature not on this note"
-                  )}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {note.scores.map((score) => (
+                  <tr key={score.id}>
+                    <td>{score.taskTitle}</td>
+                    <td>{levelById.get(score.levelId)?.caption ?? "Scored"}</td>
+                    <td>{score.comment}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <th>Progress note</th>
+                  <td colSpan={2}>{note.summary}</td>
+                </tr>
+                {note.waiverService ? (
+                  <tr>
+                    <th>Waiver service</th>
+                    <td colSpan={2}>{note.waiverService}</td>
+                  </tr>
+                ) : null}
+                <tr>
+                  <th>Signature</th>
+                  <td colSpan={2}>
+                    {note.signatureDataUrl ? (
+                      <img src={note.signatureDataUrl} alt={`Signature of ${note.staffName}`} style={{ maxHeight: 40 }} />
+                    ) : (
+                      "Signature not on this note"
+                    )}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <ComplyrerRecordMark documentId={note.id} generatedAt={note.createdAt} />
         </>
       )}
