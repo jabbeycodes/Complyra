@@ -6,7 +6,7 @@ import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
 import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
-import { cancelPostingQuestion, describeOpenShiftWhen, offerHoursQuestion, slotsLeft, type HrOpenShift } from "../../data/openShifts";
+import { canStillOffer, cancelPostingQuestion, describeOpenShiftWhen, offerHoursQuestion, slotsLeft, unfilledRowLabel, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
 import { can } from "../../data/status";
@@ -25,12 +25,14 @@ import {
   shiftTouchesDate,
   weekDates,
 } from "../coverage/coverageWeek";
+import { useWeekOffset } from "../coverage/useWeekOffset";
 import { centralTodayIso, formatCentralTime } from "./mar";
 import AddShiftSheet from "./AddShiftSheet";
 import MobileSheet from "./MobileSheet";
 import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
-import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
+import { useMinuteClock } from "../scheduling/useMinuteClock";
 import {
+  TimeOffConflictError,
   notesWithPublishOverride,
   publishReadiness,
   shiftHasEnded,
@@ -41,9 +43,12 @@ import {
 } from "../../data/shiftSafeguards";
 import { useStaffReadiness } from "../readiness/useStaffReadiness";
 import { readinessReasonText } from "../../data/staffReadiness";
-import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { useAssigneeClearance } from "../training/clearanceWarning";
+import { shiftNotesForDisplay, unreadChecksMessage } from "../coverage/scheduleChecks";
+import { UnreadChecksNotice } from "../scheduling/UnreadChecksNotice";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 import {
+  PHONE_TIME_OFF_REFUSAL,
   PICK_GROUP_LABELS,
   accountabilityLine,
   noOpenShiftsText,
@@ -93,7 +98,8 @@ export default function MobileScheduling({
   onSiteChange: (siteId: string) => void;
 }) {
   const todayIso = centralTodayIso();
-  const [weekStart, setWeekStart] = useState<string>(() => currentWeekStart());
+  const [weekOffset, setWeekOffset] = useWeekOffset("phoneSchedule");
+  const weekStart = addIsoDays(currentWeekStart(), weekOffset * 7);
   // Every house's shifts (T724), so an empty house can say where they are.
   const [allShifts, setAllShifts] = useState<HrShift[]>([]);
   const [accountability, setAccountability] = useState<
@@ -101,7 +107,10 @@ export default function MobileScheduling({
   >(new Map());
   // T653: the same postings the desktop board shows. Null = not read.
   const [sitePostings, setSitePostings] = useState<HrOpenShift[] | null>([]);
-  const [timeOff, setTimeOff] = useState<HrTimeOffRequest[]>([]);
+  // Null = could not be read: nobody is put on a shift until it is.
+  const [timeOff, setTimeOff] = useState<HrTimeOffRequest[] | null>([]);
+  // The last read of the shifts failed, so those on screen may be out of date.
+  const [shiftsUnread, setShiftsUnread] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -157,6 +166,7 @@ export default function MobileScheduling({
           openings?.filter((row) => row.siteId === forSiteId && row.status === "open") ?? null,
         );
         setAllShifts(rows.filter((row) => row.status !== "cancelled"));
+        setShiftsUnread(false);
         // Accountability reads the same local coverage buckets the shift
         // list just loaded (the demo seed lands with that load), so it
         // runs after — the desktop board's order. A failed read leaves
@@ -168,12 +178,13 @@ export default function MobileScheduling({
         setAccountability(new Map(rollups.map((row) => [row.shiftId, row])));
         const requests = await store
           .listTimeOffRequests({})
-          .catch(() => [] as HrTimeOffRequest[]);
+          .catch(() => null);
         if (ticket !== loadTicket.current) return;
         setTimeOff(requests);
         setError("");
       } catch (err) {
         if (ticket !== loadTicket.current) return;
+        setShiftsUnread(true);
         setError(
           err instanceof Error ? err.message : "Could not load this week's coverage.",
         );
@@ -215,7 +226,7 @@ export default function MobileScheduling({
   const emptyWeek =
     hereCount === 0 &&
     !(postings ?? []).some((row) => dates.some((date) => shiftTouchesDate(row.startsAt!, row.endsAt!, date)));
-  const now = new Date();
+  const now = useMinuteClock();
   const nowIso = now.toISOString();
   const open = openWeek({
     dates,
@@ -340,7 +351,7 @@ export default function MobileScheduling({
       );
       await load(siteId, weekStart);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the assignment.");
+      setError(err instanceof TimeOffConflictError ? PHONE_TIME_OFF_REFUSAL : err instanceof Error ? err.message : "Could not save the assignment.");
     } finally {
       setBusy(false);
     }
@@ -376,23 +387,23 @@ export default function MobileScheduling({
         <button
           type="button"
           className="msh-chip-button"
-          onClick={() => setWeekStart(addIsoDays(weekStart, -7))}
+          onClick={() => setWeekOffset((o) => o - 1)}
         >
-          ‹ Prev week
+          ‹ Prev<span className="msh-week-word"> week</span>
         </button>
         <button
           type="button"
           className="msh-chip-button"
-          onClick={() => setWeekStart(currentWeekStart())}
+          onClick={() => setWeekOffset(0)}
         >
           This week
         </button>
         <button
           type="button"
           className="msh-chip-button"
-          onClick={() => setWeekStart(addIsoDays(weekStart, 7))}
+          onClick={() => setWeekOffset((o) => o + 1)}
         >
-          Next week ›
+          Next<span className="msh-week-word"> week</span> ›
         </button>
       </div>
       <p className="msh-section-note">
@@ -489,8 +500,8 @@ export default function MobileScheduling({
           {offeredSummary(open) && <p className="msh-sched-none">{offeredSummary(open)}</p>}
           {open.notCovered.length > 0 && (
             <p className="msh-sched-none">
-              <strong>Not covered: {shiftCountText(open.notCovered.length)}.</strong> These are usual hours this
-              week with nobody scheduled. They have not been offered to staff, so they are not in Open Shifts and
+              <strong>Not covered: {shiftCountText(open.notCovered.length)}.</strong> These are usual hours
+              still ahead this week with nobody scheduled. They have not been offered to staff, so they are not in Open Shifts and
               nobody can claim them yet.
               {canOffer && " To offer one, tap Offer to staff under its day below."}
             </p>
@@ -531,7 +542,7 @@ export default function MobileScheduling({
                       onClick={() => setDetail({ kind: "shift", id: shift.id, shift })}
                     >
                       <span className="msh-row-main">
-                        <strong>{assignee ?? "Open, not offered to staff"}</strong>
+                        <strong>{assignee ?? unfilledRowLabel(shift, now)}</strong>
                         <small>
                           {shift.title ? `${shift.title} · ` : ""}
                           {shiftTimeOnDate(shift.startsAt, shift.endsAt, day.date)}
@@ -548,7 +559,7 @@ export default function MobileScheduling({
                     </button>
                     {canManage && (
                       <div className="msh-sched-actions">
-                        {canOffer && !shift.staffId && Date.parse(shift.startsAt) > now.getTime() && (
+                        {canOffer && !shift.staffId && canStillOffer(shift.startsAt, now) && (
                           <button
                             type="button"
                             className="msh-chip-button"
@@ -692,6 +703,8 @@ export default function MobileScheduling({
           todayIso={todayIso}
           timeOff={timeOff}
           allShifts={allShifts.map((row) => ({ ...row, siteName: sites.find((house) => house.id === row.siteId)?.name }))}
+          shiftsUnread={shiftsUnread}
+          onRetryChecks={() => load(assignShift.siteId ?? siteId ?? "", weekStart)}
           busy={busy}
           currentName={
             assignShift.staffId
@@ -711,7 +724,7 @@ function placesText(posting: HrOpenShift): string {
 }
 
 function openItemTitle(item: OpenWeekItem): string {
-  return item.kind === "shift" ? "Open, not offered to staff" : "Posted, waiting for someone";
+  return item.kind === "shift" ? unfilledRowLabel(item.shift) : "Posted, waiting for someone";
 }
 
 /** "Fri, Sep 11 · 3:00 PM – 11:00 PM · Evening shift", or the weekly pattern of a permanent posting. */
@@ -801,7 +814,7 @@ function ShiftDetailSheet({
         <div className="msh-sched-actions">
           {shift && (
             <>
-              {canOffer && !shift.staffId && Date.parse(shift.startsAt) > Date.now() && (
+              {canOffer && !shift.staffId && canStillOffer(shift.startsAt) && (
                 <button type="button" className="msh-chip-button" disabled={busy} onClick={() => onOffer(shift)}>
                   Offer to staff
                 </button>
@@ -862,6 +875,8 @@ function AssignSheet({
   todayIso,
   timeOff,
   allShifts,
+  shiftsUnread,
+  onRetryChecks,
   busy,
   currentName,
   onClose,
@@ -872,20 +887,25 @@ function AssignSheet({
   shift: HrShift;
   staff: SchedStaffChoice[];
   todayIso: string;
-  timeOff: HrTimeOffRequest[];
+  /** Null = could not be read. */
+  timeOff: HrTimeOffRequest[] | null;
   allShifts: OverlapShift[];
+  shiftsUnread: boolean;
+  /** Reads the week, its shifts and time off again. */
+  onRetryChecks: () => Promise<void>;
   busy: boolean;
   currentName: string | null;
   onClose: () => void;
   onSave: (staffId: string, override?: { kinds: PublishHoldKind[]; reason: string }) => void;
 }) {
   const correcting = shiftHasEnded(shift.endsAt);
-  const picks = staffPicksForShift({ staff, todayIso, shift, timeOff, allShifts, correction: correcting });
+  const picks = staffPicksForShift({ staff, todayIso, shift, timeOff: timeOff ?? [], allShifts, correction: correcting });
   const [picked, setPicked] = useState<string>(shift.staffId ?? "");
   // Batch 59: warn (never block) when the picked staffer is a DSP who is
-  // not training-cleared yet.
+  // not training-cleared yet. Clearance that could not be read does block.
+  // A correction does not ask about clearance, so it is not read.
   const pickedStaff = staff.find((s) => s.id === picked);
-  const clearanceWarning = useAssigneeClearanceWarning(api, pickedStaff?.id ?? null, pickedStaff?.roleKey ?? null);
+  const clearance = useAssigneeClearance(api, correcting ? null : (pickedStaff?.id ?? null), pickedStaff?.roleKey ?? null);
   const dayLabel = dayHeading(chicagoWallClock(shift.startsAt).date);
   // T586: putting someone on an already-published shift publishes it to
   // them, so it passes the same readiness gate as a publish. No verdict yet
@@ -906,7 +926,20 @@ function AssignSheet({
     ...(pickedReadiness === null ? (["unchecked"] as const) : pickedReadiness.length > 0 ? (["not_ready"] as const) : []),
   ];
   const [reason, setReason] = useState("");
-  const checking = gated && readiness.loading;
+  const checking = clearance.loading || (gated && readiness.loading);
+  const [retrying, setRetrying] = useState(false);
+  const unread = unreadChecksMessage({
+    shifts: shiftsUnread,
+    timeOff: !timeOff,
+    clearance: clearance.unread,
+    correction: correcting,
+  });
+  async function retryChecks() {
+    setRetrying(true);
+    if (clearance.unread) clearance.retry();
+    await onRetryChecks();
+    setRetrying(false);
+  }
   const needsReason = holdKinds.length > 0 && !reason.trim();
 
   return (
@@ -963,14 +996,15 @@ function AssignSheet({
             })}
           </RadioGroup>
         )}
-        {!correcting && (
+        {!correcting && timeOff && (
           <p className="msh-section-note">
             Staff on approved time off for this shift are not listed.
           </p>
         )}
-        {!correcting && clearanceWarning && (
+        <UnreadChecksNotice phone message={unread} retrying={retrying} onRetry={() => void retryChecks()} />
+        {clearance.warning && (
           <p className="msh-sched-warn" role="alert">
-            {clearanceWarning}
+            {clearance.warning}
           </p>
         )}
         <AssigneeReadinessFlag
@@ -1007,7 +1041,7 @@ function AssignSheet({
           <button
             type="button"
             className="msh-button primary"
-            disabled={busy || !picked || picked === shift.staffId || pick?.group === "unavailable" || checking || needsReason}
+            disabled={busy || !picked || picked === shift.staffId || pick?.group === "unavailable" || checking || Boolean(unread) || needsReason}
             onClick={() =>
               onSave(picked, holdKinds.length > 0 ? { kinds: holdKinds, reason: reason.trim() } : undefined)
             }

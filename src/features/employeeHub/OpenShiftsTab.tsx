@@ -527,7 +527,7 @@ export function OpenShiftsTab({
                   : `${draftHours} hours a week. Permanent shifts are always bids; approving one adds it to that person's recurring schedule.`}
               </p>
             </div>
-            <div className="hub-form-actions phone-form-actions">
+            <div className="hub-form-actions phone-form-actions clear-of-nav">
               <button className="hub-btn primary" disabled={busy} onClick={post}>
                 <Send size={16} /> Post shift
               </button>

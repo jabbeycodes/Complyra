@@ -35,10 +35,11 @@ import { ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
 import { canAddPlanGoal, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
 import type { SessionUser } from "../../data/types";
 import { scrollToSectionId } from "../sectionLinks";
-import { PlanGoalList, PlanGoals, PlanToday, TaskGoalLine, usePlanDay } from "./IspPlanParts";
+import { PlanGoalList, PlanGoals, PlanScoring, PlanToday, TaskGoalLine, usePlanDay } from "./IspPlanParts";
 import type { IspScoringMethod } from "../../data/shiftNotes";
 import IspReadinessPanel from "../documents/IspReadinessPanel";
 import AiDraftPanel from "./AiDraftPanel";
+import FallPromptList from "../ger/FallPromptList";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import { useAiDraftLink } from "./useAiDraftLink";
 
@@ -391,7 +392,7 @@ function NoteForm({
       <p className="muted">
         End time may be the same as begin time, or earlier when the shift crosses midnight. A note does not replace another note that overlaps it.
       </p>
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         {onDone && (
           <button type="button" className="button" onClick={onDone}>
             Cancel
@@ -510,44 +511,47 @@ function NoteCard({
         />
       ) : (
         <>
-          <table className="clinician-note">
-            <thead>
-              <tr>
-                <th>Task</th>
-                <th>Score</th>
-                <th>Scoring comments</th>
-              </tr>
-            </thead>
-            <tbody>
-              {note.scores.map((score) => (
-                <tr key={score.id}>
-                  <td>{score.taskTitle}</td>
-                  <td>{levelById.get(score.levelId)?.caption ?? "Scored"}</td>
-                  <td>{score.comment}</td>
-                </tr>
-              ))}
-              <tr>
-                <th>Progress note</th>
-                <td colSpan={2}>{note.summary}</td>
-              </tr>
-              {note.waiverService ? (
+          {/* Stacks to one block per task on a phone (layout.css, narrowLayout.ts). */}
+          <div className="table-scroll">
+            <table className="clinician-note">
+              <thead>
                 <tr>
-                  <th>Waiver service</th>
-                  <td colSpan={2}>{note.waiverService}</td>
+                  <th>Task</th>
+                  <th>Score</th>
+                  <th>Scoring comments</th>
                 </tr>
-              ) : null}
-              <tr>
-                <th>Signature</th>
-                <td colSpan={2}>
-                  {note.signatureDataUrl ? (
-                    <img src={note.signatureDataUrl} alt={`Signature of ${note.staffName}`} style={{ maxHeight: 40 }} />
-                  ) : (
-                    "Signature not on this note"
-                  )}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {note.scores.map((score) => (
+                  <tr key={score.id}>
+                    <td>{score.taskTitle}</td>
+                    <td>{levelById.get(score.levelId)?.caption ?? "Scored"}</td>
+                    <td>{score.comment}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <th>Progress note</th>
+                  <td colSpan={2}>{note.summary}</td>
+                </tr>
+                {note.waiverService ? (
+                  <tr>
+                    <th>Waiver service</th>
+                    <td colSpan={2}>{note.waiverService}</td>
+                  </tr>
+                ) : null}
+                <tr>
+                  <th>Signature</th>
+                  <td colSpan={2}>
+                    {note.signatureDataUrl ? (
+                      <img src={note.signatureDataUrl} alt={`Signature of ${note.staffName}`} style={{ maxHeight: 40 }} />
+                    ) : (
+                      "Signature not on this note"
+                    )}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <ComplyrerRecordMark documentId={note.id} generatedAt={note.createdAt} />
         </>
       )}
@@ -691,6 +695,12 @@ export default function ShiftNoteSection({
   return (
     <section className="chart-widget" id="chart-shift-notes" aria-labelledby="shift-notes-heading">
       <h2 id="shift-notes-heading">Shift notes</h2>
+      <FallPromptList
+        api={api}
+        session={session}
+        people={[{ id: individualId, name: legalName || "This person" }]}
+        refreshKey={data.notes}
+      />
       {!program ? (
         <Empty
           mark="quiet"
@@ -708,6 +718,7 @@ export default function ShiftNoteSection({
             Noting against <strong>{program.name}</strong> (plan year {program.planYear}, {planPeriodText(program)}).
           </p>
           {today && <PlanToday day={today} />}
+          <PlanScoring program={program} methods={data.scoringMethods} />
           {!(canEnter && !entryUnlocked) && <PlanGoals program={program} withInstructions onAddGoal={addGoal} />}
           {canViewReadiness && program.requiresAcknowledgement && (
             <IspReadinessPanel

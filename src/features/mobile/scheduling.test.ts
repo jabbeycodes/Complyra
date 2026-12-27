@@ -463,3 +463,27 @@ test("offering uncovered hours moves them from not covered to a posting", () => 
   assert.equal(after.items.length, 1);
   assert.equal(after.notCovered.length, before.notCovered.length - 1);
 });
+
+test("a shift already under way is not counted as waiting to be offered", () => {
+  const started = shift({ id: "started", startsAt: "2026-10-30T12:00:00.000Z", endsAt: "2026-10-30T20:00:00.000Z" });
+  const result = week({ shifts: [started, shift({ id: "ahead" })] });
+  // Someone can still be put on it, so it stays listed.
+  assert.deepEqual(result.items.map((item) => item.id), ["started", "ahead"]);
+  assert.equal(result.startedUnfilled, 1);
+  assert.equal(
+    offeredSummary(result),
+    "1 shift has not been offered to staff, so nobody can claim it yet. 1 shift has already started, so it can no longer be offered to staff.",
+  );
+  assert.equal(
+    offeredSummary(week({ shifts: [started] })),
+    "1 shift has already started, so it can no longer be offered to staff.",
+  );
+});
+
+test("a week that is over has nothing to offer", () => {
+  const over = week({ hours: HOURS, shifts: [shift({})], now: new Date("2026-11-02T12:00:00.000Z") });
+  assert.deepEqual(over.notCovered, []);
+  assert.deepEqual(over.items, []);
+  assert.equal(over.endedUnfilled, 1);
+  assert.equal(offeredSummary(over), null);
+});

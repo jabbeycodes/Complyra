@@ -105,6 +105,7 @@ export type NotificationType =
   | "document.extraction_ready"
   | "document.extraction_approved"
   | "document.item_activated"
+  | "document.requested"
   | "admission.owner_assigned";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
@@ -191,6 +192,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   "document.extraction_ready",
   "document.extraction_approved",
   "document.item_activated",
+  "document.requested",
   "admission.owner_assigned",
 ];
 
@@ -375,15 +377,18 @@ export function messageNoticeThreadId(row: {
  * layers and the database's deadline sweep) stores the report as the row's
  * entity while the link only names the person's chart, so the entity
  * decides, and notices already stored open their report too.
+ *
+ * T791: a notice asking for a report opens the form that starts it
+ * (fallReportStartId; not imported, because an edge function bundles this file).
  */
 export function eventReportNoticeId(row: {
   type: string;
   entity_type: string | null;
   entity_id: string | null;
 }): string | null {
-  return row.type === "incident.followup" && row.entity_type === "ger_report" && row.entity_id
-    ? row.entity_id
-    : null;
+  if (row.type !== "incident.followup" || !row.entity_id) return null;
+  if (row.entity_type === "fall_prompt") return `fall-${row.entity_id}`;
+  return row.entity_type === "ger_report" ? row.entity_id : null;
 }
 
 /** DB row as the client reads it. */
@@ -523,6 +528,7 @@ export const NOTIFICATION_META: Record<
   "document.extraction_ready": { status: "pending", label: "Document ready to review" },
   "document.extraction_approved": { status: "compliant", label: "Document approved" },
   "document.item_activated": { status: "compliant", label: "Now being tracked" },
+  "document.requested": { status: "pending", label: "Document requested" },
   // T777: written by the database when someone is named, never by the browser.
   "admission.owner_assigned": { status: "pending", label: "ISP admission owner" },
 };

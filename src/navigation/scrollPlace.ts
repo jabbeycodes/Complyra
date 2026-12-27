@@ -9,6 +9,11 @@
  *  - each scroll is noted against the entry on screen;
  *  - Back/Forward (and a reload) scroll to that entry's place, again each
  *    time the page changes size, for as long as nobody has touched the page;
+ *  - a link to another screen opens it at its top, once. The browser announces
+ *    a followed link with the same popstate as Back, and holding the new page
+ *    at its top undid the chart's own scroll to the section the link names;
+ *  - a screen opened at one of its sections keeps that section in view the
+ *    same way while the cards above it load (landOnSection);
  *  - a touch, click, wheel, key or any scroll not made here hands the
  *    page back to the person at once.
  *
@@ -73,22 +78,50 @@ export function keyEntries(history: History, newKey: () => string): void {
   history.replaceState(history.state, "");
 }
 
+interface NavigationLike extends EventTarget {
+  currentEntry?: { key?: string } | null;
+}
+
+function navigationApi(): NavigationLike | undefined {
+  return (window as unknown as { navigation?: NavigationLike }).navigation;
+}
+
 function navigationKey(): string | undefined {
-  const { navigation } = window as unknown as {
-    navigation?: { currentEntry?: { key?: string } | null };
-  };
-  return navigation?.currentEntry?.key || undefined;
+  return navigationApi()?.currentEntry?.key || undefined;
+}
+
+/**
+ * Tells, during a popstate, whether a link just made this entry. Without the
+ * Navigation API an entry the app has not keyed yet is one a link just made;
+ * it is keyed here, so Back to it later is a return.
+ */
+export function watchOpenedByLink(history: History, navigation: EventTarget | undefined): () => boolean {
+  if (!navigation) {
+    return () => {
+      const state = history.state as Record<string, unknown> | null;
+      if (typeof state?.[ENTRY_KEY] === "string") return false;
+      history.replaceState(state, "");
+      return true;
+    };
+  }
+  let opened = false;
+  // Comes before the popstate of the same move.
+  navigation.addEventListener("currententrychange", (event) => {
+    opened = (event as Event & { navigationType?: string | null }).navigationType === "push";
+  });
+  return () => opened;
 }
 
 function entryKey(): string {
   return navigationKey() ?? stateEntryKey(window.location.hash, window.history.state);
 }
 
-let stopReturning: (() => void) | null = null;
+/** The page is being kept somewhere until the person moves it. */
+let hold: { stop: () => void; returning: boolean } | null = null;
 
 /** True while Back/Forward is putting the page where the person left it. */
 export function returningToPlace(): boolean {
-  return stopReturning !== null;
+  return hold?.returning ?? false;
 }
 
 /**
@@ -96,7 +129,9 @@ export function returningToPlace(): boolean {
  * Back or Forward is not opening it: the place it was left at wins.
  */
 export function startAtTop(): void {
-  if (!returningToPlace()) window.scrollTo({ top: 0, behavior: "instant" });
+  if (returningToPlace()) return;
+  hold?.stop();
+  window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 /**
@@ -111,11 +146,12 @@ export function movedByPerson(y: number, expected: number, maxTop: number): bool
   return !shortened;
 }
 
-function returnTo(top: number): void {
-  stopReturning?.();
+/** Moves the page now and at each change of its size, until the person moves it. */
+function holdPage(move: () => void, returning: boolean): () => void {
+  hold?.stop();
   let expected = window.scrollY;
   const settle = () => {
-    window.scrollTo({ top, behavior: "instant" });
+    move();
     expected = window.scrollY;
   };
   const onScroll = () => {
@@ -131,14 +167,35 @@ function returnTo(top: number): void {
     resized.disconnect();
     root.style.overflowAnchor = "";
     window.removeEventListener("scroll", onScroll, true);
-    if (stopReturning === stop) stopReturning = null;
+    if (hold?.stop === stop) hold = null;
   };
-  stopReturning = stop;
+  hold = { stop, returning };
   // Capture: runs before the listener that notes places, so the person's own
   // scroll is noted from its first event.
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   // Observing also reports the first size, after the new screen is laid out.
   resized.observe(document.body);
+  return stop;
+}
+
+function returnTo(top: number): void {
+  holdPage(() => window.scrollTo({ top, behavior: "instant" }), true);
+}
+
+/**
+ * Opens a screen at one of its sections and keeps the section in view while
+ * the cards above it load. One scroll was not enough: rows that arrived after
+ * it pushed the section thousands of pixels down the page. Coming back to the
+ * screen is not opening it, so the place it was left at wins. Returns a stop.
+ */
+export function landOnSection(id: string): () => void {
+  if (returningToPlace()) return () => {};
+  const move = () => document.getElementById(id)?.scrollIntoView({ behavior: "instant", block: "start" });
+  if (typeof ResizeObserver === "undefined") {
+    move();
+    return () => {};
+  }
+  return holdPage(move, false);
 }
 
 /** Installed once, before the app renders. */
@@ -157,7 +214,17 @@ export function installScrollPlace(): void {
 
   // First in line (capture), so the screens that render because of this same
   // event already know they are being returned to.
-  window.addEventListener("popstate", () => returnTo(places.get(entryKey()) ?? 0), true);
+  const openedByLink = watchOpenedByLink(window.history, navigationKey() ? navigationApi() : undefined);
+  window.addEventListener(
+    "popstate",
+    () => {
+      if (openedByLink()) {
+        hold?.stop();
+        startAtTop();
+      } else returnTo(places.get(entryKey()) ?? 0);
+    },
+    true,
+  );
   window.addEventListener(
     "scroll",
     () => {
@@ -166,7 +233,7 @@ export function installScrollPlace(): void {
     { passive: true },
   );
   for (const type of ["pointerdown", "wheel", "touchstart", "keydown", "click"]) {
-    window.addEventListener(type, () => stopReturning?.(), { capture: true, passive: true });
+    window.addEventListener(type, () => hold?.stop(), { capture: true, passive: true });
   }
   const store = () => {
     try {

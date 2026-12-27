@@ -70,13 +70,13 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 24px;
 }
-.cert-check-file :is(img, iframe) {
+.cert-check-file img {
   display: block;
   width: 100%;
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-chip);
 }
-.cert-check-file iframe {
+.cert-check-file .pdf-pages {
   height: 60vh;
 }
 .cert-check-file-actions {
@@ -169,7 +169,7 @@
   .cert-check {
     grid-template-columns: minmax(0, 1fr);
   }
-  .cert-check-file iframe {
+  .cert-check-file .pdf-pages {
     height: 45vh;
   }
   .cert-send-actions .button,

@@ -196,6 +196,19 @@
   flex-wrap: wrap;
 }
 
+/* Back, this week, on: one line at any width. */
+.hub-week-nav {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 8px;
+}
+.hub-week-nav .hub-btn {
+  justify-content: center;
+  min-width: var(--tap-min);
+  padding-inline: 14px;
+  white-space: nowrap;
+}
+
 .hub-list {
   list-style: none;
   margin: 0;
@@ -567,6 +580,12 @@
   .hub-list-item {
     flex-direction: column;
     align-items: stretch;
+  }
+  .hub-list-item > .hub-status {
+    align-self: flex-start;
+  }
+  .hub-week-nav .hub-btn {
+    padding-inline: 8px;
   }
 }
 
@@ -1958,7 +1977,7 @@ button.hub-chip:focus-visible {
 /* POP-UPS — the dropdown list (UI SDK Select, rendered in place, no portal).
  * Solid warm sheet, rounded, 16px options on 48px rows. */
 .hub-page .app-select-popup {
-  background: var(--color-sheet);
+  --app-select-surface: var(--color-sheet);
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card-lg);
   padding: 6px;
@@ -1972,10 +1991,12 @@ button.hub-chip:focus-visible {
   border-radius: var(--radius-chip);
   color: var(--color-ink);
   font-size: 16px;
+  /* Long names take two lines, as on the phone's forms. */
+  white-space: normal;
 }
 
 .hub-page .app-select-option[data-highlighted] {
-  background: var(--color-sheet-soft);
+  background: var(--color-h-a571261a);
 }
 
 .hub-page .app-select-option[data-selected] {
@@ -1997,6 +2018,20 @@ button.hub-chip:focus-visible {
 .hub-inline-form > h3 {
   margin: 0;
   font-size: 1.1rem;
+}
+
+.hub-shift-form {
+  margin-bottom: 16px;
+}
+/* The chosen person or "Open shift (unassigned)" wraps on a narrow phone
+   instead of being cut short; the hidden sizer stays on one line. */
+.hub-shift-form .app-select-value-stack > :not(.app-select-sizer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Focus brings the form's title and first label into view with the field. */
+.hub-shift-form input {
+  scroll-margin-top: 88px;
 }
 
 /* ---------------------------------------------------------------------------

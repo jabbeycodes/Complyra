@@ -20,9 +20,9 @@ const ledger = (entries: LatenessEntry[]): LatenessLedger => ({
   writeupThreshold: 10, resetAfterWriteup: true,
   balances: [{ userId: "dsp", name: "Alex Morgan", balance: 10 }],
 });
-const view = (userId: string, roleKey: string, entries: LatenessEntry[]) =>
+const view = (userId: string, roleKey: string, entries: LatenessEntry[], timezone = "") =>
   renderToStaticMarkup(
-    <PointsPanel api={api} session={{ userId, roleKey } as SessionUser} initialLedger={ledger(entries)} />,
+    <PointsPanel api={api} session={{ userId, roleKey, agencyIdentity: { timezone } } as SessionUser} initialLedger={ledger(entries)} />,
   );
 
 test("staff can dispute their own point and cannot decide it", () => {
@@ -45,4 +45,16 @@ test("a manager decides write-ups and disputes; an auditor only reads", () => {
   assert.match(manager, />Decide</);
   const auditor = view("aud", "auditor", disputed);
   assert.doesNotMatch(auditor, />Issue<|>Waive<|>Decide<|My points/);
+});
+
+test("a point's dates are the agency's calendar days", () => {
+  const point = entry("dsp", { occurredAt: "2026-12-20T06:30:00Z", disputeUntil: "2098-12-26T06:30:00Z" });
+  const mountain = view("dsp", "dsp", [point], "America/Denver");
+  assert.match(mountain, /Dec 19/);
+  assert.match(mountain, /Dispute by Dec 25/);
+  for (const zone of ["America/Chicago", ""]) {
+    const central = view("dsp", "dsp", [point], zone);
+    assert.match(central, /Dec 20/);
+    assert.match(central, /Dispute by Dec 26/);
+  }
 });

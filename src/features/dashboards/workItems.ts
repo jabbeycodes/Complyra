@@ -25,6 +25,7 @@ import type { Requirement } from "../../domain";
 import type { PlanStackView } from "../../data/planStack";
 import { delegationStatusForObligation } from "../../data/delegationStatus";
 import { gerDeadlines, gerNeedsFollowUp, gerOverdueKinds, gerOverdueText, type GerReport } from "../../data/ger";
+import { formatDate } from "../../components";
 import { centralTodayIso } from "../../data/menuRecords";
 
 /** Status grammar shared by every list, chip and chart on the dashboards. */
@@ -504,7 +505,7 @@ export function eventWorkItems(input: {
     items.push({
       id: `ger:${report.id}`,
       type: "event",
-      title: `${report.eventType} · ${report.eventDate}`,
+      title: `${report.eventType} · ${formatDate(report.eventDate)}`,
       detail: (awaiting ? "Event report awaiting review" : "Follow-up still open") + gerOverdueText(report, input.now),
       subject: who
         ? { kind: "individual", id: who.id, name: who.name }

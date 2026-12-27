@@ -61,17 +61,19 @@ describe("event report review screens", () => {
     row: GerReport,
     view: GerHandoffView,
     told: GerOverdueNotice[] | Error = [],
+    timezone?: string,
   ) {
     const calls: string[] = [];
     const api = {
       listGerReports: async () => [row],
+      listFallPrompts: async () => [],
       listAgencyGerReports: async () => [row],
       getGerHandoff: async () => view,
       getGerOverdueNotices: async () => { if (told instanceof Error) throw told; return told; },
       notifyGerOverdue: async (id: string) => { calls.push(id); return view; },
     };
     const session = {
-      userId: "me", roleKey: "administrator", agencyId: "a", agencyName: "A",
+      userId: "me", roleKey: "administrator", agencyId: "a", agencyName: "A", agencyIdentity: { timezone: timezone ?? "" },
       permissions: { "ger.create": true, "ger.review": true, "ger.resolve": true, "individuals.view": true },
     };
     const workspace = { individuals: [{ id: "p", name: "Person One" }], staff: [], sites: [{ id: "s", name: "Home A" }], branding: {} };
@@ -97,6 +99,18 @@ describe("event report review screens", () => {
     assert.match(view.text, /so someone else has to close it\. House One \(House Manager\) can\./i);
     assert.equal(view.container.querySelector<HTMLOptionElement>('option[value="resolved"]')?.disabled, true);
     await view.done();
+  });
+
+  it("the chart link is offered for someone in the viewer's access, and for no one else", async () => {
+    const links = (view: { container: HTMLElement }) =>
+      [...view.container.querySelectorAll(".ger-handoff a")].map((row) => [row.textContent, row.getAttribute("href")]);
+    const mine = await render("report", report(), handoff());
+    assert.deepEqual(links(mine), [["Open chart: Person One", "#/plans/p#chart-admission-owner"]]);
+    await mine.done();
+    const elsewhere = await render("report", report({ individualId: "p-elsewhere" }), handoff());
+    assert.match(elsewhere.text, /An Individual/);
+    assert.deepEqual(links(elsewhere), []);
+    await elsewhere.done();
   });
 
   it("a sole administrator is told nobody else can, and what to do", async () => {
@@ -130,6 +144,43 @@ describe("event report review screens", () => {
     assert.match(view.text, /Notified: Manager One, Jan 3, 9:30 AM\./);
     assert.equal(view.button("Notify them now"), undefined);
     await view.done();
+  });
+
+  it("event dates and times read the way due times do, never as stored", async () => {
+    const row = report({ eventDate: "2026-12-19", eventTime: "14:30", resolutionDueOn: "2026-12-24", status: "approved" });
+    const page = await render("report", row, handoff());
+    assert.match(page.text, /Dec 19 at 2:30 PM/);
+    await page.done();
+    const board = await render("dashboard", row, handoff());
+    assert.match(board.text, /Home A · Dec 19 · due Dec 24/);
+    await React.act(async () => board.container.querySelector<HTMLButtonElement>(".record-row-main")!.click());
+    const all = document.body.textContent ?? "";
+    assert.match(all, /Dec 19, 2026 at 2:30 PM/);
+    assert.match(all, /due Dec 24, 2026/);
+    assert.doesNotMatch(all, /2026-12-|14:30/);
+    await board.done();
+  });
+
+  it("every time on an overdue report is on the agency's clock", async () => {
+    const sentAt = "2026-01-03T06:30:00Z";
+    const notices = (["approve", "followUp", "close"] as const).map((kind) =>
+      ({ reason: "overdue" as const, kind, name: "Manager One", roleKey: null, sentAt }));
+    const told = notices.map((n) => ({ ...n, gerId: "g1" }));
+    const row = report({ approveDueAt: "2026-01-02T06:30:00Z" });
+    for (const [timezone, due, sent] of [
+      ["America/Denver", "Jan 1, 11:30 PM Mountain time", "Jan 2, 11:30 PM Mountain time"],
+      ["America/Chicago", "Jan 2, 12:30 AM", "Jan 3, 12:30 AM"],
+      ["", "Jan 2, 12:30 AM", "Jan 3, 12:30 AM"],
+    ]) {
+      const page = await render("report", row, handoff({ notices }), told, timezone);
+      const text = page.text.replaceAll("\u202f", " ");
+      assert.ok(text.includes(`Approval due${due} · `), text);
+      assert.ok(text.includes(`Notified: Manager One, ${sent}.`), text);
+      await page.done();
+      const board = await render("dashboard", row, handoff(), told, timezone);
+      assert.ok(board.text.replaceAll("\u202f", " ").includes(`Notified: Manager One, ${sent}`), board.text);
+      await board.done();
+    }
   });
 
   it("the dashboard counts what is overdue and not notified, and flags blanks", async () => {

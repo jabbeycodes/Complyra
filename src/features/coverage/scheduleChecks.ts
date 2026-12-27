@@ -15,6 +15,10 @@
  *    only be scheduled with a manager's written reason (logged with the
  *    shift).
  *
+ *  - A check whose data could not be read refuses the save
+ *    (unreadChecksMessage). A written reason does not cover it: nobody
+ *    knows yet what the reason would be for.
+ *
  * The bulk actions ("Fill open hours", "Use last week") never create
  * overtime, a double-booking, a not-cleared assignment, or a shift on
  * approved leave: those rows are left open and named instead.
@@ -26,7 +30,9 @@ import {
   CORRECTION_NOTE_LABEL,
   NOT_READY_NOTE_LABEL,
   OUTSIDE_NOTE_LABEL,
+  TIME_OFF_NOTE_LABEL,
   UNCHECKED_NOTE_LABEL,
+  shiftDaySpan,
   shiftHasEnded,
 } from "../../data/shiftSafeguards";
 
@@ -56,6 +62,34 @@ export interface AssignmentCheck {
   warnings: string[];
   /** Hours in the work week once this shift is saved. */
   weekHours: number;
+}
+
+/** Which of the reads behind the checks failed. */
+export interface UnreadChecks {
+  shifts: boolean;
+  timeOff: boolean;
+  clearance: boolean;
+  /**
+   * The shift has ended: only a double booking is checked on a correction
+   * (checkAssignment), so only the other shifts have to be read.
+   */
+  correction?: boolean;
+}
+
+/** The refusal when a check could not be read; null when all of them were. */
+export function unreadChecksMessage(
+  unread: UnreadChecks,
+  refused = "This shift cannot be saved",
+): string | null {
+  const names = [
+    unread.shifts && "other shifts",
+    !unread.correction && unread.timeOff && "approved time off",
+    !unread.correction && unread.clearance && "training clearance",
+  ].filter((name): name is string => Boolean(name));
+  if (names.length === 0) return null;
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  const they = unread.shifts || names.length > 1 ? "they" : "it";
+  return `${list[0].toUpperCase()}${list.slice(1)} could not be read. ${refused} until ${they} can be checked.`;
 }
 
 export function shiftHours(startsAt: string, endsAt: string): number {
@@ -94,6 +128,12 @@ export function formatHours(hours: number): string {
 
 function overlaps(a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }): boolean {
   return Date.parse(a.startsAt) < Date.parse(b.endsAt) && Date.parse(b.startsAt) < Date.parse(a.endsAt);
+}
+
+/** Leave on any day the shift touches, counted as the database counts it. */
+function onLeave(approvedLeave: readonly ApprovedLeave[], staffId: string, shift: { startsAt: string; endsAt: string }): boolean {
+  const { first, last } = shiftDaySpan(shift);
+  return approvedLeave.some((leave) => leave.staffId === staffId && leave.dates.some((date) => date >= first && date <= last));
 }
 
 function clock(iso: string): string {
@@ -169,11 +209,10 @@ export function checkAssignment(input: {
     };
   }
 
-  const leave = input.approvedLeave.find((row) => row.staffId === input.staffId && row.dates.includes(date));
-  if (leave) {
+  if (onLeave(input.approvedLeave, input.staffId, input)) {
     needsReason.push({
       kind: "time_off",
-      text: `${input.staffName} has approved time off that day. Say why they are working it.`,
+      text: `${input.staffName} has approved time off then. Say why they are working it.`,
     });
   }
 
@@ -208,7 +247,7 @@ export function checkAssignment(input: {
 const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
   overtime: "Overtime reason",
   uncleared: "Not-cleared override",
-  time_off: "Working approved time off",
+  time_off: TIME_OFF_NOTE_LABEL,
   not_ready: NOT_READY_NOTE_LABEL,
   unchecked: UNCHECKED_NOTE_LABEL,
   outside: OUTSIDE_NOTE_LABEL,
@@ -300,7 +339,7 @@ export function planBulkRows<T extends BulkRow>(input: {
       continue;
     }
     const date = chicagoWallClock(row.startsAt).date;
-    if (input.approvedLeave.some((leave) => leave.staffId === row.staffId && leave.dates.includes(date))) {
+    if (onLeave(input.approvedLeave, row.staffId, row)) {
       skipped.push({ row, why: `${name} has approved time off` });
       continue;
     }

@@ -48,11 +48,13 @@
 }
 
 /* T783: rename a group, on the desktop page and the phone. */
+/* The cap is on the column, not the form: a max-width on the form counts when
+   the row wraps, so "Hide conversation" moved up beside it and stretched. */
 .message-rename {
   flex: 1 1 100%;
   display: grid;
+  grid-template-columns: minmax(0, 480px);
   gap: 8px;
-  max-width: 480px;
 }
 
 .message-rename label {

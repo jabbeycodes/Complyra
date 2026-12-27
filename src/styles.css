@@ -2683,6 +2683,10 @@ td > svg {
 .timeline-panel {
   padding: 10px 24px;
 }
+.activity-tabs > button {
+  min-height: 48px;
+  font-size: 15px;
+}
 /* Activity log search (#437 remainder / T136). */
 .activity-search {
   display: grid;
@@ -2850,11 +2854,16 @@ td > svg {
   max-width: 100%;
   font-size: 14px;
 }
+/* A full tap target; the margins keep it from making the toast taller. */
 .toast > button {
   color: var(--color-h-d8d3cb);
-  padding: 4px;
-  display: flex;
-  margin-left: 5px;
+  flex: none;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  margin: -13px -15px -13px auto;
 }
 .toast > svg {
   color: var(--color-h-c7d9c0);
@@ -5937,6 +5946,8 @@ th {
   border-radius: 12px;
   padding: 14px 16px;
   display: grid;
+  /* minmax(0, …): one wide form in a card must not widen every row of it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   max-width: 100%;
@@ -6138,6 +6149,7 @@ th {
 }
 .renewal-upload label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -6153,9 +6165,40 @@ th {
   border-radius: 8px;
   padding: 8px 10px;
 }
+/* Fields fill their label and shrink with it: an input's own width is about
+   210px, wider than the room in a card on a small phone. Not tick boxes. */
+.renewal-upload :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap-min);
+}
+.renewal-upload :is(.checkbox-row, .button) {
+  min-height: var(--tap-min);
+}
 .renewal-upload button {
   grid-column: 1 / -1;
   justify-self: start;
+}
+:is(.order-form, .renewal-upload) input[type="file"] {
+  max-width: 100%;
+  padding: 3px 10px 3px 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--color-h-faf6ef);
+  color: var(--color-h-241e18);
+  cursor: pointer;
+}
+:is(.order-form, .renewal-upload) input[type="file"]::file-selector-button {
+  min-height: 40px;
+  margin-right: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--moss);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--moss);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 .rn-gate {
   background: var(--color-h-f3e6dc);
@@ -6315,9 +6358,6 @@ th {
 .individual-chart .renewal-upload {
   grid-template-columns: minmax(0, 1fr);
 }
-.individual-chart .renewal-upload input,
-.individual-chart .renewal-upload select,
-.individual-chart .renewal-upload input[type="file"],
 .individual-chart .plan-stack input[type="file"] {
   width: 100%;
   max-width: 100%;
@@ -6336,11 +6376,16 @@ th {
    ran together with their inputs (chart tabs repair). */
 .individual-chart .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .individual-chart .stack label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+}
+.individual-chart .stack :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
 }
 .chart-widget h2 {
   font-size: 18px;
@@ -6401,6 +6446,14 @@ th {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+/* A form opened from a medication order's row of buttons takes a row of its
+   own; beside a button it stretched the button to its height. The column sizes
+   to the fields, so they stay as wide as they were (compare .message-rename).
+   Only there: the other upload forms fill their card. */
+.med-card > .chart-actions > .renewal-upload {
+  flex: 1 1 100%;
+  grid-template-columns: fit-content(100%);
 }
 /* Issue #75 alone-time editor + #76 MAR check-off cards. */
 .alone-time-card,
@@ -7123,7 +7176,6 @@ th {
   .obligation-card p {
     overflow-wrap: anywhere;
   }
-  .renewal-upload input[type="file"],
   .plan-stack input[type="file"] {
     max-width: 100%;
     width: 100%;
@@ -7555,8 +7607,13 @@ body.nav-open {
   .heading-actions {
     width: 100%;
   }
+  /* Sized from the label, so the row wraps before a label is squeezed. */
   .heading-actions .button {
-    flex: 1;
+    flex: 1 1 auto;
+  }
+  /* A line of text among the buttons (the funds balance) takes its own row. */
+  .heading-actions > p {
+    flex: 1 1 100%;
   }
   .table-scroll {
     width: 100%;
@@ -9176,7 +9233,8 @@ button.qa-row:hover {
   color: var(--color-h-5f5145);
   line-height: 1.3;
 }
-.badge > span {
+/* The status dot is an empty span; a mark or words in a span keep their size. */
+.badge > span:empty {
   width: 4px;
   height: 4px;
   border-radius: 100%;
@@ -9676,7 +9734,8 @@ button.qa-row:hover {
     font-size: 16px;
   }
   /* The shift-note editor's save row stays reachable at the bottom of
-     the long form instead of scrolling away. */
+     the long form instead of scrolling away. (In the phone view it is a
+     .clear-of-nav row, above the bottom navigation.) */
   .individual-chart .overview-editor-actions {
     position: sticky;
     bottom: 0;
@@ -9760,7 +9819,7 @@ button.qa-row:hover {
 .app-shell.mobile-context .main-shell {
   margin-left: 0;
   /* Room for the floating bottom navigation: content never sits under it. */
-  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 22px);
 }
 /* T563: mobile view is a phone column at every window width, the same
    760px column the phone shell's own screens use. Before this, a desktop
@@ -9792,7 +9851,7 @@ button.qa-row:hover {
 }
 /* Jumps and keyboard focus land above the floating nav, never under it. */
 html:has(.app-shell.mobile-context) {
-  scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(var(--nav-room) + 22px);
 }
 /* While someone is typing in a field, the floating nav steps aside so it
    can never sit over the field or the on-screen keyboard's view of it.
@@ -9845,14 +9904,26 @@ html:has(.app-shell.mobile-context) {
   border-color: var(--color-h-166534);
   color: var(--color-h-166534);
 }
+/* minmax(0, …) on the form and its labels: an auto track is never narrower than
+   a select's longest option, and every field then runs past the card. */
 .doc-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   max-width: 680px;
   padding: 18px var(--panel-inline) 22px;
 }
+/* In an item's card the card already has the side padding. */
+.doc-item > .doc-form {
+  padding: 10px 0 0;
+}
+.doc-form-ruled {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-h-eae8e4);
+}
 .doc-form label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
@@ -10440,7 +10511,8 @@ html:has(.app-shell.mobile-context) {
   font-size: 13.5px;
   color: var(--muted);
 }
-.doc-check {
+.doc-check,
+.doc-form .doc-check {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -10621,7 +10693,8 @@ html:has(.app-shell.mobile-context) {
 .isp-today-line[data-state="due"] > svg {
   color: var(--clay);
 }
-.isp-today {
+.isp-today,
+.isp-scoring {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--white);
@@ -10629,16 +10702,24 @@ html:has(.app-shell.mobile-context) {
   margin: 0 0 14px;
 }
 .isp-today h4,
+.isp-scoring h4,
 .isp-goal-group h4 {
   margin: 0;
   font-size: 16px;
 }
-.isp-today ul {
+.isp-today ul,
+.isp-scoring ul {
   list-style: none;
   margin: 8px 0 0;
   padding: 0;
   display: grid;
   gap: 8px;
+}
+.isp-scoring li {
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .isp-goals {
   margin: 0 0 14px;
@@ -11050,7 +11131,7 @@ html:has(.app-shell.mobile-context) {
   color: var(--red);
   font-weight: 600;
   /* Clear of the fixed bars when it is brought into view. */
-  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(var(--nav-room) + 10px);
 }
 .ai-draft-result {
   border-top: 1px solid var(--border);
@@ -11193,6 +11274,13 @@ html:has(.app-shell.mobile-context) {
   background: var(--color-paper);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* The account initials were a pale chip on Paper and faded into the bar. Here
+   they match the phone header's (.msh-avatar-button). */
+.app-shell.mobile-context .topbar-actions > .avatar {
+  background: var(--moss);
+  color: var(--white);
 }
 
 /* #516 retest badge-overlap FAIL: in mobile view on a desktop-width

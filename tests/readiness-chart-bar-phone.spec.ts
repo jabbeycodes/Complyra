@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, reloadWithDemoEdit, type Page } from "./fixtures";
 
 /**
  * Partner retest of #547 and #563 (T772 to T776): the signature-sheet button,
@@ -126,19 +126,14 @@ for (const width of [320, 360, 390]) {
 test("T773: the house page and its Training tab count someone assigned there from another house", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
-  const house = await page.evaluate(() => {
-    const [key, raw] = Object.entries(localStorage).find(([, value]) => String(value).includes('"memberships"'))!;
-    const saved = JSON.parse(String(raw));
-    const { db } = saved;
+  const house = await reloadWithDemoEdit(page, (db) => {
     const cedar = db.sites.find((site: { name: string }) => site.name === "Cedar House");
     const helper = db.memberships.find((row: { agencyId: string; siteId: string | null; roleKey: string }) =>
       row.agencyId === cedar.agencyId && row.roleKey === "dsp" && row.siteId && row.siteId !== cedar.id &&
       !db.assignments.some((a: { userId: string; siteId: string; individualId: string | null }) => a.userId === (row as unknown as { userId: string }).userId && a.siteId === cedar.id && !a.individualId));
     db.assignments.push({ id: "t773-helper", agencyId: cedar.agencyId, userId: helper.userId, siteId: cedar.id, individualId: null, startsOn: "2026-01-01", endsOn: null });
-    localStorage.setItem(key, JSON.stringify(saved));
     return { id: cedar.id as string, helper: db.profiles.find((row: { id: string }) => row.id === helper.userId).fullName as string };
   });
-  await page.reload();
   await expect(page.locator(".topbar, .msh-header").or(page.getByText("Select your home")).first()).toBeVisible({ timeout: 30_000 });
   await go(page, `#/sites/${house.id}`);
   await page.getByRole("tab", { name: /Training/ }).click();

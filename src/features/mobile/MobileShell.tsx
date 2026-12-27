@@ -25,6 +25,7 @@ import {
   Search,
   IdCard,
   Settings as SettingsIcon,
+  TriangleAlert,
   Users,
   Wallet,
   Zap,
@@ -57,6 +58,7 @@ import {
   currentTileFor,
   moreSheetTiles,
   shellBottomNavVisible,
+  startsWithoutHome,
   type BottomNavId,
 } from "./bottomNav";
 import BottomNavPill from "./BottomNavPill";
@@ -74,7 +76,7 @@ import { centralNowHhmm } from "./mar";
 import { startAtTop } from "../../navigation/scrollPlace";
 import { taskHouseSuffix } from "./taskText";
 import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
-import { needsHomePicked, phoneParentOf, phoneViewAllowed } from "./phoneRoutes";
+import { homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
 import { canSeeMeds } from "../../data/chart";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
@@ -84,6 +86,8 @@ import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
 import MobileHealth from "./MobileHealth";
 import MobileQuickLog from "./MobileQuickLog";
+import MobileEventReports from "./MobileEventReports";
+import MobileHomePicker from "./MobileHomePicker";
 import MobileMessages from "./MobileMessages";
 import { eventReportNoticeId, messageNoticeThreadId, notificationDestination } from "../notifications/notify";
 import { messagesHash, OPENED_FROM_LIST, openedFromList, shellEntryHash } from "./messageRoute";
@@ -101,6 +105,7 @@ import { createHrStore } from "../../data/hrStore";
 import MobileReports from "./MobileReports";
 import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
+import { keepOpenRecord } from "./openRecord";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
 import FirstStepsCard from "../firstSteps/FirstStepsCard";
@@ -121,6 +126,7 @@ export type ShellView =
   | "isp"
   | "health"
   | "quicklog"
+  | "eventreports"
   | "messages"
   | "scheduling"
   | "yourshift"
@@ -141,6 +147,7 @@ const TILE_ICONS: Record<MobileTileId, LucideIcon> = {
   ispData: ClipboardList,
   health: HeartPulse,
   quickLog: Zap,
+  eventReports: TriangleAlert,
   messages: MessageSquare,
   scheduling: CalendarDays,
   timeClock: Clock,
@@ -165,6 +172,7 @@ const VIEW_TITLES: Partial<Record<ShellView, string>> = {
   isp: "ISP Data",
   health: "Health",
   quicklog: "Quick log",
+  eventreports: "Event Reports",
   messages: "Messages",
   scheduling: "Scheduling",
   yourshift: "Your shift",
@@ -253,8 +261,9 @@ export default function MobileShell({
    * Where the platform bottom navigation (on the desktop-layout pages)
    * asked the shell to open. Read once at mount — the shell remounts on
    * every return from a deep-linked page, so a fresh intent always lands
-   * on a fresh mount. The home picker still wins when a multi-home user
-   * has no remembered home: nothing is scoped until a home is picked.
+   * on a fresh mount. A house-scoped screen asks for its own home when none
+   * is picked; for the rest, the home picker still comes first for a
+   * multi-home user with no remembered home.
    */
   startView?: ShellView;
   /**
@@ -321,32 +330,33 @@ export default function MobileShell({
   // T658: the screen the address names (#/health, #/time-clock, …), when
   // this person's own tiles offer it. Read from the address itself, so a
   // link, a reload, a new tab and Back all open the same screen.
+  const viewer = { tiles: tiles.map((tile) => tile.id), canSeeMeds: canSeeMeds(session.roleKey) };
   const readRoutedView = (): ShellView | null => {
     const named = parseRouteHash(window.location.hash)?.shellView;
-    return named &&
-      phoneViewAllowed(named, { tiles: tiles.map((tile) => tile.id), canSeeMeds: canSeeMeds(session.roleKey) })
-      ? (named as ShellView)
-      : null;
+    return named && phoneViewAllowed(named, viewer) ? (named as ShellView) : null;
   };
   const readRoutedViewRef = useRef(readRoutedView);
   readRoutedViewRef.current = readRoutedView;
-  const [arrivedAt] = useState(readRoutedView);
+  // A house-scoped screen opened from a full page's More sheet, or restored
+  // by a reload or Back, asks for its home itself like a linked one does.
+  const startAsks =
+    startView && homeAskFor(startView) && phoneViewOffered(startView, viewer) ? startView : null;
   const [view, setView] = useState<ShellView>(() =>
-    messagesRouted
+    // Asked for by a full page's bar or More, a reload or Back, with no
+    // address naming another screen: one that is not about a home opens
+    // as it is, and the home picker does not stand in front of it.
+    startView && !messagesRouted && !openOnSchedule && !readRoutedView() && startsWithoutHome(startView, tiles)
+      ? startView
+      : messagesRouted
       ? "messages"
       : openOnSchedule
         ? "scheduling"
-        : arrivedAt && (!needsHomePicked(arrivedAt) || scopedSite)
-          ? arrivedAt
-          : (sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
+        : (readRoutedView() ??
+          startAsks ??
+          ((sites.length > 1 && !storedSite) || (!scopedSite && sites.length > 0)
             ? "sites"
-            : (startView ?? "home"),
+            : (startView ?? "home"))),
   );
-  // T658: a house-scoped link still asks for the home first, then opens.
-  const afterPick = useRef(view === "sites" ? arrivedAt : null);
-  const homeReady = useRef(Boolean(scopedSite));
-  homeReady.current = Boolean(scopedSite);
-  const [siteQuery, setSiteQuery] = useState("");
   const [ispPersonId, setIspPersonId] = useState<string | null>(null);
   const [spendingPersonId, setSpendingPersonId] = useState<string | null>(
     null,
@@ -428,12 +438,18 @@ export default function MobileShell({
   // inbox (#/messages[/<id>]) or leaves it (back to the landing page), so
   // a reload, Back/Forward and a copied link name what is on screen.
   const viewFromHistory = useRef(false);
+  const firstScreen = useRef(true);
   const viewRef = useRef(view);
   viewRef.current = view;
   // T727: written before the new screen paints or scrolls. Written later, the
   // old entry was still current while the window went to the top, so Back
   // found "top" as the place the person had left.
   useLayoutEffect(() => {
+    // The screen the shell starts on belongs to the entry already there. A
+    // reload that starts on another one (Home, then the picker) used to add
+    // an entry, and Back had to be pressed twice.
+    const starting = firstScreen.current;
+    firstScreen.current = false;
     if (viewFromHistory.current) {
       viewFromHistory.current = false;
       return;
@@ -447,7 +463,7 @@ export default function MobileShell({
     });
     const sameAddress = address === undefined || address === window.location.hash;
     if (current !== view || !sameAddress) {
-      if (current === undefined) {
+      if (current === undefined || starting) {
         window.history.replaceState({ mobileView: view }, "", address);
       } else {
         window.history.pushState({ mobileView: view, from: current }, "", address);
@@ -480,14 +496,10 @@ export default function MobileShell({
       const hash = window.location.hash;
       const named = parseRouteHash(hash)?.shellView;
       if (!named && hash !== homeHashRef.current) return;
-      let next = readRoutedViewRef.current() ?? "home";
-      if (next !== "home" && needsHomePicked(next) && !homeReady.current) {
-        afterPick.current = next;
-        next = "sites";
-      }
+      const next = readRoutedViewRef.current() ?? "home";
       setMenuOpen(false);
       if (next === viewRef.current) {
-        const address = next === "home" || next === "sites" ? homeHashRef.current : hash;
+        const address = next === "home" ? homeHashRef.current : hash;
         window.history.replaceState({ mobileView: next }, "", address);
       } else setView(next);
     };
@@ -571,7 +583,6 @@ export default function MobileShell({
       setHomeRefreshKey((key) => key + 1);
     }
     previousView.current = view;
-    if (view !== "sites") afterPick.current = null;
     if (view !== "people") setPeopleSearchFocus(false);
   }, [view]);
 
@@ -658,17 +669,7 @@ export default function MobileShell({
     { query: noticeQuery, unreadOnly },
   );
 
-  const filteredSites = useMemo(() => {
-    const q = siteQuery.trim().toLowerCase();
-    if (!q) return sites;
-    return sites.filter(
-      (site) =>
-        site.name.toLowerCase().includes(q) ||
-        session.agencyName.toLowerCase().includes(q),
-    );
-  }, [sites, siteQuery, session.agencyName]);
-
-  const pickSite = (id: string) => {
+  const rememberSite = (id: string) => {
     setSiteId(id);
     setSchedPickId(null);
     try {
@@ -676,12 +677,19 @@ export default function MobileShell({
     } catch {
       // Storage unavailable (private mode) — the pick still applies.
     }
-    setView(afterPick.current ?? "home");
   };
+  const pickSite = (id: string) => {
+    rememberSite(id);
+    setView("home");
+  };
+  const homeAsk = scopedSite ? null : homeAskFor(view);
 
   const openTile = (id: MobileTileId) => {
     switch (id) {
       case "ispData":
+        // Tapped while already there, it starts over: not at the open note.
+        // From another screen, that screen's open note stays for Back.
+        if (view === "isp") keepOpenRecord("openShiftNote", null);
         setIspPersonId(null);
         setIspKey((value) => value + 1);
         setView("isp");
@@ -691,6 +699,9 @@ export default function MobileShell({
         break;
       case "quickLog":
         setView("quicklog");
+        break;
+      case "eventReports":
+        setView("eventreports");
         break;
       case "messages":
         // PR #523 review: through the one address writer, so a tap while a
@@ -838,7 +849,7 @@ export default function MobileShell({
   }
 
   return (
-    <div className={`msh-shell${view === "mar" ? " with-mar-tabs" : ""}`}>
+    <div className={`msh-shell${view === "mar" && scopedSite ? " with-mar-tabs" : ""}`}>
       <header className="msh-header">
         {/* The agency leads; Complyrer is the small mark beside it
             (founder, 2026-12-05). A logo usually carries the agency's
@@ -1117,45 +1128,12 @@ export default function MobileShell({
             <p className="msh-section-note">
               Everything in the mobile view is scoped to the home you pick.
             </p>
-            {sites.length > 6 && (
-              <label className="msh-search">
-                <Search size={18} aria-hidden="true" />
-                <input
-                  type="search"
-                  value={siteQuery}
-                  onChange={(event) => setSiteQuery(event.target.value)}
-                  placeholder="Search homes"
-                  aria-label="Search homes"
-                />
-              </label>
-            )}
-            <div className="msh-list">
-              {filteredSites.map((site) => (
-                <button
-                  key={site.id}
-                  type="button"
-                  className="msh-row"
-                  onClick={() => pickSite(site.id)}
-                >
-                  <span className="msh-tile-icon" aria-hidden="true">
-                    <House size={22} />
-                  </span>
-                  <span className="msh-row-main">
-                    <strong>{site.name}</strong>
-                    <small>
-                      {session.agencyName} · {site.program}
-                    </small>
-                    <small>{site.address}</small>
-                  </span>
-                  {scopedSite?.id === site.id && (
-                    <span className="msh-current">Current home</span>
-                  )}
-                </button>
-              ))}
-              {filteredSites.length === 0 && (
-                <p className="msh-empty">No homes match your search.</p>
-              )}
-            </div>
+            <MobileHomePicker
+              sites={sites}
+              agencyName={session.agencyName}
+              currentId={scopedSite?.id ?? null}
+              onPick={pickSite}
+            />
           </div>
         )}
 
@@ -1287,6 +1265,35 @@ export default function MobileShell({
               setView("spending");
             }}
           />
+        )}
+
+        {view === "eventreports" && scopedSite && (
+          <MobileEventReports
+            key={scopedSite.id}
+            api={api}
+            session={session}
+            siteId={scopedSite.id}
+            siteName={scopedSite.name}
+            people={people}
+          />
+        )}
+
+        {/* #604/#608 follow-up: a house-scoped screen asks for its home when
+            none is picked, so its address, its name and its row stay put. */}
+        {homeAsk && (
+          <div>
+            <h3 className="msh-pass-title">{homeAsk}</h3>
+            <MobileHomePicker
+              sites={sites}
+              agencyName={session.agencyName}
+              currentId={null}
+              onPick={(id) => {
+                rememberSite(id);
+                // The list may have been scrolled; the screen opens at its top.
+                startAtTop();
+              }}
+            />
+          </div>
         )}
 
         {view === "messages" && (
@@ -1439,7 +1446,7 @@ export default function MobileShell({
           </div>
         )}
 
-        {view === "people" && (
+        {view === "people" && scopedSite && (
           <>
             <MobilePeopleList
               people={people}
@@ -1599,6 +1606,9 @@ export default function MobileShell({
                         nav.openPage("Certificates");
                       } else if (row.type === "certificate.approved" || row.type === "certificate.rejected") {
                         setHubStartSection("compliance");
+                        setView("hub");
+                      } else if (row.type === "document.requested") {
+                        setHubStartSection("binder");
                         setView("hub");
                       } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
