@@ -807,6 +807,15 @@ describe("punch rules", () => {
 });
 
 describe("suggestKioskShift", () => {
+  // The shift below is today's 08:00 to 16:00. Once it has ended it can only
+  // be written as a correction, so the clock stays inside it at any run time.
+  beforeEach(() => {
+    mock.timers.enable({ apis: ["Date"], now: Date.parse(todayAt(9)) });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+  });
+
   test("returns null when nothing is scheduled", async () => {
     const store = makeStore();
     const suggestion = await store.suggestKioskShift(SEED.staffId, SEED.siteId);

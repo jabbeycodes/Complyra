@@ -1,0 +1,11 @@
+/* Medication and physician order forms: every field is a full --tap-min on
+   a computer too. (Phones already get it from layout.css, section 10.) */
+.order-form :is(select, input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
+}
+/* (The file picker is in styles.css, with the chart's upload forms.) */
+/* A tick box answers to its whole row. */
+.order-form label:has(> input:is([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
+  align-content: center;
+}

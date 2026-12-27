@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useState } from "react";
 import { PenLine } from "lucide-react";
 import { useData } from "../../data/DataProvider";
@@ -157,10 +158,10 @@ function BaseSignatureField({
       ) : legacySigned ? (
         <div className="sig-stamp">
           <span className="sig-stamp-fallback" aria-hidden>
-            {legacySigned.signerName}
+            {plainText(legacySigned.signerName)}
           </span>
           <div className="sig-stamp-meta">
-            <strong>{legacySigned.signerName}</strong>
+            <strong>{plainText(legacySigned.signerName)}</strong>
             <span className="muted">
               {formatSignatureDate(legacySigned.signedAt)}
             </span>
@@ -180,7 +181,7 @@ function BaseSignatureField({
           </button>
           <p className="muted">
             Adopt your electronic signature once, then sign as{" "}
-            {session.fullName}.
+            {plainText(session.fullName)}.
           </p>
         </>
       ) : (
@@ -257,16 +258,16 @@ function SigStamp({
       {imgUrl ? (
         <img
           src={imgUrl}
-          alt={`${kind === "signature" ? "Signature" : "Initials"} of ${event.signerName}`}
+          alt={`${kind === "signature" ? "Signature" : "Initials"} of ${plainText(event.signerName)}`}
           className="sig-stamp-img"
         />
       ) : (
         <span className="sig-stamp-fallback" aria-hidden>
-          {event.signerName}
+          {plainText(event.signerName)}
         </span>
       )}
       <div className="sig-stamp-meta">
-        <strong>{event.signerName}</strong>
+        <strong>{plainText(event.signerName)}</strong>
         <span className="muted">{formatSignatureDate(event.signedAt)}</span>
       </div>
       <SignatureSeal

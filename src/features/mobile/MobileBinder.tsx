@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -17,7 +18,9 @@ import {
   type ReadinessApi,
 } from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
-import { hasPermission } from "../../data/permissions";
+import { BinderAsk, useBinderAsks } from "../newHireBinder/BinderAsk";
+import { actsAsBinderHr } from "../newHireBinder/binderHr";
+import { walletCapableItem } from "../newHireBinder/binderIdentity";
 import BinderDonut from "../newHireBinder/BinderDonut";
 import { binderDonutSegments, binderStatusCounts } from "../newHireBinder/binderBoardStats";
 import PrintDownloadButtons from "../../components/PrintDownloadButtons";
@@ -70,12 +73,10 @@ export default function MobileBinder({
   const subjectId = session.userId;
   // Same verify gate as the desktop binder: only a verifier may change the
   // date on a verified file.
-  const canVerify =
-    session.roleKey !== "auditor" &&
-    (hasPermission(session, "certificates.manage") ||
-      session.roleKey === "administrator" ||
-      session.roleKey === "hr");
+  const canVerify = actsAsBinderHr(session);
   const canUpload = session.roleKey !== "auditor";
+  // T779: what HR asked this person for. Re-read whenever the binder is.
+  const asks = useBinderAsks(store, subjectId, derived);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -221,7 +222,7 @@ export default function MobileBinder({
                         {row.note && <small>{row.note}</small>}
                         {doc && (
                           <small>
-                            {doc.fileName} · uploaded {doc.uploadedAt.slice(0, 10)}
+                            {doc.fileName} · uploaded {agencyDay(doc.uploadedAt)}
                             {doc.status === "verified" &&
                               ` · Verified by ${doc.verifiedByName ?? "HR"} on ${doc.verifiedAt?.slice(0, 10) ?? ""}`}
                             {doc.status === "returned" &&
@@ -230,7 +231,9 @@ export default function MobileBinder({
                               " · On file — awaiting verification"}
                           </small>
                         )}
-                        {row.item.kind === "document" && (
+                        <BinderAsk row={row} asks={asks} mode="self" staffName={session.fullName} />
+                        {/* T779: the license row takes a copy here too, as on the desktop. */}
+                        {walletCapableItem(row.item) && (
                           <>
                             {row.item.withObtainedDate && (
                               <label className="msh-field">
@@ -252,7 +255,7 @@ export default function MobileBinder({
                               </label>
                             )}
                             <label className="msh-chip-button msh-upload-label">
-                              {doc ? "Replace document" : "Upload document"}
+                              {doc ? "Replace document" : row.item.kind === "certificate" ? "Upload a copy" : "Upload document"}
                               <input
                                 type="file"
                                 accept="application/pdf,image/png,image/jpeg"

@@ -205,6 +205,49 @@ export function currentHouseStaffIds(
   return [...ids].sort();
 }
 
+/** The houses a person is assigned to today through a house-level assignment. */
+export function assignedHouseIds(
+  assignments: readonly HouseStaffAssignment[],
+  userId: string,
+  today: string,
+): string[] {
+  return [...new Set(assignments.flatMap((a) =>
+    a.userId === userId && !a.individualId && a.siteId &&
+      a.startsOn.slice(0, 10) <= today && (!a.endsOn || a.endsOn.slice(0, 10) >= today)
+      ? [a.siteId]
+      : [],
+  ))];
+}
+
+/**
+ * T773: who works at each house now, by the same rule. A house's own page
+ * counted home houses only, so a person assigned there from another house was
+ * on the chart's staff list and missing from the house's count.
+ */
+export function houseStaffIdsBySite(
+  siteIds: readonly string[],
+  memberships: readonly HouseStaffMembership[],
+  assignments: readonly HouseStaffAssignment[],
+  today: string,
+): Record<string, string[]> {
+  const houseLevel = assignments.filter((row) => !row.individualId);
+  return Object.fromEntries(
+    siteIds.map((siteId) => [siteId, currentHouseStaffIds({ id: "", siteId }, memberships, houseLevel, today)]),
+  );
+}
+
+/** The staff rows for one house; home houses only when the list is not in hand. */
+export function staffAtHouse<T extends { id: string; siteId?: string | null }>(
+  staff: readonly T[],
+  siteId: string,
+  houseStaffIds: Readonly<Record<string, readonly string[]>> | undefined,
+): T[] {
+  const ids = houseStaffIds?.[siteId];
+  if (!ids) return staff.filter((row) => row.siteId === siteId);
+  const here = new Set(ids);
+  return staff.filter((row) => here.has(row.id));
+}
+
 /**
  * The training rows readiness counts: only staff in `houseStaffIds` when the
  * list is known; every row when it is not (legacy callers).

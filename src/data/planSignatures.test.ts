@@ -67,7 +67,9 @@ async function setup() {
   return { s, api, as, person, packet, item, same, username };
 }
 
-test("chart, assigned documents, sheet and readiness agree through every state and both ways of signing", async () => {
+test("chart, assigned documents, sheet and readiness agree through every state and both ways of signing", async (t) => {
+  // Before the seeded plan ends on 2027-01-14 and closes for signature.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   const { s, api, as, packet, item, same, username } = await setup();
   const onSheet = () => s.db.rows.filter((row) => row.packetId === packet.id);
   await same("1 of 4 staff asked to sign has signed");
@@ -106,7 +108,9 @@ test("chart, assigned documents, sheet and readiness agree through every state a
   await same("No staff have been asked to sign it yet");
 });
 
-test("signing on the chart never touches a closed sheet, a signed row or another document's sheet", async () => {
+test("signing on the chart never touches a closed sheet, a signed row or another document's sheet", async (t) => {
+  // Before the seeded plan ends on 2027-01-14 and closes for signature.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   for (const change of ["closed", "signed", "protocol"] as const) {
     const { s, api, as, person, packet, item, username } = await setup();
     const target = change === "protocol"

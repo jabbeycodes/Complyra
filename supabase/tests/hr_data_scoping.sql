@@ -174,7 +174,7 @@ set local role authenticated;
 select throws_ok($$update hr_kiosk_tokens set label='Token B (HM-A)' where id='e4000000-0000-0000-0000-000000000102'$$,
   '42501', null, 'HM-A kiosk token write on Home B is refused too (no grant), assignment or not');
 select lives_ok($$insert into hr_shifts(agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by)
-  values ('a4000000-0000-0000-0000-000000000001','c4000000-0000-0000-0000-000000000002','d4000000-0000-0000-0000-000000000002','Cover B','2026-11-17T07:00:00Z','2026-11-17T15:00:00Z','scheduled','d4000000-0000-0000-0000-000000000003')$$,
+  values ('a4000000-0000-0000-0000-000000000001','c4000000-0000-0000-0000-000000000002','d4000000-0000-0000-0000-000000000002','Cover B','2099-11-17T07:00:00Z','2099-11-17T15:00:00Z','scheduled','d4000000-0000-0000-0000-000000000003')$$,
   'HM-A can write a Home B shift through an active assignment');
 reset role;
 set local role service_role;

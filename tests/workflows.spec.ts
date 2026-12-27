@@ -161,6 +161,7 @@ test("sample plan upload retains its PDF separately and creates an indexed draft
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Program site").selectOption({ label: "Cedar House" });
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog
     .getByLabel("Choose sample PDF")
     .setInputFiles({

@@ -87,7 +87,7 @@ export default function IspReadinessPanel({
                   <span className="isp-readiness-name">{row.name}</span>
                   <span className="isp-readiness-state">
                     {row.state === "acknowledged"
-                      ? `Acknowledged ${row.acknowledgedAt ? formatDate(row.acknowledgedAt.slice(0, 10)) : ""} — data entry open`
+                      ? `Acknowledged ${row.acknowledgedAt ? formatDate(row.acknowledgedAt) : ""} — data entry open`
                       : `Pending — ${row.blocking.join(" ")}`}
                   </span>
                 </li>

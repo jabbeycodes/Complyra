@@ -1,3 +1,4 @@
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -36,7 +37,9 @@ import { isRawErrorText } from "./plainErrors";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
-import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
+import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup, type OperatorNoteDraftingInput } from "./operatorAi";
+import type { DraftShiftNoteInput, NoteDraftingStatus, NoteNameCheckInput, ShiftNoteDraft } from "./aiShiftNote";
+import { AI_DRAFT_MESSAGES, type NameRole } from "./aiShiftNoteDraft";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import {
@@ -247,6 +250,8 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
+  assignedHouseIds,
   transferReasonProblem,
   type HouseStaffAssignment,
   type HouseStaffMembership,
@@ -293,6 +298,8 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  unreadTotal,
+  validateGroupName,
   CONVERSATION_START_FAILED,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
@@ -359,6 +366,8 @@ import {
   type PermissionMap,
 } from "./permissions";
 import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
+import type { ChartView } from "./chartViews";
+import { nativePlatform } from "../mobile/native";
 import {
   checkAddStaffAssignment,
   staffAssignmentActivityDetail,
@@ -468,6 +477,7 @@ import {
   canCorrectDoseMark,
   canLogDoseException,
   canLogPrnDose,
+  CORRECT_UNKNOWN_COUNT_MESSAGE,
   canRecordDelivery,
   canRequestTrainingCorrection,
   canSeeMeds,
@@ -500,6 +510,13 @@ import {
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
+import {
+  canSeeControlledCounts,
+  controlledCountDueItems,
+  CountUnexplainedError,
+  type ControlledCountView,
+  type SubmitControlledCountInput,
+} from "./controlledCounts";
 import {
   prnFollowupStillOpen,
   recognitionAwardProblem,
@@ -584,6 +601,17 @@ function mapPhysicianOrder(row: Record<string, unknown>): PhysicianOrderLine {
     createdAt: String(row.created_at ?? ""),
   };
 }
+import {
+  fileSha256,
+  isSubmissionPath,
+  submissionPath,
+  validateDecision,
+  validateSubmission,
+  type CertificateFile,
+  type CertificateSubmission,
+  type DecideCertificateInput,
+  type SubmitCertificateInput,
+} from "./certificateSubmissions";
 // LIFEPATH-P4 (certificates): expiry countdown + file validation helpers.
 import {
   daysRemaining,
@@ -613,11 +641,24 @@ import {
   sortGerReports,
   validateGerDraft,
   validateGerResolution,
+  GER_OWN_REPORT,
+  gerDecisionRefusal,
+  isGerReporter,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import { fallPromptFromRow, type FallPrompt } from "./fallPrompts";
+import {
+  admissionOwnerFromRow,
+  canChooseAdmissionOwner,
+  gerHandoffFromRow,
+  gerOverdueNoticesFromRows,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+  type GerOverdueNotice,
+} from "./ownership";
 import {
   behaviorPlanFromRow,
   buildBehaviorPlanRow,
@@ -1047,6 +1088,17 @@ function activityKind(action: string): Activity["kind"] {
   if (action.includes("review") || action.includes("approved")) return "review";
   if (action.includes("overdue")) return "alert";
   return "document";
+}
+
+/** "No such table": the app is ahead of the T791 migration. */
+function fallPromptTableMissing(error: { code?: string } | null): boolean {
+  return error?.code === "PGRST205" || error?.code === "42P01";
+}
+
+/** PostgREST / Postgres "no such column" for shift_notes.ai_draft_id (pre-migration). */
+export function aiDraftColumnMissing(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (error.code === "PGRST204" || error.code === "42703") && /ai_draft_id/.test(error.message ?? "");
 }
 
 /**
@@ -3139,6 +3191,18 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = await this.requireSession();
+    this.assertMessaging(session);
+    // T783: threads have no UPDATE policy; the RPC checks membership and the
+    // kind of group, and writes the note and the Activity entry with it.
+    const { error } = await this.client.rpc("rename_message_thread", {
+      p_thread_id: threadId,
+      p_name: validateGroupName(name),
+    });
+    throwMessagingIf(error, "Couldn't rename that group. Please try again.");
+  }
+
   async hideMessageThread(threadId: string) {
     const session = await this.requireSession();
     this.assertMessaging(session);
@@ -3194,8 +3258,7 @@ export class HostedApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
-    const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    return unreadTotal(await this.listMessageThreads());
   }
 
   /**
@@ -3758,6 +3821,32 @@ export class HostedApi implements ComplyraApi {
     return this.readableActivity(data ?? [], scope, session, await this.activityIndividualNames(data ?? []));
   }
 
+  /** The database sets the viewer, agency and time, and skips repeats within 15 minutes. */
+  async recordChartView(individualId: string): Promise<void> {
+    const { error } = await this.client.rpc("record_chart_view", {
+      p_individual_id: individualId,
+      p_surface: nativePlatform(),
+    });
+    throwIf(error, "Could not record this chart view.");
+  }
+
+  /** Refused by the database for anyone but an administrator or auditor. */
+  async listChartViews(session: SessionUser, text = ""): Promise<ChartView[]> {
+    const { data, error } = await this.client.rpc("list_chart_views", {
+      p_agency_id: session.agencyId,
+      p_terms: activitySearchTerms(text),
+      p_limit: text ? ACTIVITY_SEARCH_LIMIT : ACTIVITY_LATEST_LIMIT,
+    });
+    throwIf(error, "Could not load chart views.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      id: String(row.id),
+      viewedAt: String(row.viewed_at),
+      viewerName: String(row.viewer_name),
+      individualName: String(row.individual_name),
+      surface: String(row.surface),
+    }));
+  }
+
   /**
    * D68 retest: names for the Individuals person-level assignment entries
    * refer to, read through the caller's own RLS (individuals_select →
@@ -4268,6 +4357,7 @@ export class HostedApi implements ComplyraApi {
         siteName: membership.site_id
           ? (siteById[membership.site_id as string]?.name ?? null)
           : null,
+        assignedSiteIds: assignedHouseIds(houseStaff.assignments, membership.user_id as string, assignmentToday),
         expiresOn: membership.expires_on
           ? String(membership.expires_on).slice(0, 10)
           : null,
@@ -4280,6 +4370,7 @@ export class HostedApi implements ComplyraApi {
       session,
       assignmentSiteIds,
       assignedIndividualIds,
+      houseStaffIds: houseStaffIdsBySite(sites.map((site) => site.id), houseStaff.memberships, houseStaff.assignments, todayIso()),
       sites: sites.map((site, i) => ({
         id: site.id,
         name: site.name,
@@ -4356,6 +4447,8 @@ export class HostedApi implements ComplyraApi {
             individualId: individual.id,
             uploadedAt: version.createdAt ?? null,
             hasFile: Boolean(version.storagePath),
+            kind: document.kind,
+            ...planExpiry(version, document.kind, individualProfiles.get(individual.id)),
           } satisfies Plan,
         ];
       }),
@@ -4620,15 +4713,19 @@ export class HostedApi implements ComplyraApi {
       .eq("id", input.individualId)
       .single();
     throwIf(personError, "Individual not found.");
-    const title = input.title || `${individual!.full_name} · PCSP 2026`;
+    const filed = filedDocumentAs(input, individual!.full_name);
+    const title = filed.title;
+    const kind = hostedDocumentKind(filed.kind);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let documentId: string;
     const { data: existing } = await this.client
       .from("documents")
-      .select("id")
+      .select("id, title, kind")
       .eq("individual_id", individual!.id)
       .eq("title", title)
       .maybeSingle();
     if (existing?.id) {
+      assertSameKind(existing as Pick<DocumentRecord, "title" | "kind">, kind);
       documentId = existing.id;
     } else {
       const { data: created, error: createError } = await this.client
@@ -4637,7 +4734,7 @@ export class HostedApi implements ComplyraApi {
           agency_id: session.agencyId,
           individual_id: individual!.id,
           title,
-          kind: input.kind ?? "pcsp",
+          kind,
         })
         .select("id")
         .single();
@@ -5309,6 +5406,7 @@ export class HostedApi implements ComplyraApi {
           staffUserId: String(row.staff_user_id ?? ""),
           staffName: String(row.staff_name ?? ""),
           hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+          aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
           createdAt: String(row.created_at ?? ""),
           updatedAt: String(row.updated_at ?? ""),
           deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -5802,28 +5900,34 @@ export class HostedApi implements ComplyraApi {
         endTime,
         shift,
       });
-      const { data, error } = await this.client
-        .from("shift_notes")
-        .insert({
-          agency_id: session.agencyId,
-          individual_id: input.individualId,
-          program_id: program.id,
-          note_date: input.noteDate,
-          shift,
-          hr_shift_id: hrShiftId,
-          begin_time: beginTime,
-          end_time: endTime,
-          location,
-          staff_title: staffTitle,
-          waiver_service: waiverService,
-          signature_data_url: signatureDataUrl,
-          summary,
-          time_spent_minutes: timeSpent,
-          staff_user_id: session.userId,
-          staff_name: session.fullName,
-        })
-        .select("id")
-        .single();
+      const noteRow = {
+        agency_id: session.agencyId,
+        individual_id: input.individualId,
+        program_id: program.id,
+        note_date: input.noteDate,
+        shift,
+        hr_shift_id: hrShiftId,
+        begin_time: beginTime,
+        end_time: endTime,
+        location,
+        staff_title: staffTitle,
+        waiver_service: waiverService,
+        signature_data_url: signatureDataUrl,
+        summary,
+        time_spent_minutes: timeSpent,
+        staff_user_id: session.userId,
+        staff_name: session.fullName,
+      };
+      const insertNote = (row: Record<string, unknown>) =>
+        this.client.from("shift_notes").insert(row).select("id").single();
+      let { data, error } = await insertNote(
+        input.aiDraftId ? { ...noteRow, ai_draft_id: input.aiDraftId } : noteRow,
+      );
+      // AI Phase 2 deploy order: an app ahead of its migration has no
+      // ai_draft_id column yet. The note itself must still save.
+      if (error && input.aiDraftId && aiDraftColumnMissing(error)) {
+        ({ data, error } = await insertNote(noteRow));
+      }
       throwIf(error, "Could not save the shift note.");
       noteId = String((data as { id: string }).id);
     }
@@ -6176,6 +6280,7 @@ export class HostedApi implements ComplyraApi {
       staffUserId: String(row.staff_user_id ?? ""),
       staffName: String(row.staff_name ?? ""),
       hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+      aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
       createdAt: String(row.created_at ?? ""),
       updatedAt: String(row.updated_at ?? ""),
       deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -6923,6 +7028,21 @@ export class HostedApi implements ComplyraApi {
       p_variance_reason: input.varianceReason?.trim() ? input.varianceReason.trim() : null,
     });
     throwIf(saveError, "Could not record the medication count.");
+  }
+
+  async markMedCountUnknown(input: { medicationId: string; reason: string }) {
+    const { session, med } = await this.p6medicationOrThrow(input.medicationId);
+    if (!canRecordDelivery(session.roleKey)) {
+      throw new Error("House manager, RN, or PM marks a medication count unknown.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Say why the count is unknown.");
+    // The database checks the role and reason again, and writes the audit row.
+    const { error } = await this.client.rpc("mark_medication_count_unknown", {
+      p_medication_id: med.id,
+      p_reason: reason,
+    });
+    throwIf(error, "Could not mark the count unknown.");
   }
 
   async logPrnDose(
@@ -12983,6 +13103,8 @@ export class HostedApi implements ComplyraApi {
       fileName: (row.file_name as string) ?? null,
       enteredBy: row.entered_by as string,
       createdAt: row.created_at as string,
+      requirementId: (row.requirement_id as string) ?? null,
+      issuer: (row.issuer as string) ?? null,
     };
   }
 
@@ -13131,7 +13253,8 @@ export class HostedApi implements ComplyraApi {
     this.requireCertificateWrite(session);
     const row = await this.fetchCertificateRow(session, id);
     const cert = this.mapCertificate(row);
-    if (cert.filePath) {
+    // A file the staff member sent stays with their submission.
+    if (cert.filePath && !isSubmissionPath(cert.filePath)) {
       await this.client.storage.from("staff-certificates").remove([cert.filePath]);
     }
     const { error } = await this.client.from("staff_certificates").delete().eq("id", id);
@@ -13181,6 +13304,139 @@ export class HostedApi implements ComplyraApi {
       .createSignedUrl(cert.filePath, 300);
     throwIf(error, "Could not open the certificate file.");
     return data!.signedUrl;
+  }
+
+  // Staff-sent certificates (20261224150000). Both writes are one database
+  // call each: the record, its audit entry and its notices land together.
+  private mapSubmission(row: Record<string, unknown>): CertificateSubmission {
+    const text = (key: string) => (row[key] == null ? null : String(row[key]));
+    const day = (key: string) => text(key)?.slice(0, 10) ?? null;
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      staffName: (row.staff as { full_name?: string } | null)?.full_name ?? "Unknown staff",
+      status: row.status as CertificateSubmission["status"],
+      certName: String(row.cert_name),
+      requirementId: text("requirement_id"),
+      typeLabel: text("type_label"),
+      issuedOn: day("issued_on") ?? "",
+      expiresOn: day("expires_on"),
+      issuer: text("issuer"),
+      filePath: String(row.storage_path),
+      fileName: String(row.file_name),
+      fileSha256: String(row.file_sha256),
+      sameFileAsOther: row.same_file_as_other === true,
+      submittedAt: String(row.submitted_at),
+      decidedBy: text("decided_by"),
+      decidedAt: text("decided_at"),
+      decisionReason: text("decision_reason"),
+      certificateId: text("certificate_id"),
+    };
+  }
+
+  private submissionRows() {
+    return this.client
+      .from("staff_certificate_submissions")
+      .select("*, staff:profiles!staff_certificate_submissions_user_id_agency_id_fkey(full_name)");
+  }
+
+  async submitCertificate(input: SubmitCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "hub.access");
+    validateSubmission(input, centralTodayIso());
+    const id = crypto.randomUUID();
+    const path = submissionPath(session.agencyId, session.userId, id, input.file.name);
+    const sha = await fileSha256(await input.file.arrayBuffer());
+    const files = this.client.storage.from("staff-certificates");
+    const { error: uploadError } = await files.upload(path, input.file, {
+      contentType: input.file.type || "application/pdf",
+      upsert: false,
+    });
+    if (uploadError) throw new Error("Could not send the file. Check your connection and try again.");
+    const { error } = await this.client.rpc("submit_staff_certificate", {
+      p_id: id,
+      p_agency_id: session.agencyId,
+      p_cert_name: input.certName.trim(),
+      p_issued_on: input.issuedOn,
+      p_expires_on: input.expiresOn,
+      p_issuer: input.issuer,
+      p_requirement_id: input.requirementId,
+      p_type_label: input.typeLabel,
+      p_storage_path: path,
+      p_file_name: input.file.name.slice(-255),
+      p_file_sha256: sha,
+    });
+    if (error) {
+      // Refused (e.g. already sent). The database lets the sender remove only
+      // a file that never became a submission.
+      await files.remove([path]).catch(() => undefined);
+      throwIf(error, "Could not send the certificate.");
+    }
+  }
+
+  async listMyCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.submissionRows()
+      .eq("agency_id", session.agencyId)
+      .eq("user_id", session.userId)
+      .order("submitted_at", { ascending: false });
+    throwIf(error, "Could not load the certificates you sent.");
+    return (data ?? []).map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async listCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    const [waiting, decided] = await Promise.all([
+      this.submissionRows().eq("agency_id", session.agencyId).eq("status", "pending")
+        .order("submitted_at", { ascending: true }),
+      this.submissionRows().eq("agency_id", session.agencyId).neq("status", "pending")
+        .order("decided_at", { ascending: false }).limit(30),
+    ]);
+    throwIf(waiting.error ?? decided.error, "Could not load certificates to review.");
+    return [...(waiting.data ?? []), ...(decided.data ?? [])]
+      .map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async decideCertificateSubmission(input: DecideCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    validateDecision(input, centralTodayIso());
+    const { error } = await this.client.rpc("decide_staff_certificate", input.approve
+      ? {
+          p_id: input.submissionId,
+          p_approve: true,
+          p_cert_name: input.certName.trim(),
+          p_issued_on: input.issuedOn,
+          p_expires_on: input.expiresOn,
+          p_issuer: input.issuer,
+          p_requirement_id: input.requirementId,
+          p_replace_id: input.replaceCertificateId,
+        }
+      : { p_id: input.submissionId, p_approve: false, p_reason: input.reason.trim() });
+    throwIf(error, "Could not save your decision.");
+    notifyReadinessChanged();
+  }
+
+  async certificateSubmissionFile(id: string): Promise<CertificateFile> {
+    await this.requireSession();
+    const { data: row, error } = await this.client
+      .from("staff_certificate_submissions")
+      .select("storage_path, file_name")
+      .eq("id", id)
+      .maybeSingle();
+    throwIf(error, "Could not open the certificate file.");
+    if (!row) throw new Error("You do not have permission to do that.");
+    const file = row as { storage_path: string; file_name: string };
+    // Downloaded with the caller's own session: no shareable link is made.
+    const { data, error: fileError } = await this.client.storage.from("staff-certificates").download(file.storage_path);
+    if (fileError || !data) throw new Error("Could not open the certificate file.");
+    return {
+      bytes: new Uint8Array(await data.arrayBuffer()),
+      contentType: data.type || "application/pdf",
+      fileName: file.file_name,
+    };
   }
   // ===== AUDIT-READINESS HOSTED (corrective actions) =====
   // AUDIT-READINESS: corrective-action workflow (HostedApi, Supabase).
@@ -13843,6 +14099,9 @@ export class HostedApi implements ComplyraApi {
     if (!canDecideGerReport(report, session)) {
       throw new Error("Only a submitted report can be reviewed.");
     }
+    // The database refuses these too; this only saves the round trip.
+    const refusal = gerDecisionRefusal(report, session, decision, note ?? "");
+    if (refusal) throw new Error(refusal);
     const now = new Date().toISOString();
     const { data, error } = await this.client
       .from("ger_reports")
@@ -13876,6 +14135,9 @@ export class HostedApi implements ComplyraApi {
     const report = await this.fetchGerReportRow(session, id);
     if (report.status !== "submitted" && report.status !== "approved") {
       throw new Error("Follow-up starts once a report is submitted.");
+    }
+    if (isGerReporter(report, session) && (patch.resolutionStatus ?? report.resolutionStatus) === "resolved") {
+      throw new Error(GER_OWN_REPORT.close);
     }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
@@ -13917,6 +14179,80 @@ export class HostedApi implements ComplyraApi {
       updated.id,
     );
     return updated;
+  }
+
+  // T791: the database opens, closes and escalates these; the app reads them
+  // and sends a reason. An app ahead of its migration has no table yet.
+  async listFallPrompts(): Promise<FallPrompt[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client
+      .from("fall_report_prompts")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("status", "open")
+      .order("due_at", { ascending: true });
+    if (fallPromptTableMissing(error)) return [];
+    throwIf(error, "Could not check for falls that need an event report.");
+    return (data ?? []).map((row) => fallPromptFromRow(row as Record<string, unknown>));
+  }
+
+  async getFallPrompt(id: string): Promise<FallPrompt | null> {
+    await this.requireSession();
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const { data, error } = await this.client.from("fall_report_prompts").select("*").eq("id", id).maybeSingle();
+    if (fallPromptTableMissing(error)) return null;
+    throwIf(error, "Could not load this reminder.");
+    return data ? fallPromptFromRow(data as Record<string, unknown>) : null;
+  }
+
+  async dismissFallPrompt(id: string, reason: string): Promise<void> {
+    await this.requireSession();
+    const { error } = await this.client.rpc("dismiss_fall_prompt", { p_prompt_id: id, p_reason: reason });
+    if (error) throw new Error(error.message || "Could not close this reminder.");
+  }
+
+  // T777: the database holds the rules, the record and the notices
+  // (20261224170000); its plain refusals are passed through as written.
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("ger_handoff", { p_ger_id: id });
+    throwIf(error, "Could not load who was told about this report.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]> {
+    await this.requireSession();
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.rpc("ger_overdue_notices", { p_ger_ids: ids });
+    throwIf(error, "Could not load who was told about overdue reports.");
+    return gerOverdueNoticesFromRows(data);
+  }
+
+  async notifyGerOverdue(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("notify_ger_overdue", { p_ger_id: id });
+    throwIf(error, "Could not send the overdue notices.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("admission_owner", { p_individual_id: individualId });
+    throwIf(error, "Could not load the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = await this.requireSession();
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    const { data, error } = await this.client.rpc("set_admission_owner", {
+      p_individual_id: individualId,
+      p_owner_user_id: ownerUserId,
+    });
+    throwIf(error, "Could not save the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
   }
 
   async deleteGerReport(id: string): Promise<void> {
@@ -15125,9 +15461,10 @@ export class HostedApi implements ComplyraApi {
     ).map((row) => mapMedicationDelivery(row));
     // Delivery rows store only the recorder's user id; resolve display
     // names from profiles so count history never prints a raw id.
-    const recorderNames = await this.lifeEventNames(
-      rawDeliveries.map((row) => row.recordedBy),
-    );
+    const recorderNames = await this.lifeEventNames([
+      ...rawDeliveries.map((row) => row.recordedBy),
+      ...meds.flatMap((med) => (med.countUnknownBy ? [med.countUnknownBy] : [])),
+    ]);
     const deliveries = rawDeliveries.map((row) => ({
       ...row,
       recordedByName: recorderNames.get(row.recordedBy) ?? null,
@@ -15163,7 +15500,10 @@ export class HostedApi implements ComplyraApi {
     return meds
       .map((med) =>
         projectMedInventory({
-          med,
+          med: {
+            ...med,
+            countUnknownByName: recorderNames.get(med.countUnknownBy ?? "") ?? null,
+          },
           inventory: invByMed.get(med.id) ?? null,
           deliveries: deliveries.filter((row) => row.medicationId === med.id),
           prnDoses: prnByMed.get(med.id) ?? [],
@@ -15191,6 +15531,44 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Individual not found.");
     }
     return this.p6inventoryViews(session, individualId, todayIso());
+  }
+
+  // ===== Controlled medication count at shift change =====
+  /** The rules and both signatures are enforced by the database functions. */
+  private async controlledCountRpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc(name, args);
+    if (isMissingRpc(error)) throw new Error("The controlled count is not available yet. Ask your administrator.");
+    if ((error as { hint?: string } | null)?.hint === "reauth_required") throw new ReauthRequiredError(error!.message);
+    if (error?.hint === "explanation_required") {
+      throw new CountUnexplainedError(error.message, JSON.parse(error.details) as string[]);
+    }
+    throwIf(error, "The controlled count is unavailable.");
+    return data as T;
+  }
+
+  getControlledCount(siteId: string) {
+    return this.controlledCountRpc<ControlledCountView>("controlled_med_count_status", { p_site_id: siteId });
+  }
+
+  async submitControlledCount(input: SubmitControlledCountInput): Promise<void> {
+    await this.controlledCountRpc("submit_controlled_med_count", {
+      p_site_id: input.siteId, p_count_date: input.countDate, p_shift_block: input.shiftBlock, p_lines: input.lines,
+    });
+  }
+
+  async signControlledCount(countId: string): Promise<void> {
+    await this.controlledCountRpc("sign_controlled_med_count", { p_count_id: countId });
+  }
+
+  async resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void> {
+    await this.controlledCountRpc("resolve_controlled_med_discrepancy", { p_line_id: lineId, p_finding: finding });
+  }
+
+  async setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void> {
+    await this.controlledCountRpc("set_medication_controlled", {
+      p_medication_id: medicationId, p_controlled: controlled, p_reason: reason?.trim() || null,
+    });
   }
 
   async getMedicationSupplyStatus(
@@ -15258,6 +15636,7 @@ export class HostedApi implements ComplyraApi {
     if (!canRecordDelivery(session.roleKey)) {
       throw new Error("House manager, RN, or PM adjusts medication inventory.");
     }
+    if (med.countUnknownAt) throw new Error(CORRECT_UNKNOWN_COUNT_MESSAGE);
     const reason = input.reason.trim();
     if (!reason) throw new Error("Give a reason for the count correction.");
     if (!Number.isFinite(input.quantityDelta) || input.quantityDelta === 0) {
@@ -15719,8 +16098,14 @@ export class HostedApi implements ComplyraApi {
       });
     }
 
+    // A failed read is reported, never taken for "nothing is due".
+    const controlledCount = canSeeControlledCounts(session.roleKey)
+      ? await this.getControlledCount(siteId).then((view) => controlledCountDueItems(view), () => null)
+      : [];
+
     return {
-      items: buildSiteDueItems(shiftNoteItems, medItems),
+      items: buildSiteDueItems(shiftNoteItems, medItems, controlledCount ?? []),
+      controlledCountUnavailable: controlledCount === null,
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
       // T558: see LocalApi — only a never-scheduled house names its staff.
@@ -19538,6 +19923,64 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async operatorSetAgencyNoteDrafting(input: OperatorNoteDraftingInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { error } = await this.client.rpc("operator_set_agency_note_drafting", {
+      p_agency_id: input.agencyId,
+      p_enabled: input.enabled,
+      p_monthly_cap_cents: Math.round(input.monthlyCapCents),
+    });
+    throwIf(error, "Could not save the agency's note drafting settings.");
+  }
+
+  async operatorSetDraftingModel(model: string): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const valid = validateAiModel(model);
+    if (!valid) throw new Error("Enter the drafting model.");
+    const { error } = await this.client.rpc("operator_set_drafting_model", { p_model: valid });
+    throwIf(error, "Could not save the drafting model.");
+  }
+
+  async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
+    const { data, error } = await this.client.rpc("ai_note_drafting_status", { p_agency_id: session.agencyId });
+    // A database without this migration simply has drafting off. Any other
+    // failure is reported as one: "off" would be a wrong answer about the agency.
+    if (isMissingRpc(error)) return { enabled: false, capReached: false };
+    throwIf(error, "Could not check AI drafting.");
+    if (!data) throw new Error("Could not check AI drafting.");
+    const row = data as { enabled?: unknown; cap_reached?: unknown };
+    return { enabled: row.enabled === true, capReached: row.cap_reached === true };
+  }
+
+  async draftShiftNote(input: DraftShiftNoteInput): Promise<ShiftNoteDraft> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) throw new Error(AI_DRAFT_MESSAGES.notAllowed);
+    const result = await invokeEdgeFunction<{ ok?: boolean; draft?: ShiftNoteDraft }>(this.client, "draft-shift-note", {
+      individual_id: input.individualId,
+      program_id: input.programId,
+      input_text: input.inputText,
+      input_mode: input.inputMode,
+    });
+    if (!result?.draft) throw new Error(AI_DRAFT_MESSAGES.failed);
+    return result.draft;
+  }
+
+  async checkNoteNames(input: NoteNameCheckInput): Promise<NameRole[]> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return [];
+    const result = await invokeEdgeFunction<{ ok?: boolean; roles?: NameRole[] }>(this.client, "draft-shift-note", {
+      action: "name_check",
+      individual_id: input.individualId,
+      program_id: input.programId,
+      text: input.text.slice(0, 8000),
+    });
+    return Array.isArray(result?.roles) ? result.roles : [];
+  }
+
   async setAgencyAiSettings(input: {
     enabled: boolean;
     model: string;
@@ -19971,10 +20414,12 @@ async function signInErrorMessage(error: unknown): Promise<string> {
       if (body.code === "not_recognized" && body.error?.startsWith(LOGIN_FAILED_MESSAGE)) {
         return body.error;
       }
+      if (body.code === "not_recognized" || body.code === "invalid_input") return LOGIN_FAILED_MESSAGE;
     } catch {
-      /* fall through to the generic message */
+      /* fall through to the retry message */
     }
-    return LOGIN_FAILED_MESSAGE;
   }
+  // Anything else did not come from the function: the platform answers for it
+  // when it cannot start (BOOT_ERROR). That says nothing about the password.
   return LOGIN_RETRY_MESSAGE;
 }

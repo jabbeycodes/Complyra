@@ -101,3 +101,12 @@ jobs:
       - run: npm run test:db
       - run: npm run seed:local
       - run: npm run test:hosted
+      # The edge runtime and Auth keep the reason a function call failed; the
+      # test output only has the answer the client saw.
+      - name: Show edge function and Auth logs
+        if: failure()
+        run: |
+          for service in edge_runtime auth; do
+            echo "== $service"
+            docker logs --tail 200 "$(docker ps -aq --filter "name=supabase_${service}_" | head -1)" 2>&1 || true
+          done
