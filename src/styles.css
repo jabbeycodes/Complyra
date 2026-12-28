@@ -10250,7 +10250,8 @@ html:has(.app-shell.mobile-context) {
 .intake-chip {
   font-size: 0.85rem;
   padding: 3px 10px;
-  border-radius: 999px;
+  /* Still a pill on one line; a wrapped line keeps clear of the corners. */
+  border-radius: 16px;
   border: 1px solid var(--color-line);
 }
 .intake-chip.action {
