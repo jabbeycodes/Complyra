@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import { Check, Download, Printer } from "lucide-react";
 import { Badge, formatDate } from "../components";
 import { useData } from "../data/DataProvider";
@@ -13,9 +14,14 @@ import {
 } from "./signatures/documentPayloads";
 
 function formatTrainingSignError(message: string): string {
-  return message === "Unknown document."
-    ? "This training checklist could not be signed. Refresh the page and reopen the checklist. If the problem continues, contact your agency administrator."
-    : message;
+  if (message === "Unknown document.") {
+    return "The signing service did not recognize this training checklist. Refresh the page and reopen the checklist.";
+  }
+  if (message && message !== "The signature service returned an unexpected response." &&
+    message !== "Edge Function returned a non-2xx status code") {
+    return message;
+  }
+  return "This training checklist could not be signed. Refresh the page and reopen the checklist. If the problem continues, contact your agency administrator.";
 }
 
 export default function TrainingSignCard({
@@ -73,7 +79,7 @@ export default function TrainingSignCard({
         House manager countersigns after you.
       </p>
       <p>
-        {row.checklist.staffName} · {done}/{total} items checked
+        {plainText(row.checklist.staffName)} · {done}/{total} items checked
         {row.checklist.staffSignedAt
           ? ` · Staff signed ${formatDate(row.checklist.staffSignedAt)}`
           : ""}
@@ -114,7 +120,7 @@ export default function TrainingSignCard({
         documentId={documentId}
         fieldName="staff_sign"
         label="Staff signature"
-        documentTitle={`Training checklist — ${row.checklist.staffName}`}
+        documentTitle={`Training checklist — ${plainText(row.checklist.staffName)}`}
         getDocumentPayload={buildPayload}
         formatSignError={formatTrainingSignError}
         canAct={canSignStaff && readyToSign}
@@ -141,11 +147,13 @@ export default function TrainingSignCard({
         actionLabel="Countersign as {name}"
         getDocumentPayload={buildPayload}
         formatSignError={formatTrainingSignError}
-        canAct={canSignHm && !ownChecklist}
+        canAct={canSignHm && !ownChecklist && Boolean(row.checklist.staffSignedAt)}
         cantActReason={
           ownChecklist
             ? "You can't countersign your own checklist."
-            : "Not countersigned yet."
+            : canSignHm && !row.checklist.staffSignedAt
+              ? "The staff member must sign before the house manager can countersign."
+              : "Not countersigned yet."
         }
         legacySigned={
           row.checklist.hmSignedAt

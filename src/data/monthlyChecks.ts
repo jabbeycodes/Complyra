@@ -1,5 +1,6 @@
 import type { IndividualRecord, SiteRecord } from "./types";
 import type { ObligationItem } from "./planStack";
+import { isDischarged } from "./individualDischarge";
 
 export const MONTHLY_DUE_DAY = 7;
 export const MONTHLY_DUE_DAY_MIN = 1;
@@ -339,8 +340,12 @@ export function ensureMonthlyCycles(
   today: string,
 ) {
   const key = monthKeyFrom(today);
-  syncEquipmentFromPlans(db);
-  for (const item of db.adaptiveEquipment.filter((row) => row.active)) {
+  // T456: a discharged person's chart is read-only. The monthly setup adds no
+  // equipment and no month logs for them (the database refuses the first and
+  // nothing would ever close the second).
+  const discharged = new Set(db.individuals.filter((person) => isDischarged(person)).map((person) => person.id));
+  syncEquipmentFromPlans(db, discharged);
+  for (const item of db.adaptiveEquipment.filter((row) => row.active && !discharged.has(row.individualId))) {
     if (
       !db.equipmentMonthLogs.some(
         (log) => log.equipmentId === item.id && log.monthKey === key,
@@ -400,9 +405,11 @@ export function ensureMonthlyCycles(
 
 function syncEquipmentFromPlans(
   db: MonthlyCollections & { obligations?: ObligationItem[] },
+  discharged: ReadonlySet<string> = new Set(),
 ) {
   for (const item of db.obligations ?? []) {
     if (!isAdaptiveEquipmentObligation(item)) continue;
+    if (discharged.has(item.individualId)) continue;
     const existing = db.adaptiveEquipment.filter(
       (row) => row.individualId === item.individualId && row.active,
     );

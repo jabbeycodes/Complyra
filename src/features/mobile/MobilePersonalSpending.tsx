@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
@@ -565,7 +566,7 @@ export default function MobilePersonalSpending({
                 <p className="ps-close-note">
                   <strong>{monthLabel(month)} is closed and signed</strong>{" "}
                   by {close.printedName} on{" "}
-                  {formatDate(close.signedAt.slice(0, 10))}. Closing balance
+                  {formatDate(close.signedAt)}. Closing balance
                   at sign-off: {formatCents(close.closingBalanceCents)}.{" "}
                   {signoffSummary(close, individualName)}
                   {postCloseCount > 0 &&
@@ -737,7 +738,7 @@ export default function MobilePersonalSpending({
                 <div className="ps-section">
                   <h3>Close {monthLabel(month)}</h3>
                   <p className="stack-help">
-                    Closing signs the month off as {session.fullName}, with{" "}
+                    Closing signs the month off as {plainText(session.fullName)}, with{" "}
                     {individualName}&rsquo;s sign-off recorded alongside.
                     After closing, only managers can record or void entries
                     in this month, and what they write is marked as a
@@ -749,7 +750,7 @@ export default function MobilePersonalSpending({
                       <input
                         type="text"
                         value={signature}
-                        placeholder={session.fullName}
+                        placeholder={plainText(session.fullName)}
                         onChange={(e) => setSignature(e.target.value)}
                       />
                     </label>
@@ -1002,7 +1003,7 @@ export default function MobilePersonalSpending({
                 <br />
                 Signature: {close.signatureText}
                 <br />
-                Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                Date signed: {formatDate(close.signedAt)}
               </p>
               {close.individualSignoff === "individual_signed" ? (
                 <p>
@@ -1010,7 +1011,7 @@ export default function MobilePersonalSpending({
                   <br />
                   Sign-off: the Individual signed this statement.
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               ) : (
                 <p>
@@ -1021,7 +1022,7 @@ export default function MobilePersonalSpending({
                   <br />
                   Signature: {close.secondStaffSignatureText ?? ""}
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               )}
             </>

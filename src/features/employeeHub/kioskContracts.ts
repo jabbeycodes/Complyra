@@ -3,12 +3,16 @@
  *
  * Consumes Worker 3's EXACT store method names off HrStore —
  * `listKioskTokens`, `generateKioskToken`, `revokeKioskToken`,
- * `rotateKioskToken`, `issueClockCredential`, `resetClockPin`,
- * `listClockCredentials`, `unlockCredential`, `listOpenPunches`,
+ * `rotateKioskToken`, `listOpenPunches`,
  * `listMissedPunchReports`, `reportMissedPunch`, `decideMissedPunchReport`,
  * `getPunchRules`, `savePunchRules` — and presents them in the
  * migration-correct shapes (Worker 1's hr.ts types, which match the
  * `20260916140000_hr_kiosk_timeclock` migration).
+ *
+ * T262: the PIN credential methods (issueClockCredential / resetClockPin /
+ * listClockCredentials / unlockCredential) are gone — the kiosk credential
+ * is derived (employee number + SSN last 4) and HR manages the last 4 in
+ * ClockSignInCard, straight off the HrStore.
  *
  * KNOWN MISMATCH (flagged for the coordinator / Worker 3, 2026-09-16):
  * Worker 3's hrStore.ts types and mappers do NOT match the migration:
@@ -36,8 +40,8 @@
  * `isKioskStoreAvailable(store)` first and render a setup note instead.
  */
 
+import { agencyDay } from "../../data/agencyDay";
 import type {
-  HrClockCredential,
   HrKioskToken,
   HrMissedPunchReport,
   HrPunch,
@@ -49,7 +53,6 @@ import type { HrStore, RemotePunchGrant } from "../../data/hrStore";
 /* ------------------------- re-exported UI types -------------------------- */
 
 export type {
-  HrClockCredential as ClockCredential,
   HrKioskToken as KioskToken,
   HrMissedPunchReport as MissedPunchReport,
   HrPunchRules as PunchRules,
@@ -74,14 +77,6 @@ export interface KioskStore {
   ): Promise<{ token: HrKioskToken; rawToken: string }>;
   revokeKioskToken(id: string): Promise<void>;
   rotateKioskToken(id: string): Promise<{ token: HrKioskToken; rawToken: string }>;
-  issueClockCredential(
-    staffId: string,
-    employeeIdNumber: string,
-    pin: string,
-  ): Promise<HrClockCredential>;
-  resetClockPin(staffId: string, newPin: string): Promise<HrClockCredential>;
-  listClockCredentials(): Promise<HrClockCredential[]>;
-  unlockCredential(staffId: string): Promise<HrClockCredential>;
   listOpenPunches(siteId: string): Promise<HrPunch[]>;
   listMissedPunchReports(scope?: {
     staffId?: string;
@@ -113,10 +108,6 @@ const KIOSK_METHODS = [
   "generateKioskToken",
   "revokeKioskToken",
   "rotateKioskToken",
-  "issueClockCredential",
-  "resetClockPin",
-  "listClockCredentials",
-  "unlockCredential",
   "listOpenPunches",
   "listMissedPunchReports",
   "reportMissedPunch",
@@ -152,11 +143,6 @@ const str = (v: unknown, fallback = ""): string =>
 const strOrNull = (v: unknown): string | null =>
   v == null ? null : String(v);
 
-/** YYYY-MM-DD of an ISO instant (or a date string passed through). */
-function dayOf(iso: string): string {
-  return iso.length >= 10 ? iso.slice(0, 10) : iso;
-}
-
 /** Worker 3's KioskToken shape, Worker 1's HrKioskToken shape, or raw rows. */
 function mapKioskToken(t: unknown): HrKioskToken {
   const r = t as AnyRecord;
@@ -182,20 +168,6 @@ function mapTokenResult(t: unknown): { token: HrKioskToken; rawToken: string } {
   };
 }
 
-/** Worker 3's ClockCredential shape, Worker 1's HrClockCredential, raw rows. */
-function mapCredential(c: unknown): HrClockCredential {
-  const r = c as AnyRecord;
-  return {
-    staffId: str(r.staffId ?? r.staff_id),
-    agencyId: str(r.agencyId ?? r.agency_id),
-    employeeIdNumber: str(r.employeeIdNumber ?? r.employee_id_number),
-    failedAttempts: num(r.failedAttempts ?? r.failed_attempts, 0),
-    lockedUntil: strOrNull(r.lockedUntil ?? r.locked_until),
-    pinUpdatedAt: strOrNull(r.pinUpdatedAt ?? r.pin_updated_at ?? r.pinSetAt),
-    updatedBy: strOrNull(r.updatedBy ?? r.updated_by),
-  };
-}
-
 /** Worker 3's MissedPunchReport shape, Worker 1's HrMissedPunchReport, rows. */
 function mapMissedReport(r0: unknown): HrMissedPunchReport {
   const r = r0 as AnyRecord;
@@ -206,7 +178,7 @@ function mapMissedReport(r0: unknown): HrMissedPunchReport {
     agencyId: str(r.agencyId ?? r.agency_id),
     staffId: str(r.staffId ?? r.staff_id),
     siteId: strOrNull(r.siteId ?? r.site_id),
-    workDate: str(r.workDate ?? r.work_date ?? (missedAt ? dayOf(missedAt) : "")),
+    workDate: str(r.workDate ?? r.work_date ?? (missedAt ? agencyDay(missedAt) : "")),
     claimedInAt:
       strOrNull(r.claimedInAt ?? r.claimed_in_at) ??
       (kind === "in" ? missedAt : null),
@@ -319,14 +291,6 @@ export function adaptKioskStore(store: HrStore): KioskStore {
       call("revokeKioskToken")(id).then(() => undefined),
     rotateKioskToken: async (id: string) =>
       mapTokenResult(await call("rotateKioskToken")(id)),
-    issueClockCredential: async (staffId: string, employeeIdNumber: string, pin: string) =>
-      mapCredential(await call("issueClockCredential")(staffId, employeeIdNumber, pin)),
-    resetClockPin: async (staffId: string, newPin: string) =>
-      mapCredential(await call("resetClockPin")(staffId, newPin)),
-    listClockCredentials: async () =>
-      (await asArray(call("listClockCredentials")())).map(mapCredential),
-    unlockCredential: async (staffId: string) =>
-      mapCredential(await call("unlockCredential")(staffId)),
     listOpenPunches: async (siteId: string) =>
       (await asArray(call("listOpenPunches")(siteId))) as HrPunch[],
     listMissedPunchReports: async (scope?: {

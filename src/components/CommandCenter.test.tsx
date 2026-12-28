@@ -197,6 +197,17 @@ describe("CommandCenterView", () => {
     assert.ok(/Compliant|At risk|Non-compliant/.test(html), "band label text");
   });
 
+  it("draws the agency score as the shared donut with a counted legend", () => {
+    const html = render();
+    const card = html.slice(html.indexOf("cc-score-card"), html.indexOf("View score source records"));
+    const score = /aria-label="Agency score (\d+) of 100 status mix/.exec(card)?.[1];
+    assert.ok(score, "the donut names the score");
+    assert.ok(card.includes(`class="status-mix-total">${score}<`), "the centre figure is the same score");
+    for (const label of ["In place", "Due or in progress", "Overdue or missing"]) {
+      assert.match(card, new RegExp(`meter-mark[^>]*>.*?</i><span>${label}</span><strong>\\d+</strong>`), label);
+    }
+  });
+
   it("renders the DMH regulatory caveat verbatim", () => {
     const html = render();
     assert.ok(
@@ -345,6 +356,10 @@ describe("CommandCenterView", () => {
     assert.ok(
       !html.includes("Testoprofen — out of stock"),
       "no out-of-stock claim for a never-counted med",
+    );
+    assert.ok(
+      html.includes("Testoprofen — needs a count (Alex Doe · Cedar House)"),
+      "it is listed as needing a count instead of being left out",
     );
     assert.ok(
       html.includes("Placebocet — out of stock (Alex Doe · Cedar House)"),

@@ -10,7 +10,7 @@
  *  - Lateness: the agency rules catalog's accountability "Late clock-in
  *    after" rule sets the POINTS a late clock-in costs, while the
  *    Punch/Clock rules (hr_punch_rules, "Clock settings") govern the
- *    clock itself — rounding, grace minutes, auto-clock-out.
+ *    clock itself — rounding, grace minutes, the still-clocked-in alert.
  *
  * The strings below are shown at each side of each pair so an
  * administrator can tell which system owns what. The systems stay
@@ -24,7 +24,7 @@ export const RULES_OVERTIME_OWNERSHIP =
 
 /** Agency rules panel, "Accountability" category. */
 export const RULES_ACCOUNTABILITY_OWNERSHIP =
-  "The late clock-in rule here is an accountability rule: it sets the points a late clock-in costs. The grace the time clock itself allows around a punch — rounding, grace minutes, and auto-clock-out — is set separately in Employee Hub → Payroll → Clock settings. The two are independent: changing one does not change the other.";
+  "The late clock-in rule here is an accountability rule: it sets the points a late clock-in costs. The grace the time clock itself allows around a punch — rounding, grace minutes, and the still-clocked-in alert — is set separately in Employee Hub → Payroll → Clock settings. The two are independent: changing one does not change the other.";
 
 /** Employee Hub Payroll tab, Pay settings section (pay overtime rules). */
 export const PAYROLL_OVERTIME_OWNERSHIP =
@@ -32,4 +32,4 @@ export const PAYROLL_OVERTIME_OWNERSHIP =
 
 /** Employee Hub Payroll tab, Clock settings (Punch/Clock rules). */
 export const PUNCH_RULES_OWNERSHIP =
-  "These settings govern the clock itself: rounding, grace, and auto-clock-out. The points a late clock-in costs are an accountability rule, set separately in Settings → Agency rules (Accountability). The two are independent: changing one does not change the other.";
+  "These settings govern the clock itself: rounding, grace, and the still-clocked-in alert. The points a late clock-in costs are an accountability rule, set separately in Settings → Agency rules (Accountability). The two are independent: changing one does not change the other.";

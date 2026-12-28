@@ -194,17 +194,23 @@ test("tile order is daily-driver order, ISP data first, no medications tile", ()
       "ispData",
       "health",
       "quickLog",
+      "eventReports",
       "messages",
       "scheduling",
       "timeClock",
       "myHub",
       "myTasks",
       "individuals",
+      "staff",
       "appointments",
       "checklists",
       "houseCard",
       "reports",
+      "documents",
+      "binderBoard",
       "qaReview",
+      "pcspReviews",
+      "signatureSheets",
     ],
   );
   for (const tile of tiles) {
@@ -270,4 +276,43 @@ test("phase 4b tiles follow their desktop gates exactly", () => {
   );
   assert.ok(withPages.includes("reports"));
   assert.ok(withPages.includes("qaReview"));
+});
+
+test("T718: Staff has a door on the phone exactly when the Staff page opens", () => {
+  assert.ok(ids(ctx({ roleKey: "program_manager", canPage: (page) => page === "Staff" })).includes("staff"));
+  assert.ok(!ids(ctx({ roleKey: "program_manager", canPage: (page) => page !== "Staff" })).includes("staff"));
+});
+
+test("T692: document records and the Binder Board have a door exactly where their pages open", () => {
+  const manager = ctx({
+    roleKey: "program_manager",
+    permissions: { "hub.access": true, "hub.view_team": true },
+    canPage: (page) => page === "Documents",
+  });
+  assert.ok(ids(manager).includes("documents"));
+  assert.ok(ids(manager).includes("binderBoard"));
+  const dsp = ids(ctx({ roleKey: "dsp", permissions: { "hub.access": true } }));
+  assert.ok(!dsp.includes("documents"));
+  assert.ok(!dsp.includes("binderBoard"));
+  // The board is a tab of the Employee Hub: no hub, no door.
+  assert.ok(!ids(ctx({ roleKey: "auditor", permissions: {} })).includes("binderBoard"));
+});
+
+test("F-541-1: the PCSP pages have a door on the phone exactly when each page opens", () => {
+  const seen = (page: string) => ids(ctx({ roleKey: "program_manager", canPage: (name) => name === page }));
+  assert.ok(seen("Extraction review").includes("pcspReviews"));
+  assert.ok(!seen("Extraction review").includes("signatureSheets"));
+  assert.ok(seen("Acknowledgments").includes("signatureSheets"));
+  assert.ok(!seen("Acknowledgments").includes("pcspReviews"));
+});
+
+test("T789: Event Reports has a door on the phone exactly where the desktop shows the tab", () => {
+  const seen = (page: string) => mobileTiles(ctx({ roleKey: "dsp", canPage: (name) => name === page }));
+  assert.equal(seen("Event report").find((row) => row.id === "eventReports")?.label, "Event Reports");
+  assert.ok(!seen("Staff").some((row) => row.id === "eventReports"));
+  // Filing alone (HR with the grant) opens Quick log, not the report list:
+  // the desktop shows that person no Event reports tab either.
+  const filesOnly = ids(ctx({ roleKey: "hr", permissions: { "ger.create": true } }));
+  assert.ok(filesOnly.includes("quickLog"));
+  assert.ok(!filesOnly.includes("eventReports"));
 });

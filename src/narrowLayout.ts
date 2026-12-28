@@ -5,9 +5,9 @@
  * would otherwise drop them for screen readers.
  */
 const SCROLLERS = ".table-scroll table, .hub-table-scroll:not(.is-matrix) table";
-const STRIPS = ".tabs, .hub-tabs-wrap, .chart-section-nav ul";
+const STRIPS = ".tabs, .chart-section-nav ul";
 const SELECTED =
-  ".tabs > .selected, .tabs > [aria-selected='true'], .hub-tabs-wrap > .selected, .chart-section-nav [aria-current]";
+  ".tabs > .selected, .tabs > [aria-selected='true'], .chart-section-nav [aria-current]";
 
 function set(el: Element, name: string, value: string) {
   if (el.getAttribute(name) !== value) el.setAttribute(name, value);

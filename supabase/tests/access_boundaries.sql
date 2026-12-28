@@ -71,7 +71,7 @@ select set_config('request.jwt.claims','{"role":"service_role"}',true);
 update profiles set must_change_password=true where id='d0000000-0000-0000-0000-000000000001';
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d0000000-0000-0000-0000-000000000001"}',true);
-select is((select count(*)::int from individuals),0,'Temporary password must be replaced before care access');
+select is((select count(*)::int from individuals),0,'Required password change blocks care access until completed');
 reset role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 update profiles set must_change_password=false where id='d0000000-0000-0000-0000-000000000001';
