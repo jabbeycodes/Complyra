@@ -14,6 +14,14 @@ import {
   type PunchAccess,
 } from "../employeeHub/kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
+import type { ClockLocationRequirement } from "../../data/geofence";
+import {
+  CLOCK_LOCATION_EXPLAINER,
+  missingLocationNote,
+  preparePunchLocation,
+  type PositionReader,
+} from "../../data/punchLocationCapture";
+import { useClockLocationNeeded } from "../employeeHub/useClockLocationNeeded";
 import { clockShiftText, shiftForClock } from "./clockShift";
 import { centralTodayIso, formatCentralTimeLabeled } from "./mar";
 
@@ -31,6 +39,8 @@ export default function MobileTimeClock({
   session,
   sites = [],
   phoneClockAllowed,
+  clockLocation,
+  readLocation,
   initialGrant,
 }: {
   store: HrStore;
@@ -39,6 +49,10 @@ export default function MobileTimeClock({
   sites?: ReadonlyArray<{ id: string; name: string }>;
   /** House phone clock: false when the person's home has it turned off. */
   phoneClockAllowed?: () => Promise<boolean>;
+  /** D71 GPS clock-in: does the punch need a location? */
+  clockLocation?: () => Promise<ClockLocationRequirement>;
+  /** Test seam: how the phone's position is read (default: the device). */
+  readLocation?: PositionReader;
   /** Test/SSR seed for the punch access check. */
   initialGrant?: Exclude<PunchAccess, "unknown">;
 }) {
@@ -124,12 +138,30 @@ export default function MobileTimeClock({
   const view = selfClockView(punches);
   const clockedIn = view.clockedIn;
 
+  const [locating, setLocating] = useState(false);
+  // D71: said after a punch that saved without a location.
+  const [locationNote, setLocationNote] = useState<string | null>(null);
+  const asksLocation = useClockLocationNeeded(clockLocation);
+
   const act = async () => {
     setBusy(true);
     setError("");
+    setLocationNote(null);
+    const kind = clockedIn ? "out" : "in";
     try {
-      const punch = clockedIn ? await store.clockOut() : await store.clockIn();
+      // D71: read the location at the punch moment, only when a house asks
+      // for it. No location never stops the punch; the database decides.
+      setLocating(Boolean(clockLocation));
+      const prepared = await preparePunchLocation({
+        requirement: clockLocation,
+        read: readLocation,
+      });
+      setLocating(false);
+      const punch = clockedIn
+        ? await store.clockOut(undefined, prepared.location)
+        : await store.clockIn(undefined, prepared.location);
       setRingPunchId(punch.id);
+      setLocationNote(missingLocationNote(kind, prepared.status, punch));
       load();
     } catch (err) {
       setError(
@@ -140,6 +172,7 @@ export default function MobileTimeClock({
             : "Could not clock in.",
       );
     } finally {
+      setLocating(false);
       setBusy(false);
     }
   };
@@ -194,8 +227,16 @@ export default function MobileTimeClock({
           onClick={() => void act()}
         >
           <Clock size={18} aria-hidden="true" />{" "}
-          {busy ? "Saving…" : clockedIn ? "Clock out" : "Clock in"}
+          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock out" : "Clock in"}
         </button>
+      )}
+      {locationNote ? (
+        <p className="msh-note" role="status">
+          {locationNote}
+        </p>
+      ) : (
+        asksLocation &&
+        (grant === "allowed" || grant === "unknown") && <p className="msh-note">{CLOCK_LOCATION_EXPLAINER}</p>
       )}
       <h4 className="msh-pass-title">Today's punches</h4>
       {loading ? (

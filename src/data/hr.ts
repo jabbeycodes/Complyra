@@ -128,6 +128,18 @@ export interface HrPunch {
   /** True when the app auto-closed this punch after the auto-clockout buffer. */
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
+  /*
+   * D71 GPS clock-in: how far from the house a phone / web punch was taken.
+   * The phone sends the fix with the punch, and the coordinates never come
+   * back: the database keeps them private, computes distanceM (to
+   * geofenceSiteId's pin) and stamps the location exception flags
+   * (outside_geofence / no_location / mock_location). Null on kiosk and
+   * manager punches.
+   */
+  accuracyM?: number | null;
+  distanceM?: number | null;
+  geofenceSiteId?: string | null;
+  locationMock?: boolean;
   /** Who recorded the punch (hr_punches.created_by, NOT NULL in the database). */
   createdBy?: string;
   /** Who last changed the punch after it was recorded, and when. */
@@ -160,6 +172,24 @@ export interface HrPayPeriod {
   reopenReason?: string | null;
   reopenedBy?: string | null;
   reopenedAt?: string | null;
+  /** T639: the day staff are paid for this period (optional). */
+  payDate?: string | null;
+}
+
+/**
+ * T638: a pay period was locked or exported past unfinished items: the
+ * reason, who, when, and the items it covered. Kept apart from the period,
+ * which every staff member can read, because the items name other people
+ * (hr_pay_period_close_overrides; payroll readers only).
+ */
+export interface HrPayPeriodCloseOverride {
+  id: string;
+  payPeriodId: string;
+  stage: "lock" | "export";
+  reason: string;
+  blockers: string[];
+  decidedBy: string | null;
+  decidedAt: string;
 }
 
 export interface HrTimecardApproval {
@@ -2991,7 +3021,7 @@ export function detectPunchExceptions(
             segment.in.id,
             dateKeyOf(segment.in.punchedAt),
             "auto_clockout",
-            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute auto clock-out buffer.`,
+            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute limit. Add the clock-out on the timecard.`,
           );
         }
       }
