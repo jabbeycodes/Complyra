@@ -6,6 +6,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { centralTodayIso } from "./menuRecords";
+import { createHrStore } from "./hrStore";
 import { installSharedHrBucket } from "../testSupport/sharedHrBucket";
 import { leaveCarryoverLines, leaveCarryoverYear } from "./leaveCarryover";
 import type { HrAccrualLedgerEntry, HrAccrualPolicy } from "./hr";
@@ -36,6 +37,30 @@ test("nothing for a negative balance, an inactive policy, or a policy that began
   assert.deepEqual(lines([policy()], [entry("2026-06-01", -8)]), []);
   assert.deepEqual(lines([policy({ active: false })], [entry("2026-06-01", 100)]), []);
   assert.deepEqual(lines([policy({ effectiveFrom: "2027-01-02" })], [entry("2026-06-01", 100)]), []);
+});
+
+test("the policy in effect on the boundary governs, even if it has ended since", () => {
+  const earned = [entry("2026-03-10", 100)];
+  const late = (effectiveTo: string, over: Partial<HrAccrualPolicy> = {}, basis: "calendar_year" | "anniversary" = "calendar_year") =>
+    lines([policy({ effectiveTo, carryoverBasis: basis, ...over })], earned, "2027-06-01", basis).map((l) => [l.startsOn, l.carried, l.forfeited]);
+  assert.deepEqual(late("2027-01-15"), [["2027-01-01", 40, 60]]);
+  assert.deepEqual(late("2027-01-01"), [["2027-01-01", 40, 60]], "January 1 was its last day");
+  assert.deepEqual(late("2026-12-31"), [], "ended before January 1");
+  assert.deepEqual(late("2027-01-15", { active: false }), [], "turned off by HR");
+  assert.deepEqual(late("2027-03-10", {}, "anniversary"), [["2027-03-10", 40, 60]]);
+  assert.deepEqual(late("2027-03-09", {}, "anniversary"), []);
+});
+
+test("people whose access has ended are left out, on the day the list is read as of", () => {
+  const ledger = [entry("2026-06-01", 100)];
+  const kept = (expiresOn: string | null, asOf: string) =>
+    leaveCarryoverLines({ policies: [policy()], ledger, basis: "calendar_year", asOf, staffAccess: [{ id: STAFF, expiresOn }] }).map((l) => l.staffId);
+  assert.deepEqual(kept(null, "2027-01-05"), [STAFF]);
+  assert.deepEqual(kept("2027-01-05", "2027-01-05"), [STAFF], "their last day still counts");
+  assert.deepEqual(kept("2027-01-04", "2027-01-05"), []);
+  assert.deepEqual(kept("2026-12-31", "2027-01-01"), [], "a look ahead leaves out someone leaving this year");
+  assert.equal(leaveCarryoverLines({ policies: [policy()], ledger, basis: "calendar_year", asOf: "2027-01-05", staffAccess: [] }).length, 1,
+    "someone the viewer's staff list does not cover is still listed");
 });
 
 test("an anniversary is due once it has passed, and once only", () => {
@@ -92,4 +117,29 @@ test("demo store: preview, one run, then refused", async () => {
   const after = await hr.previewLeaveCarryover("calendar_year", YEAR);
   assert.equal(after.canRun, false);
   assert.equal(after.run?.people, 1);
+});
+
+test("demo store: someone whose access has ended is not listed and keeps their balance", async () => {
+  hub.storage.clear();
+  await hub.as(HR).createAccrualPolicy({
+    leaveType: "pto",
+    tenureBands: [{ minYears: 0, maxYears: null, hoursPerPeriod: 4 }],
+    carryoverCapHours: 40,
+    carryoverBasis: "calendar_year",
+    effectiveFrom: `${YEAR - 1}-01-01`,
+    effectiveTo: null,
+  });
+  for (const staffId of [HR, STAFF]) {
+    await hub.as(HR).postLedgerEntry({ staffId, leaveType: "pto", periodStart: `${YEAR - 1}-06-01`, accrued: 100 });
+  }
+  const hr = createHrStore({
+    agencyId: "agency-carry",
+    userId: HR,
+    staffAccess: [{ id: HR, expiresOn: null }, { id: STAFF, expiresOn: `${YEAR - 1}-12-20` }],
+  });
+  const view = await hr.previewLeaveCarryover("calendar_year", YEAR);
+  assert.deepEqual(view.lines.map((l) => l.staffId), [HR]);
+  assert.equal((await hr.runLeaveCarryover("calendar_year", YEAR, view.fingerprint)).people, 1);
+  const total = async (staffId: string) => (await hr.listLedgerEntries(staffId)).reduce((n, e) => n + e.accrued - e.used + e.adjustment, 0);
+  assert.deepEqual([await total(HR), await total(STAFF)], [40, 100]);
 });
