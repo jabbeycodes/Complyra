@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { useState } from "react";
 import { Avatar, Modal } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -158,7 +159,7 @@ function PhotoDialog({
             {history?.map((row) => (
               <li key={row.id}>
                 Taken {row.takenOn}, added by {row.uploadedByName || "a former member"}.{" "}
-                {row.endedAt ? `${row.endReason} (${row.endedByName}, ${row.endedAt.slice(0, 10)}).` : "Current photo."}
+                {row.endedAt ? `${row.endReason} (${row.endedByName}, ${agencyDay(row.endedAt)}).` : "Current photo."}
               </li>
             ))}
           </ul>

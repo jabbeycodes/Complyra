@@ -1,5 +1,6 @@
 import { evergreenDemoLogoBytes } from "../src/data/branding";
 import { test, expect, type Page } from "./fixtures";
+import { activateEmployee, shownActivationLink } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -80,9 +81,9 @@ test("plan approval keeps earlier versions in the document history", async ({
     .getByRole("button", { name: "Approve & activate requirement" })
     .click();
   await page.getByRole("dialog", { name: "Approve this requirement?" }).getByRole("button", { name: "Approve & activate", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(
-    "Earlier plan versions are retained",
-  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Earlier plan versions are retained" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await page.getByLabel("Search documents").fill("Ellis");
   const rows = page.locator("tbody tr");
@@ -160,6 +161,7 @@ test("sample plan upload retains its PDF separately and creates an indexed draft
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Program site").selectOption({ label: "Cedar House" });
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog
     .getByLabel("Choose sample PDF")
     .setInputFiles({
@@ -231,7 +233,9 @@ test("site scope updates readiness and mobile navigation remains usable", async 
   await expect(band).toContainText("Willow House");
   // Consent currency counts in the house scores (founder decision
   // 2026-11-02, PR #248), so Willow's total includes its consent items.
-  await expect(band).toContainText("19 of 29");
+  // T44 (Phase 7 denominator call): its 1 pending-review item counts in
+  // the denominator as not yet complete — 19 of 30, and the band says so.
+  await expect(band).toContainText("19 of 30 requirements and consents complete · 1 awaiting review");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -284,7 +288,7 @@ test("a DSP cannot add or approve requirements", async ({ page }) => {
   ).toContainText("Your signature");
 });
 
-test("an administrator adds a member who must change the temporary password", async ({
+test("an administrator invites an employee who chooses a password at activation", async ({
   page,
 }) => {
   await signIn(page);
@@ -293,24 +297,19 @@ test("an administrator adds a member who must change the temporary password", as
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("Jordan Blake");
   await dialog.getByLabel("Username").fill("jordan.blake");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
+  await dialog.getByLabel("Contact email").fill("employee@example.invalid");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("jordan.blake");
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoAccount!102");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("jordan.blake");
-  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("DemoAccount!102");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByLabel("New password", { exact: true }).fill("Jordan!own2");
-  await page.getByLabel("Confirm new password").fill("Jordan!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
@@ -331,24 +330,20 @@ test("an administrator can open role templates and invite HR without care record
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("Riley Hart");
   await dialog.getByLabel("Username").fill("riley.hart");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByLabel("Role").selectOption("hr");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
+  await dialog.getByLabel("Contact email").fill("employee@example.invalid");
+  await dialog.getByLabel("Role", { exact: true }).selectOption("hr");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
+  await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("riley.hart");
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoAccount!103");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("riley.hart");
-  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("DemoAccount!103");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByLabel("New password", { exact: true }).fill("Riley!own2");
-  await page.getByLabel("Confirm new password").fill("Riley!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
@@ -364,8 +359,8 @@ test("an administrator can open role templates and invite HR without care record
 test("an agency can set itself up with a state agency code", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Set up an agency" }).click();
+  // T14a: setup is not offered on the sign-in screen; it has its own address.
+  await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Maplewood Homes");
   await page.getByLabel("Home state").selectOption("MO");
   await page.getByLabel("Short name for the provider code").fill("maplewood");
@@ -418,9 +413,10 @@ test("an agency can set itself up with a state agency code", async ({
 });
 
 test("a new administrator can skip the logo step, and it stays skipped", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Set up an agency" }).click();
+  // T14a: setup is not offered on the sign-in screen; it has its own address.
+  await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Birch Homes");
+  await page.getByLabel("Home state").selectOption("MO");
   await page.getByLabel("Short name for the provider code").fill("birch");
   await page.getByLabel("First administrator name").fill("Lee Moss");
   await page.getByLabel("Username").fill("lee.moss");

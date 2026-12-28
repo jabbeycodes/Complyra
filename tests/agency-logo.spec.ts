@@ -25,7 +25,7 @@ test("agency logo shows in the sidebar and can be replaced in settings", async (
     mimeType: "image/png",
     buffer: Buffer.from(evergreenDemoLogoBytes()),
   });
-  await expect(page.getByRole("status")).toContainText("Agency logo saved");
+  await expect(page.getByRole("status").filter({ hasText: "Agency logo saved" })).toBeVisible();
   await expect(page.locator(".agency-mark img")).toBeVisible();
 });
 

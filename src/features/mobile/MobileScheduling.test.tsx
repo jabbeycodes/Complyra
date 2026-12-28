@@ -5,10 +5,15 @@ import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 
 /**
- * X7 (c) regression: on a phone, the manager's Scheduling board offered
- * no way to add coverage (only Change / Take off on rows that already
- * existed). Every day now carries "Add shift", which saves a published
- * shift through the same HR store the desktop board writes, and logs it.
+ * X7 regressions on the phone Scheduling board.
+ *
+ * (c) The phone board used to offer no way to add coverage. Main now has
+ * "Assign a shift" (AddShiftSheet, the desktop board's checks); X7's own
+ * add sheet was dropped in favour of it, and this test pins that a
+ * manager is offered it and a DSP is not.
+ *
+ * (d) A scheduling change on the phone writes its Activity log entry
+ * through api.recordScheduleActivity.
  */
 
 const AGENCY = "agency-x7-mobile";
@@ -37,7 +42,7 @@ const STAFF = [
   { id: "dsp-1", name: "A DSP", role: "DSP", roleKey: "dsp", siteId: SITE, site: "Test house", expiresOn: null },
 ];
 
-describe("MobileScheduling Add shift (X7 c)", () => {
+describe("MobileScheduling (X7 c, d)", () => {
   let dom: JSDOM;
   let React: typeof import("react");
   let createRoot: typeof import("react-dom/client").createRoot;
@@ -160,9 +165,10 @@ describe("MobileScheduling Add shift (X7 c)", () => {
         React.createElement(MobileScheduling, {
           api,
           session,
-          sites: [{ id: SITE, name: "Test house", dayStart: "07:00", dayEnd: "15:00" }],
+          sites: [{ id: SITE, name: "Test house" }],
           staff: STAFF,
-          initialSiteId: SITE,
+          siteId: SITE,
+          onSiteChange: () => {},
         }),
       );
     });
@@ -189,47 +195,49 @@ describe("MobileScheduling Add shift (X7 c)", () => {
     await settle();
   }
 
-  it("shows Add shift on every day of the week for a manager", async () => {
+  it("offers a manager Assign a shift (the phone's add action)", async () => {
     const view = await mount(MANAGER);
     try {
-      assert.equal(buttons("Add shift").length, 7, "one Add per day");
+      assert.equal(buttons("Assign a shift").length, 1);
     } finally {
       await view.cleanup();
     }
   });
 
-  it("does not offer Add shift to a DSP", async () => {
+  it("does not offer a DSP any add action", async () => {
     const view = await mount(DSP_VIEWER);
     try {
-      assert.equal(buttons("Add shift").length, 0);
+      assert.equal(buttons("Assign a shift").length, 0);
     } finally {
       await view.cleanup();
     }
   });
 
-  it("adds a published shift from the phone and logs it", async () => {
+  it("cancelling a shift on the phone writes a shift.cancelled Activity entry", async () => {
+    const store = createHrStore({ agencyId: AGENCY, userId: MANAGER.userId, roleKey: "house_manager" });
+    const startsAt = new Date(Date.now() + 5 * 60_000).toISOString();
+    const endsAt = new Date(Date.now() + 65 * 60_000).toISOString();
+    await store.createShift({
+      siteId: SITE,
+      staffId: null,
+      title: "Coverage",
+      startsAt,
+      endsAt,
+      status: "published",
+      notes: null,
+    });
     const view = await mount(MANAGER);
     try {
-      await click(buttons("Add shift")[2]);
-      const starts = document.querySelector<HTMLInputElement>('input[aria-label="Shift starts"]');
-      assert.equal(starts?.value, "07:00", "defaults to the house's day hours");
-      const pick = Array.from(document.querySelectorAll('[role="radio"]')).find((el) =>
-        el.textContent?.includes("A DSP"),
-      );
-      assert.ok(pick, "the DSP is offered");
-      await click(pick!);
-      const save = buttons("Save shift")[0];
-      assert.equal(save.disabled, false, "a picked person can be saved");
-      await click(save);
-      const store = createHrStore({ agencyId: AGENCY, userId: MANAGER.userId });
-      const rows = await store.listShifts("2000-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].staffId, "dsp-1");
-      assert.equal(rows[0].siteId, SITE);
-      assert.equal(rows[0].status, "published");
-      assert.equal(buttons("Save shift").length, 0, "the sheet closed");
-      assert.ok(document.body.textContent?.includes("A DSP is on the shift now."));
-      assert.equal(view.activity[0]?.action, "shift.created");
+      const cancel = buttons("Cancel shift")[0];
+      assert.ok(cancel, "the shift offers Cancel shift");
+      await click(cancel);
+      const confirm = buttons("Yes, cancel the shift")[0];
+      assert.ok(confirm, "the cancel is confirmed first");
+      await click(confirm);
+      assert.ok(document.body.textContent?.includes("Shift cancelled."), "the cancel saved");
+      const entry = view.activity.find((row) => row.action === "shift.cancelled");
+      assert.ok(entry, "the cancel is in the Activity log");
+      assert.match(entry!.detail, /Open shift · Test house/);
     } finally {
       await view.cleanup();
     }

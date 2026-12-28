@@ -1,21 +1,28 @@
 /**
  * Publishing a week (X7 a). A shift is either a draft ("scheduled", which
- * staff do not see yet) or published. The Scheduling board writes its own
- * rows as published; drafts come from the Employee Hub's Team Schedule.
- * "Publish week" flips every draft on the shown week to published.
+ * staff do not see yet) or published. The Scheduling board writes the rows
+ * it adds as published; drafts come from the Employee Hub's Team Schedule
+ * and from edited drafts. "Publish week" publishes the shown week's drafts.
  *
  * The control is always offered while a week is shown, empty or not, and
  * stays after saves: an empty or already-published week answers with a
  * notice instead of being disabled or hidden.
+ *
+ * Every draft still goes through the publish gate (shiftSafeguards
+ * publishGate, T586): this module only runs the gate's answer — the clear
+ * drafts, plus the held ones the manager chose to publish anyway with a
+ * written reason — and words the result.
  */
 import type { HrShift } from "../../data/hr";
+import type { HrShiftInput } from "../../data/hrStore";
+import { notesWithPublishOverride, type GateResult } from "../../data/shiftSafeguards";
 import { shiftTouchesDate } from "./coverageWeek";
 
 /** The draft shifts on the given week's dates, in start order. */
-export function draftShiftsToPublish(
-  shifts: readonly Pick<HrShift, "id" | "status" | "startsAt" | "endsAt">[],
+export function draftShiftsToPublish<T extends Pick<HrShift, "id" | "status" | "startsAt" | "endsAt">>(
+  shifts: readonly T[],
   dates: readonly string[],
-): Array<Pick<HrShift, "id" | "status" | "startsAt" | "endsAt">> {
+): T[] {
   return shifts
     .filter(
       (row) =>
@@ -25,12 +32,76 @@ export function draftShiftsToPublish(
     .sort((a, b) => (a.startsAt < b.startsAt ? -1 : a.startsAt > b.startsAt ? 1 : 0));
 }
 
+export interface PublishRunResult<T> {
+  published: number;
+  /** Staff told about a shift just now. */
+  notified: Set<string>;
+  /** Drafts left as drafts: held by the gate and not chosen. */
+  held: number;
+  failures: Array<{ shift: T; error: unknown }>;
+}
+
+/**
+ * Publishes what the gate cleared, and the held drafts in `overrideIds`
+ * with the reason kept on each (an overridable hold only; a hold that
+ * cannot be overridden, such as a double booking, is never published).
+ * One refusal from the store does not stop the rest.
+ */
+export async function publishGatedDrafts<T extends HrShift>(input: {
+  gate: GateResult<T>;
+  overrideIds: readonly string[];
+  reason: string;
+  update: (id: string, patch: Partial<HrShiftInput>) => Promise<unknown>;
+}): Promise<PublishRunResult<T>> {
+  const notified = new Set<string>();
+  const failures: PublishRunResult<T>["failures"] = [];
+  let published = 0;
+  let held = 0;
+  const run = async (shift: T, patch: Partial<HrShiftInput>) => {
+    try {
+      await input.update(shift.id, patch);
+      published += 1;
+      if (shift.staffId) notified.add(shift.staffId);
+    } catch (error) {
+      failures.push({ shift, error });
+    }
+  };
+  for (const shift of input.gate.clear) await run(shift, { status: "published" });
+  const reason = input.reason.trim();
+  for (const row of input.gate.held) {
+    const overridable = row.holds.every((hold) => hold.overridable);
+    if (!overridable || !reason || !input.overrideIds.includes(row.shift.id)) {
+      held += 1;
+      continue;
+    }
+    const kinds = row.holds.map((hold) => hold.kind);
+    await run(row.shift, {
+      status: "published",
+      notes: notesWithPublishOverride(row.shift.notes, kinds, reason),
+      ...(kinds.includes("time_off") ? { timeOffReason: reason } : {}),
+    });
+  }
+  return { published, notified, held, failures };
+}
+
 /** What the board says after Publish week. */
-export function publishWeekNotice(input: { published: number; weekHasShifts: boolean }): string {
+export function publishWeekNotice(input: {
+  published: number;
+  weekHasShifts: boolean;
+  notified?: number;
+  held?: number;
+}): string {
+  const held = input.held ?? 0;
+  const heldLine = held > 0 ? ` ${held} stay${held === 1 ? "s" : ""} a draft.` : "";
   if (input.published > 0) {
     const noun = input.published === 1 ? "shift" : "shifts";
-    return `Published ${input.published} ${noun} for this week. Staff see them on their schedule now.`;
+    const told =
+      input.notified === undefined
+        ? " Staff see them on their schedule now."
+        : ` ${input.notified} staff member${input.notified === 1 ? " was" : "s were"} notified just now.`;
+    return `Published ${input.published} ${noun} for this week.${told}${heldLine}`;
   }
+  if (held > 0) return `Nothing was published.${heldLine}`;
   return input.weekHasShifts
     ? "Nothing to publish: every shift on this week is already published."
     : "Nothing to publish yet: this week has no shifts. Add someone, fill the open hours, or use last week first.";

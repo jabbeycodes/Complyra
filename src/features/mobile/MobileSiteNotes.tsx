@@ -5,12 +5,17 @@ import {
   isLateShiftNote,
   LATE_SHIFT_NOTE_LABEL,
   type IspProgramView,
+  type IspScoringMethod,
   type ShiftNoteView,
   type SiteShiftNoteView,
 } from "../../data/shiftNotes";
+import { scoreCaption } from "../../data/ispConfiguration";
 import { canEnterShiftNotes } from "../../data/permissions";
+import ReportChartLink from "../ger/ReportChartLink";
+import { chartSectionId } from "../sectionLinks";
 import MobilePeopleList from "./MobilePeopleList";
 import { NoteReadView } from "./MobileIsp";
+import { keepOpenRecord, openRecordOn } from "./openRecord";
 import type { WorkspaceIndividual } from "./types";
 import { centralTodayIso, formatCentralTime, formatDoseTime } from "./mar";
 import { groupNotesByDay, noteTimeText, windowHistory } from "./isp";
@@ -31,6 +36,7 @@ export default function MobileSiteNotes({
   siteId,
   siteName,
   people,
+  view,
   onBack,
   onCreateEntry,
 }: {
@@ -39,6 +45,8 @@ export default function MobileSiteNotes({
   siteId: string;
   siteName: string;
   people: WorkspaceIndividual[];
+  /** The phone screen this is on: ISP Data itself, or Quick log. */
+  view: "isp" | "quicklog";
   onBack: () => void;
   onCreateEntry: (personId: string) => void;
 }) {
@@ -46,10 +54,11 @@ export default function MobileSiteNotes({
   const [notes, setNotes] = useState<SiteShiftNoteView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<SiteShiftNoteView | null>(null);
-  const [levelsProgram, setLevelsProgram] = useState<IspProgramView | null>(
-    null,
-  );
+  const [selectedId, setSelectedId] = useState(() => openRecordOn("openShiftNote", view));
+  const [scoring, setScoring] = useState<{
+    program?: IspProgramView;
+    methods: IspScoringMethod[];
+  } | null>(null);
   const [picking, setPicking] = useState(false);
   const canEnter = canEnterShiftNotes(session.roleKey);
 
@@ -81,38 +90,62 @@ export default function MobileSiteNotes({
     [windowed, todayIso],
   );
 
-  const openNote = async (note: SiteShiftNoteView) => {
-    setSelected(note);
-    setLevelsProgram(null);
-    try {
-      // Resolve score captions from the note's own plan (one read on tap).
-      const data = await api.getIspData(note.individualId);
-      setLevelsProgram(
-        data.programs.find((program) => program.id === note.programId) ?? null,
-      );
-    } catch {
-      // Captions fall back to a generic label; the note itself still reads.
-    }
+  const openNote = (id: string | null) => {
+    setSelectedId(id);
+    keepOpenRecord("openShiftNote", id);
   };
+  const personOf = useMemo(() => {
+    const byId = new Map(people.map((person) => [person.id, person]));
+    return (id: string) => byId.get(id);
+  }, [people]);
+  const nameOf = (id: string) => personOf(id)?.name ?? "An Individual";
+
+  const selected = notes.find((note) => note.id === selectedId) ?? null;
+  const individualId = selected?.individualId;
+  const programId = selected?.programId;
+  useEffect(() => {
+    setScoring(null);
+    if (!individualId) return;
+    let current = true;
+    // Score captions come from the tasks' own scales (one read per open note).
+    // Without them they fall back to a generic label; the note still reads.
+    api.getIspData(individualId).then(
+      (data) => {
+        if (!current) return;
+        setScoring({
+          program: data.programs.find((program) => program.id === programId),
+          methods: data.scoringMethods,
+        });
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, individualId, programId]);
 
   if (selected) {
     const levelCaption = (levelId: string) =>
-      levelsProgram?.scoringMethod?.levels.find(
-        (level) => level.id === levelId,
-      )?.caption ?? "Scored";
+      scoreCaption(levelId, scoring?.program, scoring?.methods ?? []);
     return (
       <div>
         <button
           type="button"
           className="msh-text-button"
-          onClick={() => setSelected(null)}
+          onClick={() => openNote(null)}
         >
           ‹ All entries
         </button>
+        <ReportChartLink
+          className="msh-button secondary msh-chart-link"
+          person={personOf(selected.individualId)}
+          roleKey={session.roleKey}
+          section={chartSectionId("shiftNotes")}
+        />
         <NoteReadView
           note={selected as ShiftNoteView}
           levelCaption={levelCaption}
-          individualName={selected.individualName}
+          individualName={nameOf(selected.individualId)}
         />
       </div>
     );
@@ -184,11 +217,11 @@ export default function MobileSiteNotes({
                 key={note.id}
                 type="button"
                 className="msh-row"
-                onClick={() => void openNote(note)}
+                onClick={() => openNote(note.id)}
               >
                 <span className="msh-row-main">
                   <strong>
-                    {note.individualName}
+                    {nameOf(note.individualId)}
                     {isLateShiftNote(note)
                       ? ` · ${LATE_SHIFT_NOTE_LABEL}`
                       : ""}

@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
+import { AppointmentOverlapWarning } from "./appointments/AppointmentOverlapWarning";
+import type { AppointmentOverlaps } from "../data/appointmentSafeguards";
+import { useEffect, useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
@@ -11,7 +14,15 @@ import {
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
 import type { ConsultationForm } from "../data/consultationForms";
-import type { Allergy, AllergiesStamp, IndividualProfile } from "../data/planStack";
+import {
+  ALLERGY_SEVERITIES,
+  allergiesUnchanged,
+  allergyEditorRows,
+  normalizeAllergies,
+  type Allergy,
+  type AllergiesStamp,
+  type IndividualProfile,
+} from "../data/planStack";
 import {
   AppointmentActions,
   AppointmentStatusPill,
@@ -33,6 +44,8 @@ export default function HealthCard({
   onOpenConsultation,
   onSaveAllergies,
   buildPacketFile,
+  overlapsFor,
+  startOnAppointments = false,
 }: {
   individualName: string;
   defaultVisitAddress: string;
@@ -40,8 +53,13 @@ export default function HealthCard({
   profile: IndividualProfile;
   canManage: boolean;
   canComplete: boolean;
-  onCreate: (draft: AppointmentDraft) => Promise<void>;
-  onUpdate: (id: string, draft: AppointmentDraft) => Promise<void>;
+  /** Resolves false when nothing was saved; the form then stays open. */
+  onCreate: (draft: AppointmentDraft) => Promise<boolean>;
+  onUpdate: (id: string, draft: AppointmentDraft) => Promise<boolean>;
+  /** T687: the visits this draft would clash with. */
+  overlapsFor: (id: string | null, draft: AppointmentDraft) => AppointmentOverlaps;
+  /** T688: open on Appointments (an appointment notice was followed here). */
+  startOnAppointments?: boolean;
   onDelete: (id: string) => Promise<void>;
   onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
@@ -49,7 +67,10 @@ export default function HealthCard({
   onSaveAllergies: (allergies: Allergy[]) => Promise<void>;
   buildPacketFile?: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
 }) {
-  const [tab, setTab] = useState<"overview" | "appointments">("overview");
+  const [tab, setTab] = useState<"overview" | "appointments">(startOnAppointments ? "appointments" : "overview");
+  useEffect(() => {
+    if (startOnAppointments) setTab("appointments");
+  }, [startOnAppointments]);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [editingAllergies, setEditingAllergies] = useState(false);
 
@@ -117,10 +138,10 @@ export default function HealthCard({
         <AppointmentForm
           title="New appointment"
           initial={blankDraft(defaultVisitAddress)}
+          overlapsFor={(draft) => overlapsFor(null, draft)}
           onCancel={() => setEditingId(null)}
           onSave={async (draft) => {
-            await onCreate(draft);
-            setEditingId(null);
+            if (await onCreate(draft)) setEditingId(null);
           }}
         />
       )}
@@ -145,10 +166,10 @@ export default function HealthCard({
               <AppointmentForm
                 title="Edit appointment"
                 initial={toDraft(row)}
+                overlapsFor={(draft) => overlapsFor(row.id, draft)}
                 onCancel={() => setEditingId(null)}
                 onSave={async (draft) => {
-                  await onUpdate(row.id, draft);
-                  setEditingId(null);
+                  if (await onUpdate(row.id, draft)) setEditingId(null);
                 }}
               />
             ) : (
@@ -212,7 +233,7 @@ function AllergiesBlock({
               {allergies.map((row) => (
                 <li key={`${row.allergen}-${row.status}`}>
                   <strong>{row.allergen}</strong>
-                  {` (${row.status})`}
+                  {` (${[row.status, row.severity].filter(Boolean).join(", ")})`}
                   {row.reaction ? ` — ${row.reaction}` : ""}
                 </li>
               ))}
@@ -232,7 +253,15 @@ function AllergiesBlock({
   );
 }
 
-function AllergyForm({
+/**
+ * The allergy editor. T167: it opens with EXACTLY the recorded allergies —
+ * no pre-seeded row when none are on file (a blank Active row with an
+ * example allergen as its placeholder read as a real "Tree nuts" allergy
+ * the chart never recorded). Each row needs an allergen, so a half-filled
+ * row is never silently dropped, and saving with no change writes nothing
+ * (no stamp bump, no audit entry) — it just closes the editor.
+ */
+export function AllergyForm({
   initial,
   onSave,
   onCancel,
@@ -241,16 +270,19 @@ function AllergyForm({
   onSave: (allergies: Allergy[]) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [rows, setRows] = useState<Allergy[]>(
-    initial.length ? initial : [{ allergen: "", reaction: "", status: "active" }],
-  );
+  const [rows, setRows] = useState<Allergy[]>(() => allergyEditorRows(initial));
   const [busy, setBusy] = useState(false);
 
   return (
     <form
       className="renewal-upload appointment-form"
+      aria-label="Edit allergies"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (allergiesUnchanged(normalizeAllergies(initial), normalizeAllergies(rows))) {
+          onCancel();
+          return;
+        }
         setBusy(true);
         try {
           await onSave(rows);
@@ -259,6 +291,9 @@ function AllergyForm({
         }
       }}
     >
+      {rows.length === 0 ? (
+        <p>No allergies on file for this Individual. Use Add allergen to record one.</p>
+      ) : null}
       {rows.map((row, index) => (
         <fieldset key={index} className="allergy-row">
           <label>
@@ -268,7 +303,7 @@ function AllergyForm({
               onChange={(e) =>
                 setRows(rows.map((item, i) => (i === index ? { ...item, allergen: e.target.value } : item)))
               }
-              placeholder="Tree nuts"
+              required
             />
           </label>
           <label>
@@ -280,6 +315,21 @@ function AllergyForm({
               }
               placeholder="Optional"
             />
+          </label>
+          <label>
+            Severity
+            <select
+              value={row.severity ?? ""}
+              onChange={(e) => {
+                const severity = ALLERGY_SEVERITIES.find((option) => option.value === e.target.value)?.value;
+                setRows(rows.map((item, i) => (i === index ? { ...item, severity } : item)));
+              }}
+            >
+              <option value="">Not recorded</option>
+              {ALLERGY_SEVERITIES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
           </label>
           <label>
             Status
@@ -348,15 +398,18 @@ function toDraft(row: Appointment): AppointmentDraft {
     specialty: row.specialty,
     reason: row.reason,
     visitAddress: row.visitAddress,
+    reminders: row.reminders,
   };
 }
 
 function AppointmentForm({
   title,
   initial,
+  overlapsFor,
   onSave,
   onCancel,
 }: {
+  overlapsFor: (draft: AppointmentDraft) => AppointmentOverlaps;
   title: string;
   initial: AppointmentDraft;
   onSave: (draft: AppointmentDraft) => Promise<void>;
@@ -424,6 +477,7 @@ function AppointmentForm({
           ))}
         </select>
       </label>
+      <AppointmentOverlapWarning overlaps={overlapsFor(draft)} />
       <label>
         Consultant
         <input
@@ -457,6 +511,10 @@ function AppointmentForm({
           placeholder="Defaults to the Individual’s home address"
         />
       </label>
+      <AppointmentReminderFields
+        value={draft.reminders}
+        onChange={(reminders) => setDraft({ ...draft, reminders })}
+      />
       <div className="chart-actions">
         <button className="button primary" type="submit" disabled={busy}>
           Save appointment

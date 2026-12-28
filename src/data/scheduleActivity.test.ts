@@ -129,10 +129,27 @@ test("hosted: a scheduling change inserts the same audit_events row other module
     agency_id: session.agencyId,
     actor_id: session.userId,
     action: "shift.updated",
-    target_type: "shift",
+    target_type: "hr_shift",
     target_id: shiftId,
     detail: "A DSP · Test house",
   });
+});
+
+test("hosted: cancel, delete and correct are left to the hr_shifts_audit trigger (never logged twice)", async () => {
+  const { api, inserts } = recordingHosted(hostedSession("house_manager"));
+  for (const action of ["shift.cancelled", "shift.deleted", "shift.corrected"] as const) {
+    await api.recordScheduleActivity({ action, detail: "A DSP · Test house" });
+  }
+  assert.equal(inserts.length, 0);
+});
+
+test("local: a cancelled or corrected shift is logged (no trigger in the local store)", async () => {
+  const { api, session } = await signedInAs("house_manager");
+  await api.recordScheduleActivity({ action: "shift.cancelled", detail: "Open shift · Test house" });
+  await api.recordScheduleActivity({ action: "shift.corrected", detail: "A DSP · Test house" });
+  const view = await api.loadWorkspace(session);
+  assert.ok(view.activity.some((row) => row.text === "shift cancelled"));
+  assert.ok(view.activity.some((row) => row.text === "shift corrected"));
 });
 
 test("hosted: a DSP's call writes nothing", async () => {

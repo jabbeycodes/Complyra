@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import { openBlob } from "../data/openFile";
 import { useState } from "react";
 import {
@@ -6,25 +7,34 @@ import {
   FileText,
   LockKeyhole,
   PenLine,
+  Users,
 } from "lucide-react";
-import { Badge, formatDate } from "../components";
+import { Badge, formatDateLong } from "../components";
 import { useData } from "../data/DataProvider";
+import { countSignatures, planSignatureLine } from "../data/planSignatures";
+import { confirmingStaffIds, planStaffLine, sheetForReadiness } from "../data/planStaff";
+import { downloadBlob } from "../data/openFile";
 import { can, isPrivileged } from "../data/status";
 import type { PacketDetail } from "../data/types";
+import type { Plan } from "../domain";
 import {
   buildAcknowledgmentPdf,
   packetFileName,
   sortAcknowledgmentRows,
 } from "../pdf/acknowledgmentPdf";
 import { agencyStateCode, siteLocationFrom } from "../data/siteAddress";
+import DocumentFileActions from "./documents/DocumentFileActions";
 import SignaturePad from "./SignaturePad";
 import ComplyrerRecordMark from "../components/ComplyrerRecordMark";
 
 export default function AcknowledgmentSheet({
   detail,
+  document,
   onClose,
 }: {
   detail: PacketDetail;
+  /** The PCSP this sheet is for, when this viewer can read documents. */
+  document?: Plan;
   onClose: () => void;
 }) {
   const { api, session, workspace, refresh } = useData();
@@ -38,7 +48,15 @@ export default function AcknowledgmentSheet({
     session != null &&
     isPrivileged(session.role) &&
     can(session, "acknowledgments.manage");
-  const unsigned = detail.rows.filter((row) => !row.signedAt).length;
+
+  // F-541-2: the same sentence the chart's Staff readiness shows.
+  const confirming =
+    canManage && workspace && detail.packet.status === "open"
+      ? confirmingStaffIds(
+          workspace.planStacks.find((row) => row.individualId === detail.packet.individualId)?.currentHouseStaffIds,
+          workspace.staff,
+        )
+      : null;
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -64,29 +82,37 @@ export default function AcknowledgmentSheet({
         </div>
         <div>
           <dt>Individual</dt>
-          <dd>{detail.individual.fullName}</dd>
+          <dd>{plainText(detail.individual.fullName)}</dd>
         </div>
         <div>
           <dt>Date of birth</dt>
-          <dd>{formatDate(detail.individual.dateOfBirth)}</dd>
+          <dd>{formatDateLong(detail.individual.dateOfBirth)}</dd>
         </div>
         <div>
           <dt>Start date</dt>
-          <dd>{formatDate(detail.packet.startsOn)}</dd>
+          <dd>{formatDateLong(detail.packet.startsOn)}</dd>
         </div>
         <div>
           <dt>End date</dt>
           <dd>
-            {detail.packet.endsOn ? formatDate(detail.packet.endsOn) : "—"}
+            {detail.packet.endsOn ? formatDateLong(detail.packet.endsOn) : "Not recorded on this document"}
           </dd>
         </div>
         <div>
-          <dt>Still unsigned</dt>
-          <dd>{unsigned}</dd>
+          <dt>Signatures</dt>
+          <dd>{planSignatureLine(countSignatures(detail.rows))}</dd>
         </div>
       </dl>
+      <p className="form-help">
+        This sheet is for the PCSP document: staff who work with {plainText(detail.individual.fullName)}, and their managers.
+        Staff confirm the published ISP data separately, on the chart.
+      </p>
+      {confirming && (
+        <p className="ack-count-line">{planStaffLine(sheetForReadiness(detail.rows), confirming)}</p>
+      )}
+      {document && <DocumentFileActions plan={document} />}
       <div className="table-scroll">
-        <table>
+        <table data-stack="">
           <thead>
             <tr>
               <th>Staff member</th>
@@ -103,8 +129,8 @@ export default function AcknowledgmentSheet({
                     <span className="cell-sub">Added for this sheet</span>
                   ) : null}
                 </td>
-                <td>{row.signedAt ? row.signatureName : "Pending"}</td>
-                <td>
+                <td data-label="Signature">{row.signedAt ? row.signatureName : "Pending"}</td>
+                <td data-label="Date">
                   {row.signedAt
                     ? new Date(row.signedAt).toLocaleString()
                     : "—"}
@@ -166,6 +192,16 @@ export default function AcknowledgmentSheet({
       )}
       {canManage && detail.packet.status === "open" && (
         <div className="ack-manage">
+          <h3 className="section-label">Staff list</h3>
+          <p className="form-help">
+            Adds staff who work with {plainText(detail.individual.fullName)} now and are not on this sheet yet. Nobody is removed.
+          </p>
+          <button
+            className="button"
+            onClick={() => run(() => api.updatePacketRoster(detail.packet.id))}
+          >
+            <Users size={16} aria-hidden="true" /> Update staff list
+          </button>
           <h3 className="section-label">Add a one-off signer</h3>
           <p className="form-help">
             Use this for a trainer or floater who must sign this version without
@@ -228,7 +264,7 @@ export default function AcknowledgmentSheet({
               ),
               session?.agencyIdentity,
             );
-            pdf.save(packetFileName(detail));
+            downloadBlob(packetFileName(detail), pdf.output("blob"));
           }}
         >
           <Download size={16} /> Export acknowledgment sheet

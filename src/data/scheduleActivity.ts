@@ -3,6 +3,10 @@
  *
  * Shift rows live in the HR store, which writes no audit rows of its
  * own, so a scheduling save used to leave nothing in the Activity log.
+ * The hosted hr_shifts_audit trigger (D72, T588) now writes cancelled,
+ * deleted and corrected shifts; adds, changes, open postings, fills,
+ * copies and publishes still wrote nothing, and the local store writes
+ * none of them.
  * Every scheduling surface (the Scheduling board, the Employee Hub's Team
  * Schedule, the phone board) now records what it changed through
  * api.recordScheduleActivity, which writes the same audit row every
@@ -18,6 +22,7 @@ export type ScheduleActivityAction =
   | "shift.updated"
   | "shift.cancelled"
   | "shift.deleted"
+  | "shift.corrected"
   | "open_shift.posted"
   | "schedule.filled"
   | "schedule.copied"
@@ -28,11 +33,28 @@ export const SCHEDULE_ACTIVITY_ACTIONS: readonly ScheduleActivityAction[] = [
   "shift.updated",
   "shift.cancelled",
   "shift.deleted",
+  "shift.corrected",
   "open_shift.posted",
   "schedule.filled",
   "schedule.copied",
   "schedule.published",
 ];
+
+/**
+ * Written on the hosted database by the hr_shifts_audit trigger itself
+ * (migration 20261224110000), from the shift row. The hosted api skips
+ * them so the Activity log never shows the same change twice; the local
+ * store has no trigger and writes them here.
+ */
+export const SERVER_AUDITED_SCHEDULE_ACTIONS: readonly ScheduleActivityAction[] = [
+  "shift.cancelled",
+  "shift.deleted",
+  "shift.corrected",
+];
+
+export function scheduleActivityWrittenByServer(action: ScheduleActivityAction): boolean {
+  return SERVER_AUDITED_SCHEDULE_ACTIONS.includes(action);
+}
 
 export interface ScheduleActivityInput {
   action: ScheduleActivityAction;

@@ -107,7 +107,9 @@ describe("SiteCoverageBoard (X7)", () => {
     const api = {
       listStaffNeedingClearance: async () => [],
       getShiftAccountability: async () => [],
-      getStaffTrainingProfile: async () => null,
+      // Cleared for in-ratio work: main refuses a save when clearance
+      // could not be read.
+      getStaffTrainingProfile: async () => ({ clearedForInRatio: true }),
       saveSiteFacts: async () => {},
       recordScheduleActivity: async (input: { action: string; detail: string; shiftId?: string | null }) => {
         activity.push({ action: input.action, detail: input.detail, shiftId: input.shiftId ?? null });
@@ -155,6 +157,15 @@ describe("SiteCoverageBoard (X7)", () => {
       );
     });
     await settle();
+    // Next week: every day is still ahead, so no save is a past-shift
+    // correction and no draft is held back as already started.
+    const next = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Next week");
+    if (next) {
+      await React.act(async () => {
+        next.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+      });
+      await settle();
+    }
     const cleanup = async () => {
       await React.act(async () => root.unmount());
       container.remove();
@@ -175,6 +186,21 @@ describe("SiteCoverageBoard (X7)", () => {
       element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
     });
     await settle();
+  }
+
+  async function typeInto(area: HTMLTextAreaElement, value: string) {
+    await React.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(area, value);
+      area.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await settle();
+  }
+
+  /** The DSP has open readiness items, so publishing them needs main's written reason (T586). */
+  async function giveReasonIfAsked() {
+    const reason = document.querySelector<HTMLTextAreaElement>('form.coverage-draft textarea[aria-label="Reason"]');
+    if (reason && !reason.value.trim()) await typeInto(reason, "Covering while paperwork is finished");
   }
 
   async function choose(select: HTMLSelectElement, value: string) {
@@ -208,6 +234,7 @@ describe("SiteCoverageBoard (X7)", () => {
     const who = document.querySelector<HTMLSelectElement>('select[aria-label="Who is working"]');
     assert.ok(who, "the add dialog opened");
     await choose(who!, "dsp-1");
+    await giveReasonIfAsked();
     const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
     const stop = watchForSelfOverlap();
     await React.act(async () => {
@@ -256,16 +283,53 @@ describe("SiteCoverageBoard (X7)", () => {
         status: "scheduled",
         notes: null,
       });
-      await click(buttonByText(document, "This week"));
       await click(buttonByText(document, "Previous week"));
-      await click(buttonByText(document, "This week"));
+      await click(buttonByText(document, "Next week"));
       assert.ok(document.body.textContent?.includes("Not published yet"), "the draft is marked");
       await click(buttonByText(document, "Publish week"));
+      // Main's publish gate reviews the drafts first (T586); the open draft is clear.
+      assert.ok(document.body.textContent?.includes("Ready to publish (1)"), "the gate's review lists the draft");
+      await click(buttonByText(document, "Publish 1 shift and notify staff"));
       const rows = await allShifts();
       assert.ok(rows.every((row) => row.status === "published"), "every shift on the week is published");
       assert.match(document.querySelector(".coverage-notice")?.textContent ?? "", /Published 1 shift/);
       assert.ok(activity.some((row) => row.action === "schedule.published"), "publishing is in the Activity log");
       assert.ok(buttonByText(document, "Publish week"), "the control stays");
+    } finally {
+      await board.cleanup();
+    }
+  });
+
+  it("(a) Publish week goes through main's publish gate: a NOT READY draft is held back, not published", async () => {
+    const { api, activity } = recordingApi();
+    const store = createHrStore({ agencyId: AGENCY, userId: MANAGER.userId });
+    // Next Wednesday, 9:00-17:00 Central: always ahead of now.
+    const day = new Date();
+    day.setUTCDate(day.getUTCDate() + 7 + ((3 - day.getUTCDay() + 7) % 7));
+    const iso = day.toISOString().slice(0, 10);
+    await store.createShift({
+      siteId: SITE,
+      staffId: "dsp-1",
+      title: "Draft",
+      startsAt: `${iso}T15:00:00.000Z`,
+      endsAt: `${iso}T23:00:00.000Z`,
+      status: "scheduled",
+      notes: null,
+    });
+    const board = await mount(api);
+    try {
+      // The mount moved to next week; step until the draft's week shows.
+      for (let i = 0; i < 2 && !document.body.textContent?.includes("Not published yet"); i += 1) {
+        await click(buttonByText(document, "Next week"));
+      }
+      assert.ok(document.body.textContent?.includes("Not published yet"), "the draft is on the board");
+      await click(buttonByText(document, "Publish week"));
+      assert.ok(document.body.textContent?.includes("Held back (1)"), "the NOT READY person is held back");
+      const publishNow = buttonByText(document, "Publish 0 shifts and notify staff");
+      assert.equal(publishNow.disabled, true, "nothing publishes without a decision and a reason");
+      const rows = await allShifts();
+      assert.equal(rows[0].status, "scheduled", "the draft is still a draft");
+      assert.equal(activity.length, 0);
     } finally {
       await board.cleanup();
     }
@@ -291,6 +355,7 @@ describe("SiteCoverageBoard (X7)", () => {
       const add = Array.from(document.querySelectorAll<HTMLButtonElement>("button.coverage-add"))[2];
       await click(add);
       await choose(document.querySelector<HTMLSelectElement>('select[aria-label="Who is working"]')!, "dsp-1");
+      await giveReasonIfAsked();
       const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
       const stop = watchForSelfOverlap();
       await React.act(async () => {
@@ -328,7 +393,8 @@ describe("SiteCoverageBoard (X7)", () => {
       await settle();
       assert.equal(activity[1]?.action, "shift.updated");
 
-      await click(buttonByText(document, "Take off"));
+      await click(buttonByText(document, "Cancel shift"));
+      await click(buttonByText(document, "Yes, cancel the shift"));
       assert.equal(activity[2]?.action, "shift.cancelled");
     } finally {
       await board.cleanup();

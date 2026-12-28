@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { draftShiftsToPublish, publishWeekNotice } from "./publishWeek";
+import { draftShiftsToPublish, publishGatedDrafts, publishWeekNotice } from "./publishWeek";
+import type { HrShift } from "../../data/hr";
 import { recordScheduleChange, shiftActivityDetail } from "./scheduleActivityLog";
 import { weekDates } from "./coverageWeek";
 
@@ -55,4 +56,37 @@ test("X7 (d): a failed entry never fails the save, and a written one reloads the
   assert.equal(refreshed, 0);
   await recordScheduleChange({ recordScheduleActivity: async () => {} }, { action: "shift.created", detail: "x" }, refresh);
   assert.equal(refreshed, 1);
+});
+
+test("X7 (a): Publish week runs the publish gate's answer and never bypasses a hold", async () => {
+  const shift = (id: string, staffId: string | null) =>
+    ({ id, staffId, siteId: "s", title: "Coverage", startsAt: "2030-01-07T12:00:00Z", endsAt: "2030-01-07T20:00:00Z", status: "scheduled", notes: null }) as unknown as HrShift;
+  const gate = {
+    clear: [shift("clear", "u1")],
+    held: [
+      { shift: shift("not-ready", "u2"), holds: [{ kind: "not_ready" as const, text: "NOT READY", overridable: true }] },
+      { shift: shift("double", "u3"), holds: [{ kind: "overlap" as const, text: "Double booked", overridable: false }] },
+      { shift: shift("unchosen", "u4"), holds: [{ kind: "unchecked" as const, text: "Unchecked", overridable: true }] },
+    ],
+  };
+  const writes: Array<{ id: string; patch: Record<string, unknown> }> = [];
+  const result = await publishGatedDrafts({
+    gate,
+    // A double booking cannot be forced through, even when ticked.
+    overrideIds: ["not-ready", "double"],
+    reason: "Shadowing a cleared staff member",
+    update: async (id, patch) => {
+      writes.push({ id, patch });
+    },
+  });
+  assert.deepEqual(writes.map((row) => row.id), ["clear", "not-ready"]);
+  assert.match(String(writes[1].patch.notes), /Shadowing a cleared staff member/);
+  assert.equal(result.published, 2);
+  assert.equal(result.held, 2);
+  assert.deepEqual([...result.notified].sort(), ["u1", "u2"]);
+
+  // No reason: a ticked hold stays a draft.
+  const none = await publishGatedDrafts({ gate, overrideIds: ["not-ready"], reason: "  ", update: async () => {} });
+  assert.equal(none.published, 1);
+  assert.match(publishWeekNotice({ published: 0, weekHasShifts: true, held: 3 }), /Nothing was published\. 3 stay a draft/);
 });

@@ -104,7 +104,6 @@ export function buildTrainingChecklistPdf(input: {
   doc.text(`House manager signature: ${hmSig}${hmTime}`, margin, y);
   stampRecordMark(doc, {
     documentId: input.checklist.id,
-    generatedAt: input.checklist.hmSignedAt ?? input.checklist.staffSignedAt,
     margin,
   });
   return doc;
@@ -190,6 +189,11 @@ export function buildStaffTrainingChecklistPdf(input: {
     doc.line(margin, yy, 558, yy);
     return yy + 16;
   };
+  if (input.lines.length === 0) {
+    y += 10;
+    doc.text("No training items recorded yet.", margin, y);
+    y += 16;
+  }
   let lastSection = "";
   for (const line of input.lines) {
     if (line.section !== lastSection) {
@@ -246,6 +250,10 @@ export function buildStaffTrainingChecklistPdf(input: {
   doc.text("Signatures", margin, y);
   y += 18;
   doc.setFontSize(10);
+  if (input.signatures.length === 0) {
+    doc.setFont("helvetica", "normal");
+    doc.text("No signatures recorded yet.", margin, y);
+  }
   for (const site of input.signatures) {
     if (y > 700) {
       doc.addPage();
