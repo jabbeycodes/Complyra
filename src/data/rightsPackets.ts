@@ -12,8 +12,17 @@ export type { PacketEvidence };
  * Rights publication, the agency's grievance process, and the agency
  * handbook) without copying any provider's form.
  */
-export const RIGHTS_PACKET_COPY_VERSION = 'complyrer-rights-2026-10-v1';
-export const RIGHTS_PACKET_ACKNOWLEDGEMENTS = [
+/** Packets started before Phase 8 keep their original wording. */
+export const RIGHTS_PACKET_COPY_VERSION_V1 = 'complyrer-rights-2026-10-v1';
+/**
+ * PHASE 8 (2026-12-06): adds the record-access receipt. Its wording states
+ * exactly what the family-access build does (migration
+ * 20261206220000_family_viewer_access.sql) — no more: read-only, ONE person,
+ * the four named sections, granted and ended only by an administrator or
+ * house manager, every change logged, ending signs the viewer out.
+ */
+export const RIGHTS_PACKET_COPY_VERSION = 'complyrer-rights-2026-12-v2';
+const RIGHTS_PACKET_V1_ACKNOWLEDGEMENTS = [
     {
         key: 'rights_publication',
         heading: 'Individual Rights publication',
@@ -30,6 +39,22 @@ export const RIGHTS_PACKET_ACKNOWLEDGEMENTS = [
         text: 'I received the agency handbook. It describes my rights as a participant in home and community based services, including being free from abuse, neglect, and exploitation, and reporting concerns without retaliation.',
     },
 ] as const;
+
+export const RIGHTS_PACKET_RECORD_ACCESS = {
+    key: 'record_access',
+    heading: 'Record access',
+    text: "The person may ask the agency to see their own record. The agency may also give a read-only online view to the person, or to a legal guardian, parent, or family member it records as related to them. The view shows only the person's profile, approved goals, upcoming appointments, and current medicines; it cannot be used to change anything, send messages, or upload files. Only an agency administrator or house manager can give or end it. Each change is logged, and ending it signs the viewer out right away.",
+} as const;
+
+export const RIGHTS_PACKET_ACKNOWLEDGEMENTS = [
+    ...RIGHTS_PACKET_V1_ACKNOWLEDGEMENTS,
+    RIGHTS_PACKET_RECORD_ACCESS,
+] as const;
+
+/** The acknowledgements a packet was started under (its copy version). */
+export function rightsPacketAcknowledgementsFor(copyVersion: string | null | undefined): readonly { key: string; heading: string; text: string }[] {
+    return copyVersion === RIGHTS_PACKET_COPY_VERSION_V1 ? RIGHTS_PACKET_V1_ACKNOWLEDGEMENTS : RIGHTS_PACKET_ACKNOWLEDGEMENTS;
+}
 
 export interface RightsPacketSigner {
     printedName: string;

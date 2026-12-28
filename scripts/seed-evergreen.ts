@@ -1,6 +1,8 @@
 /**
  * Seeds the fictional Evergreen Care tenant into a hosted Supabase project.
- * Requires SUPABASE_SERVICE_ROLE_KEY. Never put that key in VITE_* or the browser.
+ * Requires SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_ANON_KEY for the steps done signed in as staff.
+ * For a fresh database. To refresh one that is already seeded, run seed:evergreen-showcase:
+ * its finalized audits are locked, so the roster repair here stops on a second run. Never put that key in VITE_* or the browser.
  *
  * A second real agency can be inserted later with a different agency_code.
  * This script only creates Evergreen. If hosted houses were renamed to
@@ -10,6 +12,7 @@ import { createClient } from "@supabase/supabase-js";
 import { AGENCY_ID, createEvergreenSeed } from "../src/data/seed.ts";
 import { isHostedRosterRename } from "../src/data/evergreenSiteAddress.ts";
 import { siteFactsFrom } from "../src/data/siteReview.ts";
+import { seedEvergreenShowcase } from "./seed-evergreen-showcase.ts";
 import { repairEvergreenSiteLocality } from "./repair-site-addresses.ts";
 import { requirementStatusToDb } from "../src/data/status.ts";
 import { DEMO_PASSWORD } from "../src/data/types.ts";
@@ -19,8 +22,9 @@ const url =
   process.env.VITE_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-if (!serviceKey || !url) {
-  console.error("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY before seeding.");
+const publicKey = process.env.SUPABASE_ANON_KEY;
+if (!serviceKey || !url || !publicKey) {
+  console.error("Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_ANON_KEY before seeding.");
   process.exit(1);
 }
 
@@ -367,6 +371,9 @@ async function main() {
       `repair_evergreen_demo_roster: ${rosterError.message}. Run npx supabase db push first.`,
     );
   }
+
+  // Medications, schedule, training, annuals, photos and the rest of the walkthrough.
+  await seedEvergreenShowcase(admin, url, publicKey);
 
   console.log(
     `Seeded Evergreen Care (${AGENCY_ID}). Demo login: agency EVERGREEN-MO / sarah.mitchell / ${DEMO_PASSWORD}`,

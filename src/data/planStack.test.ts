@@ -83,7 +83,9 @@ test("assigned staff see required docs as a list with the PCSP first", async () 
   assert.equal(offDelegation?.item.enabled, false);
 });
 
-test("staff sign each required document then submit the packet", async () => {
+test("staff sign each required document then submit the packet", async (t) => {
+  // Before the seeded plan ends on 2027-01-14 and closes for signature.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   const client = api();
   const dsp = await client.signIn({
     agencyCode: DEMO_AGENCY_CODE,
@@ -564,4 +566,30 @@ test("issue #81: normalizeProfile keeps provider contacts and guardian extras", 
   assert.equal(normalized.guardians[0]?.notes, "Call first");
   assert.equal(normalized.providerContacts[0]?.name, "Dr. Maya Chen");
   assert.equal(normalized.providerContacts[0]?.role, "PCP");
+});
+
+test("T524: two cover editors on one Individual keep each other's changes; the same field is refused", async () => {
+  const client = api();
+  const admin = await client.signIn({
+    agencyCode: DEMO_AGENCY_CODE,
+    username: DEMO_ADMIN_USERNAME,
+    password: DEMO_PASSWORD,
+  });
+  const ellis = (await client.loadWorkspace(admin)).individuals.find((p) => p.name.includes("Ellis"))!;
+  const opened = ellis.profile!;
+  // Editor A saves the phone.
+  const savedA = await client.updateIndividualProfile(ellis.id, { ...opened, phone: "555-0199" }, { baseline: opened });
+  assert.equal(savedA.phone, "555-0199", "resolves with the stored profile");
+  // Editor B, still on the screen opened before A's save, changes another field.
+  const savedB = await client.updateIndividualProfile(ellis.id, { ...opened, goesBy: "Jo" }, { baseline: opened });
+  assert.equal(savedB.phone, "555-0199", "A's phone is not put back");
+  assert.equal(savedB.goesBy, "Jo");
+  // Editor B tries to change the phone from the stale screen: refused, A's value kept.
+  await assert.rejects(
+    () => client.updateIndividualProfile(ellis.id, { ...opened, phone: "555-0123" }, { baseline: opened }),
+    /Not saved: someone else changed Phone/,
+  );
+  const after = (await client.loadWorkspace(admin)).individuals.find((p) => p.id === ellis.id)!;
+  assert.equal(after.profile!.phone, "555-0199");
+  assert.equal(after.profile!.goesBy, "Jo");
 });

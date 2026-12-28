@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import {
-  RIGHTS_PACKET_ACKNOWLEDGEMENTS,
+  rightsPacketAcknowledgementsFor,
   addOneYear,
   type RightsPacket,
 } from '../data/rightsPackets';
@@ -51,7 +51,7 @@ export function buildRightsPacketPdf(
     ['Printed name of Individual', individualName],
   ]);
 
-  RIGHTS_PACKET_ACKNOWLEDGEMENTS.forEach((item, index) => {
+  rightsPacketAcknowledgementsFor(packet.copyVersion).forEach((item, index) => {
     layout.sectionHeading(`${index + 1}. ${item.heading}`);
     layout.body(item.text);
   });

@@ -1,3 +1,4 @@
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -5,6 +6,7 @@ import type { HrStore } from "../../data/hrStore";
 import {
   BINDER_STATUS_LABELS,
   deriveBinder,
+  type BinderDocument,
   type BinderEvidence,
   type DerivedBinder,
   type EmergencyContactInput,
@@ -16,6 +18,20 @@ import {
   type ReadinessApi,
 } from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
+import { BinderAsk, useBinderAsks } from "../newHireBinder/BinderAsk";
+import { actsAsBinderHr } from "../newHireBinder/binderHr";
+import { walletCapableItem } from "../newHireBinder/binderIdentity";
+import BinderDonut from "../newHireBinder/BinderDonut";
+import { binderDonutSegments, binderStatusCounts } from "../newHireBinder/binderBoardStats";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
+import { useData } from "../../data/DataProvider";
+import { binderFile } from "../newHireBinder/binderPrint";
+import {
+  canEditObtainedDate,
+  obtainedDateForUpload,
+  obtainedDateNeedsSave,
+  obtainedDateShown,
+} from "../newHireBinder/obtainedDate";
 
 /**
  * Mobile New Hire Binder — the signed-in staff member's own binder,
@@ -39,6 +55,7 @@ export default function MobileBinder({
   session: SessionUser;
   onBack: () => void;
 }) {
+  const { workspace } = useData();
   const [derived, setDerived] = useState<DerivedBinder | null>(null);
   const [contact, setContact] = useState<StaffEmergencyContact | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,8 +68,15 @@ export default function MobileBinder({
     relationship: "",
     phone: "",
     alternatePhone: "",
+    address: "",
   });
   const subjectId = session.userId;
+  // Same verify gate as the desktop binder: only a verifier may change the
+  // date on a verified file.
+  const canVerify = actsAsBinderHr(session);
+  const canUpload = session.roleKey !== "auditor";
+  // T779: what HR asked this person for. Re-read whenever the binder is.
+  const asks = useBinderAsks(store, subjectId, derived);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -92,12 +116,39 @@ export default function MobileBinder({
         staffId: subjectId,
         itemKey,
         file,
-        obtainedOn: withObtainedDate ? obtainedDates[itemKey] || null : null,
+        // Nothing typed → the store keeps the date already on file.
+        obtainedOn: withObtainedDate ? obtainedDateForUpload(obtainedDates[itemKey]) : null,
         uploaderName: session.fullName,
       });
+      clearObtainedDraft(itemKey);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not upload the document.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearObtainedDraft = (key: string) =>
+    setObtainedDates((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+  // BINDER-INTEGRITY item 1: a date entered on a file already on file is
+  // saved on its own — it no longer waits for an upload that never comes.
+  const saveObtainedDate = async (doc: BinderDocument, key: string) => {
+    const draft = obtainedDates[key];
+    if (!obtainedDateNeedsSave(draft, doc)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await store.setBinderDocumentObtainedOn(doc.id, obtainedDateForUpload(draft) ?? null);
+      clearObtainedDraft(key);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the obtained date.");
     } finally {
       setBusy(false);
     }
@@ -131,6 +182,12 @@ export default function MobileBinder({
       {loading && <p className="msh-empty">Loading your binder…</p>}
       {derived && (
         <>
+          <BinderDonut
+            segments={binderDonutSegments(binderStatusCounts(derived))}
+            total={derived.totalItems}
+            percent={derived.percentComplete}
+            label="My New Hire Binder"
+          />
           <p className="msh-status-text">
             {derived.percentComplete}% complete · {derived.satisfiedItems} of{" "}
             {derived.totalItems} required items satisfied
@@ -138,6 +195,16 @@ export default function MobileBinder({
               ? ` · ${derived.awaitingVerification} awaiting verification`
               : ""}
           </p>
+          <div className="print-download-row">
+            <PrintDownloadButtons
+              what="your binder"
+              className="msh-button secondary"
+              load={() => binderFile(
+                { agencyName: session.agencyName, logoUrl: workspace?.branding?.logoUrl },
+                { staffName: session.fullName, roleKey: session.roleKey, derived },
+              )}
+            />
+          </div>
           {derived.sections.map((section) => (
             <div key={section.section.key}>
               <h4 className="msh-day-heading">{section.section.title}</h4>
@@ -155,7 +222,7 @@ export default function MobileBinder({
                         {row.note && <small>{row.note}</small>}
                         {doc && (
                           <small>
-                            {doc.fileName} · uploaded {doc.uploadedAt.slice(0, 10)}
+                            {doc.fileName} · uploaded {agencyDay(doc.uploadedAt)}
                             {doc.status === "verified" &&
                               ` · Verified by ${doc.verifiedByName ?? "HR"} on ${doc.verifiedAt?.slice(0, 10) ?? ""}`}
                             {doc.status === "returned" &&
@@ -164,25 +231,31 @@ export default function MobileBinder({
                               " · On file — awaiting verification"}
                           </small>
                         )}
-                        {row.item.kind === "document" && (
+                        <BinderAsk row={row} asks={asks} mode="self" staffName={session.fullName} />
+                        {/* T779: the license row takes a copy here too, as on the desktop. */}
+                        {walletCapableItem(row.item) && (
                           <>
                             {row.item.withObtainedDate && (
                               <label className="msh-field">
                                 <span>Obtained</span>
                                 <input
                                   type="date"
-                                  value={(obtainedDates[row.item.key] ?? doc?.obtainedOn) || ""}
+                                  value={obtainedDateShown(obtainedDates[row.item.key], doc)}
+                                  disabled={busy || !canEditObtainedDate(doc, canUpload, canVerify)}
                                   onChange={(event) =>
                                     setObtainedDates((prev) => ({
                                       ...prev,
                                       [row.item.key]: event.target.value,
                                     }))
                                   }
+                                  onBlur={() => {
+                                    if (doc) void saveObtainedDate(doc, row.item.key);
+                                  }}
                                 />
                               </label>
                             )}
                             <label className="msh-chip-button msh-upload-label">
-                              {doc ? "Replace document" : "Upload document"}
+                              {doc ? "Replace document" : row.item.kind === "certificate" ? "Upload a copy" : "Upload document"}
                               <input
                                 type="file"
                                 accept="application/pdf,image/png,image/jpeg"
@@ -218,6 +291,7 @@ export default function MobileBinder({
                       <small>
                         {contact.relationship} · {contact.phone}
                         {contact.alternatePhone ? ` · ${contact.alternatePhone}` : ""}
+                        {contact.address ? ` · ${contact.address}` : ""}
                       </small>
                     </>
                   ) : (
@@ -236,6 +310,7 @@ export default function MobileBinder({
                           relationship: contact?.relationship ?? "",
                           phone: contact?.phone ?? "",
                           alternatePhone: contact?.alternatePhone ?? "",
+                          address: contact?.address ?? "",
                         });
                         setEditingContact(true);
                       }}
@@ -259,14 +334,15 @@ export default function MobileBinder({
                   ["contactName", "Contact name"],
                   ["relationship", "Relationship"],
                   ["phone", "Phone"],
-                  ["alternatePhone", "Alternate phone"],
+                  ["alternatePhone", "Alternate phone (optional)"],
+                  ["address", "Address (optional)"],
                 ] as const
               ).map(([key, label]) => (
                 <label key={key} className="msh-field">
                   <span>{label}</span>
                   <input
                     type="text"
-                    required={key !== "alternatePhone"}
+                    required={key !== "alternatePhone" && key !== "address"}
                     value={contactForm[key] ?? ""}
                     onChange={(event) =>
                       setContactForm({ ...contactForm, [key]: event.target.value })

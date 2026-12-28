@@ -1,7 +1,8 @@
 /**
  * therapCoreGapsApi.test.ts — THERAP-CORE-GAPS-1 through the local API:
  * event reports (draft -> submit -> approve, follow-up lifecycle, manager
- * alerts), behavior plans + log, and health trackers with alerts.
+ * alerts), behavior plans (D69: the behavior log is gone), and health
+ * trackers with alerts.
  *
  * Run: node --import tsx --test src/data/therapCoreGapsApi.test.ts
  */
@@ -124,7 +125,103 @@ test("ger api: draft -> submit alerts managers -> approve -> resolve", async () 
   );
 });
 
-test("behavior api: plan is manager-owned, log is open to DSP", async () => {
+test("ger api: a DSP reads only their own reports; managers read the house list", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+
+  const draftFor = (person: { id: string; siteId: string }, description: string) => ({
+    siteId: person.siteId,
+    individualId: person.id,
+    eventDate: "2026-10-26",
+    eventTime: "08:00",
+    location: "Bedroom",
+    eventType: "Fall" as const,
+    severity: "Moderate" as const,
+    description,
+    immediateActions: "Checked on the Individual.",
+    reporterName: "Reporter",
+    reporterSignature: "Reporter",
+    reporterDate: "2026-10-26",
+  });
+
+  // The nurse files and submits a report at the DSP's home.
+  const nurse = await api.signIn(login(DEMO_NURSE_USERNAME));
+  const cedarPerson = store.db.individuals.find((row) => row.siteId === nurse.siteId);
+  assert.ok(cedarPerson, "seed has an individual at the nurse's site");
+  const nurseReport = await api.createGerReport(
+    draftFor(cedarPerson, "Filed by the nurse."),
+  );
+  await api.submitGerReport(nurseReport.id);
+  const homeSiteId = cedarPerson.siteId;
+  await api.signOut();
+
+  // The DSP at the same home cannot see the nurse's report in either list…
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  assert.equal(dsp.siteId, homeSiteId);
+  const dspSiteList = await api.listGerReports({ siteId: homeSiteId });
+  assert.ok(
+    !dspSiteList.some((r) => r.id === nurseReport.id),
+    "a house-mate's report is not in the DSP's site list",
+  );
+  const dspAgencyList = await api.listAgencyGerReports();
+  assert.ok(
+    !dspAgencyList.some((r) => r.id === nurseReport.id),
+    "a house-mate's report is not in the DSP's agency list",
+  );
+  // …nor act on it directly by id.
+  await assert.rejects(() => api.submitGerReport(nurseReport.id));
+  await assert.rejects(() =>
+    api.updateGerReport(nurseReport.id, draftFor(cedarPerson, "Rewritten.")),
+  );
+
+  // The DSP's own report stays fully usable end to end.
+  const own = await api.createGerReport(draftFor(cedarPerson, "Filed by the DSP."));
+  const ownList = await api.listGerReports({ siteId: homeSiteId });
+  assert.ok(ownList.some((r) => r.id === own.id), "the DSP sees their own report");
+  assert.ok(
+    ownList.every((r) => r.createdByUserId === dsp.userId),
+    "every report in the DSP's site list is one they authored",
+  );
+  const submittedOwn = await api.submitGerReport(own.id);
+  assert.equal(submittedOwn.status, "submitted");
+  const dspAgencyAfter = await api.listAgencyGerReports();
+  assert.ok(dspAgencyAfter.some((r) => r.id === own.id));
+  assert.ok(!dspAgencyAfter.some((r) => r.id === nurseReport.id));
+  await api.signOut();
+
+  // An administrator files a report at the house manager's home; the house
+  // manager's list shows the whole house, including that report.
+  const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
+  void admin;
+  const hmSession = store.db.memberships.find((m) => m.roleKey === "house_manager");
+  assert.ok(hmSession?.siteId);
+  const willowPerson = store.db.individuals.find(
+    (row) => row.siteId === hmSession.siteId,
+  );
+  assert.ok(willowPerson);
+  const adminReport = await api.createGerReport(
+    draftFor(willowPerson, "Filed by the administrator."),
+  );
+  await api.signOut();
+
+  const hm = await api.signIn(login(DEMO_HM_USERNAME));
+  const hmList = await api.listGerReports({ siteId: hm.siteId! });
+  assert.ok(
+    hmList.some((r) => r.id === adminReport.id),
+    "the house manager reads the house list, including others' reports",
+  );
+  await api.signOut();
+
+  // The nurse still reads across the agency's homes, including the DSP's
+  // submitted report at her own home.
+  await api.signIn(login(DEMO_NURSE_USERNAME));
+  const nurseList = await api.listGerReports({ siteId: homeSiteId });
+  assert.ok(nurseList.some((r) => r.id === nurseReport.id));
+  assert.ok(nurseList.some((r) => r.id === own.id));
+  await api.signOut();
+});
+
+test("behavior api: plan is manager-owned; D69 removed the behavior log", async () => {
   const store = makeStore();
   const api = new LocalApi(store);
   const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
@@ -149,19 +246,18 @@ test("behavior api: plan is manager-owned, log is open to DSP", async () => {
       crisisSteps: "Z",
     }),
   );
-  const entry = await api.addBehaviorEntry(person.id, {
-    occurredOn: "2026-10-26",
-    occurredAtTime: "18:20",
-    behavior: "Verbal outbursts",
-    antecedent: "Dinner ran late",
-    durationMinutes: 8,
-    intensity: "Moderate",
-    interventionUsed: "Offered a break",
-    outcome: "Calmed",
-  });
-  assert.equal(entry.behavior, "Verbal outbursts");
-  const entries = await api.listBehaviorEntries(person.id);
-  assert.equal(entries.length, 1);
+  // D69 (2026-12-18): the behavior log is pulled out — the API carries no
+  // entry methods, and the DSP still reads the plan.
+  const removed = api as unknown as Record<string, unknown>;
+  for (const method of [
+    "listBehaviorEntries",
+    "addBehaviorEntry",
+    "deleteBehaviorEntry",
+    "correctBehaviorEntry",
+  ]) {
+    assert.equal(removed[method], undefined, `${method} must not exist`);
+  }
+  assert.equal((await api.getBehaviorPlan(person.id))?.id, plan.id);
 });
 
 test("health api batch 2: core tracker alerts reach HM + PM + nurse only", async () => {
@@ -454,76 +550,6 @@ test("ger api: changing the Individual on a draft re-derives the home", async ()
   assert.equal(updated.siteId, second!.siteId);
 });
 
-test("behavior api: a correction needs a rationale and preserves the original", async () => {
-  const store = makeStore();
-  const api = new LocalApi(store);
-  const person = store.db.individuals[0];
-
-  await api.signIn(login(DEMO_DSP_USERNAME));
-  const entry = await api.addBehaviorEntry(person.id, {
-    occurredOn: "2026-10-26",
-    occurredAtTime: "18:20",
-    behavior: "Verbal outbursts",
-    antecedent: "Dinner ran late",
-    durationMinutes: 8,
-    intensity: "Moderate",
-    interventionUsed: "Offered a break",
-    outcome: "Calmed",
-  });
-
-  // The nurse may correct another recorder's entry — but never without
-  // stating the reason.
-  await api.signOut();
-  await api.signIn(login(DEMO_NURSE_USERNAME));
-  await assert.rejects(
-    () =>
-      api.correctBehaviorEntry(
-        entry.id,
-        {
-          occurredOn: "2026-10-26",
-          occurredAtTime: "18:20",
-          behavior: "Verbal outbursts",
-          antecedent: "Dinner ran late",
-          durationMinutes: 8,
-          intensity: "Moderate",
-          interventionUsed: "Offered a break",
-          outcome: "De-escalated",
-        },
-        "   ",
-      ),
-    /reason for the correction/,
-  );
-
-  const corrected = await api.correctBehaviorEntry(
-    entry.id,
-    {
-      occurredOn: "2026-10-26",
-      occurredAtTime: "18:20",
-      behavior: "Verbal outbursts",
-      antecedent: "Dinner ran late",
-      durationMinutes: 8,
-      intensity: "Moderate",
-      interventionUsed: "Offered a break",
-      outcome: "De-escalated",
-    },
-    "Outcome confirmed with the home team by phone.",
-  );
-  assert.equal(corrected.outcome, "De-escalated");
-  assert.equal(corrected.recordedByUserId, entry.recordedByUserId);
-
-  const history = store.db.behaviorEntryHistory.filter(
-    (row) => row.entryId === entry.id,
-  );
-  assert.equal(history.length, 1);
-  assert.equal(history[0].outcome, "Calmed");
-  assert.equal(history[0].isCorrection, true);
-  assert.equal(
-    history[0].correctionRationale,
-    "Outcome confirmed with the home team by phone.",
-  );
-  assert.ok(history[0].replacedByUserId);
-});
-
 test("health api: a correction needs a rationale and preserves the original", async () => {
   const store = makeStore();
   const api = new LocalApi(store);
@@ -580,4 +606,31 @@ test("health api: a correction needs a rationale and preserves the original", as
     history[0].correctionRationale,
     "Result value verified against the lab portal.",
   );
+});
+
+test("T663: one event report opens by id, inside the reader's own access", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const hm = await api.signIn(login(DEMO_HM_USERNAME));
+  const person = personAtHmSite(store, hm.siteId);
+  const saved = await api.createGerReport({
+    siteId: person.siteId,
+    individualId: person.id,
+    eventDate: "2026-10-26",
+    eventTime: "",
+    location: "",
+    eventType: "Fall",
+    severity: "Low",
+    description: "Tripped on a rug.",
+    immediateActions: "",
+    reporterName: "House Manager",
+    reporterSignature: "House Manager",
+    reporterDate: "2026-10-26",
+  });
+  assert.equal((await api.getGerReport(saved.id))?.id, saved.id);
+  assert.equal(await api.getGerReport("no-such-report"), null);
+  // The same report at a home this manager does not run reads as not found.
+  const elsewhere = store.db.sites.find((site) => site.agencyId === hm.agencyId && site.id !== hm.siteId)!;
+  store.db.gerReports.find((row) => row.id === saved.id)!.siteId = elsewhere.id;
+  assert.equal(await api.getGerReport(saved.id), null);
 });

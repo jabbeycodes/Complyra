@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * LIFEPATH-P2: Staff compliance profile + training engine UI.
  *
@@ -7,6 +8,7 @@
  *   countersignatures, and the prominent NOT CLEARED banner when the gate fails.
  * - Certificate tracking hook: a marked extension point below (Phase 4 fills it).
  */
+import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Empty, Modal, PageHeading, formatDate } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
@@ -14,7 +16,7 @@ import { fromRequirementStatus } from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
 import StaffCertificatesModal from "../certificates/StaffCertificatesModal";
-import { canViewTrainingRoster, hasPermission } from "../../data/permissions";
+import { canViewTrainingRoster, canWaiveTrainingHours, hasPermission } from "../../data/permissions";
 import { SignatureField } from "../signatures/SignatureField";
 import ReauthSheet from "../signatures/ReauthSheet";
 import { saveAndInitialTrainingLine } from "./trainingLineSigning";
@@ -40,7 +42,7 @@ import {
   type TrainingLineSealState,
 } from "./lineSeal";
 import { can } from "../../data/status";
-import { trainingRosterView } from "./rosterState";
+import { clearedLine, trainingRosterView } from "./rosterState";
 import { downloadBlob } from "../../data/openFile";
 import {
   buildStaffTrainingChecklistPdf,
@@ -52,7 +54,15 @@ import {
   canSignTrainingAsHm,
 } from "../../data/chart";
 import { TRAINING_LINE_MAX_HOURS, trainingLandingMode } from "./gate";
+import { formatHours, individualResources } from "./inHomeTemplate";
+import { routeHash } from "../../navigation/routes";
 import AssignTrainingModal from "./AssignTrainingModal";
+import InHomeSheetPanel from "./InHomeSheetPanel";
+import TrainingHoursWaiverPanel from "./TrainingHoursWaiverPanel";
+import CourseCatalogPanel from "./CourseCatalogPanel";
+import ProfileCourseCompletions from "./ProfileCourseCompletions";
+import { chartChecklistProgress, summarizeSheets } from "./inHomeSheet";
+import ChartChecklistList from "./ChartChecklistList";
 import type {
   AdoptedSignature,
   SignatureEvent,
@@ -117,7 +127,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // Bumped after every successful save so per-line e-initials stamps reload.
   const [signatureTick, setSignatureTick] = useState(0);
   const staffNames = Object.fromEntries(
-    (workspace?.staff ?? []).map((s) => [s.id, s.name]),
+    everyStaff(workspace).map((s) => [s.id, s.name]),
   );
 
   const canManage = session ? can(session, "hr.view_staff") : false;
@@ -131,7 +141,10 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
   // training still requires hr.view_staff itself (canManage).
   // Who sees the roster panels: staff viewers, training overseers (HM),
   // and the auditor read path (AUDITOR-NAV, wave 7U).
-  const canRoster = canViewRoster || isHm;
+  // D41: training.waive_hours holders (the RN) keep roster access to read
+  // waiver history; the roster's population is still trainingRosterEntries.
+  const canWaive = session ? canWaiveTrainingHours(session) : false;
+  const canRoster = canViewRoster || isHm || canWaive;
 
   async function loadRows() {
     setRowsFailed(false);
@@ -164,7 +177,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
     if (!session) return;
     if (
       trainingLandingMode({
-        canViewStaff: canViewTrainingRoster(session),
+        canViewStaff: canViewTrainingRoster(session) || canWaiveTrainingHours(session),
         roleKey: session.roleKey,
       }) === "roster"
     ) {
@@ -217,7 +230,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
     <div data-tour="training">
       <PageHeading
         title="Training"
-        description="In-ratio gate: 20 hours of training, including 8 hours alongside the house manager, before working alone."
+        description="In-home training and site readiness: every item acknowledged or marked N/A, and both signatures, before working in-ratio. Training hours are kept as a record."
       >
         {canRoster && (
           <button className="button" onClick={() => setSelected(session.userId)}>
@@ -231,6 +244,18 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
         )}
       </PageHeading>
       {error && <p className="form-error">{error}</p>}
+
+      {/* T269: the course catalog — completions record training hours. A
+          completion reloads the open profile and the roster so the recorded
+          hours update at once (D55: hours never change clearance). */}
+      <CourseCatalogPanel
+        onSaved={onSaved}
+        onChanged={async () => {
+          await refresh();
+          if (selected) await loadProfile(selected);
+          if (canRoster) await loadRows();
+        }}
+      />
 
       {canRoster && roster.kind === "loading" && (
         <section className="panel" aria-label="Staff training status">
@@ -267,6 +292,7 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
           <h2>Not cleared to work alone</h2>
           {roster.allCleared ? (
             <Empty
+              mark="check"
               title="Everyone is cleared"
               text="Every staff member in the roster meets the in-ratio gate."
             />
@@ -284,9 +310,6 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
                     </ul>
                   </div>
                   <div className="clearance-meta">
-                    <span className="muted">
-                      {row.hoursTotal.toFixed(1)}h ({row.hoursWithHm.toFixed(1)}h HM)
-                    </span>
                     <button className="button" onClick={() => setSelected(row.userId)}>
                       Open profile
                     </button>
@@ -301,6 +324,10 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
       {canRoster && roster.kind === "ready" && (
         <section className="panel" aria-label="All staff training status">
           <h2>All staff</h2>
+          <p className="muted">
+            {clearedLine(roster.rows.length - roster.notCleared.length, roster.rows.length)} This counts every staff
+            member you can see. Each house counts its own staff on its Training tab.
+          </p>
           <div className="table-scroll">
           <table className="data-table">
             <thead>
@@ -364,6 +391,39 @@ export default function StaffCompliancePage({ onSaved }: { onSaved: (message: st
           }
           onWaive={(requirement) => setModal({ kind: "waive", requirement })}
           onCorrect={(countersignatureId) => setModal({ kind: "correct", countersignatureId })}
+          run={(action, message) => void run(action, message)}
+          onQuickAck={async (requirement, trainerUserId) => {
+            // Tap to acknowledge: the adopted e-initials stamp the line with
+            // today's date and time. No adoption yet -> the full modal, which
+            // walks through adopting one first.
+            let adopted = null;
+            try {
+              adopted = await api.getMySignature();
+            } catch {
+              adopted = null;
+            }
+            if (!adopted) {
+              setModal({ kind: "initial", requirement });
+              return;
+            }
+            await run(
+              () =>
+                saveAndInitialTrainingLine(api, {
+                  sessionUserId: session.userId,
+                  staffUserId: profile?.userId ?? "",
+                  requirement,
+                  input: {
+                    initials: suggestInitials(session.fullName),
+                    signedOn: centralTodayIso(),
+                    trainerUserId,
+                    method: undefined,
+                    hoursTotal: 0,
+                    hoursWithHm: 0,
+                  },
+                }),
+              "Acknowledged.",
+            );
+          }}
           onClose={() => {
             setSelected(null);
             setProfile(null);
@@ -483,6 +543,8 @@ function ProfilePanel({
   onEdit,
   onWaive,
   onCorrect,
+  run,
+  onQuickAck,
   onClose,
 }: {
   profile: StaffTrainingProfile;
@@ -499,9 +561,22 @@ function ProfilePanel({
   onEdit: (requirement: TrainingRequirementView, existing: TrainingSignoff) => void;
   onWaive: (requirement: TrainingRequirementView) => void;
   onCorrect: (countersignatureId: string) => void;
+  run: (action: () => Promise<unknown>, message: string) => void;
+  onQuickAck: (requirement: TrainingRequirementView, trainerUserId: string) => void;
   onClose: () => void;
 }) {
   const { api, session, workspace } = useData();
+  const [hoursVerified, setHoursVerified] = useState<Record<string, boolean>>({});
+  const [trainedBy, setTrainedBy] = useState("");
+  const siteNames = Object.fromEntries((workspace?.sites ?? []).map((site) => [site.id, site.name]));
+  const sheets = summarizeSheets(
+    profile,
+    (siteId) => siteNames[siteId] ?? "Program site",
+    centralTodayIso(),
+  );
+  const chartChecklists = profile.chartChecklists ?? [];
+  const chartItems = chartChecklistProgress(chartChecklists);
+  const chartSigned = chartChecklists.some((row) => row.staffSignedAt || row.hmSignedAt);
   const [showCertificates, setShowCertificates] = useState(false);
   const sessionAgencyName = session?.agencyName ?? "Agency";
   const sections = [1, 2, 3, 4, 5, 6].map((section) => ({
@@ -643,8 +718,8 @@ function ProfilePanel({
         <div className="readiness-banner">
           <strong>Cleared for in-ratio work</strong>
           <p>
-            {profile.hoursTotal.toFixed(1)} training hours · {profile.hoursWithHm.toFixed(1)} with the
-            house manager · all lines complete · checklist countersigned.
+            All lines complete · checklist countersigned. {profile.hoursTotal.toFixed(1)} training
+            hours recorded ({profile.hoursWithHm.toFixed(1)} with the house manager).
           </p>
         </div>
       )}
@@ -652,15 +727,11 @@ function ProfilePanel({
       <dl className="stat-row">
         <div>
           <dt>Training hours</dt>
-          <dd>
-            {profile.hoursTotal.toFixed(1)} / 20
-          </dd>
+          <dd>{formatHours(profile.hoursTotal)} recorded</dd>
         </div>
         <div>
           <dt>Hours with HM</dt>
-          <dd>
-            {profile.hoursWithHm.toFixed(1)} / 8
-          </dd>
+          <dd>{formatHours(profile.hoursWithHm)} recorded</dd>
         </div>
         <div>
           <dt>Lines</dt>
@@ -669,12 +740,59 @@ function ProfilePanel({
             {profile.counts.overdue} overdue · {profile.counts.waived} N/A
           </dd>
         </div>
+        {chartChecklists.length > 0 && (
+          <div>
+            <dt>Chart checklist items</dt>
+            <dd>
+              {chartItems.done} / {chartItems.total} checked ·{" "}
+              {chartChecklists.filter((row) => row.staffSignedAt && row.hmSignedAt).length} of{" "}
+              {chartChecklists.length} fully signed
+            </dd>
+          </div>
+        )}
       </dl>
       <p className="muted">
         Sites: {profile.siteNames.join(", ") || "—"}
         {profile.individualNames.length > 0 &&
           ` · Individuals: ${profile.individualNames.map((p) => p.fullName).join(", ")}`}
       </p>
+
+      <ProfileCourseCompletions profile={profile} busy={busy} run={run} />
+
+      <TrainingHoursWaiverPanel profile={profile} />
+
+      {sheets.map((sheet) => (
+        <InHomeSheetPanel
+          key={sheet.siteId}
+          profile={profile}
+          sheet={sheet}
+          isOwner={canInitialOwn}
+          isReviewer={isHm && !canInitialOwn}
+          canLogSessions={canInitialOwn || canManage || isHm}
+          busy={busy}
+          hoursVerified={hoursVerified[sheet.siteId] ?? false}
+          onHoursVerified={(value) =>
+            setHoursVerified((prev) => ({ ...prev, [sheet.siteId]: value }))
+          }
+          run={run}
+        />
+      ))}
+
+      {canInitialOwn && profile.requirements.some((row) => !row.signoff) && (
+        <label className="inhome-trained-by">
+          Trained by (used when you tap Acknowledge)
+          <select value={trainedBy} onChange={(e) => setTrainedBy(e.target.value)}>
+            <option value="">Select your trainer…</option>
+            {(workspace?.staff ?? [])
+              .filter((member) => member.id !== profile.userId)
+              .map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
 
       {sections.map(
         ({ section, lines }) =>
@@ -712,7 +830,25 @@ function ProfilePanel({
                     return (
                       <tr key={line.id}>
                         <td>{line.topicTitle}</td>
-                        <td>{line.individualName ?? "—"}</td>
+                        <td>
+                          {line.individualName ?? "—"}
+                          {line.section === 6 && line.individualId && (
+                            <span className="inhome-resource-links">
+                              {individualResources(line.topicId).map((link) => (
+                                <a
+                                  key={link.anchor}
+                                  href={routeHash({
+                                    page: "Individual chart",
+                                    individualId: line.individualId as string,
+                                    anchor: link.anchor,
+                                  })}
+                                >
+                                  {link.label}
+                                </a>
+                              ))}
+                            </span>
+                          )}
+                        </td>
                         <td>{statusBadge(line.resolvedStatus)}</td>
                         <td>
                           {signoff ? (
@@ -744,9 +880,9 @@ function ProfilePanel({
                               )}
                               <br />
                               <small className="muted">
-                                Trainer: {signoff.trainerName}
+                                Trainer: {plainText(signoff.trainerName)}
                                 {signoff.selfTraining ? " (self-training — flagged for review)" : ""}{" "}
-                                · Recorded by: {signerName}
+                                · Recorded by: {plainText(signerName ?? "")}
                               </small>
                             </>
                           ) : (
@@ -760,6 +896,18 @@ function ProfilePanel({
                         </td>
                         {(canInitialOwn || canManage) && (
                           <td>
+                            {!signoff && !locked && canInitialOwn && (
+                              <>
+                                <button
+                                  className="button primary touch"
+                                  disabled={busy || !trainedBy}
+                                  title={trainedBy ? undefined : "Choose who trained you first"}
+                                  onClick={() => onQuickAck(line, trainedBy)}
+                                >
+                                  Acknowledge
+                                </button>{" "}
+                              </>
+                            )}
                             {(!signoff || ownerMustReinitial) && !locked && (
                               <button
                                 className="button touch"
@@ -773,7 +921,7 @@ function ProfilePanel({
                                 {signoff ? "Re-initial" : "Initial"}
                               </button>
                             )}
-                            {!signoff && !locked && canManage && (
+                            {!signoff && !locked && (canManage || canInitialOwn) && (
                               <>
                                 {" "}
                                 <button
@@ -856,9 +1004,15 @@ function ProfilePanel({
         documentId={`training-checklist:${profile.userId}`}
         generatedAt={new Date().toISOString()}
       />
+      <ChartChecklistList
+        checklists={chartChecklists}
+        heading="Signed on Individuals' charts"
+      />
       {profile.countersignatures.length === 0 && (
         <>
-          <p className="muted">No signatures yet for this staff member.</p>
+          {!chartSigned && (
+            <p className="muted">No signatures yet for this staff member.</p>
+          )}
           {canInitialOwn && firstSiteId && (
             <TrainingSignField
               profile={profile}
@@ -866,6 +1020,7 @@ function ProfilePanel({
               fieldName="staff_sign"
               label="Staff signature"
               actionLabel="Sign as {name}"
+              onSigned={() => run(async () => undefined, "Signed. Your House Manager was notified to review.")}
               canAct={linesGate(firstSiteId).allResolved}
               cantActReason={
                 linesGate(firstSiteId).allResolved ? undefined : LINES_GATE_MESSAGE
@@ -884,7 +1039,12 @@ function ProfilePanel({
           // with the paper rule that every line is initialed or N/A. A
           // countersignature is a second person's attestation: the sheet's
           // owner never countersigns their own sheet (batch 24).
-          const hmCanAct = isHm && !canInitialOwn && staffSigned && gate.allResolved;
+          const hmCanAct =
+            isHm &&
+            !canInitialOwn &&
+            staffSigned &&
+            gate.allResolved &&
+            (hoursVerified[counter.siteId] ?? false);
           return (
             <li key={counter.id}>
               <strong>{profile.siteNames[0] ?? counter.siteId}</strong>
@@ -894,6 +1054,7 @@ function ProfilePanel({
                 fieldName="staff_sign"
                 label="Staff signature"
                 actionLabel="Sign as {name}"
+                onSigned={() => run(async () => undefined, "Signed. Your House Manager was notified to review.")}
                 canAct={staffCanAct}
                 cantActReason={!gate.allResolved ? LINES_GATE_MESSAGE : "Not signed yet."}
                 legacySigned={
@@ -919,7 +1080,15 @@ function ProfilePanel({
                       ? "The staffer must sign before the house manager countersigns."
                       : !gate.allResolved
                         ? LINES_GATE_MESSAGE
-                        : "Not countersigned yet."
+                        : isHm && !(hoursVerified[counter.siteId] ?? false)
+                          ? "Verify the training hours above before countersigning."
+                          : "Not countersigned yet."
+                }
+                onSigned={() =>
+                  run(
+                    () => api.finalizeTrainingSheet(profile.userId, counter.siteId),
+                    "Sheet approved. A frozen copy was saved for audits.",
+                  )
                 }
                 legacySigned={
                   counter.hmSignedAt
@@ -1031,9 +1200,11 @@ function TrainingSignField({
   canAct,
   cantActReason,
   legacySigned,
+  onSigned,
 }: {
   profile: StaffTrainingProfile;
   siteId: string;
+  onSigned?: () => void;
   fieldName: "staff_sign" | "hm_countersign";
   label: string;
   actionLabel: string;
@@ -1064,6 +1235,7 @@ function TrainingSignField({
       canAct={canAct}
       cantActReason={cantActReason}
       legacySigned={legacySigned ?? null}
+      onSigned={onSigned}
     />
   );
 }

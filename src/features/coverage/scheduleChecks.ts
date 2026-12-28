@@ -15,6 +15,10 @@
  *    only be scheduled with a manager's written reason (logged with the
  *    shift).
  *
+ *  - A check whose data could not be read refuses the save
+ *    (unreadChecksMessage). A written reason does not cover it: nobody
+ *    knows yet what the reason would be for.
+ *
  * The bulk actions ("Fill open hours", "Use last week") never create
  * overtime, a double-booking, a not-cleared assignment, or a shift on
  * approved leave: those rows are left open and named instead.
@@ -22,6 +26,15 @@
 import { addIsoDays, chicagoWallClock, sundayOnOrBefore } from "./coverageWeek";
 import { weeklyHoursStatus } from "../../data/hr";
 import type { OvertimeLines } from "../../data/rules";
+import {
+  CORRECTION_NOTE_LABEL,
+  NOT_READY_NOTE_LABEL,
+  OUTSIDE_NOTE_LABEL,
+  TIME_OFF_NOTE_LABEL,
+  UNCHECKED_NOTE_LABEL,
+  shiftDaySpan,
+  shiftHasEnded,
+} from "../../data/shiftSafeguards";
 
 export interface CheckShift {
   id: string;
@@ -38,7 +51,7 @@ export interface ApprovedLeave {
   dates: string[];
 }
 
-export type CheckReasonKind = "overtime" | "uncleared" | "time_off";
+export type CheckReasonKind = "overtime" | "uncleared" | "time_off" | "not_ready" | "unchecked" | "outside" | "correction";
 
 export interface AssignmentCheck {
   /** Hard stops: the shift cannot be saved as is. */
@@ -49,6 +62,34 @@ export interface AssignmentCheck {
   warnings: string[];
   /** Hours in the work week once this shift is saved. */
   weekHours: number;
+}
+
+/** Which of the reads behind the checks failed. */
+export interface UnreadChecks {
+  shifts: boolean;
+  timeOff: boolean;
+  clearance: boolean;
+  /**
+   * The shift has ended: only a double booking is checked on a correction
+   * (checkAssignment), so only the other shifts have to be read.
+   */
+  correction?: boolean;
+}
+
+/** The refusal when a check could not be read; null when all of them were. */
+export function unreadChecksMessage(
+  unread: UnreadChecks,
+  refused = "This shift cannot be saved",
+): string | null {
+  const names = [
+    unread.shifts && "other shifts",
+    !unread.correction && unread.timeOff && "approved time off",
+    !unread.correction && unread.clearance && "training clearance",
+  ].filter((name): name is string => Boolean(name));
+  if (names.length === 0) return null;
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  const they = unread.shifts || names.length > 1 ? "they" : "it";
+  return `${list[0].toUpperCase()}${list.slice(1)} could not be read. ${refused} until ${they} can be checked.`;
 }
 
 export function shiftHours(startsAt: string, endsAt: string): number {
@@ -89,6 +130,12 @@ function overlaps(a: { startsAt: string; endsAt: string }, b: { startsAt: string
   return Date.parse(a.startsAt) < Date.parse(b.endsAt) && Date.parse(b.startsAt) < Date.parse(a.endsAt);
 }
 
+/** Leave on any day the shift touches, counted as the database counts it. */
+function onLeave(approvedLeave: readonly ApprovedLeave[], staffId: string, shift: { startsAt: string; endsAt: string }): boolean {
+  const { first, last } = shiftDaySpan(shift);
+  return approvedLeave.some((leave) => leave.staffId === staffId && leave.dates.some((date) => date >= first && date <= last));
+}
+
 function clock(iso: string): string {
   const [h, m] = chicagoWallClock(iso).hhmm.split(":").map(Number);
   const hour12 = h % 12 === 0 ? 12 : h % 12;
@@ -110,6 +157,16 @@ export function checkAssignment(input: {
   approvedLeave: readonly ApprovedLeave[];
   uncleared: boolean;
   lines: OvertimeLines;
+  /**
+   * T586: the person's unmet readiness requirements. Empty = READY; `null`
+   * = not checked yet (loading, failed or never read), which needs the same
+   * manager's reason as NOT READY — it is never treated as READY.
+   */
+  notReady?: readonly string[] | null;
+  /** Why this person needs a reason to work at this house (outsideHouseNote); null = its own staff. */
+  outsideNote?: string | null;
+  /** The shift has ended: the one question is why the record changes. */
+  correction?: boolean;
 }): AssignmentCheck {
   const others = input.agencyShifts.filter((shift) => shift.id !== input.shiftId);
   const blockers: string[] = [];
@@ -141,11 +198,21 @@ export function checkAssignment(input: {
     );
   }
 
-  const leave = input.approvedLeave.find((row) => row.staffId === input.staffId && row.dates.includes(date));
-  if (leave) {
+  if (input.correction) {
+    return {
+      blockers,
+      needsReason: [
+        { kind: "correction", text: "This shift has already ended. Write why the record is being corrected. It is kept in the activity log." },
+      ],
+      warnings,
+      weekHours,
+    };
+  }
+
+  if (onLeave(input.approvedLeave, input.staffId, input)) {
     needsReason.push({
       kind: "time_off",
-      text: `${input.staffName} has approved time off that day. Say why they are working it.`,
+      text: `${input.staffName} has approved time off then. Say why they are working it.`,
     });
   }
 
@@ -156,17 +223,52 @@ export function checkAssignment(input: {
     });
   }
 
+  if (input.outsideNote) {
+    needsReason.push({ kind: "outside", text: `${input.staffName}: ${input.outsideNote}` });
+  }
+
+  if (input.notReady === null) {
+    needsReason.push({
+      kind: "unchecked",
+      text: `${input.staffName}'s readiness has not been checked yet. Wait a moment, or give a manager's reason to publish them anyway.`,
+    });
+  } else if (input.notReady && input.notReady.length > 0) {
+    const shown = input.notReady.slice(0, 3).join("; ");
+    const more = input.notReady.length > 3 ? `; and ${input.notReady.length - 3} more` : "";
+    needsReason.push({
+      kind: "not_ready",
+      text: `${input.staffName} is NOT READY: ${shown}${more}. Publishing them needs a manager's reason.`,
+    });
+  }
+
   return { blockers, needsReason, warnings, weekHours };
 }
 
+const OVERRIDE_LABELS: Record<CheckReasonKind, string> = {
+  overtime: "Overtime reason",
+  uncleared: "Not-cleared override",
+  time_off: TIME_OFF_NOTE_LABEL,
+  not_ready: NOT_READY_NOTE_LABEL,
+  unchecked: UNCHECKED_NOTE_LABEL,
+  outside: OUTSIDE_NOTE_LABEL,
+  correction: CORRECTION_NOTE_LABEL,
+};
+
 /** What a shift's notes carry when a scheduler overrode a check. */
 export function overrideNote(kinds: readonly CheckReasonKind[], reason: string): string {
-  const label: Record<CheckReasonKind, string> = {
-    overtime: "Overtime reason",
-    uncleared: "Not-cleared override",
-    time_off: "Working approved time off",
-  };
-  return `${kinds.map((kind) => label[kind]).join(" · ")}: ${reason.trim()}`;
+  return `${kinds.map((kind) => OVERRIDE_LABELS[kind]).join(" · ")}: ${reason.trim()}`;
+}
+
+export function splitShiftReason(notes: string | null | undefined): { prefix: string; reason: string } {
+  const text = notes ?? "";
+  const separator = text.indexOf(": ");
+  if (separator !== -1) {
+    const labels = text.slice(0, separator).split(" · ");
+    if (labels.every((label) => label === "Overtime approved" || Object.values(OVERRIDE_LABELS).includes(label))) {
+      return { prefix: text.slice(0, separator + 2), reason: text.slice(separator + 2) };
+    }
+  }
+  return { prefix: "", reason: text };
 }
 
 /** Older coverage saves wrote this prefix after collecting only a reason. */
@@ -194,22 +296,50 @@ export function planBulkRows<T extends BulkRow>(input: {
   unclearedIds: ReadonlySet<string>;
   lines: OvertimeLines;
   nameOf: (staffId: string) => string;
+  /**
+   * T586: each person's readiness (`[]` READY, reasons when NOT READY,
+   * `null` not checked). NOT READY and unchecked staff are never put on the
+   * floor by a bulk fill.
+   */
+  readinessOf?: (staffId: string) => readonly string[] | null;
+  /** Someone who would need a reason to work at this house is left out. */
+  outsideNoteOf?: (staffId: string) => string | null;
+  now?: Date;
 }): { keep: T[]; skipped: { row: T; why: string }[] } {
   const keep: T[] = [];
   const skipped: { row: T; why: string }[] = [];
   const placed: CheckShift[] = [...input.agencyShifts];
   for (const row of input.rows) {
     const name = input.nameOf(row.staffId);
+    if (shiftHasEnded(row.endsAt, input.now)) {
+      skipped.push({ row, why: "the shift has already ended" });
+      continue;
+    }
+    if (input.outsideNoteOf?.(row.staffId)) {
+      skipped.push({ row, why: `${name} is not assigned to this house` });
+      continue;
+    }
     if (input.unclearedIds.has(row.staffId)) {
       skipped.push({ row, why: `${name} is not cleared to work alone` });
       continue;
+    }
+    if (input.readinessOf) {
+      const readiness = input.readinessOf(row.staffId);
+      if (readiness === null) {
+        skipped.push({ row, why: `${name}'s readiness is not checked yet` });
+        continue;
+      }
+      if (readiness.length > 0) {
+        skipped.push({ row, why: `${name} is NOT READY` });
+        continue;
+      }
     }
     if (placed.some((shift) => shift.staffId === row.staffId && overlaps(shift, row))) {
       skipped.push({ row, why: `${name} is already working then` });
       continue;
     }
     const date = chicagoWallClock(row.startsAt).date;
-    if (input.approvedLeave.some((leave) => leave.staffId === row.staffId && leave.dates.includes(date))) {
+    if (onLeave(input.approvedLeave, row.staffId, row)) {
       skipped.push({ row, why: `${name} has approved time off` });
       continue;
     }

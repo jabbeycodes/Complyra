@@ -15,6 +15,7 @@ import {
   weekRangeLabel,
 } from "../data/hmChecklist";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { drawSiteLocationFields } from "./siteLocation";
 import type { SiteAddressParts } from "../data/siteAddress";
 
@@ -46,7 +47,7 @@ function answerBox(
   label: string,
   selected: boolean,
 ) {
-  const w = label === "N/A" ? 34 : 24;
+  const w = label === "N/A" ? 34 : 26;
   // White-sheet printing: no dark fills. Selected answers get a bold border
   // + checkmark; unselected get a light border.
   if (selected) {
@@ -62,8 +63,13 @@ function answerBox(
   }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
-  const displayLabel = selected ? `✓ ${label}` : label;
-  doc.text(displayLabel, x + 5, y);
+  // The PDF font has no check mark (it printed as an apostrophe), so it is drawn.
+  if (selected) {
+    doc.setLineWidth(1.2);
+    doc.lines([[2, 2.5], [4, -6.5]], x + 4, y - 3);
+    doc.setLineWidth(0.5);
+  }
+  doc.text(label, selected ? x + 13 : x + 5, y);
   doc.setTextColor(36, 30, 24);
   return x + w + 6;
 }
@@ -179,7 +185,6 @@ export function buildWeeklyChecklistPdf(input: {
 
   stampRecordMark(doc, {
     documentId: `HM weekly checklist \u00b7 ${input.siteName} \u00b7 week of ${weekRangeLabel(input.weekOf)}`,
-    generatedAt: input.checklist.submittedAt,
     margin,
   });
   return doc;
@@ -245,7 +250,7 @@ export function buildWeeklyServiceLogPdf(input: {
       y += 16;
     } else {
       for (const entry of entries) {
-        const meta = [entry.staffName, entry.dateTime].filter(Boolean).join(" · ");
+        const meta = [entry.staffName, entry.dateTime].filter((part): part is string => Boolean(part)).map(plainDates).join(" · ");
         const line = meta ? `${entry.detail}  (${meta})` : entry.detail;
         const lines = doc.splitTextToSize(`• ${line}`, CONTENT_WIDTH - 12);
         y = ensureRoom(doc, y, lines.length * 12 + 6);
@@ -260,7 +265,6 @@ export function buildWeeklyServiceLogPdf(input: {
 
   stampRecordMark(doc, {
     documentId: `HM weekly checklist \u00b7 ${input.siteName} \u00b7 week of ${weekRangeLabel(input.weekOf)}`,
-    generatedAt: input.checklist.submittedAt,
     margin,
   });
   return doc;

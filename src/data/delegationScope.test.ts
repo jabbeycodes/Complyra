@@ -239,10 +239,15 @@ test("canActAtSite mirrors can_read_site's assignment branch", () => {
     canActAtSite(nurse, "cedar", [{ ...base, siteId: "lawton" }], people, today),
     false,
   );
-  // An assignment to an Individual covers that Individual's site.
+  // D68 retest: an assignment to ONE Individual covers that person only —
+  // never their house (with or without the house on the row).
   assert.equal(
     canActAtSite(nurse, "cedar", [{ ...base, individualId: "casey" }], people, today),
-    true,
+    false,
+  );
+  assert.equal(
+    canActAtSite(nurse, "cedar", [{ ...base, individualId: "casey", siteId: "cedar" }], people, today),
+    false,
   );
   // Ended and not-yet-started assignments do not cover.
   assert.equal(

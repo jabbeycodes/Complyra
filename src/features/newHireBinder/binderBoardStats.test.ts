@@ -6,6 +6,7 @@
  * deriveBinder does), and one test cross-checks the stats against a
  * real deriveBinder run so the board can never drift from the binder.
  */
+import { METER_COLORS } from "../../components/meterTones";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -193,9 +194,9 @@ test("donut segments wear the house-donut palette and sum to the total", () => {
   assert.deepEqual(
     segments.map((s) => [s.label, s.count, s.color]),
     [
-      ["Satisfied", 7, "#4d6b42"],
-      ["Awaiting verification", 2, "#6f815c"],
-      ["Outstanding", 1, "#b56a4e"],
+      ["Satisfied", 7, METER_COLORS.good],
+      ["Awaiting verification", 2, METER_COLORS.review],
+      ["Outstanding", 1, METER_COLORS.missing],
     ],
   );
   assert.equal(

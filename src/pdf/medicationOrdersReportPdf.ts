@@ -1,3 +1,4 @@
+import { agencyDay } from "../data/agencyDay";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * medicationOrdersReportPdf.ts — the expiring medication orders report.
@@ -29,7 +30,7 @@ function reviewPhrase(order: MedicationOrderView) {
 }
 
 export function medicationOrdersReportFileName(generatedAt: string) {
-  return `complyrer-expiring-medication-orders-${generatedAt.slice(0, 10)}.pdf`;
+  return `complyrer-expiring-medication-orders-${agencyDay(generatedAt)}.pdf`;
 }
 
 export function buildMedicationOrdersReportPdf(input: {

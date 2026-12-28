@@ -1,3 +1,4 @@
+import { accessEnded } from "./staffDeactivation";
 import { isAgencyWideViewer } from "./dashboard";
 import type { SessionUser } from "./types";
 
@@ -19,6 +20,8 @@ import type { SessionUser } from "./types";
 export interface RosterMembershipRef {
   userId: string;
   siteId: string | null;
+  /** Last day of access. Someone whose access has ended is not on the roster. */
+  expiresOn?: string | null;
 }
 
 export interface RosterAssignmentRef {
@@ -56,6 +59,7 @@ export function trainingRosterEntries(input: {
 
   const entries = new Map<string, Set<string>>();
   for (const row of memberships) {
+    if (accessEnded(row.expiresOn, today)) continue;
     const sites = entries.get(row.userId) ?? new Set<string>();
     if (row.siteId) sites.add(row.siteId);
     entries.set(row.userId, sites);
