@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(27);
+select plan(32);
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 insert into agencies(id,name,agency_code,state_code,status) values
  ('a8100000-0000-0000-0000-000000000001','Receipt test agency','RECEIPT-MO','MO','active');
@@ -14,14 +14,16 @@ insert into auth.users(id,email) values
  ('d8100000-0000-0000-0000-000000000002','receipt-peer@example.invalid'),
  ('d8100000-0000-0000-0000-000000000003','receipt-auditor@example.invalid'),
  ('d8100000-0000-0000-0000-000000000004','receipt-dsp@example.invalid'),
- ('d8100000-0000-0000-0000-000000000005','receipt-hr@example.invalid');
+ ('d8100000-0000-0000-0000-000000000005','receipt-hr@example.invalid'),
+ ('d8100000-0000-0000-0000-000000000006','receipt-admin@example.invalid');
 update profiles set must_change_password=false,home_agency_id='a8100000-0000-0000-0000-000000000001' where id::text like 'd8100000-%';
 insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000001','manager','house_manager','c8100000-0000-0000-0000-000000000001'),
  ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000002','nurse','nurse','c8100000-0000-0000-0000-000000000001'),
  ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000003','auditor','auditor',null),
  ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000004','dsp','dsp','c8100000-0000-0000-0000-000000000001'),
- ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000005','hr','hr',null);
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000005','hr','hr',null),
+ ('a8100000-0000-0000-0000-000000000001','d8100000-0000-0000-0000-000000000006','administrator','administrator',null);
 insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
  ('e8100000-0000-0000-0000-000000000001','a8100000-0000-0000-0000-000000000001','c8100000-0000-0000-0000-000000000001','Individual One','1980-01-01'),
  ('e8100000-0000-0000-0000-000000000002','a8100000-0000-0000-0000-000000000001','c8100000-0000-0000-0000-000000000002','Individual Two','1980-01-01');
@@ -86,6 +88,9 @@ select throws_ok($$delete from consent_packet_receipts where packet_id=(select i
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000003"}',true);
 select is((select count(*)::int from consent_packet_receipts),1,'Auditor can read the recorded receipt');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000006"}',true);
+select is((select count(*)::int from consent_packets),1,'Administrator can read the packet');
+select is((select count(*)::int from consent_packet_receipts),1,'Administrator can read the receipt of a packet they can read');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d8100000-0000-0000-0000-000000000004"}',true);
 select is((select count(*)::int from consent_packet_receipts),0,'DSP cannot read packet receipts');
 reset role;
@@ -112,5 +117,9 @@ reset role;
 select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='public.consent_packet_receipts'::regclass),'Receipt RLS enabled and forced');
 select ok(not has_table_privilege('authenticated','public.consent_packet_receipts','INSERT'),'No direct receipt writes');
 select ok(has_table_privilege('authenticated','public.consent_packet_receipts','SELECT'),'Receipt reads granted to signed-in roles');
+-- The table carries main's catalog-wide guards whichever order the files ran in.
+select is((select count(*)::int from pg_policies where schemaname='public' and tablename='consent_packet_receipts' and policyname='viewer_account_guard' and permissive='RESTRICTIVE'),1,'Family viewer guard is on the receipt table');
+select is((select count(*)::int from pg_trigger where tgrelid='public.consent_packet_receipts'::regclass and tgname='zz_discharged_read_only' and tgfoid='private.guard_discharged_care_write()'::regprocedure),1,'Discharged-person guard is on the receipt table');
+select is((select count(*)::int from pg_policies where schemaname='public' and tablename='consent_packet_receipts' and permissive='PERMISSIVE'),1,'One read policy and no write policy');
 select * from finish();
 rollback;

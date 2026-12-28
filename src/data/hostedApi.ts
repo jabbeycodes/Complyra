@@ -1109,6 +1109,11 @@ function fallPromptTableMissing(error: { code?: string } | null): boolean {
   return error?.code === "PGRST205" || error?.code === "42P01";
 }
 
+/** "No such relationship": the app is ahead of the booklet receipt migration. */
+function packetReceiptsMissing(error: { code?: string; message?: string } | null): boolean {
+  return error?.code === "PGRST200" && /consent_packet_receipts/.test(error.message ?? "");
+}
+
 /** PostgREST / Postgres "no such column" for shift_notes.ai_draft_id (pre-migration). */
 export function aiDraftColumnMissing(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -2313,9 +2318,16 @@ export class HostedApi implements ComplyraApi {
         assertConsentRole(session);
         if (session.roleKey === 'dsp')
             return [];
-        const { data, error } = await this.client.from('consent_packets').select('*,consent_packet_audit(*),consent_packet_receipts(*)').eq('agency_id', session.agencyId);
+        const read = (columns: string) => this.client.from('consent_packets').select(columns as '*').eq('agency_id', session.agencyId);
+        let { data, error } = await read('*,consent_packet_audit(*),consent_packet_receipts(*)');
+        // The app can be live before its migration: packets still load, and a
+        // link-filed one reads as receipt pending, which is what it is.
+        if (packetReceiptsMissing(error))
+            ({ data, error } = await read('*,consent_packet_audit(*)'));
         throwIf(error, 'Could not load packets.');
-        return (data ?? []).map(r => ({ id: r.id, agencyId: r.agency_id, individualId: r.individual_id, createdBy: r.created_by, createdAt: r.created_at, snapshot: r.snapshot, status: r.status, generatedAt: r.generated_at, sentAt: r.sent_at, openedAt: r.opened_at, signedAt: r.signed_at, filedAt: r.filed_at, linkExpiresAt: r.link_expires_at, outstandingAfterDays: r.outstanding_after_days, choices: r.choices, signer: r.signer, evidenceName: r.evidence_name, rightsReceipt: r.consent_packet_receipts?.[0]?.receipt ?? null, rightsReceiptRecordedAt: r.consent_packet_receipts?.[0]?.recorded_at ?? null, audit: (r.consent_packet_audit ?? []).map((a: Record<string, string>) => ({ event: a.event, at: a.at, signerName: a.signer_name, authority: a.authority })) }));
+        // consent_packet_receipts is keyed by packet_id, so PostgREST embeds it
+        // as one object (or null), not a list.
+        return (data ?? []).map(r => ({ id: r.id, agencyId: r.agency_id, individualId: r.individual_id, createdBy: r.created_by, createdAt: r.created_at, snapshot: r.snapshot, status: r.status, generatedAt: r.generated_at, sentAt: r.sent_at, openedAt: r.opened_at, signedAt: r.signed_at, filedAt: r.filed_at, linkExpiresAt: r.link_expires_at, outstandingAfterDays: r.outstanding_after_days, choices: r.choices, signer: r.signer, evidenceName: r.evidence_name, rightsReceipt: r.consent_packet_receipts?.receipt ?? null, rightsReceiptRecordedAt: r.consent_packet_receipts?.recorded_at ?? null, audit: (r.consent_packet_audit ?? []).map((a: Record<string, string>) => ({ event: a.event, at: a.at, signerName: a.signer_name, authority: a.authority })) }));
     }
     async createConsentPacket(input: PacketCreateInput): Promise<string> {
         assertConsentRole(await this.requireSession(), true);

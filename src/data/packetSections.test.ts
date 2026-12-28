@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { LocalApi, MemoryStore } from './localApi';
+import { HostedApi } from './hostedApi';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SessionUser } from './types';
 import { createEvergreenSeed } from './seed';
 import { centralTodayIso } from './menuRecords';
 import { todayStamp } from './status';
@@ -258,4 +261,37 @@ test('the migration freezes exactly the content the app uses', () => {
     const file = readdirSync(dir).sort().reverse().find(n => /function private\.packet_content\(/.test(readFileSync(`${dir}/${n}`, 'utf8')))!;
     const json = JSON.parse(readFileSync(`${dir}/${file}`, 'utf8').match(/\$copy\$([\s\S]*?)\$copy\$/)![1]);
     assert.deepEqual(json, JSON.parse(JSON.stringify({ items: P.PACKET_ITEMS, healthScope: P.HEALTH_SCOPE, copyVersion: P.PACKET_COPY_VERSION, sections: P.PACKET_SECTIONS })));
+});
+
+function hostedPackets(answer: (columns: string) => { data: unknown; error: { code?: string; message: string } | null }) {
+  const asked: string[] = [];
+  const from = () => ({ select: (columns: string) => { asked.push(columns); return { eq: async () => answer(columns) }; } });
+  const api = new HostedApi({ from } as unknown as SupabaseClient);
+  (api as unknown as { requireSession: () => Promise<SessionUser> }).requireSession = async () => ({ agencyId: 'a', roleKey: 'house_manager' }) as SessionUser;
+  return { api, asked };
+}
+const linkFiled = { id: 'p1', status: 'filed', snapshot: { sections: P.PACKET_SECTIONS }, signer: { printedName: 'Signer' }, consent_packet_audit: [] };
+
+test('hosted: a recorded receipt arrives as one embedded object and completes the packet', async () => {
+  // consent_packet_receipts is keyed by packet_id: PostgREST embeds an object, or null.
+  const receipt = { ...P.emptyReceiptSignature('Individual One', '2026-12-01'), signature: 'Individual One', reviewedBy: 'Staff One', checked: true };
+  const { api } = hostedPackets(() => ({ data: [
+    { ...linkFiled, consent_packet_receipts: { receipt, recorded_at: '2026-12-02T15:00:00Z' } },
+    { ...linkFiled, id: 'p2', consent_packet_receipts: null },
+  ], error: null }));
+  const [recorded, pending] = await api.listConsentPackets();
+  assert.equal(P.packetRightsReceiptStatus(recorded), 'recorded');
+  assert.equal(recorded.rightsReceiptRecordedAt, '2026-12-02T15:00:00Z');
+  assert.equal(P.packetRightsReceiptStatus(pending), 'pending');
+});
+
+test('hosted: packets still load before the receipt migration lands, and other failures still show', async () => {
+  const early = hostedPackets((columns) => columns.includes('consent_packet_receipts')
+    ? { data: null, error: { code: 'PGRST200', message: "Could not find a relationship between 'consent_packets' and 'consent_packet_receipts' in the schema cache" } }
+    : { data: [linkFiled], error: null });
+  assert.equal(P.packetReceiptPending((await early.api.listConsentPackets())[0]), true);
+  assert.equal(early.asked.length, 2);
+  const down = hostedPackets(() => ({ data: null, error: { code: '500', message: 'offline' } }));
+  await assert.rejects(() => down.api.listConsentPackets());
+  assert.equal(down.asked.length, 1);
 });

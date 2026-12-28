@@ -478,8 +478,8 @@ export default function MobileConsents({
                   {packetReceiptPending(packet) && (
                     <small>
                       Filed without the Individual’s Rights booklet receipt —
-                      corrective action required. Record the receipt on the
-                      packet from the desktop register.
+                      corrective action required. A manager records it on the
+                      packet in Rights &amp; consents.
                     </small>
                   )}
                   <small>

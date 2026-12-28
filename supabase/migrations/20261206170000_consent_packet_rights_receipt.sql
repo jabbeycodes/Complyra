@@ -34,10 +34,26 @@ create table public.consent_packet_receipts (
 alter table public.consent_packet_receipts enable row level security;
 alter table public.consent_packet_receipts force row level security;
 create policy consent_packet_receipts_read on public.consent_packet_receipts for select to authenticated using (
- private.can_read_individual(agency_id,individual_id) and private.role_key_in(agency_id,'{house_manager,program_manager,nurse,auditor}'));
+ private.can_read_individual(agency_id,individual_id) and private.role_key_in(agency_id,'{house_manager,program_manager,nurse,auditor,administrator}'));
 revoke all on public.consent_packet_receipts from public,anon,authenticated;
 grant select on public.consent_packet_receipts to authenticated;
 create trigger consent_packet_receipts_immutable before update or delete on public.consent_packet_receipts for each row execute function private.packet_immutable();
+
+-- Main's two catalog sweeps (family viewer guard 20261206220000, discharged
+-- person guard 20261219230000) cover every table that exists when they run.
+-- A fresh database runs this file first and they pick the table up; hosted
+-- ran them before this file, so the table takes the same guards here.
+do $$
+begin
+ if to_regprocedure('private.apply_viewer_guard(regclass)') is not null then
+  perform private.apply_viewer_guard('public.consent_packet_receipts');
+ end if;
+ if to_regprocedure('private.guard_discharged_care_write()') is not null then
+  create trigger zz_discharged_read_only before insert or update or delete on public.consent_packet_receipts
+   for each row execute function private.guard_discharged_care_write();
+ end if;
+end;
+$$;
 
 -- The frozen key of the receipt section ('booklet' in the current copy).
 create function private.packet_receipt_section_key(p_snapshot jsonb) returns text
