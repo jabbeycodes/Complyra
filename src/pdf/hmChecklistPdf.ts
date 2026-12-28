@@ -1,3 +1,4 @@
+import { printedSignatureStamp } from "../data/agencyTime";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import type {
   ChecklistAnswer,
@@ -23,14 +24,6 @@ type Doc = import("jspdf").jsPDF;
 
 const PAGE_BOTTOM = 730;
 const CONTENT_WIDTH = 514;
-
-/** Format an ISO timestamp as "M/D/YY h:mm AM/PM" for signature lines. */
-function formatSignatureTimestamp(iso: string): string {
-  const d = new Date(iso);
-  const date = d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" });
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${date} ${time}`;
-}
 
 function ensureRoom(doc: Doc, y: number, need: number): number {
   if (y + need > PAGE_BOTTOM) {
@@ -172,7 +165,7 @@ export function buildWeeklyChecklistPdf(input: {
   doc.text(`HM Signature: ${c.attestation?.signedBy ?? "____________________________"}`, margin, y);
   // Timestamp includes date + time per audit requirements.
   const attTimestamp = c.attestation
-    ? formatSignatureTimestamp(c.attestation.signedAt)
+    ? printedSignatureStamp(c.attestation.signedAt)
     : "____________";
   doc.text(
     `Date/time: ${attTimestamp}`,

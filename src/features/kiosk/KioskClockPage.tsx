@@ -57,6 +57,7 @@
  * client from the HrStore via ./kioskStoreAdapter.
  */
 
+import { formatAgencyTime } from "../../data/agencyTime";
 import { initials } from "../../data/plainText";
 import { useCallback, useEffect, useState } from "react";
 import "./kiosk.css";
@@ -154,9 +155,7 @@ const PUNCH_KIND_LABELS: Record<KioskNewPunchKind, string> = {
 };
 
 function formatClockTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 function formatCountdown(lockedUntil: string, now: number): string {

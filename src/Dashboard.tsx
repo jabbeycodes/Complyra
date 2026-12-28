@@ -55,6 +55,8 @@ import PersonalComplianceOverviewCard, {
 import GerDashboardSections from "./features/ger/GerDashboardSections";
 import HouseRoster, { rosterInsights } from "./features/dashboards/HouseRoster";
 import "./features/overview/dashboard.css";
+import { AGENCY_TIME_ZONE } from "./data/agencyDay";
+import { formatAgencyTime } from "./data/agencyTime";
 
 interface SiteCard {
   id: string;
@@ -235,6 +237,7 @@ export default function Dashboard({
           <span className="date-label">
             <CalendarDays size={15} />{" "}
             {new Date().toLocaleDateString("en-US", {
+              timeZone: AGENCY_TIME_ZONE,
               month: "long",
               day: "numeric",
               year: "numeric",
@@ -782,10 +785,7 @@ export default function Dashboard({
                     <small>
                       {i === 0
                         ? "Most recent"
-                        : new Date(a.time).toLocaleTimeString("en-US", {
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
+                        : `${formatAgencyTime(a.time)} Central`}
                     </small>
                   </div>
                 </div>
