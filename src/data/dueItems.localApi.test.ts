@@ -432,3 +432,41 @@ test("a recorded PRN follow-up is what stops the repeat", async () => {
   const notes = await api.listNotifications();
   assert.equal(notes.filter((row) => row.type === "med.prn_repeat").length, 0);
 });
+
+test("T558: a house on a schedule never claims its notes come from assigned staff", async () => {
+  // A house that has ever had a shift runs on the schedule, so the Due
+  // items panel must not say "No one is on the schedule at this home yet".
+  const api = new LocalApi(store());
+  const { session, site } = await cedar(api);
+  const saved = (globalThis as { localStorage?: unknown }).localStorage;
+  const data = new Map<string, string>();
+  data.set(
+    "complyrer.hr.v1",
+    JSON.stringify({
+      [session.agencyId]: {
+        past: {
+          shifts: [
+            {
+              id: "t558-past-shift",
+              siteId: site.id,
+              startsAt: "2026-01-04T14:00:00.000Z",
+              endsAt: "2026-01-04T22:00:00.000Z",
+              status: "published",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
+  };
+  try {
+    const result = await api.getSiteDueItems(site.id);
+    assert.equal(result.basedOnAssignedStaff, false);
+  } finally {
+    (globalThis as { localStorage?: unknown }).localStorage = saved;
+  }
+});

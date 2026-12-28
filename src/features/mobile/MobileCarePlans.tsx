@@ -1,3 +1,5 @@
+import { plainText } from "../../data/plainText";
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
@@ -15,6 +17,7 @@ import {
   planAckCount,
   planAwaitingMyAck,
 } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
 
 /**
@@ -47,6 +50,7 @@ export default function MobileCarePlans({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const visible = canViewCare(session.roleKey);
+  useRecordChartView(api, person.id, visible);
   const showScreenings = canViewScreening(session.roleKey);
 
   const load = useCallback(async () => {
@@ -71,7 +75,7 @@ export default function MobileCarePlans({
 
   const nameOf = (id: string | null) =>
     id === session.userId
-      ? session.fullName
+      ? plainText(session.fullName)
       : (staffNames.get(id ?? "") ?? "Staff member");
 
   const acknowledge = async (planId: string) => {
@@ -98,7 +102,7 @@ export default function MobileCarePlans({
       </button>
       <PersonHeader person={person} onOpenChart={onOpenChart} />
 
-      <h3 className="msh-pass-title">Care plans</h3>
+      <h3 className="msh-pass-title">Nursing care plans</h3>
       {error && (
         <p className="msh-alert" role="alert">
           {error}
@@ -106,7 +110,7 @@ export default function MobileCarePlans({
       )}
       {!data && !error && <p className="msh-empty">Loading care plans…</p>}
       {data && current.length === 0 && (
-        <p className="msh-empty">No active care plan.</p>
+        <p className="msh-empty">No nursing care plan yet.</p>
       )}
       {data &&
         current.map((plan) => (
@@ -133,7 +137,7 @@ export default function MobileCarePlans({
             ))}
             {plan.approved_at && (
               <p className="msh-status-text">
-                Approved {plan.approved_at.slice(0, 10)} by{" "}
+                Approved {agencyDay(plan.approved_at)} by{" "}
                 {nameOf(plan.approved_by)}.
               </p>
             )}
@@ -143,7 +147,7 @@ export default function MobileCarePlans({
                 .filter((ack) => ack.plan_id === plan.id)
                 .map(
                   (ack) =>
-                    ` · ${nameOf(ack.user_id)} — ${ack.acknowledged_at.slice(0, 10)}`,
+                    ` · ${nameOf(ack.user_id)} — ${agencyDay(ack.acknowledged_at)}`,
                 )
                 .join("")}
             </p>
@@ -206,7 +210,7 @@ export default function MobileCarePlans({
                     {plan.title} — {plan.status}
                   </strong>
                   <small>
-                    Created {plan.created_at.slice(0, 10)} · Approved{" "}
+                    Created {agencyDay(plan.created_at)} · Approved{" "}
                     {plan.approved_at?.slice(0, 10) ?? "Never"} · Closed{" "}
                     {plan.retired_at?.slice(0, 10) ?? "—"}
                   </small>

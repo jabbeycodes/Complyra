@@ -22,6 +22,7 @@ import {
   CollapsibleTrigger,
 } from "@ui-sdk/react/collapsible";
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -32,6 +33,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useData } from "../data/DataProvider";
+import { formatHealthDateTime } from "../data/appointments";
 import {
   AMOUNT_EATEN_OPTIONS,
   MEAL_SLOTS,
@@ -61,17 +63,13 @@ interface Draft {
   note: string;
 }
 
-/** "Sep 12, 2026, 1:45 PM" for an ISO timestamp; "" when unparseable. */
+/**
+ * "September 12, 2026, 1:45 PM" for an ISO timestamp, pinned to Central like
+ * every other clinical who/when stamp; "" when unparseable.
+ */
 function formatStamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  if (Number.isNaN(new Date(iso).getTime())) return "";
+  return formatHealthDateTime(iso);
 }
 
 /** "Sat, Sep 12" for an ISO calendar day (noon-anchored, timezone-safe). */
@@ -100,6 +98,15 @@ export default function MenuSection({
   const [historyOpenFor, setHistoryOpenFor] = useState<string | null>(null);
   const [voidedOpen, setVoidedOpen] = useState(false);
   const [error, setError] = useState("");
+  // T745: Try again re-reads the week that failed to load.
+  const [reloadKey, setReloadKey] = useState(0);
+  // T493: every save and void says so in words.
+  const [notice, setNotice] = useState("");
+  // A confirmation belongs to the week it was given on; browsing away clears it.
+  const browseToWeek = (iso: string) => {
+    setNotice("");
+    setWeekStart(iso);
+  };
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [voidTarget, setVoidTarget] = useState<MenuEntryView | null>(null);
@@ -119,6 +126,7 @@ export default function MenuSection({
     setEntries(null);
     setHistory(null);
     setHistoryOpenFor(null);
+    setError("");
     api
       .getMenuEntries(individualId, weekStart, addDaysIso(weekStart, 6))
       .then((rows) => live && setEntries(rows))
@@ -131,7 +139,7 @@ export default function MenuSection({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, individualId, weekStart]);
+  }, [api, individualId, weekStart, reloadKey]);
 
   if (!session) return null;
   const canEnter = canEnterMenuEntries(session.roleKey);
@@ -150,6 +158,7 @@ export default function MenuSection({
 
   function openNew(date: string, slot: MealSlot) {
     setError("");
+    setNotice("");
     setVoidTarget(null);
     setDraft({
       entryDate: date,
@@ -162,6 +171,7 @@ export default function MenuSection({
 
   function openEdit(entry: MenuEntryView) {
     setError("");
+    setNotice("");
     setVoidTarget(null);
     setDraft({
       entryId: entry.id,
@@ -176,6 +186,7 @@ export default function MenuSection({
   async function saveDraft() {
     if (!draft) return;
     setError("");
+    setNotice("");
     setBusy(true);
     try {
       await api.saveMenuEntry({
@@ -188,12 +199,19 @@ export default function MenuSection({
         note: draft.note,
       });
       setDraft(null);
+      setNotice(
+        `${draft.entryId ? "Changes saved" : "Saved"}: ${draft.foodText.trim()} (${amountEatenLabel(
+          draft.amountEaten,
+        )}) — ${mealSlotLabel(draft.mealSlot)}, ${formatDay(draft.entryDate)}.${
+          draft.entryId ? " The earlier version is kept in History." : ""
+        }`,
+      );
       // The saved date may sit in another week — follow it there.
       const targetWeek = weekStartMondayIso(draft.entryDate);
       setWeekStart(targetWeek);
       await reload(targetWeek);
     } catch (err) {
-      setError((err as Error).message);
+      setError(`Not saved. ${(err as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -202,14 +220,18 @@ export default function MenuSection({
   async function confirmVoid() {
     if (!voidTarget) return;
     setError("");
+    setNotice("");
     setBusy(true);
     try {
       await api.voidMenuEntry(voidTarget.id, voidReason);
+      setNotice(
+        `Voided: ${voidTarget.foodText}. It stays on the record under “Voided this week” with your reason.`,
+      );
       setVoidTarget(null);
       setVoidReason("");
       await reload(weekStart);
     } catch (err) {
-      setError((err as Error).message);
+      setError(`Not voided. ${(err as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -276,7 +298,7 @@ export default function MenuSection({
           type="button"
           className="button"
           aria-label="Previous week"
-          onClick={() => setWeekStart(addDaysIso(weekStart, -7))}
+          onClick={() => browseToWeek(addDaysIso(weekStart, -7))}
         >
           <ChevronLeft size={16} />
         </button>
@@ -285,7 +307,7 @@ export default function MenuSection({
           type="button"
           className="button"
           aria-label="Next week"
-          onClick={() => setWeekStart(addDaysIso(weekStart, 7))}
+          onClick={() => browseToWeek(addDaysIso(weekStart, 7))}
         >
           <ChevronRight size={16} />
         </button>
@@ -293,7 +315,7 @@ export default function MenuSection({
           <button
             type="button"
             className="button secondary"
-            onClick={() => setWeekStart(weekStartMondayIso(today))}
+            onClick={() => browseToWeek(weekStartMondayIso(today))}
           >
             Back to this week
           </button>
@@ -305,6 +327,13 @@ export default function MenuSection({
           {error}
         </p>
       )}
+      <p className="save-confirm" role="status" aria-live="polite">
+        {notice && (
+          <>
+            <CheckCircle2 size={16} aria-hidden="true" /> {notice}
+          </>
+        )}
+      </p>
 
       {draft && (
         <div className="menu-form">
@@ -427,7 +456,14 @@ export default function MenuSection({
         </div>
       )}
 
-      {!entries && <p className="muted">Loading menu records…</p>}
+      {!entries &&
+        (error ? (
+          <button type="button" className="button" onClick={() => setReloadKey((n) => n + 1)}>
+            Try again
+          </button>
+        ) : (
+          <p className="muted">Loading menu records…</p>
+        ))}
 
       {entries && (
         <div className="menu-grid" role="table" aria-label="Menu records for the week">
@@ -461,8 +497,11 @@ export default function MenuSection({
                       </p>
                       {entry.note && <p className="muted">{entry.note}</p>}
                       <p className="muted menu-entry-stamp">
-                        Recorded by {entry.recordedByName}
-                        {entry.updatedAt !== entry.createdAt ? " · corrected" : ""}
+                        Recorded {formatHealthDateTime(entry.createdAt)} by{" "}
+                        {entry.recordedByName}
+                        {entry.updatedAt !== entry.createdAt
+                          ? ` · edited ${formatHealthDateTime(entry.updatedAt)}`
+                          : ""}
                       </p>
                       {canEnter &&
                         canEditMenuEntryRow(session.roleKey, session.userId, entry) && (
@@ -511,7 +550,8 @@ export default function MenuSection({
                                   {amountEatenLabel(version.amountEaten)})
                                   {version.note ? ` — ${version.note}` : ""} ·
                                   Saved {formatStamp(version.versionSavedAt)} ·
-                                  Replaced by {version.replacedByName}
+                                  Replaced {formatStamp(version.replacedAt)} by{" "}
+                                  {version.replacedByName}
                                 </p>
                               ),
                             )}
@@ -552,7 +592,10 @@ export default function MenuSection({
                   <strong>{row.foodText}</strong> (
                   {amountEatenLabel(row.amountEaten)}) ·{" "}
                   {mealSlotLabel(row.mealSlot)}, {formatDay(row.entryDate)} ·
-                  Voided by {row.voidedByName}: {row.voidReason}
+                  Recorded {formatHealthDateTime(row.createdAt)} by{" "}
+                  {row.recordedByName} · Voided{" "}
+                  {row.deletedAt ? formatHealthDateTime(row.deletedAt) : ""} by{" "}
+                  {row.voidedByName}: {row.voidReason}
                 </li>
               ))}
             </ul>

@@ -8,6 +8,7 @@
  * expandStaffingPattern, STAFFING_DAY_LABELS, computePatternWeeklyHours,
  * validateStaffingPattern) are imported from ../../data/hr.
  */
+import { initials } from "../../data/plainText";
 import { useMemo, useState } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -23,20 +24,12 @@ import type { HrStaffingPattern, StaffingWindow } from "../../data/hr";
 import type { HrStaffingPatternInput } from "../../data/hrStore";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
 
 const SERVICE_TAG_SUGGESTIONS = ["In-Home Respite", "Community Networking", "Residential"];
 
 /** Mon-first ordering of the 0=Sun..6=Sat day indexes. */
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
-    .join("");
-}
 
 function staffDisplayName(
   pattern: HrStaffingPattern,
@@ -378,6 +371,12 @@ export function StaffingConfigForm({
           {clearanceWarning}
         </p>
       )}
+      {/* HR P0 (H-17): the one readiness verdict, flagged where staff are assigned. */}
+      <AssigneeReadinessFlag
+        staffId={chosenStaff?.userId ?? null}
+        roleKey={chosenStaff?.roleKey ?? null}
+        className="hub-clearance-warning hub-form-wide readiness-flag"
+      />
       <label>
         Shift label
         <input

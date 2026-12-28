@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { Modal } from "../../components";
@@ -179,7 +180,7 @@ export default function SignatureAdoption({
             <input
               value={sigName}
               onChange={(e) => setSigName(e.target.value)}
-              placeholder={session.fullName}
+              placeholder={plainText(session.fullName)}
               autoComplete="name"
             />
           </label>

@@ -29,7 +29,7 @@ export function auditSourceRecords(data: CommandCenterData): AuditSourceRecord[]
   for (const r of data.medications??[]) {
     const person=data.individuals.find(row=>row.id===r.individualId);
     if(!person)continue;
-    add('medications',r.medicationId,r.medicationName,person.siteId,[['Individual',person.name],['Site',person.site],['Supply status',r.status],['Days remaining',r.daysRemaining],['Last counted',r.lastCountedOn]],true,[`medication:${r.medicationId}`]);
+    add('medications',r.medicationId,r.medicationName,person.siteId,[['Individual',person.name],['Site',person.site],['Supply status',r.status==='unknown'?'Needs a count':r.status],['Days remaining',r.daysRemaining],['Last counted',r.lastCountedOn]],true,[`medication:${r.medicationId}`]);
   }
   for (const r of data.actions) add('corrective-actions',r.id,r.title,r.siteId,[['Description',r.description],['Owner',r.assignedToName],['Due',r.dueOn],['Status',r.storedStatus],['Resolved',r.resolvedAt],['Linked risk',r.linkedRiskId]],false,[`corrective-action:${r.id}`]);
   for (const stack of data.planStacks??[]) for(const r of stack.renewals) {

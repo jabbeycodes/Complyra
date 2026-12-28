@@ -7,8 +7,8 @@ import { requirementPopulation } from "../overview/requirementPopulation";
  * after the greeting, before the shift strip and the tiles.
  *
  * Every figure is the desktop Overview's own: the personal roll-up from
- * usePersonalCompliance (the readiness roll-up behind Employee Hub →
- * My Compliance) and house rows from complianceBand.ts, which slices
+ * usePersonalCompliance (the assigned-requirements population behind
+ * Employee Hub → My Compliance) and house rows from complianceBand.ts, which slices
  * houseComplianceRows exactly as the desktop Overview does. Nothing is
  * scored here.
  *
@@ -16,12 +16,13 @@ import { requirementPopulation } from "../overview/requirementPopulation";
  * (the full breakdown); a house card scopes the whole mobile home to
  * that house, the shell's per-site view.
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import {
+  NO_ITEMS_ASSIGNED_TEXT,
   formatDueDate,
   personalComplianceSegments,
   readinessStatusLabel,
@@ -40,6 +41,7 @@ import {
 } from "./complianceBand";
 import type { HouseComplianceRow } from "../overview/houseCompliance";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
+import MeterRing from "../../components/MeterRing";
 
 /* ------------------------------ personal ------------------------------ */
 
@@ -52,6 +54,9 @@ export function MobileComplianceBandPersonal({
 }) {
   const { loading, error, summary } = state;
   const hasData = summary.total > 0 && !loading && !error;
+  // T185: the donut renders whenever the population is in hand — an
+  // empty ring when it is genuinely empty, never swapped for an icon.
+  const showDonut = !loading && !error;
   const parts = hasData ? segmentBarParts(summary) : [];
   return (
     <button
@@ -65,11 +70,12 @@ export function MobileComplianceBandPersonal({
       }
     >
       <span className="msh-band-personal-main">
-        {hasData ? (
+        {showDonut ? (
           <ReadinessDonut
             segments={personalComplianceSegments(summary)}
             total={summary.total}
             variant="mini"
+            center={{ value: hasData ? `${summary.percentCurrent}%` : "0", label: "current" }}
           />
         ) : (
           <span className="msh-band-icon" aria-hidden="true">
@@ -88,10 +94,7 @@ export function MobileComplianceBandPersonal({
           ) : loading ? (
             <small>Loading your compliance…</small>
           ) : summary.total === 0 ? (
-            <small>
-              No compliance items yet — nothing is tracking against your
-              role right now.
-            </small>
+            <small>{NO_ITEMS_ASSIGNED_TEXT}</small>
           ) : (
             <>
               <strong className="msh-band-percent">
@@ -147,19 +150,17 @@ export function MobileComplianceBandPersonal({
 
 /* ------------------------------- houses ------------------------------- */
 
-const RING_R = 36;
-const RING_C = 2 * Math.PI * RING_R;
-
 /**
- * The house donut at phone size — the StatusMixDonut ring (same radius,
- * track, slice colors, and center total) drawn from the same statusMix
- * counts, sized to sit in a mini card.
+ * The house donut at phone size — the desktop house donut's ring, slices
+ * and score, sized to sit in a mini card.
  */
 function HouseMiniDonut({
   slices,
+  score,
   includesConsents = false,
 }: {
   slices: HouseSlice[];
+  score: number;
   /**
    * True when the slices were counted from a pool that includes scored
    * consent items — the caller passes
@@ -170,13 +171,6 @@ function HouseMiniDonut({
   includesConsents?: boolean;
 }) {
   const total = houseSliceTotal(slices);
-  let offset = 0;
-  const arcs = slices.map((slice) => {
-    const length = total ? (slice.count / total) * RING_C : 0;
-    const arc = { ...slice, length, offset };
-    offset -= length;
-    return arc;
-  });
   const summary = slices
     .map((slice) => {
       const pct = total ? Math.round((slice.count / total) * 100) : 0;
@@ -184,51 +178,13 @@ function HouseMiniDonut({
     })
     .join(", ");
   return (
-    <svg
+    <MeterRing
+      slices={slices}
+      size={76}
       className="msh-band-house-chart"
-      viewBox="0 0 96 96"
-      width="76"
-      height="76"
-      role="img"
-      aria-label={`${includesConsents ? "Requirements and consents" : "Requirement"} status mix. ${summary}`}
-    >
-      <circle
-        cx="48"
-        cy="48"
-        r={RING_R}
-        fill="none"
-        stroke="#e8dcc8"
-        strokeWidth="14"
-      />
-      {arcs.map((arc) =>
-        arc.length <= 0 ? null : (
-          <circle
-            key={arc.key}
-            cx="48"
-            cy="48"
-            r={RING_R}
-            fill="none"
-            stroke={arc.color}
-            strokeWidth="14"
-            strokeDasharray={`${arc.length} ${RING_C}`}
-            strokeDashoffset={arc.offset}
-            strokeLinecap="butt"
-            transform="rotate(-90 48 48)"
-          />
-        ),
-      )}
-      <text x="48" y="46" textAnchor="middle" className="status-mix-total">
-        {total}
-      </text>
-      <text
-        x="48"
-        y="60"
-        textAnchor="middle"
-        className="status-mix-total-label"
-      >
-        items
-      </text>
-    </svg>
+      center={{ value: `${score}%` }}
+      label={`${includesConsents ? "Requirements and consents" : "Requirement"} status mix. ${summary}`}
+    />
   );
 }
 
@@ -240,20 +196,23 @@ export function MobileComplianceBandHouse({
   onOpen: (siteId: string) => void;
 }) {
   if (row.consentUnknown) {
-    // The consent register has not loaded: the row's figures would be
-    // requirements-only, so the band withholds the score entirely
-    // rather than present a partial figure as the house's standing.
+    // The consent register has not loaded (or failed): the row carries no
+    // figures, so the band shows the load state rather than a partial
+    // figure as the house's standing (T43).
+    const failed = row.population?.load === "error";
     return (
       <button
         type="button"
         className="msh-band-house"
         onClick={() => onOpen(row.siteId)}
-        aria-label={`${row.siteName}: compliance score is not final yet — consent records are still loading. Switch the mobile view to this home`}
+        aria-busy={!failed}
+        aria-label={`${row.siteName}: compliance score ${failed ? "unavailable — consent records could not load" : "is loading — consent records are still loading"}. Open the house page`}
       >
         <span className="msh-band-house-name">{row.siteName}</span>
         <span className="msh-band-house-empty">
-          Consent records are still loading — this house's score is not
-          final yet.
+          {failed
+            ? "Consent records could not load, so this house's score cannot be shown."
+            : "Loading this house's score — it appears once consent records are in."}
         </span>
       </button>
     );
@@ -266,8 +225,8 @@ export function MobileComplianceBandHouse({
       onClick={() => onOpen(row.siteId)}
       aria-label={
         hasDonut
-          ? `${row.siteName}: ${row.score}% current, ${row.done} of ${row.total} complete. Switch the mobile view to this home`
-          : `${row.siteName}: no requirements tracked yet. Switch the mobile view to this home`
+          ? `${row.siteName}: ${row.score}% current, ${row.done} of ${row.total} ${requirementPopulation(row.items).itemNoun} complete. Open the house page`
+          : `${row.siteName}: no requirements tracked yet. Open the house page`
       }
     >
       <span className="msh-band-house-name">{row.siteName}</span>
@@ -275,13 +234,15 @@ export function MobileComplianceBandHouse({
         <>
           <HouseMiniDonut
             slices={houseSlices(row)}
+            score={row.score}
             includesConsents={requirementPopulation(row.items).includesConsents}
           />
           <span className="msh-band-house-score">
             <strong>{row.score}%</strong> current
           </span>
           <small>
-            {row.done} of {row.total} complete
+            {row.done} of {row.total} {requirementPopulation(row.items).itemNoun} complete
+            {row.review > 0 ? ` · ${row.review} awaiting review` : ""}
           </small>
           <small className="msh-status-text">
             {row.overdue > 0
@@ -308,6 +269,44 @@ export function MobileComplianceBandHouse({
         </span>
       )}
     </button>
+  );
+}
+
+/** T649: how many houses show before "Show all" (two rows on a phone). */
+const HOUSES_SHOWN = 4;
+
+/** The house cards, wrapped so none is cut off at the screen edge. */
+export function MobileComplianceBandHouses({
+  houses,
+  onOpen,
+}: {
+  houses: HouseComplianceRow[];
+  onOpen: (siteId: string) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll ? houses : houses.slice(0, HOUSES_SHOWN);
+  return (
+    <>
+      <div className="msh-band-houses" role="group" aria-label="House compliance">
+        {shown.map((row) => (
+          <MobileComplianceBandHouse
+            key={row.siteId || row.siteName}
+            row={row}
+            onOpen={onOpen}
+          />
+        ))}
+      </div>
+      {houses.length > HOUSES_SHOWN && (
+        <button
+          type="button"
+          className="msh-band-more"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((value) => !value)}
+        >
+          {showAll ? "Show fewer houses" : `Show all ${houses.length} houses`}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -350,15 +349,7 @@ export default function MobileComplianceBand({
         (houses.length === 0 ? (
           <p className="msh-band-note">No houses in your scope yet.</p>
         ) : (
-          <div className="msh-band-houses" role="group" aria-label="House compliance">
-            {houses.map((row) => (
-              <MobileComplianceBandHouse
-                key={row.siteId || row.siteName}
-                row={row}
-                onOpen={onOpenSite}
-              />
-            ))}
-          </div>
+          <MobileComplianceBandHouses houses={houses} onOpen={onOpenSite} />
         ))}
     </section>
   );

@@ -96,5 +96,5 @@ test("App.tsx mounts the upload card and the extraction review page", () => {
   assert.match(app, /page === "Document upload" && \(\s*<DocumentUploadCard onUploaded=/);
   assert.match(app, /page === "Extraction review" && \(\s*<ExtractionReviewPage/);
   assert.match(app, /initialUploadId=\{extractionUploadId\}/);
-  assert.match(app, /onSelectUpload=\{setExtractionUploadId\}/);
+  assert.match(app, /onSelectUpload=\{openReview\}/);
 });

@@ -4,9 +4,9 @@
  *
  * Typed against the landed store contract (reconciled 2026-09-16 with
  * Worker 1's `20260916140000_hr_kiosk_timeclock` migration): no structural
- * casts. The adapter normalizes Worker 1's flat `verify_kiosk_pin` result
- * into the UI's KioskVerifyResult union, filling site fields from the
- * token resolution step (the PIN RPC deliberately returns no site fields).
+ * casts. The adapter normalizes the flat `verify_kiosk_credential` result
+ * (T262) into the UI's KioskVerifyResult union, filling site fields from
+ * the token resolution step (the RPC deliberately returns no site fields).
  *
  * Bootstrap: the kiosk page is sessionless, so it doesn't know the agency
  * id up front. Token resolution is sessionless-safe: the hosted impl calls
@@ -123,19 +123,22 @@ async function fetchKioskIndividuals(
 }
 
 /**
- * Normalize the store's flat verify_kiosk_pin result into the UI's union
- * shape. Site fields come from the already-resolved token — the RPC
- * never returns them.
+ * Normalize the store's flat verify_kiosk_credential result into the UI's
+ * union shape. Site fields come from the already-resolved token — the RPC
+ * never returns them. A "success" without a clock pass cannot punch, so it
+ * is treated as a refusal.
  */
 function normalizeVerifyResult(
   result: StoreVerifyResult,
   site: KioskSite,
 ): KioskVerifyResult {
-  if (result.ok && result.staffId) {
+  if (result.ok && result.staffId && result.pass) {
     return {
       ok: true,
       staffId: result.staffId,
       displayName: result.displayName ?? "",
+      photoUrl: result.photoUrl ?? null,
+      pass: result.pass,
       siteId: site.siteId,
       siteName: site.siteName,
       agencyId: site.agencyId,
@@ -143,7 +146,7 @@ function normalizeVerifyResult(
   }
   return {
     ok: false,
-    reason: result.reason ?? "bad_pin",
+    reason: result.reason ?? "bad_credential",
     attemptsLeft: result.attemptsLeft ?? undefined,
     lockedUntil: result.lockedUntil ?? null,
     siteId: site.siteId,
@@ -155,9 +158,9 @@ function normalizeVerifyResult(
 function adaptStore(store: HrStore, site: KioskSite): KioskClient {
   return {
     resolveKioskToken: (token) => store.resolveKioskToken(token),
-    verifyKioskPin: async (rawToken, employeeId, pin) =>
+    verifyKioskCredential: async (rawToken, employeeNumber, ssnLast4) =>
       normalizeVerifyResult(
-        await store.verifyKioskPin(rawToken, employeeId, pin),
+        await store.verifyKioskCredential(rawToken, employeeNumber, ssnLast4),
         site,
       ),
     suggestKioskShift: (staffId, siteId): Promise<KioskShiftSuggestion | null> =>
@@ -169,6 +172,7 @@ function adaptStore(store: HrStore, site: KioskSite): KioskClient {
     submitKioskPunch: (token: string, input: KioskPunchInput) =>
       store.submitKioskPunch(token, {
         staffId: input.staffId,
+        pass: input.pass,
         kind: input.kind,
         punchedAt: input.punchedAt,
         serviceType: input.serviceType ?? null,
@@ -178,6 +182,16 @@ function adaptStore(store: HrStore, site: KioskSite): KioskClient {
         note: input.note ?? null,
       }),
     noteKioskLateClockIn: (token, input) => store.noteKioskLateClockIn(token, input),
+    fetchKioskPunchState: async (token, pass) => {
+      const state = await store.kioskPunchState(token, pass);
+      return {
+        clockedIn: state.clockedIn,
+        sinceIso: state.sinceIso,
+        onBreak: state.onBreak,
+        breakSinceIso: state.breakSinceIso,
+        punches: state.punches.map((p) => ({ kind: p.kind, punchedAt: p.punchedAt })),
+      };
+    },
     fetchKioskStatus: (staffId, siteId) =>
       fetchKioskStatus(store, staffId, siteId),
     fetchKioskIndividuals: (siteId) => fetchKioskIndividuals(store, siteId),
