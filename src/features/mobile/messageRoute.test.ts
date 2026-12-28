@@ -9,6 +9,7 @@
  *   T622 — the bell keeps the last settled count while a reload's first
  *     read is in flight.
  */
+import { clearRememberedUnread } from "../../data/bellMemory";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { messagesHash, openedFromList, OPENED_FROM_LIST, shellEntryHash } from "./messageRoute";
@@ -62,7 +63,17 @@ Object.defineProperty((globalThis as unknown as { window: Window }).window, "ses
   configurable: true,
 });
 
-beforeEach(() => session.clear());
+// T622: the bell's last count is kept on the device, drafts in the tab.
+const device = new MemoryStorage();
+Object.defineProperty((globalThis as unknown as { window: Window }).window, "localStorage", {
+  value: device,
+  configurable: true,
+});
+
+beforeEach(() => {
+  session.clear();
+  device.clear();
+});
 
 test("T592/T618: the phone inbox address is the desktop's #/messages[/<id>]", () => {
   assert.equal(messagesHash(null), "#/messages");
@@ -206,6 +217,16 @@ test("PR #523 review: a failed first bell read forgets the remembered count", ()
   forgetUnread("a1", "u1");
   assert.equal(rememberedUnread("a1", "u1"), null);
   assert.equal(badgeUnread(true, 0, 7), 0, "a settled (even failed) read never shows the old count");
+});
+
+test("T622: the end of the session forgets every remembered count, and only those", () => {
+  rememberUnread("a1", "u1", 7);
+  rememberUnread("a2", "u2", 2);
+  device.setItem("complyrer.viewMode", "mobile");
+  clearRememberedUnread();
+  assert.equal(rememberedUnread("a1", "u1"), null);
+  assert.equal(rememberedUnread("a2", "u2"), null);
+  assert.equal(device.getItem("complyrer.viewMode"), "mobile");
 });
 
 test("PR #523 review: drafts probe storage once, not on every keystroke", () => {

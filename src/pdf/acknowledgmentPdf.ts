@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { PacketDetail } from "../data/types";
 import { stampRecordMark, startBrandedDoc, PDF_IMAGE_COMPRESSION } from "./brandHeader";
@@ -125,7 +126,7 @@ export function buildAcknowledgmentPdf(
     // Initials column: show the staff member's actual initials (derived from
     // their signature name), not the word "initialed".
     const initials = row.signedAt && row.signatureName
-      ? row.signatureName
+      ? plainText(row.signatureName)
           .split(/\s+/)
           .map((part) => part[0])
           .join("")
@@ -156,11 +157,6 @@ export function buildAcknowledgmentPdf(
   );
   stampRecordMark(doc, { documentId: detail.packet.id, margin });
   return doc;
-}
-
-/** T699: one wording for the count wherever a sheet is shown: "1 of 6 signed". */
-export function signatureCount(rows: readonly { signedAt: string | null }[]): string {
-  return rows.length === 0 ? "No staff on this sheet yet" : `${rows.filter((row) => row.signedAt).length} of ${rows.length} signed`;
 }
 
 export function packetFileName(detail: PacketDetail) {

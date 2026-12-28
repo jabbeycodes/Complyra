@@ -71,7 +71,14 @@ test("all notification types are known contract types", () => {
   // the appointments trigger.
   // 84: T663 names the three document.* notices the document tables already
   // write, which used to show as their raw code.
-  assert.equal(NOTIFICATION_TYPES.length, 84);
+  // 87: staff certificate uploads add certificate.submitted, .approved and
+  // .rejected, written by the submit and decide functions.
+  // 88: T777 adds admission.owner_assigned, written by the database when an
+  // Individual's ISP admission owner is named.
+  // 89: med.count_discrepancy, written by the controlled count function.
+  // 90: T779 adds document.requested, written by request_binder_document.
+  // 92: the two leave carryover notices (your hours carried; HR, a run is due).
+  assert.equal(NOTIFICATION_TYPES.length, 92);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

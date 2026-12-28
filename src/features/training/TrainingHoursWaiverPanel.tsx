@@ -19,7 +19,7 @@ function waiverPeriod(row: TrainingHoursWaiver): string {
 
 function waiverState(row: TrainingHoursWaiver, today: string): string {
   if (row.revokedAt) {
-    return `revoked by ${row.revokedByName} on ${formatDate(row.revokedAt.slice(0, 10))}: ${row.revokeReason}`;
+    return `revoked by ${row.revokedByName} on ${formatDate(row.revokedAt)}: ${row.revokeReason}`;
   }
   if (row.periodEnd < today) return "ended";
   if (row.periodStart > today) return `starts ${formatDate(row.periodStart)}`;
@@ -41,7 +41,7 @@ export default function TrainingHoursWaiverPanel({ profile }: { profile: StaffTr
           {history.map((row) => (
             <li key={row.id}>
               <strong>{waiverPeriod(row)}</strong> — recorded by {row.waivedByName} on{" "}
-              {formatDate(row.waivedAt.slice(0, 10))}: {row.reason}
+              {formatDate(row.waivedAt)}: {row.reason}
               <span className="muted"> · {waiverState(row, today)}</span>
             </li>
           ))}

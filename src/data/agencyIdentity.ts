@@ -27,6 +27,11 @@ export const AGENCY_TIMEZONES = [
   { value: "Pacific/Honolulu", label: "Hawaii time" },
 ] as const;
 
+/** "Mountain time". A zone that is not on the list keeps its own name. */
+export function agencyTimezoneLabel(timezone: string): string {
+  return AGENCY_TIMEZONES.find((zone) => zone.value === timezone)?.label ?? timezone;
+}
+
 export function normalizeAgencyIdentity(value: Partial<AgencyIdentity> = {}): AgencyIdentity {
   return Object.fromEntries(agencyIdentityFields.map(({ key }) =>
     [key, String(value[key] ?? "").trim().slice(0, 240)],

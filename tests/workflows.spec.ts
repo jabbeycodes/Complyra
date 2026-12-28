@@ -1,6 +1,6 @@
 import { evergreenDemoLogoBytes } from "../src/data/branding";
 import { test, expect, type Page } from "./fixtures";
-import { activateEmployee } from "./employee-activation";
+import { activateEmployee, shownActivationLink } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -161,6 +161,7 @@ test("sample plan upload retains its PDF separately and creates an indexed draft
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Program site").selectOption({ label: "Cedar House" });
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog
     .getByLabel("Choose sample PDF")
     .setInputFiles({
@@ -300,7 +301,7 @@ test("an administrator invites an employee who chooses a password at activation"
   await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("jordan.blake");
-  const link = await dialog.getByLabel("Activation link").inputValue();
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
@@ -334,7 +335,7 @@ test("an administrator can open role templates and invite HR without care record
   await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("riley.hart");
-  const link = await dialog.getByLabel("Activation link").inputValue();
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();

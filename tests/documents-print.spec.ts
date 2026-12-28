@@ -35,6 +35,7 @@ async function fileDocument(page: Page) {
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
   const pdf = new jsPDF();
   pdf.text("Sample plan", 20, 20);
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog.getByLabel("Choose sample PDF").setInputFiles({
     name: "sample-plan.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf.output("arraybuffer")),
   });
@@ -67,13 +68,13 @@ test("T675: a stored document previews, prints and downloads; a details-only rec
 
   const tab = page.waitForEvent("popup");
   await record.getByRole("button", { name: /^Print / }).click();
-  await (await tab).close();
   await expect(record.getByRole("status")).toContainText("Opened for printing.");
+  await (await tab).close();
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t675-document-detail.png` });
 
   await record.getByRole("button", { name: /^Preview / }).click();
   const preview = page.getByRole("dialog", { name: "Ellis Hart · PCSP 2026" });
-  await expect(preview.locator("iframe")).toHaveAttribute("src", /^blob:/);
+  await expect(preview.locator(".pdf-page canvas").first()).toBeVisible();
   await expect(preview.getByRole("button", { name: "Open full screen" })).toBeVisible();
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t675-preview.png` });
   await page.keyboard.press("Escape");
@@ -114,8 +115,8 @@ test("T677: the binder and the board print and download", async ({ page }) => {
     expect((await download).suggestedFilename()).toMatch(file);
     const tab = page.waitForEvent("popup");
     await panel.getByRole("button", { name: /^Print / }).click();
-    await (await tab).close();
     await expect(panel.getByRole("status")).toContainText("Opened for printing.");
+    await (await tab).close();
     await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t677-${file.source.slice(1, 7)}.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     expect((await panel.getByRole("button", { name: /^Print / }).boundingBox())!.height).toBeGreaterThanOrEqual(48);

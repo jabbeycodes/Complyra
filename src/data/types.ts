@@ -33,6 +33,7 @@ export interface Agency extends Partial<AgencyIdentity> {
   status: AgencyStatus;
   monthlyDue?: import("./monthlyChecks").MonthlyDueSettings;
   logoPath?: string | null;
+  idleTimeoutMinutes?: number | null;
 }
 
 export interface Program {
@@ -62,6 +63,15 @@ export interface SiteRecord {
   zip?: string;
   /** House phone clock: staff whose home this is may clock in from their phone. Missing = on. */
   phoneClockEnabled?: boolean;
+  /* D71 house pin (GPS clock-in lock). Missing latitude = no pin. */
+  latitude?: number | null;
+  longitude?: number | null;
+  /** Meters; missing = 150. */
+  geofenceRadiusM?: number;
+  /** Per-house GPS lock switch; missing = on (applies once a pin is set). */
+  gpsRequired?: boolean;
+  pinSource?: "geocoded" | "device" | "manual" | null;
+  pinSetAt?: string | null;
 }
 
 export interface Profile {
@@ -177,6 +187,11 @@ export interface RequirementRecord {
   status: Status;
   evidenceNote: string;
   completedAt?: string;
+}
+
+export interface PcspAcknowledgmentApproval {
+  approvedBy: string | null;
+  approvedAt: string;
 }
 
 export interface AcknowledgmentPacket {
@@ -302,8 +317,9 @@ export interface PacketDetail {
 
 export interface UploadDocumentInput {
   individualId: string;
+  /** May be left out for a PCSP only; anything else must be named (T785). */
   title?: string;
-  kind?: DocumentKind;
+  kind: DocumentKind;
   file: File;
   pageCount: number;
   effectiveOn: string;
@@ -1043,6 +1059,9 @@ export interface StaffCertificate {
   filePath: string | null; // Supabase Storage path (bucket: staff-certificates)
   fileName: string | null;
   enteredBy: string; // userId of the HR member who recorded it
+  /** The readiness requirement HR approved it for; absent = matched by name. */
+  requirementId?: string | null;
+  issuer?: string | null;
   createdAt: string; // ISO timestamp
 }
 
@@ -1197,7 +1216,20 @@ export interface HmWeeklyChecklist {
   updatedAt: string;
 }
 // ===== LIFEPATH-P6 TYPES (med inventory) =====
-export type MedInventoryStatus = "ok" | "low" | "critical" | "out";
+/**
+ * "unknown" = no figure to band: never counted, marked unknown by staff, or a
+ * count too old to trust. It is never shown as stocked and never as out.
+ */
+export type MedInventoryStatus = "ok" | "low" | "critical" | "out" | "unknown";
+
+/** Staff said the count cannot be relied on. The next real count clears it. */
+export interface MedCountUnknown {
+  /** ISO timestamp the count was marked unknown. */
+  markedAt: string;
+  /** Resolved at read time; null falls back to "Staff member" (never a raw id). */
+  markedByName: string | null;
+  reason: string;
+}
 
 /**
  * Refused / held / wasted dose events (reason + pills). T615: only Wasted
@@ -1319,6 +1351,8 @@ export interface MedInventoryView extends MedInventory, MedInventoryProjection {
    * projectMedInventory; optional so hand-built views in tests may omit it.
    */
   lastCountedOn?: string | null;
+  /** Set while the count is marked unknown; null/absent when it is not. */
+  countUnknown?: MedCountUnknown | null;
 }
 
 /** Aggregate supply picture for one home — read by the HM weekly checklist. */
@@ -1331,8 +1365,10 @@ export interface MedSupplyStatus {
   lowCount: number;
   criticalCount: number;
   outCount: number;
-  /** True when every medication at the home is "ok". */
+  /** True only when every medication has a count to rely on and it is "ok". */
   allClear: boolean;
+  /** Never counted, marked unknown, or too old to trust: these need a count. */
+  needsCount: MedInventoryView[];
   /** Non-ok meds, worst first. */
   alerts: MedInventoryView[];
   summary: string;

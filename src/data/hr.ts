@@ -8,10 +8,11 @@
  * the UI workstream, the API workstream, and tests all share one contract.
  *
  * Design choices (documented here so callers don't have to guess):
- *  - Timestamps are ISO-8601 strings. Date bucketing uses the calendar date
- *    written in the timestamp by default ("local date parts"), because the
- *    API layer stores punch/shift times as agency wall-clock time. Callers
- *    that store UTC stamps can pass an IANA timeZone to convert instead.
+ *  - Timestamps are ISO-8601 strings. Date bucketing is on the AGENCY
+ *    calendar (agencyDay.ts): zone-qualified instants ("…Z", what the
+ *    stores write) are converted into the agency zone; zone-less wall-clock
+ *    text is read as written. Callers may pass an IANA timeZone to force a
+ *    specific zone.
  *  - A work segment is attributed to the calendar date its CLOCK-IN falls
  *    on (night-shift rule): a 22:00–06:00 shift counts toward the day it
  *    started, so daily totals never split one shift across two days.
@@ -34,6 +35,8 @@
  *    in summarizeTimecard; the exporter only escapes and formats.
  */
 
+import { agencyClockHHMM } from "./agencyTime";
+import { agencyDay } from "./agencyDay";
 import { evidenceNames, looselyNames } from "./evidenceMatch";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 
@@ -58,8 +61,10 @@ export interface HrShift {
    * the shift. Cleared whenever the time, house or person changes.
    */
   acknowledgedAt?: string | null;
-  /** T585: the scheduler's written reason for an overlapping assignment. */
-  overlapReason?: string | null;
+  /** Why this shift was corrected after it ended. */
+  correctionReason?: string | null;
+  /** Why this person works it during their approved time off. */
+  timeOffReason?: string | null;
 }
 
 /**
@@ -123,6 +128,18 @@ export interface HrPunch {
   /** True when the app auto-closed this punch after the auto-clockout buffer. */
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
+  /*
+   * D71 GPS clock-in: how far from the house a phone / web punch was taken.
+   * The phone sends the fix with the punch, and the coordinates never come
+   * back: the database keeps them private, computes distanceM (to
+   * geofenceSiteId's pin) and stamps the location exception flags
+   * (outside_geofence / no_location / mock_location). Null on kiosk and
+   * manager punches.
+   */
+  accuracyM?: number | null;
+  distanceM?: number | null;
+  geofenceSiteId?: string | null;
+  locationMock?: boolean;
   /** Who recorded the punch (hr_punches.created_by, NOT NULL in the database). */
   createdBy?: string;
   /** Who last changed the punch after it was recorded, and when. */
@@ -155,6 +172,24 @@ export interface HrPayPeriod {
   reopenReason?: string | null;
   reopenedBy?: string | null;
   reopenedAt?: string | null;
+  /** T639: the day staff are paid for this period (optional). */
+  payDate?: string | null;
+}
+
+/**
+ * T638: a pay period was locked or exported past unfinished items: the
+ * reason, who, when, and the items it covered. Kept apart from the period,
+ * which every staff member can read, because the items name other people
+ * (hr_pay_period_close_overrides; payroll readers only).
+ */
+export interface HrPayPeriodCloseOverride {
+  id: string;
+  payPeriodId: string;
+  stage: "lock" | "export";
+  reason: string;
+  blockers: string[];
+  decidedBy: string | null;
+  decidedAt: string;
 }
 
 export interface HrTimecardApproval {
@@ -404,6 +439,8 @@ export interface CertEvidence {
   key: string;
   name: string;
   expiresOn: string;
+  /** The requirement HR approved this certificate for, whatever its name. */
+  requirementId?: string | null;
 } // from staff_certificates (user_id, cert_name, expires_on)
 
 export interface TrainingEvidence {
@@ -500,15 +537,18 @@ function addDaysIso(iso: string, days: number): string {
 }
 
 /**
- * Calendar-date key ("YYYY-MM-DD") for a timestamp.
- * Default (no timeZone): uses the date parts written in the ISO string —
- * the API stores punch/shift times as agency wall-clock time, so no
- * conversion is needed or wanted. With timeZone (IANA name): converts the
- * instant into that zone first — use this when timestamps are stored as UTC
- * ("Z") instants rather than wall-clock strings.
+ * Calendar-date key ("YYYY-MM-DD") for a timestamp, on the AGENCY calendar.
+ * Default (no timeZone): agencyDay — a zone-qualified instant ("…Z" /
+ * "…+00:00", which is what both stores actually write) is converted into the
+ * agency zone; zone-less wall-clock text is read as written. The old default
+ * sliced the UTC date off every instant, so an evening punch (after 6 PM
+ * Central the UTC date has rolled over) landed on the NEXT day in Hours by
+ * day / exceptions / missed-punch checks while the timecard (which passed
+ * the zone) put it on the right day (T1). With timeZone (IANA name): always
+ * converts the instant into that zone.
  */
 export function dateKeyOf(iso: string, timeZone?: string): string {
-  if (!timeZone) return iso.slice(0, 10);
+  if (!timeZone) return agencyDay(iso);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -983,36 +1023,59 @@ export interface DetectExceptionsInput {
   lateClockInMinutes?: number;
 }
 
+/** A clock-in matches the person's own shift from this long before its start. */
+export const SHIFT_MATCH_LEAD_MINUTES = 240;
+/** A published shift still matches a clock-in up to this long after its end. */
+export const SHIFT_MATCH_TAIL_MINUTES = 60;
+
 /**
- * Attributes a punch to a published shift: the shift must be published, the
- * staff must match (or the shift is unassigned and the site matches), and the
- * punch time must fall within [startsAt, endsAt + 60min] so late clock-ins
- * still land on their shift. Most-recently-started candidate wins.
- * Only published shifts anchor exceptions — draft ("scheduled") and
- * cancelled shifts are not commitments the system enforces.
+ * The published shift a clock-in belongs to: the one whose start is nearest.
+ * Only published shifts count; draft ("scheduled") and cancelled shifts are
+ * not commitments the system enforces.
+ *  - The person's own shift matches from SHIFT_MATCH_LEAD_MINUTES before its
+ *    start, the reach private.hr_punches_lateness already gives an early
+ *    clock-in, to SHIFT_MATCH_TAIL_MINUTES after its end.
+ *  - An unassigned shift at the punch's house (or with no house) matches only
+ *    once it has started: an unfilled shift is nobody's to be early for.
+ *  - Time clocked out by the shift's start was never for that shift.
+ * A tie keeps the shift already started, then the lowest id.
+ * SQL mirror: private.match_published_shift.
  */
-function findPublishedShiftForPunch(
+export function findPublishedShiftForPunch(
   punch: HrPunch,
-  shifts: HrShift[],
+  shifts: readonly HrShift[],
+  clockOut: HrPunch | null = null,
 ): HrShift | null {
   const punchTime = parseTime(punch.punchedAt);
-  let best: HrShift | null = null;
+  let best: { shift: HrShift; start: number; distance: number } | null = null;
   for (const shift of shifts) {
     if (shift.status !== "published") continue;
-    const staffMatches =
-      shift.staffId === punch.staffId ||
-      (shift.staffId === null &&
-        (shift.siteId === punch.siteId || shift.siteId === null));
-    if (!staffMatches) continue;
-    const windowEnd = parseTime(shift.endsAt) + 60 * MS_PER_MINUTE;
-    if (punchTime < parseTime(shift.startsAt) || punchTime > windowEnd) continue;
-    if (best === null || shift.startsAt > best.startsAt) best = shift;
+    const own = shift.staffId === punch.staffId;
+    const unassignedHere =
+      shift.staffId === null &&
+      (shift.siteId === punch.siteId || shift.siteId === null);
+    if (!own && !unassignedHere) continue;
+    const start = parseTime(shift.startsAt);
+    const lead = own ? SHIFT_MATCH_LEAD_MINUTES * MS_PER_MINUTE : 0;
+    const windowEnd = parseTime(shift.endsAt) + SHIFT_MATCH_TAIL_MINUTES * MS_PER_MINUTE;
+    if (punchTime < start - lead || punchTime > windowEnd) continue;
+    if (punchTime < start && clockOut !== null && parseTime(clockOut.punchedAt) <= start) continue;
+    const distance = Math.abs(start - punchTime);
+    if (
+      best === null ||
+      distance < best.distance ||
+      (distance === best.distance &&
+        (start < best.start || (start === best.start && shift.id < best.shift.id)))
+    ) {
+      best = { shift, start, distance };
+    }
   }
-  return best;
+  return best?.shift ?? null;
 }
 
+/** "HH:MM" on the agency clock — never the UTC hour of a stored instant. */
 function fmtTime(iso: string): string {
-  return iso.slice(11, 16);
+  return agencyClockHHMM(iso);
 }
 
 /**
@@ -1037,7 +1100,7 @@ export function detectExceptions(input: DetectExceptionsInput): Exception[] {
   const now = parseTime(nowIso);
 
   for (const segment of segments) {
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     const staffId = segment.in.staffId;
     const clockedInLate =
       shift !== null &&
@@ -1139,7 +1202,8 @@ interface CandidateEvidence {
  * Collects the evidence candidates for one requirement, routed by kind:
  *  - certificate  -> staff certificate records (expiry = expiresOn)
  *  - training     -> training completions AND delegation training completions
- *                    (a delegation course satisfies a training requirement)
+ *                    (a delegation course satisfies a training requirement),
+ *                    and certificates HR approved for that requirement
  *  - document / acknowledgment -> document acknowledgments
  * dueEveryDays backfills a missing next-due date from the completion date
  * (completedOn + dueEveryDays); for document acks the completion is ackedAt.
@@ -1154,7 +1218,7 @@ function candidatesForRequirement(
   const key = requirement.key;
   if (requirement.kind === "certificate") {
     for (const cert of evidence.certs) {
-      if (!evidenceNames(key, cert.key) && !evidenceNames(key, cert.name)) continue;
+      if (cert.requirementId !== requirement.id && !evidenceNames(key, cert.key) && !evidenceNames(key, cert.name)) continue;
       const dueOn = Number.isNaN(parseTime(cert.expiresOn)) ? null : cert.expiresOn;
       out.push({ label: cert.name, dueOn, note: cert.name });
     }
@@ -1168,6 +1232,14 @@ function candidatesForRequirement(
       }
       if (dueOn !== null && Number.isNaN(parseTime(dueOn))) dueOn = null;
       out.push({ label: training.label, dueOn, note: training.label });
+    }
+    // A course certificate counts only when HR approved it for this very
+    // requirement; its name alone never does. In-home checklist lines and
+    // their signatures are separate records and are not touched by it.
+    for (const cert of evidence.certs) {
+      if (cert.requirementId !== requirement.id) continue;
+      const dueOn = Number.isNaN(parseTime(cert.expiresOn)) ? null : cert.expiresOn;
+      out.push({ label: cert.name, dueOn, note: cert.name });
     }
   } else {
     // "document" and "acknowledgment": satisfied by a document acknowledgment.
@@ -2536,6 +2608,18 @@ export function timeOffBalanceView(
   };
 }
 
+/**
+ * What the request form says when the hours pass what is available. Submit
+ * stays open: the store holds the balance of record and refuses the request.
+ */
+export function overBalanceWarning(
+  view: Pick<TimeOffBalanceView, "projectedHours"> | null,
+  leaveLabel: string,
+): string | null {
+  if (!view || view.projectedHours >= 0) return null;
+  return `This is more than your available ${leaveLabel} — submitting will be blocked unless a manager adjusts your balance first.`;
+}
+
 /** Only a pending request can be decided; decisions are final. */
 export function assertCanDecideTimeOff(request: Pick<HrTimeOffRequest, "status">): void {
   if (request.status !== "pending") {
@@ -2825,7 +2909,7 @@ function staffDayScheduleVsActual(
     // clock-out unknown, |actual - scheduled| would punish every missed
     // punch twice (the missed_punch / auto_clockout flags already cover it).
     if (segment.out === null) continue;
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     if (shift !== null) {
       const minutes = Math.max(
         0,
@@ -2833,7 +2917,7 @@ function staffDayScheduleVsActual(
           (parseTime(shift.endsAt) - parseTime(shift.startsAt)) / MS_PER_MINUTE,
         ),
       );
-      cell(`${segment.in.staffId}|${dateKeyOf(shift.startsAt)}`).scheduled += minutes;
+      cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).scheduled += minutes;
     }
     cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).actual +=
       minutesBetween(segment.in.punchedAt, segment.out.punchedAt);
@@ -2914,7 +2998,7 @@ export function detectPunchExceptions(
 
   for (const segment of segments) {
     const staffId = segment.in.staffId;
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     if (shift !== null) {
       const startMs = parseTime(shift.startsAt);
       const endMs = parseTime(shift.endsAt);
@@ -2959,7 +3043,7 @@ export function detectPunchExceptions(
             segment.in.id,
             dateKeyOf(segment.in.punchedAt),
             "auto_clockout",
-            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute auto clock-out buffer.`,
+            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute limit. Add the clock-out on the timecard.`,
           );
         }
       }
@@ -3085,13 +3169,13 @@ export function scheduledVsActual(
 
   for (const shift of shifts) {
     if (shift.status !== "published") continue;
-    cell(dateKeyOf(shift.startsAt)).scheduled += Math.max(
+    cell(agencyDay(shift.startsAt)).scheduled += Math.max(
       0,
       Math.round((parseTime(shift.endsAt) - parseTime(shift.startsAt)) / MS_PER_MINUTE),
     );
   }
   for (const segment of pairPunches(punches)) {
-    cell(dateKeyOf(segment.clockIn)).actual += segment.minutes;
+    cell(agencyDay(segment.clockIn)).actual += segment.minutes;
   }
 
   return [...byDate.entries()]

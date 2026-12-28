@@ -104,7 +104,7 @@ export function settingsDiscoveryLinks(
       area: "hr",
       label: "Punch/Clock rules",
       description:
-        "Clock settings — punch rounding, grace, and auto-clock-out — in the Employee Hub's Payroll tab. The points a late clock-in costs are set separately in Settings → Agency rules.",
+        "Clock settings — punch rounding, grace, and the still-clocked-in alert — in the Employee Hub's Payroll tab. The points a late clock-in costs are set separately in Settings → Agency rules.",
       target: { kind: "hub-tab", tab: "payroll" },
     });
   }

@@ -196,6 +196,10 @@
 .how-scored-link:hover {
   text-decoration-thickness: 2px;
 }
+/* On the Employee Hub's dark band the moss link colour was 1.4:1. */
+.how-scored-link.hub-scores-guide-link {
+  color: var(--band-ink);
+}
 
 @media (max-width: 640px) {
   .scores-guide-section {

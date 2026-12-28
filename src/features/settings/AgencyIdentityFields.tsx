@@ -1,12 +1,13 @@
 import { useEffect, useId, useState } from "react";
 import { useData } from "../../data/DataProvider";
+import { DEFAULT_APPOINTMENT_TIMEZONE } from "../../data/appointments";
 import { AGENCY_TIMEZONES, agencyIdentityFields, normalizeAgencyIdentity, type AgencyIdentity } from "../../data/agencyIdentity";
 
 /** T648: what each detail is for, so nobody has to guess what to type. */
 const HELP: Partial<Record<keyof AgencyIdentity, string>> = {
   providerType: "For example: residential, day program or in-home support.",
   licenseNumber: "Leave this blank if you do not have it yet.",
-  timezone: "Used on documents. Reminders still run on Central time.",
+  timezone: "Central time is used unless you choose another. Event report due times and dispute dates follow it. Shifts and doses stay on Central time.",
 };
 
 export function AgencyIdentityFields({ value, onChange, omit = [] }: {
@@ -25,8 +26,8 @@ export function AgencyIdentityFields({ value, onChange, omit = [] }: {
           <label className="form-label" key={key}>
             {label}
             {key === "timezone" ? (
-              <select value={value.timezone} aria-describedby={describedBy} onChange={(event) => change(event.target.value)}>
-                <option value="">Choose a time zone</option>
+              // None set is Central everywhere (agencyClock.ts), so Central is what shows.
+              <select value={value.timezone || DEFAULT_APPOINTMENT_TIMEZONE} aria-describedby={describedBy} onChange={(event) => change(event.target.value)}>
                 {/* A zone saved before this was a list stays as it was typed. */}
                 {value.timezone && !AGENCY_TIMEZONES.some((zone) => zone.value === value.timezone) && (
                   <option value={value.timezone}>{value.timezone}</option>

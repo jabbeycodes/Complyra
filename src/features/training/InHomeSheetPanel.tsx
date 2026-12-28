@@ -131,7 +131,7 @@ export default function InHomeSheetPanel({
       },
       statusLine:
         record && sheet.hmSignedAt
-          ? `Approved record, version ${record.version} · frozen ${formatDate(record.approvedAt.slice(0, 10))}`
+          ? `Approved record, version ${record.version} · frozen ${formatDate(record.approvedAt)}`
           : `${sheet.statusLabel} — working copy, not an approved record`,
       documentId: record && sheet.hmSignedAt ? `training-record:${record.id}` : `training-sheet:${profile.userId}:${sheet.siteId}`,
     });
@@ -270,7 +270,7 @@ export default function InHomeSheetPanel({
                   <strong>{formatDate(row.sessionDate)}</strong> · {formatHours(row.hours)}h
                   {row.hoursWithHm > 0 ? ` (${formatHours(row.hoursWithHm)}h with HM)` : ""} ·{" "}
                   {SESSION_TYPES.find((t) => t.value === row.sessionType)?.label ?? row.sessionType} ·{" "}
-                  {row.trainerName}
+                  {plainText(row.trainerName ?? "")}
                   {row.notes ? <small className="muted"> — {row.notes}</small> : null}
                   {row.voidedAt ? <small className="muted"> — voided: {row.voidReason}</small> : null}
                 </span>
@@ -330,7 +330,7 @@ export default function InHomeSheetPanel({
         <p className="muted">
           Approved record{sheet.records.length === 1 ? "" : "s"}:{" "}
           {sheet.records
-            .map((row) => `v${row.version} (${formatDate(row.approvedAt.slice(0, 10))})`)
+            .map((row) => `v${row.version} (${formatDate(row.approvedAt)})`)
             .join(", ")}{" "}
           — frozen copies kept for audits.
         </p>

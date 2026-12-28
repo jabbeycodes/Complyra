@@ -58,19 +58,21 @@ export function downloadBlob(name: string, blob: Blob) {
  * it, cutting the dialog off from its document. When the dialog was not
  * in view the app looked alive but did nothing until a reload.
  *
- * Now the PDF prints in its own tab, so the app's tab is never put
- * under the dialog. If the browser refuses the new tab (pop-up
- * blocking), the in-page frame is the fallback, and it is kept until
- * the person is back in the app (their next click or key press) or the
- * next print — never torn down under an open dialog. A browser that
- * downloads PDFs instead of showing them cannot print one in-page at
- * all; it gets a properly named download instead of a stray one.
+ * Now a file prints in its own tab, and only there, so the app's tab is
+ * never put under the dialog. If the browser refuses the new tab (pop-up
+ * blocking), nothing prints and the person is told why: the in-page frame
+ * that used to be the fallback froze the app in the same way while the
+ * screen said "Opened for printing". A browser that downloads PDFs instead
+ * of showing them gets a properly named download instead of a stray one.
+ *
+ * Screens print through runPrintable() (or PrintDownloadButtons, which uses
+ * it): it asks for the tab in the click and turns a refusal into an error.
  */
 
 /** Whatever the current print set up; torn down before the next one. */
 let printTeardown: (() => void) | null = null;
 
-/** Tear down the last print's frame / timers / blob URL, if any. */
+/** Tear down the last print's timers / blob URL, if any. */
 export function endPrintSession() {
   const teardown = printTeardown;
   printTeardown = null;
@@ -111,61 +113,48 @@ function printInTab(tab: Window, url: string) {
   };
 }
 
-function printInFrame(url: string) {
-  const frame = document.createElement("iframe");
-  frame.setAttribute("aria-hidden", "true");
-  frame.tabIndex = -1;
-  frame.style.position = "fixed";
-  frame.style.right = "0";
-  frame.style.bottom = "0";
-  frame.style.width = "0";
-  frame.style.height = "0";
-  frame.style.border = "0";
-  const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  frame.src = url;
-  frame.onload = () => {
-    // Print once: some viewers fire load again; never re-open the dialog.
-    frame.onload = null;
-    try {
-      frame.contentWindow?.print();
-    } catch {
-      endPrintSession();
-    }
-  };
-  // The dialog is modal, so no click or key press reaches the app while
-  // it is open: the first one that does means the person is back.
-  const back = (event: Event) => {
-    if (event.isTrusted) endPrintSession();
-  };
-  document.addEventListener("pointerdown", back, true);
-  document.addEventListener("keydown", back, true);
-  printTeardown = () => {
-    document.removeEventListener("pointerdown", back, true);
-    document.removeEventListener("keydown", back, true);
-    frame.onload = null;
-    const focusWasInFrame = document.activeElement === frame;
-    frame.remove();
-    URL.revokeObjectURL(url);
-    if (focusWasInFrame && returnFocusTo?.isConnected) returnFocusTo.focus();
-  };
-  document.body.appendChild(frame);
+/**
+ * T785: open the print tab while the click still counts. A browser refuses a
+ * tab asked for more than a few seconds after the click, so a file that was
+ * slow to fetch would have no page to print on. The tab says what it is waiting for.
+ * Returns null when the browser refused it, undefined where none is needed.
+ */
+export function openPrintTab(): Window | null | undefined {
+  if (isNativeApp() || navigator.pdfViewerEnabled === false) return undefined;
+  const tab = window.open("", "_blank");
+  if (tab) {
+    tab.document.title = "Preparing your document";
+    tab.document.body.textContent = "Preparing your document for printing…";
+    tab.document.body.style.cssText = "margin:3rem;font:1.25rem sans-serif;color:#241e18;background:#fff";
+  }
+  return tab;
 }
+
+/** What became of a print: "blocked" and "closed" mean there is no print tab, so nothing printed. */
+export type PrintOutcome = "print" | "download" | "blocked" | "closed";
 
 /**
  * Print a PDF without leaving the app's tab under the print dialog.
  * Returns "download" when the browser can only download PDFs (the file
  * was downloaded under its name for the person to print from there).
+ * Pass the tab from openPrintTab() when the file is made after the click.
  */
-export function printBlob(name: string, blob: Blob): "print" | "download" {
+export function printBlob(name: string, blob: Blob, early?: Window | null): PrintOutcome {
   endPrintSession();
+  if (early === null) return "blocked";
+  if (early?.closed) return "closed";
   if (typeof navigator !== "undefined" && navigator.pdfViewerEnabled === false) {
     downloadBlob(name, blob);
     return "download";
   }
   const url = URL.createObjectURL(blob);
-  const tab = window.open(url, "_blank");
-  if (tab) printInTab(tab, url);
-  else printInFrame(url);
+  early?.location.replace(url);
+  const tab = early ?? window.open(url, "_blank");
+  if (!tab) {
+    URL.revokeObjectURL(url);
+    return "blocked";
+  }
+  printInTab(tab, url);
   return "print";
 }
 
@@ -175,16 +164,27 @@ export async function pdfPageCount(blob: Blob): Promise<number | null> {
   return (await blob.text()).match(/\/Type\s*\/Page\b(?!s)/g)?.length || null;
 }
 
-/** The confirmation line for a Download / Print button, by what really happened. */
-export function printableDoneMessage(mode: "download" | "print", outcome: "print" | "download") {
+/**
+ * The confirmation line for a Download / Print button, by what really happened.
+ * `hasDownload` is false on a screen with no Download button to point to.
+ */
+export function printableDoneMessage(mode: "download" | "print", outcome: PrintOutcome, hasDownload = true) {
   if (mode === "download") return "Downloaded.";
+  if (outcome === "blocked") {
+    const allow = "Nothing was printed. Your browser blocked the print page. Allow pop-ups for this site and press Print again";
+    return hasDownload ? `${allow}, or press Download and print the saved file.` : `${allow}.`;
+  }
+  if (outcome === "closed") {
+    return "Nothing was printed. The print page was closed before the document was ready. Press Print to try again.";
+  }
   return outcome === "print"
     ? "Opened for printing. If no print window appeared, print from the page that opened."
     : "Downloaded — this browser saves PDFs instead of showing them, so print it from the downloaded file.";
 }
 
 /**
- * Print or download a generated PDF.
+ * Print or download a generated PDF. Print must be handed the tab from
+ * openPrintTab(), so screens use runPrintable() below instead of this.
  *
  * Website: Print opens the browser's print dialog (printBlob), Download
  * saves the file. Phone app (T546): a web view can neither print nor
@@ -194,13 +194,16 @@ export function printableDoneMessage(mode: "download" | "print", outcome: "print
  * is thrown AND toasted — the caller's error line may be scrolled out of
  * view, and a Print tap must never look dead.
  */
+export function openPrintable(name: string, blob: Blob, mode: "download"): Promise<PrintOutcome>;
+export function openPrintable(name: string, blob: Blob, mode: "download" | "print", early: Window | null | undefined): Promise<PrintOutcome>;
 export async function openPrintable(
   name: string,
   blob: Blob,
   mode: "download" | "print",
-): Promise<"print" | "download"> {
+  early?: Window | null,
+): Promise<PrintOutcome> {
   if (!isNativeApp()) {
-    if (mode === "print") return printBlob(name, blob);
+    if (mode === "print") return printBlob(name, blob, early);
     downloadBlob(name, blob);
     return "download";
   }
@@ -218,5 +221,59 @@ export async function openPrintable(
     const { showToast } = await import("../components/AppToast");
     showToast(message, { variant: "error" });
     throw new Error(message);
+  }
+}
+
+/** Long enough to read the two sentences without hurry; it can be closed sooner. */
+const REFUSED_NOTICE_MS = 20_000;
+
+export type Printable = { name: string; blob: Blob };
+
+/** A stored file, or a failure in plain words when nothing is stored. */
+export function storedFile<T>(file: T | null | undefined, missing = "That file is not stored yet."): T {
+  if (!file) throw new Error(missing);
+  return file;
+}
+
+/**
+ * Print or download from a button: the one way a screen does it.
+ *
+ * Print asks for its tab first, while the click still counts, then makes the
+ * file and hands it over. When there is no tab (blocked, or closed while
+ * waiting) nothing was printed, and this fails with a message that says so and
+ * why, for the screen to show where it shows its other errors. `make` may
+ * return null when there turns out to be nothing to open. `toast` also raises
+ * the refusal as a notice, for a screen whose error line may be scrolled out
+ * of view.
+ */
+export async function runPrintable<T extends Printable>(
+  mode: "download" | "print",
+  make: () => T | null | Promise<T | null>,
+  { hasDownload = true, toast = false }: { hasDownload?: boolean; toast?: boolean } = {},
+): Promise<{ outcome: "print" | "download"; file: T } | null> {
+  const refused = async (outcome: "blocked" | "closed") => {
+    const message = printableDoneMessage(mode, outcome, hasDownload);
+    if (toast) {
+      const { showToast } = await import("../components/AppToast");
+      showToast(message, { variant: "error", duration: REFUSED_NOTICE_MS });
+    }
+    return new Error(message);
+  };
+  const tab = mode === "print" ? openPrintTab() : undefined;
+  if (tab === null) throw await refused("blocked");
+  try {
+    const file = await printableWithin(async () => make());
+    if (!file) {
+      tab?.close();
+      return null;
+    }
+    const outcome = await openPrintable(file.name, file.blob, mode, tab);
+    if (outcome === "blocked" || outcome === "closed") {
+      throw await refused(outcome);
+    }
+    return { outcome, file };
+  } catch (failure) {
+    tab?.close();
+    throw failure;
   }
 }

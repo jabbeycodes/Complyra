@@ -100,7 +100,7 @@
   border-radius: 999px;
   background: var(--red);
   color: var(--white);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -261,13 +261,13 @@
 }
 
 .msh-main.with-nav {
-  padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 34px);
 }
 /* A control reached by keyboard stops clear of the sticky header and the
    floating navigation, never behind them (WCAG 2.2, Focus Not Obscured).
    The message box is itself pinned above the navigation. */
 .msh-main.with-nav :where(a, button, input, select, textarea, summary):where(:not(.msh-msg-composer *)) {
-  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(100px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(var(--nav-room) + 10px);
 }
 
 /* Greeting block — a deep-moss header band (refresh slice 2): the day's
@@ -477,7 +477,7 @@
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-top: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
 }
 .msh-band-bar-item {
@@ -554,13 +554,13 @@
   font-variant-numeric: tabular-nums;
 }
 .msh-band-house small {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
 }
 .msh-band-house-empty {
   display: block;
   padding: 18px 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
 }
@@ -610,7 +610,7 @@
 
 .msh-donut-center span {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.3;
   color: var(--muted);
   max-width: 82px;
@@ -688,7 +688,7 @@
 }
 
 .msh-chip {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 18px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
@@ -974,6 +974,8 @@ button.msh-site-chip:active,
 }
 
 .msh-text-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
   background: none;
   border: 0;
   padding: 6px 0;
@@ -984,8 +986,19 @@ button.msh-site-chip:active,
   cursor: pointer;
 }
 
+/* A plain note by an action (not an error, not an empty list). */
+.msh-note {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-paper-2);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
 .msh-chip-button {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 16px;
   border-radius: 999px;
   border: 1px solid var(--purple);
@@ -1202,7 +1215,7 @@ button.msh-site-chip:active,
 }
 
 .msh-count-sub {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -1443,7 +1456,7 @@ button.msh-site-chip:active,
 
 .msh-field-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1584,7 +1597,7 @@ button.msh-site-chip:active,
 }
 
 .msh-shell.with-mar-tabs .msh-tabbar {
-  bottom: calc(102px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--nav-clear) + 12px);
 }
 
 .msh-tabbar button {
@@ -1736,22 +1749,64 @@ button.msh-site-chip:active,
 .msh-notif-error p {
   margin: 0;
 }
+/* T660: the exact count, search, unread filter and day headings. */
+.msh-notif-count {
+  display: block;
+  color: var(--text);
+  font-size: 17px;
+}
+.msh-notif-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.msh-notif-tools .msh-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.msh-notif-tools .msh-search input {
+  min-width: 0;
+}
+.msh-notif-unread {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+}
+.msh-notif-unread[aria-pressed="true"] {
+  background: var(--moss);
+  border-color: var(--moss);
+  color: var(--white);
+}
+.msh-notif-day h2 {
+  margin: 18px 0 8px;
+  font-size: 16px;
+  color: var(--text);
+}
+
+/* T659: the time now, with its zone, above the clock button. */
+.msh-clock-now {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: var(--muted);
+}
+.msh-clock-now strong {
+  color: var(--text);
+  font-size: 22px;
+}
+
 .msh-row.msh-row-unread {
   box-shadow: inset 4px 0 0 var(--color-status-due);
 }
 
-/* Batch 59 (544px): the floating bottom navigation pill is position:fixed
-   at z-index 35 and paints after the app shell's sidebar drawer (also
-   z-index 35, earlier in the tree), so it covered the open drawer's
-   footer — the Settings and Help links — and the foot of the drawer
-   list. While the drawer is open it is modal (backdrop + close button):
-   it now paints above the pill, and its scroll content gets enough
-   bottom room for the last links to clear the pill entirely. The
-   desktop-layout main column already carries its own bottom padding
-   (.app-shell.mobile-context .main-shell in styles.css). */
+/* The open drawer is modal: it paints above everything pinned to the page. The
+   bottom navigation is not drawn while it is open (WhileDrawerClosed), so the
+   drawer keeps no room for it. */
 .app-shell.mobile-context .sidebar.mobile-open {
   z-index: 45;
-  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
 }
 
 /* T747: the pill floats, so shift buttons and day headings showed around and
@@ -1814,7 +1869,7 @@ button.msh-site-chip:active,
 }
 
 .msh-nav-label {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
@@ -1829,7 +1884,7 @@ button.msh-site-chip:active,
   border-radius: 999px;
   background: var(--red);
   color: var(--white);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -1866,12 +1921,12 @@ button.msh-site-chip:active,
   cursor: pointer;
 }
 
-/* T726: a card's own actions (Print, Download, Close) stay just above the
-   navigation while the card is on screen, so it never sits on them. No
-   scroll listener: the row is sticky inside its own card. */
-:root {
-  --nav-clear: calc(90px + env(safe-area-inset-bottom, 0px));
-}
+/* The one rule for actions pinned to the bottom of the phone (T582, T669,
+   T726): a form's Save, a card's Print and Download. The row is sticky inside
+   its own card and sits on --nav-clear (tokens.css), so it follows the bar
+   down when that collapses. No scroll listener. It keeps its place while
+   someone types and the bar steps aside: a row that moved as the field lost
+   focus would slip out from under the tap on Save. */
 html:has(.msh-bottomnav-remnant) {
   --nav-clear: calc(48px + env(safe-area-inset-bottom, 0px));
 }
@@ -1885,6 +1940,28 @@ html:has(.msh-bottomnav-remnant) {
 :is(.msh-main, .app-shell.mobile-context) .clear-of-nav > button {
   min-height: 48px;
 }
+/* A sticky row cannot leave its card, so while the card is only just coming in
+   the row rode its top edge: over the card's heading, half behind the bar. It
+   shows once the card is far enough in to hold it (a short card: nearly all
+   in), all at once: a fade left it see-through over the text behind it. Until
+   it shows it takes no taps either: they reach the heading or field in sight. It is not display or visibility, so a screen reader or the keyboard
+   still finds it, and focus scrolls it into sight. Without view timelines the
+   row simply always shows and works. !important: nothing moves here,
+   so the reduced-motion reset must not bring the cut-off row back. */
+@supports (animation-timeline: view()) and (animation-range: 0% 100%) {
+  :is(.msh-main, .app-shell.mobile-context) :has(> .clear-of-nav) {
+    view-timeline: --pinned-card block;
+    view-timeline-inset: auto var(--nav-clear);
+  }
+  :is(.msh-main, .app-shell.mobile-context) .clear-of-nav {
+    animation: pinned-row-in step-end both !important;
+    animation-timeline: --pinned-card !important;
+    animation-range: entry-crossing min(165px, 80%) entry-crossing min(190px, 95%) !important;
+  }
+}
+@keyframes pinned-row-in {
+  from { opacity: 0; pointer-events: none; }
+}
 .app-shell.mobile-context :is(.emergency-sheet, .monthly-packet) {
   background: var(--color-h-faf6ef);
 }
@@ -1892,6 +1969,10 @@ html:has(.msh-bottomnav-remnant) {
    clipping looks the same without that. */
 .app-shell.mobile-context .panel:has(.clear-of-nav) {
   overflow: clip;
+}
+/* A field reached by keyboard stops above the row, not behind it. */
+html:has(.app-shell.mobile-context .clear-of-nav) {
+  scroll-padding-bottom: calc(var(--nav-room) + 82px);
 }
 /* An opened report, or a control reached by keyboard, stops right under the
    pinned Home row (T752). Up to 720px the page's own scroll padding already
@@ -1913,8 +1994,8 @@ html:has(.msh-bottomnav-remnant) {
   }
 }
 /* A field reached by keyboard stops above that row, not behind it. */
-.msh-main.with-nav .report-scope-card :is(input, select, button) {
-  scroll-margin-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+.msh-main.with-nav :is(.report-scope-card, .msh-time-off-form) :is(input, select, button) {
+  scroll-margin-bottom: calc(var(--nav-room) + 82px);
 }
 
 /* More sheet */
@@ -1936,16 +2017,20 @@ html:has(.msh-bottomnav-remnant) {
   max-width: 760px;
   margin: 0 auto;
   max-height: 80dvh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  /* The corners cut the parts inside; .msh-sheet-body is what scrolls. */
+  overflow: hidden;
   background: var(--sand);
-  border-radius: 24px 24px 0 0;
-  box-shadow: 0 -12px 34px rgba(36, 30, 24, 0.25);
-  padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
 }
-
-.msh-sheet-title {
-  margin: 0 0 12px;
-  font-size: 19px;
+.msh-sheet-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  /* A row reached by keyboard is clear of both edges. */
+  scroll-padding-block: 12px;
 }
 
 /* Mobile Health: the seizure quick action sits above the tracker list,
@@ -2001,13 +2086,13 @@ html:has(.msh-bottomnav-remnant) {
 .msh-msg-unread {
   align-self: flex-start;
   display: inline-block;
-  border: 1px solid var(--text);
+  border: 1px solid var(--color-accent);
   border-radius: 999px;
   padding: 1px 9px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
-  color: var(--text);
-  background: var(--sand);
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
 }
 
 .msh-msg-actions {
@@ -2017,11 +2102,11 @@ html:has(.msh-bottomnav-remnant) {
   margin-bottom: 8px;
 }
 
-.msh-msg-actions .msh-chip-button {
+.msh-msg-actions .msh-chip-button,
+.msh-row-actions .msh-chip-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
 }
 
 .msh-msg-stream {
@@ -2049,7 +2134,7 @@ html:has(.msh-bottomnav-remnant) {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
   margin-bottom: 4px;
 }
@@ -2117,7 +2202,7 @@ html:has(.msh-bottomnav-remnant) {
  * 102px clearance the MAR pass tab bar uses), so the box and Send stay
  * visible and tappable and the stream never shows through underneath. */
 .msh-main.with-nav .msh-msg-composer {
-  padding-bottom: calc(102px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 12px);
 }
 
 /* T596: the counter / over-limit line under a message box. */
@@ -2225,11 +2310,25 @@ html:has(.msh-bottomnav-remnant) {
   border: 2px solid var(--moss);
 }
 
+/* Back, this week, on: one line at any width. */
 .msh-weeknav {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
+}
+@media (max-width: 380px) {
+  .msh-weeknav .msh-chip-button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+/* "‹ Prev", "Next ›": still "week" to a screen reader. */
+@media (max-width: 350px) {
+  .msh-week-word {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 .msh-sched-card {
@@ -2262,6 +2361,81 @@ html:has(.msh-bottomnav-remnant) {
   color: var(--purple-dark);
 }
 
+/* The card's own words open its details; the actions sit below, apart. */
+.msh-sched-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 32px);
+  min-height: var(--tap-min);
+  margin: -14px -16px 0;
+  padding: 14px 16px 6px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msh-sched-open:last-child {
+  margin-bottom: -14px;
+  padding-bottom: 14px;
+}
+.msh-sched-none {
+  margin: 0 0 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--white);
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+/* Hours nobody covers: a line and its one action, not a shift card. */
+.msh-sched-gap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 4px 16px;
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.4;
+}
+.msh-sched-gap .msh-chip-button {
+  flex: none;
+}
+.msh-list + .msh-sched-none {
+  margin-top: 10px;
+}
+.msh-sched-facts {
+  margin: 0 0 14px;
+}
+.msh-sched-facts > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.msh-sched-facts dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.msh-sched-facts dd {
+  margin: 2px 0 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.msh-sched-actions + .msh-day-heading {
+  margin-top: 18px;
+}
+.msh-sched-todo {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+
 .msh-sched-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2270,6 +2444,22 @@ html:has(.msh-bottomnav-remnant) {
 }
 .msh-sched-actions .msh-chip-button {
   min-height: var(--tap-min);
+}
+
+/* Finger-sized choices in these two forms, with long names on two lines. */
+:is(.msh-add-shift, .msh-time-off-form) .app-select-option {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  font-size: 16px;
+  white-space: normal;
+}
+.msh-shift-presets {
+  margin: 0 0 12px;
+}
+
+.msh-list + .msh-form-actions {
+  margin-top: 12px;
 }
 
 .msh-sched-pick.selected {
@@ -2285,6 +2475,16 @@ html:has(.msh-bottomnav-remnant) {
   box-shadow: 0 6px 22px rgba(36, 30, 24, 0.07);
   padding: 16px;
   margin-top: 12px;
+}
+
+.msh-chart-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
 .msh-ger-detail .msh-facts {
@@ -2332,7 +2532,7 @@ html:has(.msh-bottomnav-remnant) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -2356,7 +2556,7 @@ html:has(.msh-bottomnav-remnant) {
   border: 1px solid var(--text);
   border-radius: 999px;
   padding: 1px 9px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text);
   background: var(--sand);
@@ -2409,7 +2609,7 @@ html:has(.msh-bottomnav-remnant) {
 
 .mq-row-side small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .mq-voided {
@@ -2426,7 +2626,6 @@ html:has(.msh-bottomnav-remnant) {
 
 .mq-repeat {
   margin-top: 4px;
-  min-height: 32px;
   font-size: 13.5px;
 }
 
@@ -2710,7 +2909,6 @@ html:has(.msh-bottomnav-remnant) {
 
 .msh-packet-sheet {
   max-height: 88vh;
-  overflow-y: auto;
 }
 /* Phase 4b — Employee Hub + manager reads. The hub sections, report   */
 /* scope forms, and QA detail reuse the Phase 4a record-card and the   */
@@ -2739,7 +2937,7 @@ html:has(.msh-bottomnav-remnant) {
 
 .ql-tile-tag {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2786,11 +2984,11 @@ html:has(.msh-bottomnav-remnant) {
   font-weight: 600;
   color: var(--clay);
 }
-.msh-ack-tasks {
-  margin: 0 0 12px;
-  padding-left: 18px;
-  font-size: 14.5px;
-  line-height: 1.45;
+.msh-task .isp-goal-line {
+  margin: 0 0 6px;
+}
+.msh-row-main small.isp-today-line {
+  margin-top: 4px;
 }
 .msh-error {
   color: var(--red);
@@ -2931,38 +3129,21 @@ html:has(.msh-bottomnav-remnant) {
   cursor: pointer;
 }
 
-/* T669: in the mobile view a long form's own actions park just above the
-   floating navigation while the form is on screen, so the navigation never
-   sits on them. Same idea as the checklist's submit bar (T582). */
+/* A long form's own actions (T669): .clear-of-nav pins them; here they share
+   the row's width and wear the form's own colors. */
 .app-shell.mobile-context .phone-form-actions {
-  position: sticky;
-  bottom: calc(90px + env(safe-area-inset-bottom, 0px));
-  z-index: 5;
-  padding-block: 10px;
-  background: var(--color-sheet);
   border-top: 1px solid var(--color-line);
 }
 .app-shell.mobile-context .phone-form-actions > button {
   flex: 1 1 auto;
   justify-content: center;
   white-space: nowrap;
-  min-height: 48px;
 }
-/* A panel hides overflow, which would make it the sticky row's scroller and
-   leave the row at the form's end; clipping looks the same without that. */
-.app-shell.mobile-context .panel:has(.phone-form-actions) {
-  overflow: clip;
-}
-/* The row covers fields passing under it, so it wears its form's own color. */
 .app-shell.mobile-context .panel .phone-form-actions {
   background: var(--color-h-faf6ef);
 }
-.app-shell.mobile-context .hub-inline-form .phone-form-actions {
-  background: var(--color-h-f6f1e6);
-}
-/* A field reached by keyboard stops above that row, not behind it. */
-html:has(.app-shell.mobile-context .phone-form-actions) {
-  scroll-padding-bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+.app-shell.mobile-context .overview-editor-actions {
+  background: var(--sand);
 }
 .msh-bell[aria-current="page"] {
   outline: 2px solid var(--color-accent);
