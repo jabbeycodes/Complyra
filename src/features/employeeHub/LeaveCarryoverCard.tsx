@@ -16,18 +16,12 @@ import {
   type LeaveCarryoverLine,
   type LeaveCarryoverPreview,
 } from "../../data/leaveCarryover";
+import { formatAgencyDate } from "../../data/agencyTime";
 import { centralTodayIso } from "../../data/menuRecords";
 import type { HubStaffEntry } from "./EmployeeHubPage";
 
 const hours = (n: number) => `${n} ${n === 1 ? "hour" : "hours"}`;
 const people = (n: number, verb: [one: string, many: string]) => (n === 1 ? `1 person ${verb[0]}` : `${n} people ${verb[1]}`);
-const longDate = (iso: string) =>
-  new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString("en-US", {
-    timeZone: "America/Chicago",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
 
 function lineText(line: LeaveCarryoverLine): string {
   const outcome = line.forfeited > 0 ? `Keeps ${line.carried}, loses ${line.forfeited}.` : "Keeps all of it.";
@@ -141,7 +135,7 @@ function CarryoverYear({
         <p className="hub-sub">
           <CheckCircle2 size={16} aria-hidden="true" />{" "}
           {yearly ? `Done for ${view.year}.` : "Last run:"} {view.run.ranBy ? `${view.run.ranBy} ran it on` : "Run on"}{" "}
-          {longDate(view.run.ranAt)}. {people(view.run.people, ["keeps", "keep"])} {hours(view.run.carriedHours)}.{" "}
+          {formatAgencyDate(view.run.ranAt)}. {people(view.run.people, ["keeps", "keep"])} {hours(view.run.carriedHours)}.{" "}
           {hours(view.run.forfeitedHours)} removed. To correct one person, post a leave adjustment.
         </p>
       )}
@@ -162,7 +156,7 @@ function CarryoverYear({
                 <div className="hub-item-main">
                   <span className="hub-item-title">{name(line)}</span>
                   <span className="hub-item-sub">{lineText(line)}</span>
-                  {!yearly && <span className="hub-item-sub">New leave year began {longDate(line.startsOn)}</span>}
+                  {!yearly && <span className="hub-item-sub">New leave year began {formatAgencyDate(line.startsOn)}</span>}
                   {line.balanceAfter < 0 && (
                     <span className="hub-item-sub">
                       <AlertTriangle size={16} aria-hidden="true" /> Will be {hours(-line.balanceAfter)} below zero. Hours

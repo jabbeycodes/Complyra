@@ -51,7 +51,7 @@ function show(preview: LeaveCarryoverPreview, run?: HrStore["runLeaveCarryover"]
     listAccrualPolicies: async () => [{ active: true, leaveType: "pto", carryoverBasis: "calendar_year" }],
     previewLeaveCarryover: async () => current,
     runLeaveCarryover: run ?? (async () => {
-      const done = { people: 2, carriedHours: 52.5, forfeitedHours: 60, ranAt: "2027-01-04T15:00:00Z", ranBy: "HR Person" };
+      const done = { people: 2, carriedHours: 52.5, forfeitedHours: 60, ranAt: "2027-01-05T03:00:00Z", ranBy: "HR Person" };
       current = view({ run: done, canRun: false, lines: [] });
       return done;
     }),
@@ -69,6 +69,7 @@ test("lists each person's hours, asks once, then shows the record", async () => 
   assert.ok(ui.getByText(/2 people keep 52.5 hours. 60 hours are removed. This can be done only once for 2027./));
   rtl.fireEvent.click(ui.getByRole("button", { name: "Yes, run it" }));
   await ui.findByText(/Done for 2027/);
+  assert.ok(ui.getByText(/HR Person ran it on Jan 4, 2027/), "9 PM Central is still January 4, though the UTC date is the 5th");
   assert.equal(ui.queryByRole("button", { name: /Run 2027/ }), null);
   ui.unmount();
 });
