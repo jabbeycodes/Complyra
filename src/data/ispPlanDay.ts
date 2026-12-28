@@ -220,8 +220,8 @@ export function planDay(input: PlanDayInput): PlanDay | null {
       "Today",
       "unscheduled",
       cadence === "custom"
-        ? `No entry today. This plan sets its own schedule${comment ? `: ${comment}` : ""}`
-        : "No entry today. This home is not staffed around the clock, so check the schedule for who is on",
+        ? `No entry today. This plan sets its own schedule${comment ? `: ${comment}` : "."}`
+        : "No entry today. This home is not staffed around the clock. Check the schedule to see who is working.",
     );
   }
 
@@ -259,7 +259,7 @@ export function planDay(input: PlanDayInput): PlanDay | null {
     };
   }
   if (rows.length > 0) return { state: "not_due", summary: "Nothing due yet", rows };
-  return one("Today", "unscheduled", "No entry needed today. Alone time covers every shift");
+  return one("Today", "unscheduled", "No entry needed today. Alone time covers every shift.");
 }
 
 /** getIspData returns this many of the person's newest notes, across plans. */
