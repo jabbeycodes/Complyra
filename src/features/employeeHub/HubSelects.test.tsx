@@ -1105,6 +1105,37 @@ describe("Hub selects migration (slice 11b)", () => {
     await unmount(root, container);
   });
 
+  it("PP-1: Payroll names the days no pay period covers, on the period after them", async () => {
+    const periods: HrPayPeriod[] = [
+      { ...period("open"), id: "later", startsOn: "2026-12-28", endsOn: "2027-01-10" },
+      { ...period("exported"), id: "middle", startsOn: "2026-12-10", endsOn: "2026-12-23" },
+      { ...period("locked"), id: "earlier", startsOn: "2026-11-26", endsOn: "2026-12-09" },
+    ];
+    const api = { listPayPeriods: async () => periods, getOvertimeRules: async () => null };
+    const hr: Partial<SessionUser> = {
+      ...reviewer,
+      permissions: { ...reviewer.permissions, "payroll.create_period": true },
+    };
+    const gapText = (container: HTMLElement) =>
+      [...container.querySelectorAll(".payroll-period")].map((row) => row.querySelector('[data-testid="payroll-gap"]')?.textContent?.trim() ?? null);
+
+    const creator = await mountHub("payroll", api, hr);
+    assert.deepEqual(gapText(creator.container), [
+      "No pay period covers Dec 24 – Dec 27, 2026. Hours worked then are not on a timecard. If anyone worked, create a period for those days.",
+      null,
+      null,
+    ]);
+    await unmount(creator.root, creator.container);
+
+    // Someone who can't create periods is told, but not asked to do it.
+    const reader = await mountHub("payroll", api, {
+      ...reviewer,
+      permissions: { ...reviewer.permissions, "payroll.create_period": false },
+    });
+    assert.equal(gapText(reader.container)[0], "No pay period covers Dec 24 – Dec 27, 2026. Hours worked then are not on a timecard.");
+    await unmount(reader.root, reader.container);
+  });
+
   it("T459 / T531: My Timecard offers no Submit on a future 0.00 h card, and says why", async () => {
     const dsp: Partial<SessionUser> = {
       userId: "user-alex", fullName: "Alex Rivera", role: "dsp", roleKey: "dsp",
