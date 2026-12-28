@@ -1,3 +1,4 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind } from "./documentFiling";
 import { agencyDay } from "./agencyDay";
 import {
@@ -1117,6 +1118,8 @@ export interface ComplyraApi {
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
+  getIdleTimeout(agencyId: string): Promise<number | null>;
+  setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   /**
@@ -7383,6 +7386,25 @@ export class LocalApi implements ComplyraApi {
         email: row.email ?? "",
         phone: row.phone ?? "",
       }));
+  }
+
+  async getIdleTimeout(agencyId: string) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId) throw new Error("Agency not found.");
+    const minutes = this.store.db.agencies.find((row) => row.id === agencyId)?.idleTimeoutMinutes;
+    return minutes === undefined || !validIdleTimeout(minutes) ? DEFAULT_IDLE_TIMEOUT_MINUTES : minutes;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId || session.roleKey !== "administrator") {
+      throw new Error("Only an agency administrator can change the idle timeout.");
+    }
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const agency = this.store.db.agencies.find((row) => row.id === agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    agency.idleTimeoutMinutes = minutes;
+    await persistMeta(this.store);
   }
 
   async updateAgencyIdentity(identity: AgencyIdentity) {

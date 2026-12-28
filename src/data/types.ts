@@ -33,6 +33,7 @@ export interface Agency extends Partial<AgencyIdentity> {
   status: AgencyStatus;
   monthlyDue?: import("./monthlyChecks").MonthlyDueSettings;
   logoPath?: string | null;
+  idleTimeoutMinutes?: number | null;
 }
 
 export interface Program {

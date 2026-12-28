@@ -214,7 +214,8 @@ import { messageNoticeThreadId, unreadBadgeText } from "./features/notifications
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
-import InactivityGuard from "./security/InactivityGuard";
+import IdleSession from "./security/IdleSession";
+import IdleTimeoutSettings from "./features/settings/IdleTimeoutSettings";
 import HelpPage from "./features/help/HelpPage";
 import QaAuditorGrantControl from "./features/QaAuditorGrantControl";
 import { canManageQaAuditorGrants } from "./data/qaAuditorGrant";
@@ -309,7 +310,7 @@ function WorkspaceStallCard({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 export default function App() {
-  const { session } = useData();
+  const { session, api, restored, signOut } = useData();
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const sync = () => setHash(window.location.hash);
@@ -343,7 +344,20 @@ export default function App() {
   // staff Sign in page.
   const consentRoute = consentSigningRoute(hash);
   if (consentRoute) return <PublicConsentSigning key={consentRoute.token} route={consentRoute} />;
-  return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
+  // The idle clock wraps the workspace only: a signer on a page above keeps
+  // what they have entered when the staff session behind it ends (T499).
+  if (!session) return <WorkspaceApp key="signed-out" />;
+  return (
+    <IdleSession
+      key={`${session.agencyId}:${session.userId}`}
+      api={api}
+      agencyId={session.agencyId}
+      restored={restored ?? true}
+      onSignOut={signOut}
+    >
+      <WorkspaceApp />
+    </IdleSession>
+  );
 }
 
 function WorkspaceApp() {
@@ -1777,7 +1791,7 @@ function WorkspaceApp() {
     : agencyNavItems;
   if (mobileActive) {
     return (
-      <InactivityGuard onSignOut={() => void signOut()}>
+      <>
         <ConfirmDialogHost />
         <ToastHost />
         <MobileShell
@@ -1878,11 +1892,11 @@ function WorkspaceApp() {
             },
           }}
         />
-      </InactivityGuard>
+      </>
     );
   }
   return (
-    <InactivityGuard onSignOut={() => void signOut()}>
+    <>
     <ConfirmDialogHost />
     <ToastHost />
     <div className={`app-shell${inMobileContext ? " mobile-context" : ""}`}>
@@ -3566,6 +3580,7 @@ function WorkspaceApp() {
                         <AgencyLogoSettings onSaved={notify} />
                       </>
                     ),
+                    session: <IdleTimeoutSettings canEdit={session.roleKey === "administrator"} onSaved={notify} />,
                     access: (
                     <div className="settings-row">
                       <span>
@@ -4499,7 +4514,7 @@ function WorkspaceApp() {
           </WhileDrawerClosed>
         )}
     </div>
-    </InactivityGuard>
+    </>
   );
 }
 function CreateForm({
