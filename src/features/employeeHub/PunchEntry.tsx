@@ -13,7 +13,7 @@ import { punchLocationWords } from "../../data/geofence";
 import { useEffect, useState } from "react";
 import { Check, Clock, Pencil, Plus, Send, X } from "lucide-react";
 import { AppSelect } from "../../components/AppSelect";
-import type { HrMissedPunchReport, HrPunch } from "../../data/hr";
+import type { HrMissedPunchReport, HrPunch, HrPunchCorrection } from "../../data/hr";
 import type { HrStore, ManagerPunchKind } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 
@@ -280,12 +280,32 @@ export function MissedPunchReportForm({
 
 /* ------------------------- manager: add / edit punch ----------------------- */
 
+/**
+ * The most recent approved correction-ledger entry for a punch — the record
+ * of the last manager add/edit: who did it (reviewedBy), when (reviewedAt)
+ * and why (reason). Manager adds/edits always write one (H-C1).
+ */
+export function latestPunchCorrection(
+  corrections: HrPunchCorrection[] | undefined,
+  punchId: string,
+): HrPunchCorrection | null {
+  if (!corrections?.length) return null;
+  let best: HrPunchCorrection | null = null;
+  for (const c of corrections) {
+    if (c.punchId !== punchId || c.status !== "approved") continue;
+    if (!best || (c.reviewedAt ?? "") >= (best.reviewedAt ?? "")) best = c;
+  }
+  return best;
+}
+
 export function ManagerPunchPanel({
   store,
   staffId,
   staffLabel,
   siteNameOf,
   punches,
+  corrections,
+  nameOf,
   readOnlyReason,
   onSaved,
 }: {
@@ -295,6 +315,10 @@ export function ManagerPunchPanel({
   /** Names the house a phone punch was checked against. */
   siteNameOf?: (siteId: string | null) => string | null;
   punches: HrPunch[];
+  /** Correction-ledger rows for this staff member (attribution + reasons). */
+  corrections?: HrPunchCorrection[];
+  /** Resolve a user id to a display name via the hub staff list. */
+  nameOf?: (userId: string | null | undefined) => string | null;
   /** Set when this reviewer cannot change the time (own card, exported, ...). */
   readOnlyReason?: string | null;
   onSaved: () => void;
@@ -330,9 +354,37 @@ export function ManagerPunchPanel({
     setEditingKind(p.kind);
     setKind(p.kind === "transfer" ? "in" : p.kind);
     setAt(isoToLocalInput(p.punchedAt));
-    setReason("");
+    // Prefill with the reason stored on the last change to this punch, so
+    // the reviewer edits the record instead of re-typing it from scratch.
+    setReason(latestPunchCorrection(corrections, p.id)?.reason ?? "");
     setError("");
   };
+
+  /** Who last edited a punch: the stamp first, the ledger as fallback. */
+  const editorName = (p: HrPunch): string | null =>
+    nameOf?.(p.editedBy) ??
+    nameOf?.(latestPunchCorrection(corrections, p.id)?.reviewedBy) ??
+    null;
+
+  /** Provenance line: how the punch got here AND who last changed it. */
+  const provenance = (p: HrPunch): string | null => {
+    const parts: string[] = [];
+    if (p.source === "manager") {
+      parts.push(`Added by ${nameOf?.(p.createdBy) ?? "a manager"}`);
+    }
+    if (p.editedAt) {
+      const by = editorName(p);
+      parts.push(`Edited ${fmtDateTime(p.editedAt)}${by ? ` by ${by}` : ""}`);
+    }
+    return parts.length ? parts.join(" · ") : null;
+  };
+
+  const editingPunch = editingId && editingId !== "new"
+    ? punches.find((p) => p.id === editingId) ?? null
+    : null;
+  const editingCorrection = editingPunch
+    ? latestPunchCorrection(corrections, editingPunch.id)
+    : null;
 
   const save = async () => {
     const punchedAt = localInputToIso(at);
@@ -375,10 +427,8 @@ export function ManagerPunchPanel({
                 <span className="hub-item-title">
                   {punchKindLabel(p.kind)} · {fmtDateTime(p.punchedAt)}
                 </span>
-                {p.editedAt ? (
-                  <span className="hub-item-sub">Edited {fmtDateTime(p.editedAt)}</span>
-                ) : p.source === "manager" ? (
-                  <span className="hub-item-sub">Added by a manager</span>
+                {provenance(p) ? (
+                  <span className="hub-item-sub">{provenance(p)}</span>
                 ) : null}
                 {locationWords(p) && <span className="hub-item-sub">{locationWords(p)}</span>}
               </div>
@@ -398,6 +448,14 @@ export function ManagerPunchPanel({
           <h3 style={{ marginTop: 12 }}>
             {editingId === "new" ? `Add a punch for ${staffLabel}` : "Edit punch"}
           </h3>
+          {editingPunch && (editingPunch.editedAt || editingCorrection) && (
+            <p className="hub-sub">
+              {editingPunch.editedAt
+                ? `Last edited ${fmtDateTime(editingPunch.editedAt)}${editorName(editingPunch) ? ` by ${editorName(editingPunch)}` : ""}`
+                : `Added by ${nameOf?.(editingPunch.createdBy) ?? "a manager"}`}
+              {editingCorrection?.reason ? ` — ${editingCorrection.reason}` : ""}
+            </p>
+          )}
           <div className="hub-form">
             <label>
               Punch

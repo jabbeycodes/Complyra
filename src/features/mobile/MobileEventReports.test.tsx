@@ -169,7 +169,17 @@ describe("MobileEventReports", () => {
     fail = false;
     await screen.press("Try again");
     assert.equal(screen.host.querySelector('[role="alert"]'), null);
-    assert.match(screen.text(), /No reports filed at this home yet/);
+    assert.match(screen.text(), /You have not filed a report at this home yet/);
     await screen.close();
+  });
+
+  it("an empty list says whose: a DSP's own, or the home's for someone who reads them all", async () => {
+    const dsp = await show(async () => []);
+    assert.match(dsp.text(), /You have not filed a report at this home yet\. Managers review the reports other staff file\./);
+    assert.doesNotMatch(dsp.text(), /No reports filed at this home/);
+    await dsp.close();
+    const manager = await show(async () => [], true, [], "house_manager");
+    assert.match(manager.text(), /No reports filed at this home yet/);
+    await manager.close();
   });
 });
