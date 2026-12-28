@@ -49,7 +49,7 @@ test("an updated timeout applies immediately and interaction renews the idle clo
   await expect(input).toHaveValue("30");
   await input.fill("5");
   await settings.getByRole("button", { name: "Save idle timeout" }).click();
-  await expect(page.getByText("Idle timeout saved.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Notifications" }).getByText("Idle timeout saved.")).toBeVisible();
 
   await page.clock.fastForward(3 * MINUTE);
   await page.keyboard.press("Tab");
@@ -74,7 +74,7 @@ test("an administrator can disable automatic sign-out with the kiosk safety note
   await expect(settings.getByText("Disabling automatic sign-out reduces kiosk safety.")).toBeVisible();
   await settings.getByLabel("Disable automatic sign-out").check();
   await settings.getByRole("button", { name: "Save idle timeout" }).click();
-  await expect(page.getByText("Idle timeout saved.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Notifications" }).getByText("Idle timeout saved.")).toBeVisible();
 
   await page.reload();
   await page.locator(".sidebar").getByRole("button", { name: "Settings", exact: true }).click();

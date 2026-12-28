@@ -1,5 +1,4 @@
-import { test, expect, type Page, openMobileMar } from "./fixtures";
-import { DEMO_ADMIN_USERNAME } from "../src/data/seed";
+import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtures";
 
 // Med count under Medications: every medication row in the mobile MAR
 // carries its own supply countdown (no separate Med Count tile). A
@@ -12,9 +11,13 @@ test.setTimeout(180_000);
 const SHOT_DIR = "mobile-screenshots";
 const shot = (name: string) => `${SHOT_DIR}/${name}`;
 
-async function signIn(page: Page, username: string, at = "2026-09-12T13:30:00.000Z") {
-  await page.clock.setFixedTime(new Date(at));
+async function signIn(page: Page, username: string) {
+  await page.clock.setFixedTime(new Date("2026-09-12T13:30:00.000Z"));
   await page.goto("/");
+  await fillSignIn(page, username);
+}
+
+async function fillSignIn(page: Page, username: string) {
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
@@ -22,12 +25,8 @@ async function signIn(page: Page, username: string, at = "2026-09-12T13:30:00.00
 }
 
 async function toShellHome(page: Page, homeName: string) {
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: new RegExp(homeName) }).click();
-  } catch {
-    // Single-home user — already in the shell.
   }
   await expect(
     page.getByRole("heading", { name: `Today at ${homeName}` }),
@@ -43,17 +42,13 @@ async function toPersonMar(page: Page, personName: string) {
 test("no Med Count tile; a refill count becomes the baseline and Given doses burn it down", async ({
   page,
 }) => {
-  const signInAndOpenHome = async (at?: string) => {
-    await signIn(page, DEMO_ADMIN_USERNAME, at);
-    await toShellHome(page, "Cedar House");
-  };
-  const openMedicationRecord = () => toPersonMar(page, "Ellis Hart");
-  await signInAndOpenHome();
+  await signIn(page, "sarah.mitchell");
+  await toShellHome(page, "Cedar House");
 
   // The tile is gone from the grid (the shell spec covers the More sheet).
   await expect(page.getByRole("button", { name: /Med Count/ })).toHaveCount(0);
 
-  await openMedicationRecord();
+  await toPersonMar(page, "Ellis Hart");
   await page.getByRole("button", { name: /8:00 AM/ }).click();
 
   // Levetiracetam's countdown sits on its own row. The seeded med has no
@@ -72,13 +67,20 @@ test("no Med Count tile; a refill count becomes the baseline and Given doses bur
   ).toBeVisible({ timeout: 10_000 });
   await page.screenshot({ path: shot("mar-countdown.png"), fullPage: true });
 
-  // An overnight clock jump expires the idle session. Sign back in on
-  // the next Central day and verify the saved refill is still the baseline.
-  const nextMorning = "2026-09-13T13:30:00.000Z";
-  await page.clock.setFixedTime(new Date(nextMorning));
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await signInAndOpenHome(nextMorning);
-  await openMedicationRecord();
+  // Move to the next Central day: the countdown still reads the full
+  // baseline (nothing recorded since the count). A day without activity
+  // is far past the 30-minute automatic logoff (InactivityGuard, which
+  // ticks every second), so the old session is signed out \u2014 wait for
+  // that rather than racing the tick with a click, then sign in again
+  // the way the next shift would. The MAR opens on the new Central day.
+  await page.clock.setFixedTime(new Date("2026-09-13T13:30:00.000Z"));
+  await expect(page.getByLabel("Username")).toBeVisible({ timeout: 10_000 });
+  await fillSignIn(page, "sarah.mitchell");
+  await toShellHome(page, "Cedar House");
+  await toPersonMar(page, "Ellis Hart");
+  await expect(
+    page.getByRole("button", { name: /^Today \u00b7 Sun, Sep 13/ }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /8:00 AM/ }).click();
   await expect(
     page.getByRole("button", { name: /28 pills left/ }),

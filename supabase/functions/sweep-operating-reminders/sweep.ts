@@ -1,5 +1,5 @@
 import { medicationOrderReminders } from "../../../src/data/medicationOrderReminders.ts";
-import { latestCertificateReminders } from "../../../src/data/certificateReminders.ts";
+import { latestCertificateReminders, type CertificateReminderFact } from "../../../src/data/certificateReminders.ts";
 import { buildNotificationRow } from "../../../src/features/notifications/notify.ts";
 /**
  * The sweep itself, kept free of Deno and jsr imports so the unit suite can
@@ -46,7 +46,9 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
         .from("memberships")
         .select("user_id, role_key, role, site_id, expires_on")
         .eq("agency_id", agencyId),
-      admin.from("individuals").select("id, full_name, site_id").eq("agency_id", agencyId),
+      // T456: a discharged person gets no reminders (MAR, notes and order
+      // reviews stop with the discharge).
+      admin.from("individuals").select("id, full_name, site_id").eq("agency_id", agencyId).eq("status", "active"),
       admin
         .from("audit_events")
         .select("action, target_id, actor_id, created_at")
@@ -68,7 +70,10 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
   const activeMemberIds = new Set(memberships
     .filter((member: { expiresOn: string | null }) => !member.expiresOn || member.expiresOn >= clock.today)
     .map((member: { userId: string }) => member.userId));
-  const certificateNotices = latestCertificateReminders(
+  // Certificate reminders run alongside the rest of the sweep. The outcome is
+  // captured here so a failure is reported at the end, never left unhandled.
+  const certificateDelivery = deliverCertificateReminders(
+    admin,
     agencyId,
     (certificateRows ?? []).flatMap((row: Record<string, unknown>) =>
       activeMemberIds.has(String(row.user_id)) ? [{
@@ -78,7 +83,7 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
     ),
     rules.certificationReminderDays,
     clock.today,
-  );
+  ).then((count) => ({ count, error: null as unknown }), (error: unknown) => ({ count: 0, error }));
   const peopleById = new Map((peopleRows ?? []).map((row: Record<string, unknown>) => [
     String(row.id), { name: String(row.full_name), siteId: row.site_id ? String(row.site_id) : null },
   ] as const));
@@ -89,17 +94,17 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
       endReviewDate: row.end_review_date ? String(row.end_review_date) : null,
     }, person, memberships, clock.today, rules.orderReminderDays) : [];
   });
-  const expiryNotices = [...certificateNotices, ...orderNotices];
-  const expiryDelivery = expiryNotices.length
-    ? admin.from("notifications").upsert(expiryNotices.map(buildNotificationRow), {
+  const orderDelivery = orderNotices.length
+    ? admin.from("notifications").upsert(orderNotices.map(buildNotificationRow), {
         onConflict: "agency_id,dedupe_key", ignoreDuplicates: true, count: "exact",
       })
     : Promise.resolve({ count: 0, error: null });
-  if (siteError || !siteRows?.length) {
-    const delivery = await expiryDelivery;
-    if (delivery.error) throw new Error("Could not queue expiry reminders.");
-    return Number(delivery.count ?? 0);
-  }
+  const expiryDelivery = async () => {
+    const [orders, certificates] = await Promise.all([orderDelivery, certificateDelivery]);
+    if (orders.error || certificates.error) throw new Error("Could not queue expiry reminders.");
+    return Number(orders.count ?? 0) + certificates.count;
+  };
+  if (siteError || !siteRows?.length) return expiryDelivery();
   const siteIds = siteRows.map((row: { id: unknown }) => String(row.id));
   const people = (peopleRows ?? [])
     .filter((row: Record<string, unknown>) => row.site_id)
@@ -111,6 +116,19 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
   const peopleIds = people.map((person: { id: string }) => person.id);
   const profileIds = [...new Set(memberships.map((row: { userId: string }) => row.userId))];
   const none = Promise.resolve({ data: [] as Record<string, unknown>[] });
+  // T558: started alongside the batch below so it adds no round trip.
+  const scheduleReadsPending = Promise.all(
+    siteIds.map((siteId: string) =>
+      admin
+        .from("hr_shifts")
+        .select("id")
+        .eq("agency_id", agencyId)
+        .eq("site_id", siteId)
+        .neq("status", "cancelled")
+        .limit(1)
+        .then((read: { data?: unknown[] | null; error?: unknown }) => read),
+    ),
+  );
   const [
     { data: factRows },
     { data: profileRows },
@@ -161,14 +179,23 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
   const medIds = (medRows ?? []).map((row: Record<string, unknown>) => String(row.id));
   const shiftStaffIds = [...new Set((shiftRows ?? []).map((row) => String(row.staff_id)))];
   const missingStaff = shiftStaffIds.filter((id) => !(profileRows ?? []).some((row) => String(row.id) === id));
+  // T119: read each med's activation first dose; fall back to the pre-T119
+  // columns if the migration has not landed, so the sweep never goes quiet.
+  const inventoryRead = async () => {
+    const withFirst = await admin
+      .from("med_inventory")
+      .select("medication_id, dose_times, first_dose_date, first_dose_time")
+      .eq("agency_id", agencyId)
+      .in("medication_id", medIds);
+    if (!withFirst.error) return withFirst;
+    return admin
+      .from("med_inventory")
+      .select("medication_id, dose_times")
+      .eq("agency_id", agencyId)
+      .in("medication_id", medIds);
+  };
   const [{ data: inventoryRows }, { data: markRows }, { data: extraProfiles }] = await Promise.all([
-    medIds.length
-      ? admin
-          .from("med_inventory")
-          .select("medication_id, dose_times")
-          .eq("agency_id", agencyId)
-          .in("medication_id", medIds)
-      : none,
+    medIds.length ? inventoryRead() : none,
     medIds.length
       ? admin
           .from("med_dose_marks")
@@ -192,6 +219,14 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
         startsAt: String(row.starts_at),
         endsAt: String(row.ends_at),
       }));
+  // T558: which homes run on a schedule (ever had a not-cancelled shift).
+  // On those, a day with no shift owes no note. A failed read leaves the
+  // list undefined, so the sweep falls back to the assigned DSPs and never
+  // goes quiet.
+  const scheduleReads = await scheduleReadsPending;
+  const scheduledSiteIds = scheduleReads.some((read) => read.error)
+    ? undefined
+    : siteIds.filter((_, index) => (scheduleReads[index].data ?? []).length > 0);
   const notices = noticesForAgency({
     now,
     rules,
@@ -214,6 +249,7 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
       hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
     })),
     scheduledShifts,
+    scheduledSiteIds,
     aloneTime: (aloneRows ?? []).map((row) => ({
       id: String(row.id),
       agencyId: String(row.agency_id),
@@ -240,6 +276,9 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
     doseTimes: (inventoryRows ?? []).map((row) => ({
       medicationId: String(row.medication_id),
       doseTimes: Array.isArray(row.dose_times) ? row.dose_times.map(String) : [],
+      // T119: no unmarked-dose notice for a slot before the first dose.
+      firstDoseDate: row.first_dose_date ? String(row.first_dose_date) : null,
+      firstDoseTime: row.first_dose_time ? String(row.first_dose_time) : null,
     })),
     marks: (markRows ?? []).map((row) => ({
       medicationId: String(row.medication_id),
@@ -303,9 +342,48 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
       p_live_ids: liveIds,
     });
   }
-  const delivery = await expiryDelivery;
-  if (delivery.error) throw new Error("Could not queue expiry reminders.");
-  return queued + Number(delivery.count ?? 0);
+  return queued + await expiryDelivery();
+}
+
+/**
+ * Certificate reminders for one agency: the holder plus the HR and
+ * Administrator seats, at each configured lead time and once expired.
+ * queue_certificate_reminders re-checks every notice against the agency's own
+ * certificates before it stores anything, and skips any it has already sent.
+ * Returns how many notices were new.
+ */
+export async function deliverCertificateReminders(
+  admin: SupabaseClient,
+  agencyId: string,
+  certificates: CertificateReminderFact[],
+  thresholds: number[],
+  today: string,
+): Promise<number> {
+  const due = latestCertificateReminders(agencyId, certificates, thresholds, today);
+  if (!due.length) return 0;
+  // The HR and Administrator notices name the person, so read their names.
+  const dueIds = new Set(due.map((notice) => notice.entityId));
+  const holderIds = [...new Set(certificates
+    .filter((cert) => dueIds.has(cert.certificateId))
+    .map((cert) => cert.userId))];
+  const { data: profileRows, error: profileError } = await admin
+    .from("profiles").select("id, full_name").in("id", holderIds);
+  // A notice is sent once, so never send one without the name: retry next run.
+  if (profileError) throw new Error("Could not read certificate holders.");
+  const names = new Map((profileRows ?? []).map((row: Record<string, unknown>) =>
+    [String(row.id), String(row.full_name ?? "")] as const));
+  const notices = latestCertificateReminders(
+    agencyId,
+    certificates.map((cert) => ({ ...cert, holderName: names.get(cert.userId) ?? "" })),
+    thresholds,
+    today,
+  );
+  const { data, error } = await admin.rpc("queue_certificate_reminders", {
+    p_agency_id: agencyId,
+    p_notices: notices.map(buildNotificationRow),
+  });
+  if (error) throw new Error("Could not queue certificate reminders.");
+  return Number(data ?? 0);
 }
 
 

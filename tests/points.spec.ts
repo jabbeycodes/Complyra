@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures';
+import { test, expect, reloadWithDemoEdit, type Page } from './fixtures';
 
 async function signIn(page: Page, username: string) {
   await page.goto('/');
@@ -13,13 +13,11 @@ async function signIn(page: Page, username: string) {
 
 /** Ten late clock-ins and a flagged write-up for the signed-in person. */
 async function seedPoints(page: Page) {
-  await page.evaluate(() => {
-    const key = Object.keys(localStorage).find((k) => localStorage.getItem(k)?.includes('"sessionUserId"'))!;
-    const meta = JSON.parse(localStorage.getItem(key)!);
-    const userId = meta.sessionUserId;
-    const agencyId = meta.db.memberships.find((m: { userId: string }) => m.userId === userId).agencyId;
+  await reloadWithDemoEdit(page, (db, _, saved) => {
+    const userId = saved.sessionUserId;
+    const agencyId = db.memberships.find((m: { userId: string }) => m.userId === userId).agencyId;
     const at = (n: number) => new Date(Date.parse('2026-09-12T12:00:00Z') - n * 3_600_000).toISOString();
-    meta.db.latenessBook = {
+    db.latenessBook = {
       entries: Array.from({ length: 10 }, (_, n) => ({
         id: `p${n}`, agencyId, userId, kind: 'late_clock_in', points: 1, occurredAt: at(n), sourceKey: `s${n}`,
         disputeUntil: '2026-09-19T12:00:00.000Z', disputedAt: null, disputeReason: null, decision: null,
@@ -28,9 +26,7 @@ async function seedPoints(page: Page) {
       writeups: [{ id: 'w1', agencyId, userId, status: 'flagged', balance: 10, level: null, reason: null,
         decidedByName: null, decidedAt: null, correctiveActionId: null, flaggedAt: at(0) }],
     };
-    localStorage.setItem(key, JSON.stringify(meta));
   });
-  await page.reload();
 }
 
 async function openPoints(page: Page) {
@@ -39,11 +35,8 @@ async function openPoints(page: Page) {
 }
 
 async function signOut(page: Page) {
-  await page.evaluate(() => {
-    const key = Object.keys(localStorage).find((k) => localStorage.getItem(k)?.includes('"sessionUserId"'))!;
-    const meta = JSON.parse(localStorage.getItem(key)!);
-    meta.sessionUserId = null;
-    localStorage.setItem(key, JSON.stringify(meta));
+  await reloadWithDemoEdit(page, (_db, _arg, saved) => {
+    saved.sessionUserId = null;
     sessionStorage.clear();
   });
 }

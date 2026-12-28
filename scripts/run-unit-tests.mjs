@@ -8,6 +8,6 @@ function testsIn(dir) {
     return entry.isDirectory() ? testsIn(path) : /\.test\.tsx?$/.test(path) ? [path] : [];
   });
 }
-const files = [...testsIn("src"), ...testsIn("supabase/functions")].sort();
+const files = [...testsIn("src"), ...testsIn("scripts"), ...testsIn("supabase/functions")].sort();
 const result = spawnSync(process.execPath, ["--import", "tsx", "--import", "./src/testSupport/cssStub.mts", "--test", ...files], { stdio: "inherit" });
 process.exit(result.status ?? 1);

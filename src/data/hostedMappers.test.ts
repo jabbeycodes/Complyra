@@ -330,3 +330,29 @@ test("mapAppointment reads date, clock, visit address, and who/when stamps", () 
   assert.equal(row.completedAt, null);
   assert.equal(row.consultationFileId, null);
 });
+
+test("T520/T521: profileFromRow keeps intake care details and Not-applicable records", () => {
+  const person = { id: "p-1", fullName: "Test Person", dateOfBirth: "1990-01-01" };
+  const profile = profileFromRow(person, {
+    profile: {
+      mobility: "Walks with a walker",
+      communication: "Uses short phrases",
+      risks: "Choking risk",
+      fundingSource: "Waiver",
+      medicaidNumber: "MC-123",
+      readinessExclusions: [
+        { itemKey: "setup:staff", reason: "Lives with family, no staff", recordedBy: "u-1", recordedByName: "A Manager", recordedAt: "2026-12-19T07:00:00.000Z" },
+        { itemKey: "setup:allergies", reason: "" },
+      ],
+    },
+  });
+  assert.equal(profile?.mobility, "Walks with a walker");
+  assert.equal(profile?.communication, "Uses short phrases");
+  assert.equal(profile?.risks, "Choking risk");
+  assert.equal(profile?.fundingSource, "Waiver");
+  assert.equal(profile?.medicaidNumber, "MC-123");
+  // Reasonless rows are dropped; the recorded one survives with its approver.
+  assert.equal(profile?.readinessExclusions?.length, 1);
+  assert.equal(profile?.readinessExclusions?.[0].itemKey, "setup:staff");
+  assert.equal(profile?.readinessExclusions?.[0].recordedByName, "A Manager");
+});

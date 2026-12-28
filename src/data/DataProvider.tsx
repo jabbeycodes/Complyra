@@ -1,19 +1,35 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
+import { plainReads } from "./plainReads";
+import { plainWorkspace } from "./plainWorkspace";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
-import { isStandaloneHash } from "../navigation/routes";
-import IdleSession from "../security/IdleSession";
+import { clearRememberedUnread } from "./bellMemory";
+import { clearAllMessageDrafts } from "./messageDrafts";
+import { clearAllPrintChoices } from "./printChoices";
+import { isNativeApp } from "../mobile/native";
+import { readLastActivity } from "../mobile/nativeShell";
+import { inactivityPhase } from "../security/inactivity";
 import type { LoginInput, SessionUser } from "./types";
+import { LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
+import type { ViewerHome } from "./familyAccess";
+import { clearSessionEnded, markSessionEnded } from "../auth/sessionEndedNotice";
 
 export interface DataContextValue {
   api: ComplyraApi;
   session: SessionUser | null;
+  /**
+   * PHASE 8: the signed-in family viewer's read-only view. Set only for a
+   * family-access account (never a staff session); the server decides.
+   */
+  viewer?: ViewerHome | null;
   workspace: WorkspaceView | null;
   loading: boolean;
   loadStalled: boolean;
   error: string;
   usingHostedBackend: boolean;
+  /** True when the session was saved from an earlier visit, not signed in just now. */
+  restored?: boolean;
   signIn: (input: LoginInput) => Promise<void>;
   changePassword: (currentPassword: string, nextPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -25,54 +41,44 @@ export interface DataContextValue {
 /** Exported so component tests can stub the data layer (jsdom harnesses). */
 export const DataContext = createContext<DataContextValue | null>(null);
 
+/**
+ * T527: a reload that returns the same signed-in session keeps the SAME
+ * object. Dozens of hooks re-read (and show "loading") when the session
+ * object changes; a fresh-but-identical copy on every refresh made each
+ * reload blank the consent register, readiness and other sections, which
+ * collapsed the page and threw the reader back to the top of the chart.
+ */
+export function stableSession(
+  previous: SessionUser | null,
+  next: SessionUser | null,
+): SessionUser | null {
+  if (!previous || !next) return next;
+  return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+}
+
 function asErrorMessage(err: unknown, fallback: string) {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const api = useMemo(() => createApi(), []);
+  const api = useMemo(() => plainReads(createApi()), []);
   const usingHostedBackend = isSupabaseConfigured();
   const [session, setSession] = useState<SessionUser | null>(null);
+  const [viewer, setViewer] = useState<ViewerHome | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadStalled, setLoadStalled] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef(0);
-  const ended = useRef(false);
-  const signingOut = useRef<Promise<void> | null>(null);
   const [restored, setRestored] = useState(true);
-  const previousUser = useRef<string | undefined>(undefined);
-
-  // A route opened while signed out still works. Drop a departing user's
-  // private route so the next user on this device starts from their landing page.
-  useLayoutEffect(() => {
-    const { hash, pathname, search } = window.location;
-    if (previousUser.current && !session && hash && !isStandaloneHash(hash)) {
-      window.history.replaceState(null, "", pathname + search);
-    }
-    previousUser.current = session?.userId;
-  }, [session?.userId]);
-
-  const clearSession = useCallback(() => {
-    ended.current = true;
-    requestId.current++;
-    setSession(null);
-    setWorkspace(null);
-    setError("");
-    setLoading(false);
-  }, []);
-
-  const signOut = useCallback((scope: "local" | "global" = "global") => {
-    if (signingOut.current) return signingOut.current;
-    clearSession();
-    const pending = api.signOut(scope)
-      .catch((err) => setError(asErrorMessage(err, "Could not complete sign-out.")))
-      .finally(() => { signingOut.current = null; });
-    signingOut.current = pending;
-    return pending;
-  }, [api, clearSession]);
-
-  const expireSession = useCallback(() => { void signOut("local"); }, [signOut]);
+  // Once a session has ended, a save that finishes late must not reload it
+  // while the server is still completing the sign-out.
+  const ended = useRef(false);
+  const pendingSignOut = useRef<Promise<void> | null>(null);
+  // T525: the workspace currently on screen, so a failed reload after a save
+  // keeps it instead of blanking the app (the caller shows the error).
+  const workspaceRef = useRef<WorkspaceView | null>(null);
+  workspaceRef.current = workspace;
   const watchdog = useRef<LoadStallWatchdog | null>(null);
   if (!watchdog.current) {
     watchdog.current = new LoadStallWatchdog(setLoadStalled);
@@ -87,6 +93,55 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [loading, session, workspace, error]);
   useEffect(() => () => watchdog.current?.dispose(), []);
 
+  const clearSession = useCallback(() => {
+    ended.current = true;
+    requestId.current++;
+    // T596 follow-up: message drafts outlive a reload, never a session.
+    clearAllMessageDrafts();
+    clearAllPrintChoices();
+    clearRememberedUnread();
+    setSession(null);
+    setViewer(null);
+    setWorkspace(null);
+    setError("");
+    setLoading(false);
+  }, []);
+
+  // A deliberate sign-out (or deleting your own account) also ends the
+  // session; only a session that ended on its own leaves the "your session
+  // ended" note for the sign-in screen.
+  const signingOut = useRef(false);
+  const endOnPurpose = useCallback(async (end: () => Promise<void>) => {
+    signingOut.current = true;
+    clearSessionEnded();
+    try {
+      await end();
+    } finally {
+      setTimeout(() => {
+        signingOut.current = false;
+      }, 1000);
+    }
+  }, []);
+  // Records leave the screen before the server call, and two sign-outs at once
+  // (the idle clock and the button) share one call.
+  const signOut = useCallback(() => {
+    if (pendingSignOut.current) return pendingSignOut.current;
+    clearSession();
+    const pending = endOnPurpose(() => api.signOut())
+      .catch((err) => setError(asErrorMessage(err, "Could not complete sign-out.")))
+      .finally(() => { pendingSignOut.current = null; });
+    pendingSignOut.current = pending;
+    return pending;
+  }, [api, clearSession, endOnPurpose]);
+  useEffect(
+    () =>
+      api.watchSessionLoss?.(() => {
+        if (!signingOut.current) markSessionEnded();
+        clearSession();
+      }),
+    [api, clearSession],
+  );
+
   async function refresh(nextSession?: SessionUser | null) {
     if (ended.current) return;
     const request = ++requestId.current;
@@ -98,25 +153,29 @@ export function DataProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (session?.userId !== active.userId || session?.agencyId !== active.agencyId) setWorkspace(null);
-      setSession(active);
+      setSession((previous) => stableSession(previous, active));
       if (active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
         setWorkspace(null);
         return;
       }
       const view = await api.loadWorkspace(active);
       if (request !== requestId.current) return;
-      setWorkspace(view);
+      setWorkspace(plainWorkspace(view));
       setError("");
     } catch (err) {
       if (request !== requestId.current) return;
-      setWorkspace(null);
-      setError(asErrorMessage(err, "Could not load the workspace."));
+      // A reload that fails (a dropped connection while re-checking the
+      // session, a slow query) never ends the session or hides the loaded
+      // workspace: the caller reports it and the next reload retries.
+      if (!workspaceRef.current) {
+        setWorkspace(null);
+        setError(asErrorMessage(err, "Could not load the workspace."));
+      }
       throw err;
     }
   }
 
   useEffect(() => {
-    const unsubscribe = api.onAuthLoss?.(clearSession);
     let cancelled = false;
     const request = ++requestId.current;
     (async () => {
@@ -124,13 +183,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const existing = await api.getSession();
         if (cancelled || request !== requestId.current) return;
         setSession(existing);
+        // The staff idle clock does not cover a family-access sign-in, so a stale
+        // one saved in the phone app ends here instead of reopening the record.
+        if (!existing && isNativeApp() && inactivityPhase(readLastActivity(), Date.now()) === "expired") {
+          await api.signOut();
+          return;
+        }
+        if (!existing && typeof api.getViewerHome === "function") {
+          const home = await api.getViewerHome();
+          if (cancelled || request !== requestId.current) return;
+          setViewer(home);
+        }
         if (
           existing &&
           !existing.mustChangePassword &&
           (existing.platformAdmin || existing.agencyStatus === "active")
         ) {
           const view = await api.loadWorkspace(existing);
-          if (!cancelled && request === requestId.current) setWorkspace(view);
+          if (!cancelled && request === requestId.current) setWorkspace(plainWorkspace(view));
         }
       } catch (err) {
         if (!cancelled && request === requestId.current) {
@@ -143,26 +213,43 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       requestId.current++;
-      unsubscribe?.();
     };
-  }, [api, clearSession]);
+  }, [api]);
 
   return (
     <DataContext.Provider
       value={{
         api,
         session,
+        viewer,
         workspace,
         loading,
         loadStalled,
         error,
         usingHostedBackend,
+        restored,
         signIn: async (input) => {
-          await signingOut.current;
+          await pendingSignOut.current;
           const request = ++requestId.current;
           setError("");
           setWorkspace(null);
-          const next = await api.signIn(input);
+          setViewer(null);
+          let next: SessionUser;
+          try {
+            next = await api.signIn(input);
+          } catch (err) {
+            // A family-access account has no staff membership by design.
+            if (err instanceof Error && err.message === LOGIN_NO_MEMBERSHIP_MESSAGE) {
+              const home = await api.getViewerHome().catch(() => null);
+              if (request !== requestId.current) return;
+              if (home) {
+                setSession(null);
+                setViewer(home);
+                return;
+              }
+            }
+            throw err;
+          }
           if (request !== requestId.current) return;
           ended.current = false;
           setRestored(false);
@@ -173,37 +260,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
           const request = requestId.current;
           setError("");
           await api.changePassword(currentPassword, nextPassword);
-          const next = await api.getSession();
           if (request !== requestId.current) return;
-          if (!next) {
+          const ready = await api.getSession();
+          if (request !== requestId.current) return;
+          if (!ready) {
             clearSession();
             return;
           }
-          // The password has already changed. Surface load failures on the
-          // workspace screen instead of leaving the password form open.
-          await refresh({ ...next, mustChangePassword: false }).catch(() => {});
+          await refresh(ready).catch(() => {});
         },
         signOut,
-        deleteAccount: async () => {
-          await api.deleteMyAccount();
-          clearSession();
-        },
+        deleteAccount: () =>
+          endOnPurpose(async () => {
+            await api.deleteMyAccount();
+            clearSession();
+          }),
         refresh: () => refresh(),
       }}
     >
-      {session ? (
-        <IdleSession
-          key={`${session.agencyId}:${session.userId}`}
-          api={api}
-          agencyId={session.agencyId}
-          restored={restored}
-          onSignOut={expireSession}
-        >
-          {children}
-        </IdleSession>
-      ) : (
-        <Fragment key="signed-out">{children}</Fragment>
-      )}
+      {children}
     </DataContext.Provider>
   );
 }

@@ -118,7 +118,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     notificationType: "certificate.expired",
     message: (v) => ({
       title: "Certificate expired",
-      body: `${v.staffName ?? "A staff member"}'s ${v.certName ?? "certification"} has expired. Upload a renewed certificate to restore clearance.`,
+      body: `${v.staffName ?? "A staff member"}'s ${v.certName ?? "certification"} has expired. A renewed certificate must be on file to restore clearance.`,
     }),
     deepLink: "/certificates",
   },

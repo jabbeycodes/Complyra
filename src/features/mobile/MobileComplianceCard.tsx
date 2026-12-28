@@ -6,12 +6,14 @@
  * Employee Hub with the My Compliance tab selected — the same door the
  * desktop card uses.
  *
- * Data is the same readiness roll-up as everywhere else
- * (usePersonalCompliance over HrStore + rollupCompliance).
+ * Data is the same assigned-requirements population as everywhere else
+ * (usePersonalCompliance → readiness.items: readiness requirements +
+ * required New Hire Binder items, T172).
  */
 import { ShieldCheck } from "lucide-react";
 import type { SessionUser } from "../../data/types";
 import {
+  NO_ITEMS_ASSIGNED_TEXT,
   formatDueDate,
   readinessStatusLabel,
 } from "../personalCompliance/personalCompliance";
@@ -19,6 +21,10 @@ import {
   usePersonalCompliance,
   type PersonalComplianceState,
 } from "../personalCompliance/usePersonalCompliance";
+import {
+  READINESS_VERDICT_LABELS,
+  readinessReasonText,
+} from "../../data/staffReadiness";
 
 export function MobileComplianceCardView({
   state,
@@ -48,12 +54,25 @@ export function MobileComplianceCardView({
           ›
         </span>
       </span>
+      {state.readiness && !error && (
+        // The one readiness verdict (HR P0) — plain text inside the button.
+        <small className="msh-readiness" data-verdict={state.readiness.verdict}>
+          Ready to work: {READINESS_VERDICT_LABELS[state.readiness.verdict]}
+          {state.readiness.reasons[0]
+            ? ` — ${readinessReasonText(state.readiness.reasons[0])}${
+                state.readiness.reasons.length > 1
+                  ? ` · +${state.readiness.reasons.length - 1} more`
+                  : ""
+              }`
+            : ""}
+        </small>
+      )}
       {error ? (
         <small role="alert">{error}</small>
       ) : loading ? (
         <small>Loading your compliance…</small>
       ) : summary.total === 0 ? (
-        <small>No requirements assigned to your role right now. Readiness is not assessed; your New Hire Binder is separate.</small>
+        <small>{NO_ITEMS_ASSIGNED_TEXT}</small>
       ) : (
         <>
           <small>

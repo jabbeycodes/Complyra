@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useState } from 'react';
 import { ChevronRight, Search, Settings2 } from 'lucide-react';
 import { useData } from '../../data/DataProvider';
@@ -103,7 +104,7 @@ export default function ConsentsWorkspace() {
               : 'Try another home or clear the search.'}</p>
             {filter === 'action' && inScope.length > 0 && <button className="button" onClick={() => setFilter('all')}>Show everyone</button>}
           </div>
-        : <div className="cw-table-wrap"><table className="cw-table">
+        : <div className="cw-table-wrap table-scroll"><table className="cw-table" data-stack="">
             <caption className="sr-only">Rights and consent coverage by Individual</caption>
             <thead><tr>
               <th scope="col">Individual</th>
@@ -120,7 +121,7 @@ export default function ConsentsWorkspace() {
     {openRow && <Modal side title={openRow.name} onClose={() => { setOpenId(null); void load(); }}>
       <p className="cw-panel-sub">{siteName(openRow.siteId)}</p>
       <NextStep row={openRow} manage={canManageConsents(role)} />
-      <Consents individualId={openRow.id} embedded />
+      <Consents individualId={openRow.id} embedded onChanged={load} />
     </Modal>}
 
     {config && <Modal title="Agency consent types" onClose={() => setConfig(null)}>
@@ -174,8 +175,8 @@ function groupProblems(problems: CoverageRow['problems']) {
 function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow; site: string; seesPackets: boolean; onOpen: () => void }) {
     const problems = row.problems.filter(p => p.badge.status !== 'pending');
     return <tr className="cw-row" onClick={onOpen}>
-      <th scope="row" data-label="Individual">
-        <button className="cw-name" onClick={e => { e.stopPropagation(); onOpen(); }}>{row.name}</button>
+      <th scope="row">
+        <button className="cw-name" onClick={e => { e.stopPropagation(); onOpen(); }}>{plainText(row.name)}</button>
         {site && <span className="cw-site">{site}</span>}
       </th>
       {seesPackets && <td data-label="Rights packet">{row.rightsBadge ? <StatusBadge size="sm" status={row.rightsBadge.status} label={row.rightsBadge.label} /> : '—'}</td>}

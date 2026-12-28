@@ -10,12 +10,13 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Requirement } from "../../domain";
 import { houseComplianceRows } from "../overview/houseCompliance";
 import { CONSENT_ITEM_CATEGORY } from "../overview/consentCompliance";
-import { MobileComplianceBandHouse } from "./MobileComplianceBand";
+import { MobileComplianceBandHouse, MobileComplianceBandHouses } from "./MobileComplianceBand";
 
 function req(id: string, site: string, status: Requirement["status"]): Requirement {
   return {
@@ -53,7 +54,7 @@ test("house card: untracked house renders only the empty state — no score anyw
   assert.match(html, /No requirements are tracked for this house yet\./);
   assert.match(
     html,
-    /aria-label="Maple House: no requirements tracked yet\. Switch the mobile view to this home"/,
+    /aria-label="Maple House: no requirements tracked yet\. Open the house page"/,
   );
   assert.ok(!html.includes("100%"), "no 100% score claim");
   assert.ok(!html.includes("% current"), "no percent-current line");
@@ -73,11 +74,11 @@ test("house card: tracked house still renders its score, counts, and label", () 
     <MobileComplianceBandHouse row={row} onOpen={noop} />,
   );
   assert.match(html, /<strong>67%<\/strong> current/);
-  assert.match(html, /2 of 3 complete/);
+  assert.match(html, /2 of 3 requirements complete/);
   assert.match(html, /1 needs attention/);
   assert.match(
     html,
-    /aria-label="Willow House: 67% current, 2 of 3 complete\. Switch the mobile view to this home"/,
+    /aria-label="Willow House: 67% current, 2 of 3 requirements complete\. Open the house page"/,
   );
   // Requirements-only pool: the mini donut keeps the original prefix.
   assert.match(html, /aria-label="Requirement status mix\./);
@@ -102,4 +103,76 @@ test("house card: combined requirement-and-consent pool names both in the mini d
     <MobileComplianceBandHouse row={row} onOpen={noop} />,
   );
   assert.match(html, /aria-label="Requirements and consents status mix\./);
+});
+
+const rows = (names: string[]) =>
+  names.map((name) => rowFor({ id: `site-${name}`, name }, [req(`${name}-1`, name, "Compliant")]));
+
+test("T649: up to four houses all show, with nothing to expand", () => {
+  const three = renderToStaticMarkup(
+    <MobileComplianceBandHouses houses={rows(["Cedar", "Maple", "Willow"])} onOpen={noop} />,
+  );
+  for (const name of ["Cedar", "Maple", "Willow"]) assert.ok(three.includes(`>${name}<`), name);
+  assert.ok(!three.includes("Show all"));
+  const four = renderToStaticMarkup(
+    <MobileComplianceBandHouses houses={rows(["A1", "B2", "C3", "D4"])} onOpen={noop} />,
+  );
+  for (const name of ["A1", "B2", "C3", "D4"]) assert.ok(four.includes(`>${name}<`), name);
+  assert.ok(!four.includes("Show all"));
+});
+
+test("T649: houses five and six are hidden, revealed by Show all, and hidden again", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+  const globals: Record<string, unknown> = {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const saved = Object.keys(globals).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+  );
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  }
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const container = dom.window.document.body.appendChild(dom.window.document.createElement("div"));
+    const root = createRoot(container);
+    const opened: string[] = [];
+    await React.act(async () => {
+      root.render(
+        <MobileComplianceBandHouses
+          houses={rows(["A1", "B2", "C3", "D4", "E5", "F6"])}
+          onOpen={(id) => opened.push(id)}
+        />,
+      );
+    });
+    const cards = () => [...container.querySelectorAll<HTMLElement>(".msh-band-house")];
+    const names = () => cards().map((card) => /^(\w+):/.exec(card.getAttribute("aria-label") ?? "")?.[1]);
+    const toggle = () => container.querySelector<HTMLElement>(".msh-band-more")!;
+    const press = (el: HTMLElement) => React.act(async () => el.click());
+
+    assert.deepEqual(names(), ["A1", "B2", "C3", "D4"]);
+    assert.equal(toggle().textContent, "Show all 6 houses");
+    assert.equal(toggle().getAttribute("aria-expanded"), "false");
+
+    await press(toggle());
+    assert.deepEqual(names(), ["A1", "B2", "C3", "D4", "E5", "F6"]);
+    assert.equal(toggle().textContent, "Show fewer houses");
+    assert.equal(toggle().getAttribute("aria-expanded"), "true");
+    await press(cards()[5]);
+    assert.deepEqual(opened, ["site-F6"], "a revealed house opens itself");
+
+    await press(toggle());
+    assert.deepEqual(names(), ["A1", "B2", "C3", "D4"]);
+    await React.act(async () => root.unmount());
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete (globalThis as Record<string, unknown>)[name];
+    }
+    dom.window.close();
+  }
 });

@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canReadIndividual } from "./access";
+import {
+  assignmentCoversSite,
+  canActAtSite,
+  canReadIndividual,
+  dspRecipientCoversIndividual,
+  dspScopeCoversIndividual,
+  staffActiveAtSite,
+} from "./access";
 import type { SessionUser, StaffAssignment } from "./types";
 
 const dsp: SessionUser = {
@@ -43,10 +50,34 @@ function assignment(overrides: Partial<StaffAssignment>): StaffAssignment {
 
 const today = "2026-09-25";
 
-test("a DSP assigned to one Individual can read their housemates at the same site", () => {
+test("D68 retest: a DSP assigned to one Individual reads that Individual only — never a housemate", () => {
   const assignments = [assignment({ individualId: "maya" })];
   assert.equal(canReadIndividual(dsp, people[0], assignments, people, today), true);
-  assert.equal(canReadIndividual(dsp, people[1], assignments, people, today), true);
+  assert.equal(canReadIndividual(dsp, people[1], assignments, people, today), false);
+});
+
+test("D68 retest: a person row that also names the person's house (the add_staff_assignment shape) still opens only that person", () => {
+  const assignments = [assignment({ individualId: "maya", siteId: "lawton" })];
+  assert.equal(canReadIndividual(dsp, people[0], assignments, people, today), true);
+  assert.equal(canReadIndividual(dsp, people[1], assignments, people, today), false);
+  assert.equal(assignmentCoversSite(dsp, "lawton", assignments, people, today), false);
+  for (const roleKey of ["nurse", "house_manager"] as const) {
+    const viewer: SessionUser = { ...dsp, role: roleKey === "nurse" ? "nurse" : "manager", roleKey };
+    assert.equal(canReadIndividual(viewer, people[0], assignments, people, today), true, roleKey);
+    assert.equal(canReadIndividual(viewer, people[1], assignments, people, today), false, roleKey);
+  }
+});
+
+test("D68 retest: delegation eligibility follows the same rule", () => {
+  const person = [assignment({ individualId: "maya", siteId: "lawton" })];
+  assert.equal(dspRecipientCoversIndividual(dsp, people[0], person, people, today), true);
+  assert.equal(dspRecipientCoversIndividual(dsp, people[1], person, people, today), false);
+  assert.equal(dspScopeCoversIndividual(dsp, people[1], person, people, today), false);
+  const house = [assignment({ siteId: "lawton" })];
+  assert.equal(dspRecipientCoversIndividual(dsp, people[1], house, people, today), true);
+  assert.equal(canActAtSite(dsp, "lawton", person, people, today), false);
+  assert.equal(canActAtSite(dsp, "lawton", house, people, today), true);
+  assert.equal(staffActiveAtSite(dsp, "lawton", person, people, today), false);
 });
 
 test("a DSP cannot read Individuals at another site", () => {
@@ -60,13 +91,14 @@ test("a site assignment covers every Individual at that site", () => {
   assert.equal(canReadIndividual(dsp, people[2], assignments, people, today), false);
 });
 
-test("reassignment does not end access to a site the DSP worked at", () => {
+test("reassignment does not end a DSP's read of an Individual they were assigned (person rows open that person only)", () => {
   const assignments = [
     assignment({ individualId: "maya", endsOn: "2026-09-24" }),
     assignment({ id: "a-2", individualId: "casey", startsOn: "2026-09-25" }),
   ];
   assert.equal(canReadIndividual(dsp, people[0], assignments, people, today), true);
-  assert.equal(canReadIndividual(dsp, people[1], assignments, people, today), true);
+  // D68 retest: a person row never opens the housemate.
+  assert.equal(canReadIndividual(dsp, people[1], assignments, people, today), false);
   assert.equal(canReadIndividual(dsp, people[2], assignments, people, today), true);
 });
 

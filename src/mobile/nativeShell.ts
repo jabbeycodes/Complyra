@@ -42,7 +42,7 @@ async function wire() {
   ]);
   await App.addListener("backButton", ({ canGoBack }) =>
     onHardwareBack(
-      { dialogOpen: Boolean(document.querySelector("[role=dialog],[role=alertdialog]")), canGoBack },
+      { dialogOpen: Boolean(document.querySelector("[role=dialog],[role=alertdialog],dialog[open]")), canGoBack },
       {
         closeDialog: () =>
           (document.activeElement ?? document.body).dispatchEvent(

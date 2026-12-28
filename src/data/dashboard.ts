@@ -1,3 +1,4 @@
+import { plainText } from "./plainText";
 import type { Requirement } from "../domain";
 import type { PacketDetail, SessionUser } from "./types";
 import type { PlanStackView } from "./planStack";
@@ -68,6 +69,29 @@ export function canSeeGerDashboardRows(session: SessionUser | null): boolean {
     "house_manager",
     "nurse",
   ].includes(session.roleKey);
+}
+
+/**
+ * Role dashboards (founder redesign, 2026-12-07: "the dashboard should be a
+ * separate page"). The Dashboard is its own destination next to the
+ * Overview — never a replacement for it. Which dashboard (if any) a
+ * signed-in role gets; every other role has no Dashboard page at all.
+ */
+export type RoleDashboardKind = "administrator" | "program_manager" | "house_manager" | "nurse";
+
+export function roleDashboardKind(
+  session: Pick<SessionUser, "roleKey" | "platformAdmin"> | null | undefined,
+): RoleDashboardKind | null {
+  if (!session || session.platformAdmin) return null;
+  if (
+    session.roleKey === "administrator" ||
+    session.roleKey === "program_manager" ||
+    session.roleKey === "house_manager" ||
+    session.roleKey === "nurse"
+  ) {
+    return session.roleKey;
+  }
+  return null;
 }
 
 export function assignedSiteIds(
@@ -145,7 +169,9 @@ export function requirementsVisibleTo<T extends { owner: string }>(
   requirements: T[],
 ): T[] {
   if (session.roleKey !== "dsp") return requirements;
-  return requirements.filter((row) => row.owner === session.fullName);
+  // The workspace holds plain names, the session the stored one.
+  const mine = plainText(session.fullName);
+  return requirements.filter((row) => plainText(row.owner) === mine);
 }
 
 /**
@@ -247,11 +273,12 @@ export function personalQueue(input: {
   const push = (item: PersonalWorkItem) => {
     if (seen.has(item.id)) return;
     seen.add(item.id);
-    out.push(item);
+    // Display text only; personName stays as stored (it opens the chart).
+    out.push({ ...item, title: plainText(item.title), detail: plainText(item.detail) });
   };
 
   for (const item of input.items) {
-    if (item.owner !== input.session.fullName) continue;
+    if (plainText(item.owner) !== plainText(input.session.fullName)) continue;
     if (item.status !== "Overdue" && item.status !== "Expired" && item.status !== "Due soon") {
       continue;
     }
@@ -370,7 +397,25 @@ export function personalQueue(input: {
     }
   }
 
-  for (const stack of input.planStacks) {
+  // Scope (founder redesign, 2026-12-07: a Willow-only nurse saw a Maple
+  // task in Up next). When the caller passes the viewer's visible
+  // Individuals / sites, delegation, training and packet work is kept to
+  // that caseload — the same access model every other Overview list uses.
+  const individualIds = input.individuals ? new Set(input.individuals.map((p) => p.id)) : null;
+  const siteIds = input.sites ? new Set(input.sites.map((s) => s.id)) : null;
+  const planStacks = individualIds
+    ? input.planStacks.filter((stack) => individualIds.has(stack.individualId))
+    : input.planStacks;
+  const packets =
+    siteIds || individualIds
+      ? input.packets.filter(
+          (packet) =>
+            (siteIds?.has(packet.site.id) ?? false) ||
+            (individualIds?.has(packet.individual.id) ?? false),
+        )
+      : input.packets;
+
+  for (const stack of planStacks) {
     for (const view of stack.required) {
       if (!view.item.enabled || view.item.proposed) continue;
       if (!view.mySignature || view.mySignature.signedAt) continue;
@@ -401,7 +446,7 @@ export function personalQueue(input: {
     }
   }
 
-  for (const packet of input.packets) {
+  for (const packet of packets) {
     const row = packet.rows.find(
       (entry) => entry.userId === input.session.userId && !entry.signedAt,
     );

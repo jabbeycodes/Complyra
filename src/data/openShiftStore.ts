@@ -14,16 +14,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "./index";
 import {
+  canStillOffer,
   evaluatePickup,
   isOpenForResponses,
   permanentWeeklyHours,
+  postedNotice,
   validateOpenShiftInput,
   type HrOpenShift,
   type HrOpenShiftResponse,
+  type OpenShiftCandidate,
+  type OpenShiftEligibility,
   type OpenShiftInput,
 } from "./openShifts";
-import { createHrStore } from "./hrStore";
+import { createHrStore, type HrStore } from "./hrStore";
 import { rememberClaimedShift } from "./localSchedule";
+import { PastShiftError, ShiftOverlapError, TimeOffConflictError } from "./shiftSafeguards";
 import { DEFAULT_OVERTIME_LINES, overtimeLinesFrom, type OvertimeLines } from "./rules";
 import { LocalRulesStore } from "./rulesStore";
 
@@ -36,6 +41,50 @@ export interface OpenShiftStore {
   respond(openShiftId: string, response: "pick_up" | "decline"): Promise<OpenShiftRespondResult>;
   decideBid(responseId: string, approve: boolean): Promise<"approved" | "denied">;
   cancelOpenShift(openShiftId: string): Promise<void>;
+  /** T650: every open posting the person may know about, with the reason they can't take it. */
+  listEligibility?(): Promise<OpenShiftEligibility[]>;
+  /** T650: who can take a posting (its manager only); null = not known here. */
+  listCandidates?(openShiftId: string): Promise<OpenShiftCandidate[] | null>;
+}
+
+/**
+ * Offer one house's hours to staff, first come first served, and say who it
+ * reached. The desktop board and the phone schedule both offer through here,
+ * so what either one offers is what Open Shifts lists. Hours that have started
+ * are refused here too: a page left open can still show their button.
+ */
+export async function offerHoursToStaff(input: {
+  store: OpenShiftStore;
+  hrStore: Pick<HrStore, "updateShift">;
+  siteId: string;
+  startsAt: string;
+  endsAt: string;
+  title?: string;
+  /** An unassigned schedule row these hours came from. The posting replaces it. */
+  emptyRowId?: string;
+  now?: Date;
+}): Promise<string> {
+  if (!canStillOffer(input.startsAt, input.now)) {
+    throw new Error("These hours have already started, so they can no longer be offered to staff. You can still assign someone.");
+  }
+  const id = await input.store.postOpenShift({
+    siteId: input.siteId,
+    kind: "temporary",
+    audience: "site",
+    title: input.title?.trim() || "Coverage",
+    startsAt: input.startsAt,
+    endsAt: input.endsAt,
+    pickupMode: "first_come",
+    slots: 1,
+    notes: "Posted from the house dashboard.",
+  });
+  const reached = postedNotice((await input.store.listCandidates?.(id).catch(() => null)) ?? null);
+  if (!input.emptyRowId) return reached;
+  // The posting now stands for these hours; the empty row would double it.
+  const cleared = await input.hrStore
+    .updateShift(input.emptyRowId, { status: "cancelled" })
+    .then(() => true, () => false);
+  return cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`;
 }
 
 function mapOpenShift(row: Record<string, unknown>): HrOpenShift {
@@ -166,6 +215,32 @@ class SupabaseOpenShiftStore implements OpenShiftStore {
     this.assertWritable();
     const { error } = await this.client.rpc("cancel_open_shift", { p_open_shift_id: openShiftId });
     fail(error);
+  }
+
+  async listEligibility(): Promise<OpenShiftEligibility[]> {
+    const { data, error } = await this.client.rpc("open_shift_eligibility");
+    fail(error);
+    return ((data ?? []) as Record<string, unknown>[])
+      .map((row) => ({
+        shift: mapOpenShift(row.shift as Record<string, unknown>),
+        siteName: row.site_name == null ? null : String(row.site_name),
+        blocker: row.blocker == null ? null : String(row.blocker),
+        wouldBeOvertime: Boolean(row.would_be_overtime),
+        weekHours: Number(row.week_hours ?? 0),
+      }))
+      .filter((row) => row.shift.agencyId === this.agencyId);
+  }
+
+  async listCandidates(openShiftId: string): Promise<OpenShiftCandidate[]> {
+    const { data, error } = await this.client.rpc("open_shift_candidates", { p_open_shift_id: openShiftId });
+    fail(error);
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      staffId: String(row.staff_id),
+      staffName: String(row.staff_name ?? "Staff"),
+      blocker: row.blocker == null ? null : String(row.blocker),
+      wouldBeOvertime: Boolean(row.would_be_overtime),
+      weekHours: Number(row.week_hours ?? 0),
+    }));
   }
 }
 
@@ -341,7 +416,9 @@ export class LocalOpenShiftStore implements OpenShiftStore {
         createdBy: shift.postedBy,
       });
       rememberClaimedShift(shift.agencyId, created);
-    } catch {
+    } catch (err) {
+      // A double booking, approved time off or a shift already over refuses the pick-up, as the database does.
+      if (err instanceof ShiftOverlapError || err instanceof TimeOffConflictError || err instanceof PastShiftError) throw err;
       // The open-shift slot is already filled. The house can still assign the person by hand.
     }
   }
@@ -419,6 +496,27 @@ export class LocalOpenShiftStore implements OpenShiftStore {
     if (shift.status !== "open") throw new Error("Only open postings can be cancelled.");
     shift.status = "cancelled";
     this.save(bucket);
+  }
+
+  async listEligibility(): Promise<OpenShiftEligibility[]> {
+    const bucket = this.load();
+    return bucket.shifts
+      .filter((shift) => isOpenForResponses(shift, this.now()))
+      .map((shift) => {
+        const result = this.evaluate(bucket, shift, this.actor.userId);
+        return {
+          shift,
+          siteName: null,
+          blocker: result.blocker,
+          wouldBeOvertime: result.wouldBeOvertime,
+          weekHours: result.weekHours,
+        };
+      });
+  }
+
+  /** The demo store does not know the staff directory. */
+  async listCandidates(): Promise<OpenShiftCandidate[] | null> {
+    return null;
   }
 }
 
