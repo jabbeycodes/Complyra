@@ -2192,3 +2192,84 @@ test("rollupCompliance does not accept look-alike evidence and says what to revi
   assert.equal(results[0].status, "missing_or_expired");
   assert.match(results[0].evidenceNote ?? "", /Review "CPR"/);
 });
+
+// ---------------------------------------------------------------------------
+// Early clock-ins match the person's nearest published shift
+// (the hr_punches_lateness rule: own shift, up to 4 hours before its start)
+// ---------------------------------------------------------------------------
+
+const earlyIn = (at: string, extra: Partial<HrPunch> = {}) => punch({ kind: "in", punchedAt: `2026-09-14T${at}`, ...extra });
+const stillInAt = (punches: HrPunch[], shifts: HrShift[], nowIso: string) =>
+  findAutoClockoutCandidates(punches, shifts, { autoClockoutBufferMinutes: 30 }, nowIso).map((c) => c.shift.id);
+
+test("EARLY: a clock-in 2 minutes before the shift is listed as still clocked in after it", () => {
+  const s = shift({ id: "day" });
+  assert.deepEqual(stillInAt([earlyIn("07:58:00")], [s], "2026-09-14T18:00:00"), ["day"]);
+  assert.deepEqual(stillInAt([earlyIn("07:58:00")], [s], "2026-09-14T16:20:00"), [], "inside the 30-minute limit");
+});
+
+test("EARLY: both missed-punch scans see an early clock-in that was never closed", () => {
+  const punches = [earlyIn("07:58:00")];
+  assert.deepEqual(
+    detectExceptions(emptyInput({ shifts: [shift()], punches })).map((e) => [e.kind, e.at]),
+    [["missed_punch", "2026-09-14T16:00:00"]],
+  );
+  assert.deepEqual(kioskFlags(punches, [shift()]).flatMap((f) => f.flags).sort(), ["auto_clockout", "missed_punch"]);
+});
+
+test("EARLY: the match reaches 4 hours before the start and no further", () => {
+  assert.equal(stillInAt([earlyIn("04:00:00")], [shift()], "2026-09-14T18:00:00").length, 1);
+  assert.equal(stillInAt([earlyIn("03:59:59")], [shift()], "2026-09-14T18:00:00").length, 0);
+});
+
+test("EARLY: arriving early for the second of two back-to-back shifts is not a missed punch on the first", () => {
+  const first = shift({ id: "first" });
+  const second = shift({ id: "second", startsAt: "2026-09-14T16:00:00", endsAt: "2026-09-14T23:00:00" });
+  const punches = [earlyIn("15:58:00")];
+  assert.deepEqual(stillInAt(punches, [first, second], "2026-09-14T18:00:00"), [], "working the second shift");
+  assert.deepEqual(detectExceptions(emptyInput({ shifts: [first, second], punches })), [], "nor late for the first");
+  assert.deepEqual(stillInAt(punches, [first, second], "2026-09-14T23:45:00"), ["second"]);
+});
+
+test("EARLY: an unassigned shift is never matched before it starts, so it cannot hide a late clock-in", () => {
+  const own = shift({ id: "own" });
+  const open = shift({ id: "open", staffId: null, startsAt: "2026-09-14T12:00:00", endsAt: "2026-09-14T20:00:00" });
+  assert.deepEqual(stillInAt([earlyIn("11:00:00")], [open], "2026-09-14T22:00:00"), []);
+  assert.deepEqual(
+    detectExceptions(emptyInput({ shifts: [own, open], punches: [earlyIn("11:00:00")], nowIso: "2026-09-14T11:05:00" })).map((e) => e.kind),
+    ["late_clock_in"],
+  );
+});
+
+test("EARLY: time clocked and closed before the shift starts is not an early clock-out from it", () => {
+  const punches = [earlyIn("06:00:00"), punch({ kind: "out", punchedAt: "2026-09-14T07:00:00" })];
+  assert.deepEqual(detectExceptions(emptyInput({ shifts: [shift()], punches })), []);
+  assert.ok(!kioskFlags(punches, [shift()]).flatMap((f) => f.flags).includes("early"));
+});
+
+test("EARLY: halfway between two starts, the shift already started keeps the clock-in", () => {
+  const a = shift({ id: "a", startsAt: "2026-09-14T08:00:00", endsAt: "2026-09-14T09:00:00" });
+  const b = shift({ id: "b", startsAt: "2026-09-14T09:00:00", endsAt: "2026-09-14T12:00:00" });
+  for (const shifts of [[a, b], [b, a]]) assert.deepEqual(stillInAt([earlyIn("08:30:00")], shifts, "2026-09-14T13:00:00"), ["a"]);
+});
+
+test("EARLY: a full shift clocked 2 minutes early scores the schedule it worked", () => {
+  const punches = [earlyIn("07:58:00"), punch({ kind: "out", punchedAt: "2026-09-14T16:00:00" })];
+  assert.deepEqual(detectExceptions(emptyInput({ shifts: [shift()], punches })), []);
+  // 482 worked against 480 scheduled: over schedule (-8), no 8-hour variance (-15).
+  assert.equal(scoreTimecard(punches, [shift()], punchRules(), KIOSK_NOW), 92);
+});
+
+test("EARLY: crossing the agency work-date boundary keeps matched schedule and actual together", () => {
+  // Chicago is on daylight time: 04:58Z is 23:58 the previous work day.
+  const night = shift({
+    startsAt: "2026-09-15T05:02:00Z",
+    endsAt: "2026-09-15T13:02:00Z",
+  });
+  const punches = [
+    punch({ kind: "in", punchedAt: "2026-09-15T04:58:00Z" }),
+    punch({ kind: "out", punchedAt: "2026-09-15T12:58:00Z" }),
+  ];
+  assert.deepEqual(kioskFlags(punches, [night]).flatMap((f) => f.flags), []);
+  assert.equal(scoreTimecard(punches, [night], punchRules(), KIOSK_NOW), 100);
+});

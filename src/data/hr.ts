@@ -1023,32 +1023,54 @@ export interface DetectExceptionsInput {
   lateClockInMinutes?: number;
 }
 
+/** A clock-in matches the person's own shift from this long before its start. */
+export const SHIFT_MATCH_LEAD_MINUTES = 240;
+/** A published shift still matches a clock-in up to this long after its end. */
+export const SHIFT_MATCH_TAIL_MINUTES = 60;
+
 /**
- * Attributes a punch to a published shift: the shift must be published, the
- * staff must match (or the shift is unassigned and the site matches), and the
- * punch time must fall within [startsAt, endsAt + 60min] so late clock-ins
- * still land on their shift. Most-recently-started candidate wins.
- * Only published shifts anchor exceptions — draft ("scheduled") and
- * cancelled shifts are not commitments the system enforces.
+ * The published shift a clock-in belongs to: the one whose start is nearest.
+ * Only published shifts count; draft ("scheduled") and cancelled shifts are
+ * not commitments the system enforces.
+ *  - The person's own shift matches from SHIFT_MATCH_LEAD_MINUTES before its
+ *    start, the reach private.hr_punches_lateness already gives an early
+ *    clock-in, to SHIFT_MATCH_TAIL_MINUTES after its end.
+ *  - An unassigned shift at the punch's house (or with no house) matches only
+ *    once it has started: an unfilled shift is nobody's to be early for.
+ *  - Time clocked out by the shift's start was never for that shift.
+ * A tie keeps the shift already started, then the lowest id.
+ * SQL mirror: private.match_published_shift.
  */
-function findPublishedShiftForPunch(
+export function findPublishedShiftForPunch(
   punch: HrPunch,
-  shifts: HrShift[],
+  shifts: readonly HrShift[],
+  clockOut: HrPunch | null = null,
 ): HrShift | null {
   const punchTime = parseTime(punch.punchedAt);
-  let best: HrShift | null = null;
+  let best: { shift: HrShift; start: number; distance: number } | null = null;
   for (const shift of shifts) {
     if (shift.status !== "published") continue;
-    const staffMatches =
-      shift.staffId === punch.staffId ||
-      (shift.staffId === null &&
-        (shift.siteId === punch.siteId || shift.siteId === null));
-    if (!staffMatches) continue;
-    const windowEnd = parseTime(shift.endsAt) + 60 * MS_PER_MINUTE;
-    if (punchTime < parseTime(shift.startsAt) || punchTime > windowEnd) continue;
-    if (best === null || shift.startsAt > best.startsAt) best = shift;
+    const own = shift.staffId === punch.staffId;
+    const unassignedHere =
+      shift.staffId === null &&
+      (shift.siteId === punch.siteId || shift.siteId === null);
+    if (!own && !unassignedHere) continue;
+    const start = parseTime(shift.startsAt);
+    const lead = own ? SHIFT_MATCH_LEAD_MINUTES * MS_PER_MINUTE : 0;
+    const windowEnd = parseTime(shift.endsAt) + SHIFT_MATCH_TAIL_MINUTES * MS_PER_MINUTE;
+    if (punchTime < start - lead || punchTime > windowEnd) continue;
+    if (punchTime < start && clockOut !== null && parseTime(clockOut.punchedAt) <= start) continue;
+    const distance = Math.abs(start - punchTime);
+    if (
+      best === null ||
+      distance < best.distance ||
+      (distance === best.distance &&
+        (start < best.start || (start === best.start && shift.id < best.shift.id)))
+    ) {
+      best = { shift, start, distance };
+    }
   }
-  return best;
+  return best?.shift ?? null;
 }
 
 /** "HH:MM" on the agency clock — never the UTC hour of a stored instant. */
@@ -1078,7 +1100,7 @@ export function detectExceptions(input: DetectExceptionsInput): Exception[] {
   const now = parseTime(nowIso);
 
   for (const segment of segments) {
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     const staffId = segment.in.staffId;
     const clockedInLate =
       shift !== null &&
@@ -2887,7 +2909,7 @@ function staffDayScheduleVsActual(
     // clock-out unknown, |actual - scheduled| would punish every missed
     // punch twice (the missed_punch / auto_clockout flags already cover it).
     if (segment.out === null) continue;
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     if (shift !== null) {
       const minutes = Math.max(
         0,
@@ -2895,7 +2917,7 @@ function staffDayScheduleVsActual(
           (parseTime(shift.endsAt) - parseTime(shift.startsAt)) / MS_PER_MINUTE,
         ),
       );
-      cell(`${segment.in.staffId}|${dateKeyOf(shift.startsAt)}`).scheduled += minutes;
+      cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).scheduled += minutes;
     }
     cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).actual +=
       minutesBetween(segment.in.punchedAt, segment.out.punchedAt);
@@ -2976,7 +2998,7 @@ export function detectPunchExceptions(
 
   for (const segment of segments) {
     const staffId = segment.in.staffId;
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     if (shift !== null) {
       const startMs = parseTime(shift.startsAt);
       const endMs = parseTime(shift.endsAt);
