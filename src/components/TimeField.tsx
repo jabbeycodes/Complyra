@@ -104,7 +104,9 @@ export function TimeField({
     const current = toMinutes(parseTypedTime(text) ?? value);
     commit(current === null ? "09:00" : fromMinutes(current + delta));
   }
-  const spinLabel = ariaLabel ? `${ariaLabel}: ` : "";
+  // The steppers' names leave out the field's own label, so "Start"
+  // names only the time box (a label lookup finds one control, not three).
+  const stepWords = step === 1 ? "One minute" : `${step} minutes`;
 
   return (
     <span className="time-field">
@@ -153,30 +155,30 @@ export function TimeField({
           stepBy(delta);
         }}
       />
-      <span className="time-field-spin">
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={`${spinLabel}later`}
-          onClick={() => {
-            stepBy(step);
-            inputRef.current?.focus();
-          }}
-        >
-          <ChevronUp size={12} aria-hidden />
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={`${spinLabel}earlier`}
-          onClick={() => {
-            stepBy(-step);
-            inputRef.current?.focus();
-          }}
-        >
-          <ChevronDown size={12} aria-hidden />
-        </button>
-      </span>
+      <button
+        className="time-field-step"
+        type="button"
+        tabIndex={-1}
+        aria-label={`${stepWords} earlier`}
+        onClick={() => {
+          stepBy(-step);
+          inputRef.current?.focus();
+        }}
+      >
+        <ChevronDown size={16} aria-hidden />
+      </button>
+      <button
+        className="time-field-step"
+        type="button"
+        tabIndex={-1}
+        aria-label={`${stepWords} later`}
+        onClick={() => {
+          stepBy(step);
+          inputRef.current?.focus();
+        }}
+      >
+        <ChevronUp size={16} aria-hidden />
+      </button>
     </span>
   );
 }
