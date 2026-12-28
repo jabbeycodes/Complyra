@@ -2,10 +2,11 @@
  * Year-end leave carryover: who carries what into the new leave year.
  *
  * The database decides on hosted (private.leave_carryover_lines in
- * 20261224140000_leave_carryover_run.sql). This is the same rule for the
+ * 20261228170000_leave_carryover_boundary_policy.sql). This is the same rule for the
  * demo store, plus the shapes both share. Change one, change the other.
  */
 import { applyCarryover, ledgerEntryNet, type HrAccrualLedgerEntry, type HrAccrualPolicy, type LeaveType } from "./hr";
+import { accessEnded } from "./staffDeactivation";
 
 export type CarryoverBasis = HrAccrualPolicy["carryoverBasis"];
 
@@ -22,6 +23,12 @@ export interface LeaveCarryoverLine {
   forfeited: number;
   /** Today's balance once the hours over the limit are gone. */
   balanceAfter: number;
+}
+
+/** A member of the agency and the last day of their access, if it has one. */
+export interface StaffAccessRef {
+  id: string;
+  expiresOn?: string | null;
 }
 
 export interface LeaveCarryoverRun {
@@ -79,26 +86,29 @@ export function leaveCarryoverLines(input: {
   ledger: readonly HrAccrualLedgerEntry[];
   basis: CarryoverBasis;
   asOf: string;
+  /** People whose access has ended by asOf are left out. The list may cover only the viewer's houses, so someone missing from it is kept. */
+  staffAccess?: readonly StaffAccessRef[];
 }): LeaveCarryoverLine[] {
   const { basis, asOf } = input;
+  const ended = new Set((input.staffAccess ?? []).filter((s) => accessEnded(s.expiresOn, asOf)).map((s) => s.id));
   const year = Number(asOf.slice(0, 4));
   const out: LeaveCarryoverLine[] = [];
   for (const policy of input.policies) {
     if (!policy.active || policy.carryoverBasis !== basis) continue;
-    if (policy.effectiveTo && policy.effectiveTo < asOf) continue;
     const byStaff = new Map<string, HrAccrualLedgerEntry[]>();
     for (const entry of input.ledger) {
       if (entry.leaveType !== policy.leaveType) continue;
       byStaff.set(entry.staffId, [...(byStaff.get(entry.staffId) ?? []), entry]);
     }
     for (const [staffId, entries] of byStaff) {
+      if (ended.has(staffId)) continue;
       let startsOn = `${year}-01-01`;
       if (basis === "anniversary") {
         const first = entries.reduce((min, e) => (e.periodStart < min ? e.periodStart : min), entries[0].periodStart);
         startsOn = sameDayIn(first, year);
         if (startsOn > asOf) startsOn = sameDayIn(first, year - 1);
       }
-      if (policy.effectiveFrom > startsOn) continue;
+      if (policy.effectiveFrom > startsOn || (policy.effectiveTo && policy.effectiveTo < startsOn)) continue;
       const since = elevenMonthsBefore(startsOn);
       if (entries.some((e) => e.submissionKey?.startsWith(CARRYOVER_KEY) && e.periodStart > since)) continue;
       const sum = (rows: HrAccrualLedgerEntry[]) => round(rows.reduce((total, e) => total + ledgerEntryNet(e), 0));

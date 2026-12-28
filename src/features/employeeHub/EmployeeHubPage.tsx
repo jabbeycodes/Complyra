@@ -78,6 +78,7 @@ import {
   type PermissionKey,
 } from "../../data/permissions";
 import { staffVisibleTo } from "../../data/dashboard";
+import { everyStaff } from "../../data/staffDeactivation";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { PAYROLL_OVERTIME_OWNERSHIP } from "../ruleOwnership";
 import type { SessionUser } from "../../data/types";
@@ -7553,7 +7554,13 @@ export default function EmployeeHubPage({
   // mid-flight; a real scope change still rebuilds it.
   const staffDirectory = (workspace?.staff ?? []).map((s) => ({ id: s.id, siteId: s.siteId }));
   const assignmentSiteIds = workspace?.assignmentSiteIds ?? [];
-  const scopeKey = `${staffDirectory.map((s) => `${s.id}:${s.siteId ?? ""}`).join(",")}|${assignmentSiteIds.join(",")}`;
+  // Demo only: leave carryover leaves out people whose access has ended.
+  const staffAccess = everyStaff(workspace).map((s) => ({ id: s.id, expiresOn: s.expiresOn }));
+  const scopeKey = [
+    staffDirectory.map((s) => `${s.id}:${s.siteId ?? ""}`).join(","),
+    assignmentSiteIds.join(","),
+    staffAccess.map((s) => `${s.id}:${s.expiresOn ?? ""}`).join(","),
+  ].join("|");
   const store = useMemo(
     () =>
       session
@@ -7569,6 +7576,7 @@ export default function EmployeeHubPage({
               staffDirectory,
               assignmentSiteIds,
             },
+            staffAccess,
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps

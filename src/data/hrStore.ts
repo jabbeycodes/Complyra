@@ -28,6 +28,7 @@ import {
   type CarryoverBasis,
   type LeaveCarryoverPreview,
   type LeaveCarryoverRun,
+  type StaffAccessRef,
 } from "./leaveCarryover";
 import { plainHubReads } from "./plainReads";
 import { plainText } from "./plainText";
@@ -6357,6 +6358,7 @@ class LocalHrStore implements HrStore {
     private kioskTestSeed?: KioskTestSeed,
     private actorRoleKey?: string,
     private swapScope?: HrSwapScope,
+    private staffAccess?: readonly StaffAccessRef[],
   ) {}
 
   /** Wave 6 item 3: auditors are read-only — swap writes are refused in
@@ -8611,7 +8613,7 @@ class LocalHrStore implements HrStore {
     const closed = basis === "calendar_year" && run !== null;
     const lines = closed
       ? []
-      : leaveCarryoverLines({ policies: this.load().policies, ledger: this.mergedLedger(), basis, asOf });
+      : leaveCarryoverLines({ policies: this.load().policies, ledger: this.mergedLedger(), basis, asOf, staffAccess: this.staffAccess });
     return {
       basis,
       year,
@@ -9942,6 +9944,8 @@ export function createHrStore(opts: {
   kioskTestSeed?: KioskTestSeed;
   /** Batch 47: swap-target visibility context for createShiftSwap. */
   swapScope?: HrSwapScope;
+  /** Demo only: the agency's members, for leave carryover. Hosted reads memberships itself. */
+  staffAccess?: readonly StaffAccessRef[];
 }): HrStore {
   const client = createSupabaseBrowserClient();
   if (client) {
@@ -9950,7 +9954,7 @@ export function createHrStore(opts: {
     ));
   }
   return plainHubReads(withReadinessSignal(
-    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope),
+    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope, opts.staffAccess),
   ));
 }
 

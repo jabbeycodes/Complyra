@@ -81,6 +81,13 @@ test("a look ahead has no run button", async () => {
   ui.unmount();
 });
 
+test("the short anniversary button still names what it runs", async () => {
+  const ui = show(view({ basis: "anniversary" }));
+  const button = await ui.findByRole("button", { name: "Run carryover for work anniversaries" });
+  assert.equal(button.textContent?.trim(), "Run carryover");
+  ui.unmount();
+});
+
 test("a refused run says why and reloads the list", async () => {
   const ui = show(view(), async () => {
     throw new Error("Leave balances changed since you opened this list. Check the new list, then try again.");

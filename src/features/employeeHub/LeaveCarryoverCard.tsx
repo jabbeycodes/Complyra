@@ -72,7 +72,7 @@ export function LeaveCarryoverCard({ store, staffList }: { store: HrStore; staff
   };
 
   return (
-    <section className="hub-card hub-pay-card" aria-label="Leave carryover">
+    <section className="hub-card hub-pay-card hub-carryover" aria-label="Leave carryover">
       <div className="hub-row">
         <h3>Leave carryover</h3>
         <button className="hub-btn" disabled={busy || views === null} onClick={() => void refresh()}>
@@ -127,7 +127,6 @@ function CarryoverYear({
   const totals = leaveCarryoverTotals(view.lines);
   const name = (line: LeaveCarryoverLine) =>
     line.staffName || staffList.find((s) => s.userId === line.staffId)?.fullName || "Staff member";
-  const runLabel = yearly ? `Run ${view.year} carryover` : "Run anniversary carryover";
   return (
     <div style={{ marginTop: 16 }}>
       <h4>{yearly ? `Into ${view.year}` : "Work anniversaries"}</h4>
@@ -169,8 +168,14 @@ function CarryoverYear({
           </ul>
           {view.canRun && !confirming && (
             <div className="hub-form-actions" style={{ marginTop: 12 }}>
-              <button className="hub-btn primary" disabled={busy} onClick={onAsk}>
-                <Check size={16} aria-hidden="true" /> {runLabel}
+              {/* The heading above says which carryover; the short label stays on one line on phones. */}
+              <button
+                className="hub-btn primary"
+                aria-label={yearly ? undefined : "Run carryover for work anniversaries"}
+                disabled={busy}
+                onClick={onAsk}
+              >
+                <Check size={16} aria-hidden="true" /> {yearly ? `Run ${view.year} carryover` : "Run carryover"}
               </button>
             </div>
           )}
