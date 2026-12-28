@@ -15,6 +15,7 @@ import {
 } from "../../data/rules";
 import type { RulesStore } from "../../data/rulesStore";
 import { fmtWhen } from "./RuleEditor";
+import { rulesToSave } from "./ruleView";
 
 function localDateTimeValue(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -48,6 +49,8 @@ export function EventDeadlineGrid({
   const [editing, setEditing] = useState<EventSeverityKey | null>(null);
   const [showHistory, setShowHistory] = useState<EventSeverityKey | null>(null);
   const [draft, setDraft] = useState<string[]>([]);
+  // True for a deadline "Use defaults" put back; typing in it makes it a value again.
+  const [resets, setResets] = useState<boolean[]>([]);
   const [reason, setReason] = useState("");
   const [when, setWhen] = useState("");
   const [error, setError] = useState("");
@@ -70,23 +73,25 @@ export function EventDeadlineGrid({
     if (approve > close * 24 || followUp > close * 24) {
       return setError("Closing can't be due before approval or follow-up.");
     }
-    const changes = defs.flatMap((d, i) => (values[i] === valueOf(d) ? [] : [{ d, value: values[i] as RuleValue }]));
+    const changes = rulesToSave(
+      defs.map((def, i) => ({ def, value: values[i] as RuleValue, reset: Boolean(resets[i]) })),
+      effective,
+    );
     if (changes.length === 0) return setError("Nothing changed.");
     if (!reason.trim()) return setError("Add a reason for the change.");
     const at = new Date(when);
     setBusy(true);
     const saved: string[] = [];
     try {
-      for (const { d, value } of changes) {
+      for (const change of changes) {
         await store.setRule({
           agencyId,
-          key: d.key,
-          value,
+          ...change,
           reason,
           effectiveFrom: Number.isFinite(at.getTime()) ? at.toISOString() : undefined,
           lock: null,
         });
-        saved.push(d.label);
+        saved.push(RULE_BY_KEY.get(change.key)!.label);
       }
       setEditing(null);
       onSaved?.(`${severityName(severity)} event deadlines updated for ${agencyName}.`);
@@ -130,10 +135,10 @@ export function EventDeadlineGrid({
                             : `Default ${formatRuleValue(d, d.platformDefault)}`}
                         </div>
                         {rows
-                          .filter((h) => h.key === d.key && h.value !== null && h.effectiveFrom > new Date().toISOString())
+                          .filter((h) => h.key === d.key && (h.value !== null || h.clearsValue) && h.effectiveFrom > new Date().toISOString())
                           .map((h) => (
                             <div className="muted" key={h.id}>
-                              Changes to {formatRuleValue(d, h.value)} on {fmtWhen(h.effectiveFrom)}
+                              {h.clearsValue ? "Returns to the platform default" : `Changes to ${formatRuleValue(d, h.value)}`} on {fmtWhen(h.effectiveFrom)}
                             </div>
                           ))}
                       </td>
@@ -149,6 +154,7 @@ export function EventDeadlineGrid({
                           onClick={() => {
                             setEditing(severity);
                             setDraft(defs.map((d) => String(valueOf(d))));
+                            setResets([]);
                             setReason("");
                             setWhen(localDateTimeValue(new Date()));
                             setError("");
@@ -180,19 +186,25 @@ export function EventDeadlineGrid({
                                 id={`rule-${d.key}-value`}
                                 inputMode="decimal"
                                 value={draft[i]}
-                                onChange={(e) => setDraft(draft.map((v, n) => (n === i ? e.target.value : v)))}
+                                onChange={(e) => {
+                                  setDraft(draft.map((v, n) => (n === i ? e.target.value : v)));
+                                  setResets(defs.map((_, n) => n !== i && Boolean(resets[n])));
+                                }}
                               />
                             </label>
                           ))}
-                          <label className="form-label">
+                          <label className="form-label" style={{ maxWidth: "100%" }}>
                             Takes effect
-                            <input id={`events-${severity}-when`} type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+                            <input style={{ maxWidth: "100%" }} id={`events-${severity}-when`} type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
                           </label>
                           <label className="form-label" style={{ flex: "1 1 240px" }}>
                             Reason
                             <input id={`events-${severity}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} />
                           </label>
-                          <button className="button" type="button" disabled={busy} onClick={() => setDraft(defs.map((d) => String(d.platformDefault)))}>
+                          <button className="button" type="button" disabled={busy} onClick={() => {
+                            setDraft(defs.map((d) => String(d.platformDefault)));
+                            setResets(defs.map(() => true));
+                          }}>
                             <RotateCcw size={14} aria-hidden /> Use defaults
                           </button>
                           <button className="button primary" type="button" disabled={busy} onClick={() => void save(severity)}>
@@ -216,7 +228,7 @@ export function EventDeadlineGrid({
                               <li key={h.id}>
                                 {fmtWhen(h.createdAt)} · {h.setByName || "Someone"}
                                 {h.setAsOperator ? " (Complyrer)" : ""}: {d.label}
-                                {h.value !== null ? ` set to ${formatRuleValue(d, h.value)}` : ""}
+                                {h.clearsValue ? " returned to the platform default" : h.value !== null ? ` set to ${formatRuleValue(d, h.value)}` : ""}
                                 {h.lock ? (h.lock === "operator" ? " locked to Complyrer" : " unlocked for the agency") : ""}
                                 {h.effectiveFrom > h.createdAt ? `, effective ${fmtWhen(h.effectiveFrom)}` : ""} · “{h.reason}”
                               </li>

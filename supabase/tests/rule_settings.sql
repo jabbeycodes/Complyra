@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(26);
+select plan(28);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -95,6 +95,17 @@ select lives_ok($$update rule_definitions set platform_default = '50'::jsonb whe
   'The platform default itself can move');
 select is((select (value #>> '{}')::numeric from effective_rules('a3000000-0000-0000-0000-000000000001') where key='overtime.weekly_limit_hours'), 50::numeric,
   'After a reset, a later platform-default change becomes effective');
+
+-- Rows saved before seq existed are numbered in storage order, not save order,
+-- so the later save must win on created_at before seq is consulted.
+reset role;
+insert into rule_values (agency_id, key, value, lock, reason, effective_from, created_at) values
+  ('a3000000-0000-0000-0000-000000000001', 'prn.followup_minutes', '33', 'operator', 'Saved second', now() - interval '3 days', now() - interval '1 day'),
+  ('a3000000-0000-0000-0000-000000000001', 'prn.followup_minutes', '31', 'agency', 'Saved first', now() - interval '3 days', now() - interval '2 days');
+select is((private.rule_value('a3000000-0000-0000-0000-000000000001', null, 'prn.followup_minutes') #>> '{}')::numeric, 33::numeric,
+  'The later save wins when an older row carries a higher sequence');
+select is(private.rule_lock('a3000000-0000-0000-0000-000000000001', 'prn.followup_minutes'), 'operator',
+  'An older unlock with a higher sequence cannot reopen a locked setting');
 
 select * from finish();
 rollback;

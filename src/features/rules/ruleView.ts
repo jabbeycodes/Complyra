@@ -87,6 +87,24 @@ export function upcomingChanges(def: RuleDefinition, history: RuleValueRow[], no
   return out;
 }
 
+export type RuleSave = Pick<SetRuleInput, "key" | "value" | "clearValue">;
+
+/**
+ * What to save when several settings are edited together. A setting put back
+ * with "Use defaults" clears its override, and is skipped when it has none;
+ * writing the default as a value would pin it.
+ */
+export function rulesToSave(
+  edits: { def: RuleDefinition; value: RuleValue; reset: boolean }[],
+  effective: EffectiveRule[],
+): RuleSave[] {
+  return edits.flatMap(({ def, value, reset }): RuleSave[] => {
+    const rule = effective.find((r) => r.key === def.key);
+    if (reset) return rule && rule.source !== "default" ? [{ key: def.key, value: null, clearValue: true }] : [];
+    return sameValue(value, rule?.value ?? def.platformDefault) ? [] : [{ key: def.key, value }];
+  });
+}
+
 /** A warning, never a block: settings that would work against each other. */
 export function ruleAdvice(def: RuleDefinition, value: (key: string) => RuleValue): string | null {
   const num = (key: string) => Number(value(key));

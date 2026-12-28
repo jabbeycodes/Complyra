@@ -159,7 +159,7 @@ export const RULE_BY_KEY = new Map(RULE_CATALOG.map((d) => [d.key, d]));
 /** One row of rule_values history. */
 export interface RuleValueRow {
   id: string;
-  /** Insertion order; breaks ties when two rows share an instant. */
+  /** Breaks ties between rows saved at the same instant (same createdAt). */
   seq: number;
   agencyId: string;
   siteId: string | null;
@@ -193,7 +193,7 @@ export function resolveRule(
   const at = (opts.at ?? new Date()).toISOString();
   const inForce = rows
     .filter((r) => r.agencyId === opts.agencyId && r.key === key && r.effectiveFrom <= at)
-    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.seq - a.seq || b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt) || b.seq - a.seq);
   // Set and clear rows are events: the latest event at a scope decides. A
   // clear leaves no value at that scope, so resolution falls through.
   const scopeValue = (siteId: string | null): RuleValue | undefined => {
@@ -204,7 +204,7 @@ export function resolveRule(
   const agencyValue = scopeValue(null);
   const lockRow = rows
     .filter((r) => r.agencyId === opts.agencyId && r.key === key && r.lock)
-    .sort((a, b) => b.seq - a.seq || b.createdAt.localeCompare(a.createdAt))[0];
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.seq - a.seq)[0];
   return {
     key,
     value: siteValue ?? agencyValue ?? definition.platformDefault,

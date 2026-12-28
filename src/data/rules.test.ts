@@ -191,6 +191,23 @@ test("a setting resolves site, then agency, then the platform default", () => {
   );
 });
 
+test("the newest change wins even when an older row carries a higher sequence", () => {
+  // Rows saved before seq existed are numbered in storage order, not save order.
+  const key = "overtime.weekly_limit_hours";
+  const older = { effectiveFrom: "2026-09-01T00:00:00.000Z", createdAt: "2026-08-01T00:00:00.000Z", seq: 9 };
+  const newer = { effectiveFrom: "2026-09-01T00:00:00.000Z", createdAt: "2026-08-02T00:00:00.000Z", seq: 2 };
+  const resolved = resolveRule(
+    [
+      row({ id: "old", key, value: 45, lock: "agency", ...older }),
+      row({ id: "new", key, value: 48, lock: "operator", ...newer }),
+    ],
+    key,
+    { agencyId: "agency-1", at: new Date("2026-09-20T00:00:00.000Z") },
+  );
+  assert.equal(resolved.value, 48);
+  assert.equal(resolved.lock, "operator");
+});
+
 test("a clear row returns a setting to the platform default", () => {
   const key = "overtime.weekly_limit_hours";
   const at = new Date("2026-09-20T00:00:00.000Z");

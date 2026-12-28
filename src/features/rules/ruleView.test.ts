@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RULE_BY_KEY, formatRuleValue, resolveAllRules, resolveRule, type RuleValueRow } from "../../data/rules";
 import { LocalRulesStore } from "../../data/rulesStore";
-import { applyToAgencies, diffRules, filterRules, isChanged, ruleAdvice, upcomingChanges } from "./ruleView";
+import { applyToAgencies, diffRules, filterRules, isChanged, ruleAdvice, rulesToSave, upcomingChanges } from "./ruleView";
 
 const LIMIT = "overtime.weekly_limit_hours";
 const limit = RULE_BY_KEY.get(LIMIT)!;
@@ -95,6 +95,32 @@ test("applying a reset clears the override instead of pinning the default", asyn
   const eff = (await store.effectiveRules("z")).find((r) => r.key === LIMIT)!;
   assert.equal(eff.value, 40);
   assert.equal(eff.source, "default");
+});
+
+test("putting event deadlines back to default clears each override and writes nothing for the rest", () => {
+  const approve = RULE_BY_KEY.get("events.high_approve_hours")!;
+  const followUp = RULE_BY_KEY.get("events.high_followup_hours")!;
+  const close = RULE_BY_KEY.get("events.high_close_days")!;
+  const effective = resolveAllRules([
+    row({ key: approve.key, value: 12 }),
+    // Pinned to today's default by the old button: it still needs clearing.
+    row({ key: followUp.key, value: followUp.platformDefault }),
+  ], "a", null, now);
+  const edits = [approve, followUp, close].map((def) => ({ def, value: def.platformDefault, reset: true }));
+  assert.deepEqual(rulesToSave(edits, effective), [
+    { key: approve.key, value: null, clearValue: true },
+    { key: followUp.key, value: null, clearValue: true },
+  ]);
+});
+
+test("a typed deadline is saved as a value, and an unchanged one is not saved", () => {
+  const approve = RULE_BY_KEY.get("events.high_approve_hours")!;
+  const close = RULE_BY_KEY.get("events.high_close_days")!;
+  const effective = resolveAllRules([], "a", null, now);
+  assert.deepEqual(rulesToSave([
+    { def: approve, value: 6, reset: false },
+    { def: close, value: close.platformDefault, reset: false },
+  ], effective), [{ key: approve.key, value: 6 }]);
 });
 
 test("applying to several agencies reports the ones that failed and keeps the rest", async () => {
