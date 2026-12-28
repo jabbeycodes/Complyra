@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from "./fixtures";
 import { shownActivationLink } from "./employee-activation";
+import { blockCopying, clipboard, expectFits, expectWhole } from "./one-time-link";
 
 /**
  * One-time account links end in a 64-character code with nowhere to break. On
@@ -8,7 +9,6 @@ import { shownActivationLink } from "./employee-activation";
  * off the screen was a dead link.
  */
 test.setTimeout(120_000);
-const TAP = 48;
 
 async function openStaff(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -24,46 +24,8 @@ async function openStaff(page: Page) {
   await expect(page.getByLabel("Search staff")).toBeVisible();
 }
 
-/** Every character is inside the dialog and the screen, and selecting the text gives the exact link. */
-async function expectWhole(text: Locator, link: string) {
-  const seen = await text.evaluate((element) => {
-    const node = element.firstChild as Text;
-    const body = element.closest(".modal-body")!.getBoundingClientRect();
-    const right = Math.min(body.right, document.documentElement.clientWidth);
-    let inView = 0;
-    for (let i = 0; i < node.length; i += 1) {
-      const range = document.createRange();
-      range.setStart(node, i);
-      range.setEnd(node, i + 1);
-      const box = range.getBoundingClientRect();
-      if (box.width > 0 && box.left >= body.left && box.right <= right + 0.5) inView += 1;
-    }
-    getSelection()!.selectAllChildren(element);
-    const selected = getSelection()!.toString();
-    getSelection()!.removeAllRanges();
-    return { inView, selected };
-  });
-  expect(seen).toEqual({ inView: link.length, selected: link });
-}
-
-async function expectFits(page: Page, dialog: Locator, names: RegExp[]) {
-  for (const name of names) {
-    const box = (await dialog.getByRole("button", { name }).boundingBox())!;
-    expect(box.height, `${name}: height`).toBeGreaterThanOrEqual(TAP);
-    expect(box.width, `${name}: width`).toBeGreaterThanOrEqual(TAP);
-    expect(box.x + box.width, `${name}: right edge`).toBeLessThanOrEqual(page.viewportSize()!.width);
-  }
-  const sideways = await dialog.locator(".modal-body").evaluate((body) => Math.max(
-    body.scrollWidth - body.clientWidth,
-    document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  ));
-  expect(sideways).toBeLessThanOrEqual(0);
-}
-
-const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
-const blockCopying = (page: Page) => page.evaluate(() => {
-  navigator.clipboard.writeText = () => Promise.reject(new Error("blocked"));
-});
+const fits = (page: Page, dialog: Locator, names: RegExp[]) =>
+  expectFits(page, names.map((name) => dialog.getByRole("button", { name })), dialog.locator(".modal-body"));
 
 for (const width of [320, 360, 390]) {
   test.describe(`${width}px`, () => {
@@ -83,13 +45,13 @@ for (const width of [320, 360, 390]) {
       await copy.click();
       await expect(dialog.getByRole("status")).toHaveText("Activation link copied.");
       expect(await clipboard(page)).toBe(link);
-      await expectFits(page, dialog, [/Copy activation link/]);
+      await fits(page, dialog, [/Copy activation link/]);
 
       await blockCopying(page);
       await copy.click();
       await expect(dialog.getByRole("status")).toContainText("did not allow copying");
       expect(await page.evaluate(() => getSelection()!.toString())).toBe(link);
-      await expectFits(page, dialog, [/Copy activation link/]);
+      await fits(page, dialog, [/Copy activation link/]);
     });
 
     test("the password reset link is whole once shown, and copying it says so", async ({ page }) => {
@@ -100,7 +62,7 @@ for (const width of [320, 360, 390]) {
       await dialog.getByRole("button", { name: "Reset password" }).click();
       await dialog.getByLabel("Reason for reset").fill("Locked out of the phone app");
       await dialog.getByRole("button", { name: "Confirm password reset" }).click();
-      await expectFits(page, dialog, [/^Show$/, /^Copy$/, /^Done$/]);
+      await fits(page, dialog, [/^Show$/, /^Copy$/, /^Done$/]);
       await dialog.getByRole("button", { name: "Show", exact: true }).click();
       const shown = dialog.locator(".onetime-secret-value");
       const link = (await shown.textContent())!;
@@ -109,12 +71,19 @@ for (const width of [320, 360, 390]) {
       await dialog.getByRole("button", { name: "Copy", exact: true }).click();
       await expect(dialog.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
       expect(await clipboard(page)).toBe(link);
-      await expectFits(page, dialog, [/^Hide$/, /^Cop(y|ied)$/, /^Done$/]);
+      await fits(page, dialog, [/^Hide$/, /^Cop(y|ied)$/, /^Done$/]);
 
       await blockCopying(page);
       await dialog.getByRole("button", { name: /^Cop(y|ied)$/ }).click();
       await expect(dialog.locator(".onetime-secret").getByRole("status")).toContainText("did not allow copying");
-      await expectFits(page, dialog, [/^Hide$/, /^Copy$/, /^Done$/]);
+      await fits(page, dialog, [/^Hide$/, /^Copy$/, /^Done$/]);
+      // The advice follows what is on screen: hidden, choose Show; shown, select it.
+      const advice = dialog.locator(".onetime-secret").getByRole("status");
+      await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+      await expect(advice).toContainText("Choose Show");
+      await dialog.getByRole("button", { name: "Show", exact: true }).click();
+      await expect(advice).toContainText("Select the text above");
+      await expect(advice).not.toContainText("Choose Show");
     });
   });
 }
