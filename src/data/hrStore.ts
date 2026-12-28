@@ -1166,10 +1166,9 @@ function mapPunch(r: Record<string, unknown>): HrPunch {
     createdBy: r.created_by == null ? undefined : String(r.created_by),
     editedBy: r.edited_by == null ? undefined : String(r.edited_by),
     editedAt: r.edited_at == null ? undefined : String(r.edited_at),
-    /* D71 GPS clock-in (absent on older select lists). */
+    /* D71 GPS clock-in (absent on older select lists). The coordinates are
+     * write-only in the database and are never read into the app. */
     ...(Array.isArray(r.exception_flags) ? { exceptionFlags: (r.exception_flags as unknown[]).map(String) } : {}),
-    ...(r.punch_lat != null ? { punchLat: Number(r.punch_lat) } : {}),
-    ...(r.punch_lng != null ? { punchLng: Number(r.punch_lng) } : {}),
     ...(r.accuracy_m != null ? { accuracyM: Number(r.accuracy_m) } : {}),
     ...(r.distance_m != null ? { distanceM: Number(r.distance_m) } : {}),
     ...(r.geofence_site_id != null ? { geofenceSiteId: String(r.geofence_site_id) } : {}),
@@ -6204,7 +6203,7 @@ function describeLocalPunch(kind: HrPunch["kind"], iso: string): string {
 function localGeofence(kind: "in" | "out", location?: PunchLocationInput): Partial<HrPunch> {
   const fix = location?.fix ?? null;
   const base: Partial<HrPunch> = fix
-    ? { punchLat: fix.lat, punchLng: fix.lng, accuracyM: fix.accuracyM, locationMock: fix.mock === true }
+    ? { accuracyM: fix.accuracyM, locationMock: fix.mock === true }
     : {};
   const decision = evaluatePunchGeofence({ kind, fix, houses: location?.houses ?? [] });
   if (decision.outcome === "refuse") throw new Error(decision.message);

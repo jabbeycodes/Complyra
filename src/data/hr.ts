@@ -127,13 +127,13 @@ export interface HrPunch {
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
   /*
-   * D71 GPS clock-in: where a phone / web punch was taken. The phone sends
-   * the fix; the database computes distanceM (to geofenceSiteId's pin) and
-   * stamps the location exception flags (outside_geofence / no_location /
-   * mock_location). Null on kiosk and manager punches.
+   * D71 GPS clock-in: how far from the house a phone / web punch was taken.
+   * The phone sends the fix with the punch, and the coordinates never come
+   * back: the database keeps them private, computes distanceM (to
+   * geofenceSiteId's pin) and stamps the location exception flags
+   * (outside_geofence / no_location / mock_location). Null on kiosk and
+   * manager punches.
    */
-  punchLat?: number | null;
-  punchLng?: number | null;
   accuracyM?: number | null;
   distanceM?: number | null;
   geofenceSiteId?: string | null;

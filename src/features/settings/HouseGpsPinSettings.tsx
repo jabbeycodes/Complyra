@@ -6,6 +6,7 @@ import {
   GEOFENCE_SET_PIN_PROMPT,
   formatPin,
   pinMapUrl,
+  radiusChoiceLabel,
   radiusLabel,
   validateHousePin,
   type HouseGpsPin,
@@ -333,11 +334,11 @@ export function HouseGpsPinForm({
         </p>
       )}
       <label className="house-gps-pin-radius">
-        Counts as at the house within
+        Counts as at the house within about
         <select value={radiusM} onChange={(e) => setRadiusM(Number(e.target.value))}>
           {radiusChoices.map((m) => (
             <option key={m} value={m}>
-              {radiusLabel(m)}
+              {radiusChoiceLabel(m)}
             </option>
           ))}
         </select>

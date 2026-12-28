@@ -12,11 +12,12 @@
 -- house is accepted and flagged into the #495 exception queue (and can be
 -- acknowledged); a mock location is flagged, not blocked; the kiosk and a
 -- manager's punch for staff are exempt; the per-house lock can be turned off;
--- clock_location_required() answers the Time Clock screen.
+-- clock_location_required() answers the Time Clock screen; raw coordinates are
+-- kept out of every row the app can read, for the person and the manager alike.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(46);
+select plan(58);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -82,7 +83,23 @@ select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_
 select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','rough',38.7,-90.1994,650)$$, 'Accuracy worse than 500 m counts as no location, and is accepted');
 select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,punch_lat,punch_lng,accuracy_m) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','out','hub','d7100000-0000-0000-0000-000000000001','web',38.647,-90.1994,10)$$, 'Clock-out away from the house is accepted');
 select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web',38.627,-90.1994,5,true)$$, 'A mock location is not blocked');
+-- Raw coordinates: judged, kept where the app cannot read, never handed back.
+with p as (insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,punch_lat,punch_lng,accuracy_m) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web',38.6271,-90.1994,21) returning *)
+select ok((select punch_lat is null and punch_lng is null and distance_m between 5 and 20 from p), 'The saved punch answers with the distance, not the coordinates');
+select is((select count(*)::int from hr_punches where punch_lat is not null or punch_lng is not null), 0, 'The person cannot read coordinates back from their punches');
+select throws_ok($$select * from private.hr_punch_locations$$, '42501', null, 'The person cannot read the coordinates table');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000003"}',true);
+select ok((select count(*) > 0 and count(punch_lat) = 0 and count(punch_lng) = 0 from hr_punches where staff_id='d7100000-0000-0000-0000-000000000001' and accuracy_m is not null), 'A manager reads those punches without coordinates');
+select throws_ok($$select * from private.hr_punch_locations$$, '42501', null, 'A manager cannot read the coordinates table');
+update hr_punches set punch_lat = 1, punch_lng = 1 where accuracy_m = 21;
+select is((select punch_lat from hr_punches where accuracy_m = 21), null, 'An edit cannot write coordinates onto a punch');
 reset role;
+select is(has_table_privilege('anon', 'private.hr_punch_locations', 'select, insert, update, delete')
+  or has_table_privilege('authenticated', 'private.hr_punch_locations', 'select, insert, update, delete'), false, 'No app role holds any right on the coordinates table');
+select is((select format('%s %s', l.latitude, l.longitude) from private.hr_punch_locations l join hr_punches p on p.id = l.punch_id where p.accuracy_m = 20), '38.6275 -90.1994', 'The evidence is kept for that punch');
+select is((select count(*)::int from private.hr_punch_locations), 5, 'One location per saved punch that shared one; the refused clock-in left none');
+select lives_ok('set constraints all immediate', 'Every kept location belongs to a saved punch');
+set constraints all deferred;
 select ok((select distance_m between 50 and 60 and geofence_site_id='c7100000-0000-0000-0000-000000000001' and exception_flags = '{}'
   from hr_punches where staff_id='d7100000-0000-0000-0000-000000000001' and accuracy_m = 20),
   'The server computed the distance and dropped the forged distance and flag');
@@ -122,6 +139,13 @@ select lives_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,source,
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000003"}',true);
 set local role authenticated;
 select lives_ok($$insert into hr_punches(agency_id,site_id,staff_id,kind,source,created_by,verification_method) values ('a7100000-0000-0000-0000-000000000001','c7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000003','web')$$, 'A manager entering a punch for staff needs no location');
+
+reset role;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+insert into hr_punches(agency_id,site_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m) values ('a7100000-0000-0000-0000-000000000001','c7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000003','web','for-staff',38.627,-90.1994,5);
+reset role;
+select ok((select p.punch_lat is null and l.punch_id is null from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id where p.note = 'for-staff'), 'Coordinates sent with a punch for someone else are dropped');
 
 -- 22-24. The exception queue (house manager holds timeclock.manage_exceptions).
 reset role;
@@ -189,6 +213,9 @@ select throws_ok($$select private.list_time_exceptions_core((now() at time zone 
 reset role;
 
 select is(has_function_privilege('anon', 'public.list_time_exceptions(date,date)', 'execute'), false, 'A signed-out caller cannot read the queue');
+
+delete from hr_punches where staff_id='d7100000-0000-0000-0000-000000000001' and accuracy_m = 20;
+select is((select count(*)::int from private.hr_punch_locations), 4, 'Deleting a punch deletes its location');
 
 select * from finish();
 rollback;

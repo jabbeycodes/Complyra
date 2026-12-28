@@ -131,7 +131,26 @@ test.describe("GPS clock-in on the phone", () => {
       );
     expect(await small()).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/gps-pin-form-320.png` });
+    // Every radius choice reads in full: measured as text, since a select cuts
+    // its label off without overflowing.
+    const radius = form.getByLabel("Counts as at the house within");
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 780 });
+      const cut = await radius.evaluate((el: HTMLSelectElement) => {
+        const style = getComputedStyle(el);
+        const pen = document.createElement("canvas").getContext("2d")!;
+        pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const arrow = style.appearance === "none" ? 0 : 20; // the browser's own arrow
+        const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - arrow;
+        return [...el.options].flatMap((o) => {
+          const need = pen.measureText(o.text).width;
+          return need > room ? [`${o.text}: needs ${Math.ceil(need)}px, has ${Math.floor(room)}px`] : [];
+        });
+      });
+      expect(cut, `radius choices at ${width}px`).toEqual([]);
+      await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/gps-pin-form-${width}.png` });
+    }
+    await page.setViewportSize({ width: 320, height: 780 });
     await form.getByRole("button", { name: "Save pin" }).click();
     await expect(card.getByText("GPS lock is on")).toBeVisible();
     await expect(card.getByRole("link", { name: "Check it on a map" })).toBeVisible();

@@ -253,7 +253,7 @@ describe("local store mirror", () => {
     const p = await s.clockIn(undefined, { fix: { lat: north(40), lng: LNG, accuracyM: 12 }, houses: [house()] });
     assert.equal(p.distanceM, 40);
     assert.equal(p.geofenceSiteId, "house-a");
-    assert.equal(p.punchLat, north(40));
+    assert.ok(!/38\.6|-90\.1/.test(JSON.stringify(p)), "distance only: no coordinates on the punch");
     assert.deepEqual(p.exceptionFlags, []);
   });
 
@@ -271,7 +271,6 @@ describe("local store mirror", () => {
     const s = await store("denied");
     const p = await s.clockIn(undefined, { fix: null, houses: [house()] });
     assert.deepEqual(p.exceptionFlags, ["no_location"]);
-    assert.equal(p.punchLat ?? null, null);
     assert.equal(p.geofenceSiteId, "house-a");
   });
 
@@ -358,7 +357,7 @@ describe("local API: house pins", () => {
 describe("hosted store: the punch insert", () => {
   type Row = Record<string, unknown>;
   /** hr_punches as the database answers it, with or without the D71 columns. */
-  function fakeClient(opts: { migrated: boolean; refuse?: string }) {
+  function fakeClient(opts: { migrated: boolean; refuse?: string; leaky?: boolean }) {
     const rows: Row[] = [];
     const inserts: Row[] = [];
     const from = (table: string) => {
@@ -374,7 +373,10 @@ describe("hosted store: the punch insert", () => {
         } else if (opts.refuse) {
           error = { code: "P0001", message: opts.refuse };
         } else {
-          pending = { ...values, id: `p-${rows.length + 1}`, distance_m: "punch_lat" in values ? 42 : null };
+          const located = "punch_lat" in values;
+          pending = { ...values, id: `p-${rows.length + 1}`, distance_m: located ? 42 : null };
+          // The insert trigger blanks the coordinates on the row it saves.
+          if (located && !opts.leaky) Object.assign(pending, { punch_lat: null, punch_lng: null });
           rows.push(pending);
         }
         return chain;
@@ -400,6 +402,18 @@ describe("hosted store: the punch insert", () => {
     assert.equal(inserts[0].accuracy_m, 9);
     assert.ok(!("distance_m" in inserts[0]), "the client never sends the distance");
     assert.equal(punch.distanceM, 42);
+  });
+
+  test("no punch in the app carries coordinates, even if a row did", async () => {
+    const { client } = fakeClient({ migrated: true, leaky: true });
+    const s = new SupabaseHrStore(client, "agency-h", "staff-h");
+    const saved = await s.clockIn(undefined, FIX);
+    const listed = await s.listPunches("staff-h", "2000-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z");
+    assert.equal(listed.length, 1);
+    for (const p of [saved, ...listed]) {
+      assert.equal(p.distanceM, 42);
+      assert.ok(!Object.values(p).includes(LAT) && !Object.values(p).includes(LNG));
+    }
   });
 
   test("the database refusal is shown word for word", async () => {

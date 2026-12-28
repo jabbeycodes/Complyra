@@ -155,8 +155,15 @@ export function punchLocationWords(
 }
 
 /** meters → "about 490 ft" for the radius control. */
+const radiusFeet = (meters: number) => Math.round((meters * 3.28084) / 10) * 10;
+
 export function radiusLabel(meters: number): string {
-  return `${meters} m (about ${Math.round((meters * 3.28084) / 10) * 10} ft)`;
+  return `${meters} m (about ${radiusFeet(meters)} ft)`;
+}
+
+/** Short enough to read in full in a phone's select; its field says "about". */
+export function radiusChoiceLabel(meters: number): string {
+  return `${meters} m (${radiusFeet(meters)} ft)`;
 }
 
 export function validateGeofenceRadius(meters: number): void {

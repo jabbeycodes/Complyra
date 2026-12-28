@@ -279,7 +279,7 @@ describe("Time clock — GPS lock (D71)", () => {
         staffLabel: "Staff One",
         siteNameOf: (id: string | null) => (id === "h1" ? "Maple House" : "Agency-wide"),
         punches: [
-          punch("a", { distanceM: 60, geofenceSiteId: "h1", punchLat: 38.6, punchLng: -90.2 }),
+          punch("a", { distanceM: 60, geofenceSiteId: "h1" }),
           punch("b", { exceptionFlags: ["no_location"], geofenceSiteId: "h1" }),
           punch("c", { source: "kiosk" }),
         ],
@@ -289,6 +289,5 @@ describe("Time clock — GPS lock (D71)", () => {
     assert.match(html, /About 200 feet from Maple House/);
     assert.match(html, /No location shared/);
     assert.equal(html.match(/from Maple House|No location shared/g)?.length, 2, "nothing invented for a kiosk punch");
-    assert.doesNotMatch(html, /38\.6|-90\.2/);
   });
 });

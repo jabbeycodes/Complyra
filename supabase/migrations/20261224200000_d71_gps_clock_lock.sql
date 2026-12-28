@@ -19,6 +19,10 @@
 --      accuracy_m; the trigger computes the haversine distance to the
 --      person's houses and stores distance_m + geofence_site_id. The client
 --      can never set distance_m, geofence_site_id or the location flags.
+--      punch_lat / punch_lng are write-only: the trigger judges them, moves
+--      them to private.hr_punch_locations and blanks them, so no read of a
+--      punch by anyone (table, function result, realtime) carries where a
+--      person stood. The app reads the distance and the house.
 --        - Inside a locked house's radius (+ an accuracy allowance capped at
 --          the radius): accepted.
 --        - Clock-in (and a transfer, judged against its destination house)
@@ -117,13 +121,34 @@ alter table public.hr_punches
 
 alter table public.hr_punches drop constraint if exists hr_punches_location_range;
 alter table public.hr_punches add constraint hr_punches_location_range
-  check ((punch_lat is null or punch_lat between -90 and 90)
-     and (punch_lng is null or punch_lng between -180 and 180)
-     and (accuracy_m is null or accuracy_m >= 0)
+  check ((accuracy_m is null or accuracy_m >= 0)
      and (distance_m is null or distance_m >= 0));
+-- Checked after the insert trigger has moved the coordinates out: a readable
+-- punch row can never hold them, whatever wrote it.
+alter table public.hr_punches drop constraint if exists hr_punches_no_coordinates;
+alter table public.hr_punches add constraint hr_punches_no_coordinates
+  check (punch_lat is null and punch_lng is null);
+
+-- The coordinates themselves: evidence for a dispute, readable only by the
+-- database owner. Same shape as private.hr_staff_ssn_last4 (T262): the private
+-- schema is not served by the API, no app role holds a right on the table and
+-- no function returns it. The key is checked at commit because the row is
+-- written by the punch's own BEFORE INSERT trigger.
+create table if not exists private.hr_punch_locations (
+  punch_id uuid primary key references public.hr_punches (id) on delete cascade
+    deferrable initially deferred,
+  latitude double precision not null check (latitude between -90 and 90),
+  longitude double precision not null check (longitude between -180 and 180)
+);
+alter table private.hr_punch_locations enable row level security;
+revoke all on table private.hr_punch_locations from public, anon, authenticated;
+comment on table private.hr_punch_locations is
+  'D71: the raw coordinates a phone sent with its own punch. Kept as evidence; no app role can read them and no function returns them.';
 
 comment on column public.hr_punches.punch_lat is
-  'D71: latitude the phone reported at the moment of a phone / web punch (null for kiosk and manager punches).';
+  'D71: write-only. The phone sends its latitude here; the insert trigger moves it to private.hr_punch_locations, so it always reads null.';
+comment on column public.hr_punches.punch_lng is
+  'D71: write-only, like punch_lat.';
 comment on column public.hr_punches.accuracy_m is
   'D71: the phone''s reported accuracy, metres. Worse than 500 m counts as no fix.';
 comment on column public.hr_punches.distance_m is
@@ -241,6 +266,8 @@ security definer
 set search_path = public
 as $$
 declare
+  v_lat double precision := new.punch_lat;
+  v_lng double precision := new.punch_lng;
   v_is_in boolean;
   v_has_fix boolean;
   v_any_locked boolean := false;
@@ -262,6 +289,9 @@ begin
   new.distance_m := null;
   new.geofence_site_id := null;
   new.location_mock := coalesce(new.location_mock, false);
+  -- Coordinates never stay on the readable row, whoever wrote it.
+  new.punch_lat := null;
+  new.punch_lng := null;
 
   -- Exempt: the kiosk, a punch written for someone else (manager add /
   -- edit, an approved missed-punch report — each with its own audit trail),
@@ -276,8 +306,14 @@ begin
   end if;
 
   v_is_in := new.kind in ('in', 'transfer');
-  v_has_fix := new.punch_lat is not null and new.punch_lng is not null
+  v_has_fix := v_lat is not null and v_lng is not null
     and new.accuracy_m is not null and new.accuracy_m <= 500;
+
+  -- A punch refused below takes this row with it.
+  if v_lat is not null and v_lng is not null then
+    insert into private.hr_punch_locations (punch_id, latitude, longitude)
+    values (new.id, v_lat, v_lng);
+  end if;
 
   if new.location_mock then
     new.exception_flags := array_append(new.exception_flags, 'mock_location');
@@ -295,7 +331,7 @@ begin
     end if;
     v_any_locked := true;
     if v_has_fix then
-      v_d := private.haversine_m(new.punch_lat, new.punch_lng, h.latitude, h.longitude);
+      v_d := private.haversine_m(v_lat, v_lng, h.latitude, h.longitude);
       v_inside := v_d <= h.radius_m + least(new.accuracy_m, h.radius_m::double precision);
       if v_best_site is null
          or (v_inside and not v_best_inside)
