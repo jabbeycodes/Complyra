@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import {
-  RIGHTS_PACKET_ACKNOWLEDGEMENTS,
+  rightsPacketAcknowledgementsFor,
   addOneYear,
   type RightsPacket,
 } from '../data/rightsPackets';
@@ -9,6 +9,7 @@ import {
   PacketLayout,
   type PacketBrand,
 } from '../../supabase/functions/_shared/packetLayout';
+import { agencyDay } from '../data/agencyDay';
 
 /**
  * The Rights packet document — the printable version of the chart record,
@@ -51,7 +52,7 @@ export function buildRightsPacketPdf(
     ['Printed name of Individual', individualName],
   ]);
 
-  RIGHTS_PACKET_ACKNOWLEDGEMENTS.forEach((item, index) => {
+  rightsPacketAcknowledgementsFor(packet.copyVersion).forEach((item, index) => {
     layout.sectionHeading(`${index + 1}. ${item.heading}`);
     layout.body(item.text);
   });
@@ -70,7 +71,7 @@ export function buildRightsPacketPdf(
       `Packet date ${packet.packetOn} · Annual renewal due ${addOneYear(packet.packetOn)}`,
     );
     layout.body(
-      `Status: ${packet.status === 'filed' ? 'Signed paper copy filed' : 'Signed'} (recorded ${packet.signedAt?.slice(0, 10) ?? ''}).`,
+      `Status: ${packet.status === 'filed' ? 'Signed paper copy filed' : 'Signed'} (recorded ${packet.signedAt ? agencyDay(packet.signedAt) : ''}).`,
     );
   } else {
     layout.body('Status: Awaiting signature.');

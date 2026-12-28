@@ -330,3 +330,49 @@
 .dash .house-compliance .status-mix-legend {
   flex: 1 1 190px;
 }
+
+/* T561: unpublished-week alert. Plain words, one action, status said in
+   words and an icon (never colour alone). Large type for older eyes. */
+.unpublished-week-alert {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin: 0 0 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--color-status-due);
+  border-radius: 8px;
+  background: var(--color-status-due-bg);
+  color: var(--color-h-4a4036);
+}
+.unpublished-week-icon {
+  flex: none;
+  color: var(--color-status-due);
+  margin-top: 2px;
+}
+.unpublished-week-body {
+  min-width: 0;
+}
+.unpublished-week-body h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-h-5f5145);
+}
+.unpublished-week-body p,
+.unpublished-week-body li {
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.unpublished-week-body .unpublished-week-range {
+  margin: 2px 0 8px;
+  font-size: 14px;
+}
+.unpublished-week-body ul {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+.unpublished-week-body .button {
+  margin-top: 10px;
+  min-height: 44px;
+}

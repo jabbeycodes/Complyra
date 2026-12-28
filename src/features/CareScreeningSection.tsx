@@ -1,3 +1,6 @@
+import { plainText } from "../data/plainText";
+import { agencyDay } from "../data/agencyDay";
+import { everyStaff } from "../data/staffDeactivation";
 import { useCallback, useEffect, useState } from 'react';
 import { useData } from '../data/DataProvider';
 import { canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, overdueCare, screeningStatus, type CareScreeningData, type CareDraft, type CareAction, type Screening, type ScreeningDraft } from '../data/careScreening';
@@ -59,9 +62,12 @@ const blankItem = () => ({
   review_on: ''
 });
 export default function CareScreeningSection({
-  individualId
+  individualId,
+  pcspOnFile = false
 }: {
   individualId: string;
+  /** T665: the chart has a current PCSP, so "no nursing care plan" never reads as "no plan". */
+  pcspOnFile?: boolean;
 }) {
   const {
     session,
@@ -82,12 +88,12 @@ export default function CareScreeningSection({
   const manage = canManageCare(session.roleKey);
   const active = data.plans.find(p => p.status === 'active');
   const hasDraft = data.plans.some(p => p.status === 'draft');
-  const names = (id: string) => session.userId === id ? session.fullName : workspace?.staff.find(s => s.id === id)?.name ?? 'Staff member';
+  const names = (id: string) => session.userId === id ? plainText(session.fullName) : everyStaff(workspace).find(s => s.id === id)?.name ?? 'Staff member';
   return <section className="chart-widget care-records" id="chart-care-plans" aria-label="Care plans and health screenings">
-    <h2>Care plans</h2>
+    <h2>Nursing care plans</h2>
     {error && <p className="form-error" role="alert">{error}</p>}
     {busy && <p role="status">Saving care record…</p>}
-    {!active && <p>No active care plan.</p>}
+    {!active && <p>No nursing care plan yet.{pcspOnFile ? ' The PCSP is on file, under “Care plan document”.' : ''}</p>}
     {manage && !hasDraft && !draft && <button className="button" onClick={() => {
       setPrevious(active?.id);
       setDraft(active ? {
@@ -147,7 +153,7 @@ export default function CareScreeningSection({
     {data.plans.filter(p => ['active', 'draft'].includes(p.status)).map(plan => <article className="care-record" key={plan.id}>
       <h3>{plan.title} — {plan.status}</h3>{overdueCare(plan) && <strong>Review overdue</strong>}
       {plan.items.map((item, index) => <div key={index}><h4>{item.need}</h4><p><strong>Goal:</strong> {item.goal}</p><p><strong>Interventions:</strong> {item.interventions}</p><p><strong>Responsible roles:</strong> {item.roles.map(r => roleLabel(r)).join(', ')}</p><p><strong>Review date:</strong> {item.review_on}</p></div>)}
-      {plan.approved_at && <p>Approved {plan.approved_at.slice(0, 10)} by {names(plan.approved_by!)}.</p>}
+      {plan.approved_at && <p>Approved {agencyDay(plan.approved_at)} by {names(plan.approved_by!)}.</p>}
       <div className="chart-actions">
         {plan.status === 'draft' && canApproveCare(session.roleKey) && <button className="button primary" disabled={busy} onClick={() => void save({
           action: 'approve',

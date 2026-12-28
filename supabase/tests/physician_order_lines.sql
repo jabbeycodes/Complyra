@@ -61,9 +61,13 @@ select is((select count(*)::int from individual_physician_orders where individua
 select lives_ok($$select activate_trackable_item('a6000000-0000-0000-0000-0000000000a4')$$,'Diet order activates');
 select is((select profile->>'specializedDiet' from individual_profiles where individual_id='e0000000-0000-0000-0000-0000000000a1'),'Meals crushed, mixed with applesauce or pudding','Diet order fills the profile diet field');
 
--- isp_goal -> draft ISP program
+-- isp_goal -> a task set in the upload's DRAFT ISP Data configuration
+-- (ISP workflow P1: one configuration per upload, not one program per goal).
 select lives_ok($$select activate_trackable_item('a6000000-0000-0000-0000-0000000000a5')$$,'ISP goal activates');
-select is((select status || '/' || schedule || '/' || plan_year from isp_programs where individual_id='e0000000-0000-0000-0000-0000000000a1' and name='Walk with support'),'draft/per_day/2026','Goal becomes a draft daily ISP program for the plan year');
+select is((select p.status || '/' || p.plan_year || '/' || t.frequency || '/' || t.group_title
+           from isp_programs p join isp_program_tasks t on t.program_id = p.id
+           where p.source_upload_id='a4000000-0000-0000-0000-0000000000a1' and t.source_item_id='a6000000-0000-0000-0000-0000000000a5'),
+  'draft/2026/daily/Walk with support','Goal becomes a daily task set in the draft ISP data for the plan year');
 
 -- Approving a signed annual order advances the renewal; unsigned does not.
 select lives_ok($$select approve_extraction('a4000000-0000-0000-0000-0000000000a2')$$,'Signed annual order approves');

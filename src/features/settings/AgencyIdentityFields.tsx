@@ -1,32 +1,54 @@
 import { useEffect, useId, useState } from "react";
 import { useData } from "../../data/DataProvider";
-import { agencyIdentityFields, normalizeAgencyIdentity, type AgencyIdentity } from "../../data/agencyIdentity";
+import { DEFAULT_APPOINTMENT_TIMEZONE } from "../../data/appointments";
+import { AGENCY_TIMEZONES, agencyIdentityFields, normalizeAgencyIdentity, type AgencyIdentity } from "../../data/agencyIdentity";
 
-export function AgencyIdentityFields({ value, onChange }: {
+/** T648: what each detail is for, so nobody has to guess what to type. */
+const HELP: Partial<Record<keyof AgencyIdentity, string>> = {
+  providerType: "For example: residential, day program or in-home support.",
+  licenseNumber: "Leave this blank if you do not have it yet.",
+  timezone: "Central time is used unless you choose another. Event report due times and dispute dates follow it. Shifts and doses stay on Central time.",
+};
+
+export function AgencyIdentityFields({ value, onChange, omit = [] }: {
   value: AgencyIdentity;
   onChange: (value: AgencyIdentity) => void;
+  /** Fields the screen already asks for elsewhere. */
+  omit?: readonly (keyof AgencyIdentity)[];
 }) {
-  const timezoneHelpId = useId();
+  const helpId = useId();
   return (
     <div className="form-two">
-      {agencyIdentityFields.map(({ key, label, type }) => (
-        <label className="form-label" key={key}>
-          {label}
-          <input
-            type={type}
-            value={value[key]}
-            maxLength={240}
-            placeholder={key === "timezone" ? "e.g. America/Chicago" : undefined}
-            aria-describedby={key === "timezone" ? timezoneHelpId : undefined}
-            onChange={(event) => onChange({ ...value, [key]: event.target.value })}
-          />
-          {key === "timezone" && (
-            <span className="form-help" id={timezoneHelpId}>
-              Used on documents. Reminders still run on Central time.
-            </span>
-          )}
-        </label>
-      ))}
+      {agencyIdentityFields.filter(({ key }) => !omit.includes(key)).map(({ key, label, type }) => {
+        const describedBy = HELP[key] ? `${helpId}-${key}` : undefined;
+        const change = (next: string) => onChange({ ...value, [key]: next });
+        return (
+          <label className="form-label" key={key}>
+            {label}
+            {key === "timezone" ? (
+              // None set is Central everywhere (agencyClock.ts), so Central is what shows.
+              <select value={value.timezone || DEFAULT_APPOINTMENT_TIMEZONE} aria-describedby={describedBy} onChange={(event) => change(event.target.value)}>
+                {/* A zone saved before this was a list stays as it was typed. */}
+                {value.timezone && !AGENCY_TIMEZONES.some((zone) => zone.value === value.timezone) && (
+                  <option value={value.timezone}>{value.timezone}</option>
+                )}
+                {AGENCY_TIMEZONES.map((zone) => (
+                  <option key={zone.value} value={zone.value}>{zone.label}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type={type}
+                value={value[key]}
+                maxLength={240}
+                aria-describedby={describedBy}
+                onChange={(event) => change(event.target.value)}
+              />
+            )}
+            {HELP[key] && <span className="form-help" id={describedBy}>{HELP[key]}</span>}
+          </label>
+        );
+      })}
     </div>
   );
 }

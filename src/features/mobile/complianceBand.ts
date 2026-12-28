@@ -14,6 +14,7 @@
  * sites". The phone and the desktop therefore read the same numbers
  * from the same derivations and cannot disagree.
  */
+import { METER_COLORS } from "../../components/meterTones";
 import { sitesVisibleTo, type StaffSiteRef } from "../../data/dashboard";
 import type { SessionUser } from "../../data/types";
 import { statusMix, type Requirement } from "../../domain";
@@ -117,11 +118,11 @@ const HOUSE_SLICE_DEFS: {
   label: string;
   color: string;
 }[] = [
-  { key: "compliant", label: "Compliant", color: "#4d6b42" },
-  { key: "dueSoon", label: "Due soon", color: "#c49c60" },
-  { key: "overdue", label: "Overdue or expired", color: "#b56a4e" },
-  { key: "review", label: "Pending review", color: "#6f815c" },
-  { key: "upcoming", label: "Upcoming", color: "#8b5e3c" },
+  { key: "compliant", label: "Compliant", color: METER_COLORS.good },
+  { key: "review", label: "Pending review", color: METER_COLORS.review },
+  { key: "dueSoon", label: "Due soon", color: METER_COLORS.due },
+  { key: "overdue", label: "Overdue or expired", color: METER_COLORS.missing },
+  { key: "upcoming", label: "Upcoming", color: METER_COLORS.later },
 ];
 
 export function houseSlices(row: HouseComplianceRow): HouseSlice[] {
@@ -143,5 +144,6 @@ export function houseSliceTotal(slices: HouseSlice[]): number {
  * ring that would claim a score out of nothing.
  */
 export function houseHasDonut(row: HouseComplianceRow): boolean {
-  return row.total + row.review > 0;
+  // `total` already counts pending-review items (one pool, Phase 7).
+  return row.total > 0;
 }

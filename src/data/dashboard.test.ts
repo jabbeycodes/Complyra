@@ -238,10 +238,10 @@ test("Pass 3: LocalApi workspace carries the viewer's active assignment site ids
   });
   const dspWorkspace = await client.loadWorkspace(dsp);
   // Demo parity: Evergreen DSPs are assigned to every Individual at their
-  // home (Cedar House), so their assignmentSiteIds equal their home site —
-  // site lists render exactly as before this plumbing existed.
-  const cedar = dspWorkspace.sites.find((site) => site.name === "Cedar House")!;
-  assert.deepEqual(dspWorkspace.assignmentSiteIds, [cedar.id]);
+  // home (Cedar House). D68 retest: person-level rows never add a house, so
+  // assignmentSiteIds is empty — Cedar House still shows through the
+  // membership home, so site lists render exactly as before.
+  assert.deepEqual(dspWorkspace.assignmentSiteIds, []);
   assert.deepEqual(
     sitesVisibleTo(dsp, dspWorkspace.sites, dspWorkspace.staff, dspWorkspace.assignmentSiteIds).map((site) => site.name),
     ["Cedar House"],
@@ -259,7 +259,7 @@ test("Pass 3: LocalApi workspace carries the viewer's active assignment site ids
   );
 });
 
-test("Pass 3: a nurse assigned at a second site (via an Individual) gets both assignment site ids; an ended assignment does not count", async () => {
+test("Pass 3 / D68 retest: a nurse assigned one Individual at a second site gets that person only; a house assignment adds the house; an ended assignment does not count", async () => {
   const store = new MemoryStore(structuredClone(createEvergreenSeed()));
   const client = new LocalApi(store);
   const nurseProfile = store.db.profiles.find((p) => p.username === DEMO_NURSE_USERNAME)!;
@@ -283,7 +283,9 @@ test("Pass 3: a nurse assigned at a second site (via an Individual) gets both as
     password: DEMO_PASSWORD,
   });
   let workspace = await client.loadWorkspace(nurse);
-  assert.deepEqual(workspace.assignmentSiteIds, [homeSiteId]);
+  // The seed's nurse rows are person-level (D68 retest: they add no house;
+  // the home house shows through the membership).
+  assert.deepEqual(workspace.assignmentSiteIds, []);
   // Active Individual assignment at the other site: its site joins the list.
   store.db.assignments.push({
     id: "test-assignment-active",
@@ -295,10 +297,29 @@ test("Pass 3: a nurse assigned at a second site (via an Individual) gets both as
     endsOn: null,
   });
   workspace = await client.loadWorkspace(nurse);
-  assert.deepEqual(
-    [...workspace.assignmentSiteIds].sort(),
-    [homeSiteId, otherSite.id].sort(),
-  );
+  // D68 retest: an Individual (person-level) assignment opens that one
+  // person — never their house, never a housemate.
+  assert.deepEqual(workspace.assignmentSiteIds, []);
+  assert.ok(!sitesVisibleTo(nurse, workspace.sites, workspace.staff, workspace.assignmentSiteIds)
+    .some((site) => site.id === otherSite.id), "the person's house is not in the site list");
+  assert.ok(!workspace.sites.some((site) => site.id === otherSite.id), "the person's house is not a workspace site");
+  const atOther = workspace.individuals.filter((row) => row.siteId === otherSite.id);
+  assert.deepEqual(atOther.map((row) => row.id), [otherPerson.id], "exactly the assigned person at that house");
+  assert.equal(atOther[0].site, otherSite.name, "the person is labelled with their house, not Unknown site");
+  // A HOUSE assignment there adds the house.
+  store.db.assignments.push({
+    id: "test-assignment-house",
+    agencyId: nurseMembership.agencyId,
+    userId: nurseProfile.id,
+    individualId: null,
+    siteId: otherSite.id,
+    startsOn: "2026-01-01",
+    endsOn: null,
+  });
+  workspace = await client.loadWorkspace(nurse);
+  assert.deepEqual(workspace.assignmentSiteIds, [otherSite.id]);
+  assert.ok(workspace.sites.some((site) => site.id === otherSite.id), "the house is now a workspace site");
+  assert.ok(homeSiteId, "the nurse keeps a membership home");
 });
 
 test("a nurse or house manager with no home site is NOT agency-wide", () => {
