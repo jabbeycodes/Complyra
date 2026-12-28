@@ -8110,6 +8110,25 @@ html:has(> body.nav-open) {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  max-width: 100%;
+}
+/* A reset link ends in a 64-character code with nowhere to break, so it ran
+   past the dialog's edge and was cut off. Wrap it; what is seen is what works. */
+.onetime-secret-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+.onetime-copy-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+.onetime-copy-status svg {
+  flex: none;
+  margin-top: 2px;
 }
 .onetime-secret-mask {
   letter-spacing: 2px;
@@ -8124,6 +8143,8 @@ html:has(> body.nav-open) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
 }
 
 /* ---------- Interactive demo ---------- */
