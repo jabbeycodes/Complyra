@@ -98,4 +98,79 @@ describe("session-ended note through the real DataProvider", () => {
     await act(async () => ctx!.signOut());
     assert.equal(takeSessionEnded(), false);
   });
+
+  test("a save that finishes after sign-out does not bring the session back", async () => {
+    const proto = (await import("./localApi")).LocalApi.prototype;
+    const original = proto.getSession;
+    let finish!: () => void;
+    const serverStillBusy = new Promise<void>((resolve) => { finish = resolve; });
+    const endNow = proto.signOut;
+    proto.signOut = async () => { await serverStillBusy; };
+    // Until the server finishes, the client would still hand back the session.
+    proto.getSession = async () => ({ userId: "u1", agencyId: "a1", mustChangePassword: true }) as never;
+    try {
+      let signOut!: Promise<void>;
+      await act(async () => { signOut = ctx!.signOut(); });
+      await act(async () => ctx!.refresh());
+      const afterLateSave = ctx!.session;
+      await act(async () => { finish(); await signOut; });
+      assert.equal(afterLateSave, null);
+    } finally {
+      proto.getSession = original;
+      proto.signOut = endNow;
+    }
+  });
+
+  test("a sign-out that could not finish says so, with the records already gone", async () => {
+    const proto = (await import("./localApi")).LocalApi.prototype;
+    const original = proto.signOut;
+    proto.signOut = async () => { throw new Error("Could not complete sign-out."); };
+    try {
+      await act(async () => ctx!.signOut());
+      assert.equal(ctx!.error, "Could not complete sign-out.");
+      assert.equal(ctx!.session, null);
+      assert.equal(ctx!.workspace, null);
+    } finally {
+      proto.signOut = original;
+    }
+  });
+
+  test("the phone app does not reopen a family view left past the idle limit", async () => {
+    const proto = (await import("./localApi")).LocalApi.prototype;
+    const { DataContext, DataProvider } = await import("./DataProvider");
+    const { createRoot } = await import("react-dom/client");
+    const g = globalThis as { Capacitor?: unknown };
+    const original = { getViewerHome: proto.getViewerHome, signOut: proto.signOut };
+    const home = { people: [] };
+    let signOuts = 0;
+    let viewer: unknown;
+    proto.getViewerHome = async () => home as never;
+    proto.signOut = async () => { signOuts += 1; };
+    g.Capacitor = { isNativePlatform: () => true };
+    const ViewerProbe = () => {
+      viewer = useContext(DataContext)?.viewer;
+      return null;
+    };
+    const open = async () => {
+      const appRoot = createRoot(dom.window.document.createElement("div"));
+      await act(async () => {
+        appRoot.render(React.createElement(DataProvider, null, React.createElement(ViewerProbe)));
+      });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      const seen = viewer;
+      await act(async () => appRoot.unmount());
+      return seen;
+    };
+    try {
+      dom.window.localStorage.setItem("complyrer.lastActivity", String(Date.now() - 31 * 60_000));
+      assert.equal(await open(), null);
+      assert.equal(signOuts, 1);
+      dom.window.localStorage.setItem("complyrer.lastActivity", String(Date.now() - 60_000));
+      assert.deepEqual(await open(), home);
+      assert.equal(signOuts, 1);
+    } finally {
+      delete g.Capacitor;
+      Object.assign(proto, original);
+    }
+  });
 });

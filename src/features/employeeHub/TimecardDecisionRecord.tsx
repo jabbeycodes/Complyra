@@ -12,6 +12,7 @@
  * since approval" state with what changed. The changed hours count as
  * approved only after re-submission and re-approval.
  */
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
 import type { HrTimecardApproval, HrTimecardEvent, TimecardSummary } from "../../data/hr";
 
 const EVENT_LABEL: Record<HrTimecardEvent["event"], string> = {
@@ -25,10 +26,7 @@ const EVENT_LABEL: Record<HrTimecardEvent["event"], string> = {
 };
 
 export function fmtDecisionTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `${formatAgencyDate(iso)} · ${formatAgencyTime(iso)}`;
 }
 
 export function fmtApprovedHours(minutes: number): string {

@@ -20,7 +20,7 @@ export default function LoginScreen({
 }: {
   prefill?: CreateAgencyResult | null;
 }) {
-  const { signIn, api } = useData();
+  const { signIn, api, error: sessionError } = useData();
   const [agencyCode, setAgencyCode] = useState(() => prefill?.agencyCode ?? rememberedProviderCode());
   const [username, setUsername] = useState(prefill?.username ?? "");
   const [password, setPassword] = useState("");
@@ -130,10 +130,10 @@ export default function LoginScreen({
                 required
               />
             )}
-            {error && (
+            {(error || sessionError) && (
               <p className="inline-error login-error" role="alert">
                 <CircleAlert size={20} strokeWidth={2} aria-hidden="true" />
-                <span>{error}</span>
+                <span>{error || sessionError}</span>
               </p>
             )}
             <button className="button primary full login-submit" type="submit" disabled={busy}>

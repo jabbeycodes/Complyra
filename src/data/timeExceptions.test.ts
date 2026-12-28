@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { SHIFT_MATCH_LEAD_MINUTES, SHIFT_MATCH_TAIL_MINUTES } from "./hr";
 import type { HrMissedPunchReport, HrPunch, HrShift } from "./hr";
 import {
   CRITICAL_KINDS,
@@ -123,6 +124,37 @@ describe("deriveTimeExceptions — the shared fixture", () => {
     const over = rows.find((r) => r.kind === "over_schedule")!;
     assert.equal(over.workedMinutes, 540);
     assert.equal(over.scheduledMinutes, 480);
+  });
+
+  it("early clock-ins match the person's nearest published shift (the database suite's section H)", () => {
+    const s = (id: string, startsAt: string, endsAt: string, extra: Partial<HrShift> = {}): HrShift => ({ ...shift, id, startsAt, endsAt, ...extra });
+    const day = (date: string, times: [HrPunch["kind"], string][], shifts: HrShift[], nowIso = NOW) =>
+      deriveTimeExceptions({
+        punches: times.map(([kind, at], i) => punch(`e${i}`, "dsp-b", HOME_B, kind, `${date}T${at}Z`)),
+        shifts, reports: [], nowIso, from: date, to: date,
+      });
+    const own = (date: string) => s("own", `${date}T14:00:00Z`, `${date}T22:00:00Z`);
+
+    // Two minutes early, never closed: due 15 minutes after the shift, not 16 hours after the clock-in.
+    const open = (now: string) => day("2026-11-17", [["in", "13:58:00"]], [own("2026-11-17")], `2026-11-17T${now}Z`);
+    assert.equal(open("22:14:00").length, 0);
+    assert.deepEqual(open("22:16:00").map((r) => [r.kind, r.shiftEndsAt]), [["missed_out", "2026-11-17T22:00:00Z"]]);
+
+    // Early for the second of two back-to-back shifts: not late for the first.
+    const first = s("first", "2026-11-20T06:00:00Z", "2026-11-20T14:00:00Z");
+    assert.deepEqual(day("2026-11-20", [["in", "13:58:00"], ["out", "22:00:00"]], [first, own("2026-11-20")]), []);
+
+    // Closed before the shift began: not an early clock-out from it.
+    assert.deepEqual(day("2026-11-23", [["in", "12:00:00"], ["out", "13:00:00"]], [own("2026-11-23")]), []);
+
+    // An unassigned shift is never matched before it starts.
+    const unassigned = { ...own("2026-11-26"), staffId: null };
+    assert.deepEqual(day("2026-11-26", [["in", "13:00:00"], ["out", "15:00:00"]], [unassigned]), []);
+
+    // Four hours before the start matches; a minute more does not.
+    const long = (at: string) => day("2026-11-29", [["in", at], ["out", "22:00:00"]], [own("2026-11-29")]).map((r) => r.kind);
+    assert.deepEqual(long("10:00:00"), ["over_schedule"]);
+    assert.deepEqual(long("09:59:00"), []);
   });
 
   it("D71: location flags become non-critical location exceptions, never blocking approval", () => {
@@ -305,6 +337,9 @@ describe("rules both stores and the database share", () => {
       assert.ok(sql.includes(`'${prefix}'`), `${prefix} key in SQL`);
     }
     assert.ok(sql.includes("interval '15 minutes'") && sql.includes("interval '16 hours'") && sql.includes("interval '60 minutes'"));
+    const match = readFileSync(new URL("../../supabase/migrations/20261228180000_early_clock_in_shift_match.sql", import.meta.url), "utf8");
+    assert.ok(match.includes(`hs.starts_at - interval '${SHIFT_MATCH_LEAD_MINUTES / 60} hours'`), "early reach");
+    assert.ok(match.includes(`hs.ends_at + interval '${SHIFT_MATCH_TAIL_MINUTES} minutes'`), "reach after the end");
     assert.ok(sql.includes("'timecard.exception_override'") && sql.includes("'timeclock.exception_acknowledged'"));
     assert.ok(sql.includes("'timeclock.manage_exceptions'])"), "the grant path carries the key");
   });

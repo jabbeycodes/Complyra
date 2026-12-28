@@ -13,6 +13,7 @@
  * and the field is cleared the moment it is sent. Every change is written to
  * Activity by the server. A number locked after 5 wrong tries can be cleared.
  */
+import { formatAgencyTime } from "../../data/agencyTime";
 import { useEffect, useState } from "react";
 import { Check, KeyRound, Unlock } from "lucide-react";
 import type { ClockSignInStatus } from "../../data/hr";
@@ -37,8 +38,7 @@ function sourceLabel(source: ClockSignInStatus["last4Source"]): string {
 }
 
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 export function ClockSignInCard({

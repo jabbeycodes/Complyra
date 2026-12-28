@@ -287,6 +287,11 @@ function zonedDayMinutes(when: Date, timeZone: string): { date: string; minutes:
 /**
  * Wall-clock instant in a named zone, as UTC milliseconds.
  * Minutes may pass midnight (an overnight block ends the next morning).
+ *
+ * The offset is read twice. Read once, at the wall time taken as UTC, it is
+ * the wrong side of a clock change for a few hours after it: a 6:00 AM shift
+ * on the November change was saved as 5:00 AM. A time the March change skips
+ * (2:30 AM) stays an hour later, as Postgres reads it.
  */
 export function zonedWallTimeMs(isoDate: string, minutesOfDay: number, timeZone: string): number {
   const extraDays = Math.floor(minutesOfDay / 1440);
@@ -299,7 +304,7 @@ export function zonedWallTimeMs(isoDate: string, minutesOfDay: number, timeZone:
     Math.floor(minuteOfDay / 60),
     minuteOfDay % 60,
   );
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const format = new Intl.DateTimeFormat("en-US", {
     timeZone,
     hourCycle: "h23",
     year: "numeric",
@@ -308,12 +313,18 @@ export function zonedWallTimeMs(isoDate: string, minutesOfDay: number, timeZone:
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-  }).formatToParts(new Date(utcGuess));
-  const read = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
-  let hour = read("hour");
-  if (hour === 24) hour = 0;
-  const shown = Date.UTC(read("year"), read("month") - 1, read("day"), hour, read("minute"), read("second"));
-  return utcGuess - (shown - utcGuess);
+  });
+  const offsetAt = (ms: number) => {
+    const parts = format.formatToParts(new Date(ms));
+    const read = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+    let hour = read("hour");
+    if (hour === 24) hour = 0;
+    return Date.UTC(read("year"), read("month") - 1, read("day"), hour, read("minute"), read("second")) - ms;
+  };
+  const first = utcGuess - offsetAt(utcGuess);
+  const offset = offsetAt(first);
+  const second = utcGuess - offset;
+  return offsetAt(second) === offset ? second : first;
 }
 
 /** True until this person's shift has ended plus the note grace. */

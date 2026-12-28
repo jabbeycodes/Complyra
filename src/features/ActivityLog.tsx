@@ -18,6 +18,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, CircleAlert, FileText } from "lucide-react";
 import type { Activity } from "../domain";
+import { formatAgencyDateTime } from "../data/agencyTime";
 import { Empty } from "../components";
 
 export const ACTIVITY_SEARCH_MIN = 2;
@@ -183,14 +184,8 @@ export function ActivityLog({
               <h3>{a.text}</h3>
               <p>{a.detail}</p>
             </div>
-            <time>
-              {new Date(a.time).toLocaleString("en-US", {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-            </time>
+            {/* The clock the detail text is written in, so the two never disagree. */}
+            <time dateTime={a.time}>{formatAgencyDateTime(a.time)}</time>
           </div>
         ))}
       </section>

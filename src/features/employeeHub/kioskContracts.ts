@@ -40,6 +40,7 @@
  * `isKioskStoreAvailable(store)` first and render a setup note instead.
  */
 
+import { agencyDay } from "../../data/agencyDay";
 import type {
   HrKioskToken,
   HrMissedPunchReport,
@@ -142,11 +143,6 @@ const str = (v: unknown, fallback = ""): string =>
 const strOrNull = (v: unknown): string | null =>
   v == null ? null : String(v);
 
-/** YYYY-MM-DD of an ISO instant (or a date string passed through). */
-function dayOf(iso: string): string {
-  return iso.length >= 10 ? iso.slice(0, 10) : iso;
-}
-
 /** Worker 3's KioskToken shape, Worker 1's HrKioskToken shape, or raw rows. */
 function mapKioskToken(t: unknown): HrKioskToken {
   const r = t as AnyRecord;
@@ -182,7 +178,7 @@ function mapMissedReport(r0: unknown): HrMissedPunchReport {
     agencyId: str(r.agencyId ?? r.agency_id),
     staffId: str(r.staffId ?? r.staff_id),
     siteId: strOrNull(r.siteId ?? r.site_id),
-    workDate: str(r.workDate ?? r.work_date ?? (missedAt ? dayOf(missedAt) : "")),
+    workDate: str(r.workDate ?? r.work_date ?? (missedAt ? agencyDay(missedAt) : "")),
     claimedInAt:
       strOrNull(r.claimedInAt ?? r.claimed_in_at) ??
       (kind === "in" ? missedAt : null),

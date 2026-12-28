@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
 import { plainReads } from "./plainReads";
@@ -7,6 +7,9 @@ import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import { clearRememberedUnread } from "./bellMemory";
 import { clearAllMessageDrafts } from "./messageDrafts";
 import { clearAllPrintChoices } from "./printChoices";
+import { isNativeApp } from "../mobile/native";
+import { readLastActivity } from "../mobile/nativeShell";
+import { inactivityPhase } from "../security/inactivity";
 import type { LoginInput, SessionUser } from "./types";
 import { LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
 import type { ViewerHome } from "./familyAccess";
@@ -25,6 +28,8 @@ export interface DataContextValue {
   loadStalled: boolean;
   error: string;
   usingHostedBackend: boolean;
+  /** True when the session was saved from an earlier visit, not signed in just now. */
+  restored?: boolean;
   signIn: (input: LoginInput) => Promise<void>;
   changePassword: (currentPassword: string, nextPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -65,6 +70,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [loadStalled, setLoadStalled] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef(0);
+  const [restored, setRestored] = useState(true);
+  // Once a session has ended, a save that finishes late must not reload it
+  // while the server is still completing the sign-out.
+  const ended = useRef(false);
+  const pendingSignOut = useRef<Promise<void> | null>(null);
   // T525: the workspace currently on screen, so a failed reload after a save
   // keeps it instead of blanking the app (the caller shows the error).
   const workspaceRef = useRef<WorkspaceView | null>(null);
@@ -83,7 +93,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [loading, session, workspace, error]);
   useEffect(() => () => watchdog.current?.dispose(), []);
 
-  function clearSession() {
+  const clearSession = useCallback(() => {
+    ended.current = true;
     requestId.current++;
     // T596 follow-up: message drafts outlive a reload, never a session.
     clearAllMessageDrafts();
@@ -94,13 +105,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setWorkspace(null);
     setError("");
     setLoading(false);
-  }
+  }, []);
 
   // A deliberate sign-out (or deleting your own account) also ends the
   // session; only a session that ended on its own leaves the "your session
   // ended" note for the sign-in screen.
   const signingOut = useRef(false);
-  async function endOnPurpose(end: () => Promise<void>) {
+  const endOnPurpose = useCallback(async (end: () => Promise<void>) => {
     signingOut.current = true;
     clearSessionEnded();
     try {
@@ -110,23 +121,40 @@ export function DataProvider({ children }: { children: ReactNode }) {
         signingOut.current = false;
       }, 1000);
     }
-  }
+  }, []);
+  // Records leave the screen before the server call, and two sign-outs at once
+  // (the idle clock and the button) share one call.
+  const signOut = useCallback(() => {
+    if (pendingSignOut.current) return pendingSignOut.current;
+    clearSession();
+    const pending = endOnPurpose(() => api.signOut())
+      .catch((err) => setError(asErrorMessage(err, "Could not complete sign-out.")))
+      .finally(() => { pendingSignOut.current = null; });
+    pendingSignOut.current = pending;
+    return pending;
+  }, [api, clearSession, endOnPurpose]);
   useEffect(
     () =>
       api.watchSessionLoss?.(() => {
         if (!signingOut.current) markSessionEnded();
         clearSession();
       }),
-    [api],
+    [api, clearSession],
   );
 
   async function refresh(nextSession?: SessionUser | null) {
+    if (ended.current) return;
     const request = ++requestId.current;
     try {
       const active = nextSession === undefined ? await api.getSession() : nextSession;
       if (request !== requestId.current) return;
+      if (!active) {
+        clearSession();
+        return;
+      }
+      if (session?.userId !== active.userId || session?.agencyId !== active.agencyId) setWorkspace(null);
       setSession((previous) => stableSession(previous, active));
-      if (!active || active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
+      if (active.mustChangePassword || (!active.platformAdmin && active.agencyStatus !== "active")) {
         setWorkspace(null);
         return;
       }
@@ -155,6 +183,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const existing = await api.getSession();
         if (cancelled || request !== requestId.current) return;
         setSession(existing);
+        // The staff idle clock does not cover a family-access sign-in, so a stale
+        // one saved in the phone app ends here instead of reopening the record.
+        if (!existing && isNativeApp() && inactivityPhase(readLastActivity(), Date.now()) === "expired") {
+          await api.signOut();
+          return;
+        }
         if (!existing && typeof api.getViewerHome === "function") {
           const home = await api.getViewerHome();
           if (cancelled || request !== requestId.current) return;
@@ -193,7 +227,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         loadStalled,
         error,
         usingHostedBackend,
+        restored,
         signIn: async (input) => {
+          await pendingSignOut.current;
           const request = ++requestId.current;
           setError("");
           setWorkspace(null);
@@ -215,6 +251,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
             throw err;
           }
           if (request !== requestId.current) return;
+          ended.current = false;
+          setRestored(false);
           setSession(next);
           await refresh(next);
         },
@@ -231,11 +269,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           }
           await refresh(ready).catch(() => {});
         },
-        signOut: () =>
-          endOnPurpose(async () => {
-            clearSession();
-            await api.signOut();
-          }),
+        signOut,
         deleteAccount: () =>
           endOnPurpose(async () => {
             await api.deleteMyAccount();

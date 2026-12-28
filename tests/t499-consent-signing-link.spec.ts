@@ -174,3 +174,19 @@ test('in person: staff opens the link on their own signed-in device and hands it
     await expect(page.getByRole('heading', { name: /— filed$/ })).toBeVisible();
     await expectSigners(page);
 });
+
+test('the staff idle clock never takes over the signer page on a handed-over device', async ({ page }) => {
+    const { token } = await issueLink(page);
+    await page.evaluate(hash => { location.hash = hash; }, `#/consent-sign/${token}`);
+    await expect(signingHeading(page)).toBeVisible();
+    await fillSignature(page);
+
+    // Well past the agency's 30 minutes with nobody touching the device.
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.setFixedTime(new Date(now + 45 * 60_000));
+    await page.waitForTimeout(2_500); // The idle clock ticks every second.
+    await expect(page.getByRole('dialog', { name: 'You’ll be signed out soon' })).toHaveCount(0);
+    await expect(signingHeading(page)).toBeVisible();
+    await expect(page.getByLabel('Printed signer name', { exact: true })).toHaveValue(SIGNER);
+    await expect(page.getByLabel('Type your signature', { exact: true })).toHaveValue(SIGNER);
+});
