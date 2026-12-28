@@ -10,7 +10,7 @@
  * A date-only value, or a time written without a zone, is already the
  * agency's own day and comes back unchanged.
  */
-const AGENCY_TIME_ZONE = "America/Chicago";
+export const AGENCY_TIME_ZONE = "America/Chicago";
 const HAS_ZONE = /T.*(?:Z|[+-]\d{2}(?::?\d{2})?)$|\d{2}:\d{2}.*(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
 
 const dayFormat = new Intl.DateTimeFormat("en-CA", {
@@ -20,8 +20,13 @@ const dayFormat = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+/** True for a real instant: a time that carries Z or an offset. */
+export function isZonedInstant(value: string): boolean {
+  return HAS_ZONE.test(value);
+}
+
 export function agencyDay(value: string): string {
-  if (!HAS_ZONE.test(value)) return value.slice(0, 10);
+  if (!isZonedInstant(value)) return value.slice(0, 10);
   const at = new Date(value);
   return Number.isNaN(at.getTime()) ? value.slice(0, 10) : dayFormat.format(at);
 }

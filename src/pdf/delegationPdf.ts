@@ -1,3 +1,4 @@
+import { printedSignatureStamp } from "../data/agencyTime";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   blankDelegationForm,
@@ -26,14 +27,6 @@ function heading(doc: ReturnType<typeof startBrandedDoc>["doc"], y: number, text
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   return y + 16;
-}
-
-/** Format an ISO timestamp as "M/D/YY h:mm AM/PM" for signature lines. */
-function formatSignatureTimestamp(iso: string): string {
-  const d = new Date(iso);
-  const date = d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" });
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${date} ${time}`;
 }
 
 function fieldLine(
@@ -98,7 +91,7 @@ function rosterTable(
     const name = row.printName ? `${row.printName}${row.title ? ` — ${row.title}` : ""}` : "";
     // The time stays in the Training date column. Putting it inside the
     // signature made that cell two lines tall while the row stayed one line.
-    const signed = row.signedAt ? formatSignatureTimestamp(row.signedAt) : "";
+    const signed = row.signedAt ? printedSignatureStamp(row.signedAt) : "";
     const training = row.rescindedDate
       ? signed
         ? `${signed}\nEnded ${plainDates(row.rescindedDate)}`

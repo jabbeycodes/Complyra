@@ -475,11 +475,11 @@ export default function MobileConsents({
                     after {packet.outstandingAfterDays} days.
                   </small>
                   <small>
-                    Generated {packet.generatedAt?.slice(0, 10) ?? "—"}; sent{" "}
-                    {packet.sentAt?.slice(0, 10) ?? "—"}; opened{" "}
-                    {packet.openedAt?.slice(0, 10) ?? "—"}; signed{" "}
-                    {packet.signedAt?.slice(0, 10) ?? "—"}; filed{" "}
-                    {packet.filedAt?.slice(0, 10) ?? "—"}
+                    Generated {packet.generatedAt ? agencyDay(packet.generatedAt) : "—"}; sent{" "}
+                    {packet.sentAt ? agencyDay(packet.sentAt) : "—"}; opened{" "}
+                    {packet.openedAt ? agencyDay(packet.openedAt) : "—"}; signed{" "}
+                    {packet.signedAt ? agencyDay(packet.signedAt) : "—"}; filed{" "}
+                    {packet.filedAt ? agencyDay(packet.filedAt) : "—"}
                   </small>
                   {packet.signer && (
                     <PacketSigners snapshot={packet.snapshot} signer={packet.signer} />
