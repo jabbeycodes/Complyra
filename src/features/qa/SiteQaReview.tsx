@@ -130,12 +130,16 @@ export default function SiteQaReview({
       </div>
       {error && <p className="form-error">{error}</p>}
       {loading ? (
-        <Empty title="Loading QA reviews…" text="Fetching this site's reviews." />
+        <Empty loading title="Loading QA reviews…" text="Fetching this site's reviews." />
       ) : !audits || audits.length === 0 ? (
         <Empty
           mark="none"
           title="No QA reviews yet"
-          text="No QA reviews have been recorded for this home."
+          text={
+            canStartReview
+              ? "No QA reviews have been recorded for this home. Start review above opens the first one."
+              : "No QA reviews have been recorded for this home."
+          }
         />
       ) : (
         <div className="qa-list">

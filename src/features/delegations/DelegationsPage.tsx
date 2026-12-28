@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useEffect, useState } from "react";
 import { FileBadge2, Plus } from "lucide-react";
 import { Badge, Empty, formatDate, PageHeading } from "../../components";
@@ -174,7 +175,7 @@ function DelegationRow({
           <div className={review.overdue ? "delegation-warn" : "delegation-small"}>{review.label}</div>
         )}
       </td>
-      <td>{individualName}</td>
+      <td>{plainText(individualName)}</td>
       <td>
         <Badge status={delegationObligationLabel(item)} />
         <div className="delegation-small">

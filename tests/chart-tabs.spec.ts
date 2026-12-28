@@ -154,7 +154,8 @@ test.describe("chart tracker tabs — desktop", () => {
       "aria-labelledby",
       "health-track-tab-intake",
     );
-    await expect(panel.getByText("Meal or fluid")).toBeVisible();
+    // T493: cards now label every captured field too, so target the form field.
+    await expect(panel.getByLabel("Meal or fluid")).toBeVisible();
     // No residue of the previously open panel stacked underneath.
     await expect(panel.getByText("Treatment", { exact: true })).toHaveCount(0);
   });

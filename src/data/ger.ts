@@ -16,6 +16,8 @@
  * a text label, never by color alone.
  */
 
+import { agencyClockTime } from "./agencyClock";
+import { formatClock } from "./appointments";
 import { centralTodayIso } from "./menuRecords";
 import type { EventDeadlineRules, EventSeverityKey } from "./rules";
 import type { SessionUser } from "./types";
@@ -156,11 +158,54 @@ export function canResolveGerReport(roleKey: string | null | undefined): boolean
  * Who may open the Reporting tab and read reports: anyone who can work with
  * Individuals at a site, plus auditors — auditors see everything, read-only
  * (Joshua, 2026-09-19). HR is excluded (HR holds no clinical permissions).
+ * Opening the tab is not the same as reading everything in it — see
+ * canReadGerReport for the per-report read scope.
  */
 export function canViewGerReports(session: SessionUser | null): boolean {
   if (!session) return false;
   if (session.permissions["individuals.view"] !== true) return false;
   return session.roleKey !== "hr";
+}
+
+/**
+ * Roles that read every event report in their scope — the house-wide list
+ * and full records: house manager and above, nurses (they sit in the review
+ * chain and cover the agency's homes clinically), and auditors (read
+ * everything, read-only). This is the same set the Overview dashboard has
+ * always limited its event-report rows to (canSeeGerDashboardRows).
+ */
+export function canReadAllGerReports(session: SessionUser | null): boolean {
+  if (!session) return false;
+  if (session.platformAdmin) return true;
+  return (
+    session.roleKey === "house_manager" ||
+    session.roleKey === "program_manager" ||
+    session.roleKey === "administrator" ||
+    session.roleKey === "nurse" ||
+    session.roleKey === "auditor" ||
+    // An agency can grant review or follow-up to another role; nobody can
+    // review a report they cannot open.
+    (session.roleKey !== "hr" &&
+      (session.permissions["ger.review"] === true || session.permissions["ger.resolve"] === true))
+  );
+}
+
+/**
+ * Whether this session may read one report. Manager-level roles and
+ * auditors read in scope; everyone else — a DSP — is REPORTER-ONLY: they
+ * read the reports they authored (list and full record) and no one else's
+ * (fix-lane decision, 2026-12-06). Both API layers and the ger_reports
+ * SELECT policy enforce this same rule, so no surface — site Reporting
+ * tab, mobile log, or a direct database query — can hand a DSP a
+ * house-mate's report.
+ */
+export function canReadGerReport(
+  report: Pick<GerReport, "createdByUserId">,
+  session: SessionUser,
+): boolean {
+  return (
+    canReadAllGerReports(session) || report.createdByUserId === session.userId
+  );
 }
 
 // ───────────────────────────── Validation ─────────────────────────────
@@ -265,6 +310,49 @@ export function canDecideGerReport(
   return report.status === "submitted" && canReviewGerReport(session.roleKey);
 }
 
+/**
+ * Whoever reported an event cannot approve or close it, whatever their role.
+ * They can still take it back to correct it, and work the follow-up. The
+ * database refuses the same (private.ger_reports_separation_guard).
+ */
+export function isGerReporter(
+  report: Pick<GerReport, "createdByUserId">,
+  session: Pick<SessionUser, "userId">,
+): boolean {
+  return report.createdByUserId === session.userId;
+}
+
+export const GER_OWN_REPORT = {
+  approve: "You reported this event, so someone else has to approve it.",
+  close: "You reported this event, so someone else has to close it.",
+} as const;
+
+/** What a Critical report must say before it is approved. "None" is an answer. */
+export function gerMissingDetails(
+  report: Pick<GerReport, "severity" | "immediateActions" | "witnesses">,
+): string[] {
+  if (report.severity !== "Critical") return [];
+  return [
+    ...(report.immediateActions.trim() ? [] : ["immediate actions"]),
+    ...(report.witnesses.trim() ? [] : ["witnesses"]),
+  ];
+}
+
+/** Why this decision is refused, or null. */
+export function gerDecisionRefusal(
+  report: Pick<GerReport, "createdByUserId" | "severity" | "immediateActions" | "witnesses">,
+  session: Pick<SessionUser, "userId">,
+  decision: "approved" | "returned",
+  note: string,
+): string | null {
+  if (decision !== "approved") return null;
+  if (isGerReporter(report, session)) return GER_OWN_REPORT.approve;
+  const missing = gerMissingDetails(report);
+  return missing.length > 0 && !note.trim()
+    ? `This Critical report is incomplete: ${missing.join(" and ")} are missing. Return it, or say in the review note why it can be approved.`
+    : null;
+}
+
 function daysBetweenIso(fromIso: string, toIso: string): number {
   const start = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
   return Math.round((start(toIso) - start(fromIso)) / 86400000);
@@ -295,15 +383,14 @@ const GER_DEADLINE_LABELS: Record<GerDeadlineKind, string> = {
   close: "Closing",
 };
 
-/** "Dec 4, 8:40 AM", in the agencies' shared Central time. */
-export function formatGerDue(iso: string): string {
-  return new Date(iso).toLocaleString("en-US", {
-    timeZone: "America/Chicago",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+/** "Dec 4, 8:40 AM", on the agency's own clock; any zone but Central is named. */
+export function formatGerDue(iso: string, agencyTimezone?: string | null): string {
+  return agencyClockTime(iso, agencyTimezone);
+}
+
+/** "9:15 AM" for the stored "09:15", the way due times read. Anything else is shown as written. */
+export function gerEventTime(eventTime: string): string {
+  return /^\d{1,2}:\d{2}$/.test(eventTime) ? formatClock(eventTime) : eventTime;
 }
 
 /** The three clocks for a submitted report. Mirrors the database trigger. */
@@ -346,17 +433,34 @@ export const GER_DEADLINE_STATE: Record<GerDeadlineView["state"], string> = {
   overdue: "overdue",
 };
 
-/** " · Approval and closing overdue" for a list row, or nothing. */
+/** What is late: the clocks, or the follow-up date a manager picked. */
+export function gerOverdueKinds(
+  report: GerFollowUpFields,
+  now: Date = new Date(),
+): GerDeadlineKind[] {
+  const late = new Set(gerDeadlines(report, now).filter((d) => d.state === "overdue").map((d) => d.kind));
+  if (
+    (report.status === "submitted" || report.status === "approved") &&
+    report.resolutionStatus !== "resolved" &&
+    report.resolutionDueOn &&
+    report.resolutionDueOn < centralTodayIso(now)
+  ) late.add("followUp");
+  return (["approve", "followUp", "close"] as const).filter((kind) => late.has(kind));
+}
+
+/** "approval, closing" */
+export function gerDeadlineNames(kinds: readonly GerDeadlineKind[]): string {
+  return kinds.map((kind) => GER_DEADLINE_LABELS[kind]).join(", ").toLowerCase();
+}
+
+/** " · Overdue: approval, closing" for a list row, or nothing. */
 export function gerOverdueText(
-  report: Partial<GerClockFields>,
+  report: GerFollowUpFields,
   now: Date = new Date(),
   kinds: GerDeadlineKind[] = ["approve", "followUp", "close"],
 ): string {
-  const names = gerDeadlines(report, now)
-    .filter((d) => d.state === "overdue" && kinds.includes(d.kind))
-    .map((d) => d.label);
-  if (names.length === 0) return "";
-  return ` · Overdue: ${names.join(", ").toLowerCase()}`;
+  const late = gerOverdueKinds(report, now).filter((kind) => kinds.includes(kind));
+  return late.length === 0 ? "" : ` · Overdue: ${gerDeadlineNames(late)}`;
 }
 
 /** Display status for the follow-up lifecycle at `now`. */
@@ -385,16 +489,28 @@ export function gerNeedsFollowUp(
   return deriveGerResolutionDisplay(report, now) !== "resolved";
 }
 
-/** Unaddressed first, then overdue, then in progress; newest events first. */
-export function sortGerReports<T extends GerReport>(reports: T[]): T[] {
+/** One home's reports, or (T690) only one Individual's, in a range of event dates. */
+export interface GerReportFilter {
+  siteId: string;
+  /** Reports about this Individual, or that name them as also involved. */
+  individualId?: string;
+  /** YYYY-MM-DD, both ends included. */
+  from?: string;
+  to?: string;
+}
+
+/** Anything overdue first, then unaddressed, then in progress; newest events first. */
+export function sortGerReports<T extends GerReport>(reports: T[], now: Date = new Date()): T[] {
   const rank: Record<GerResolutionDisplay, number> = {
-    unaddressed: 0,
-    overdue: 1,
+    overdue: 0,
+    unaddressed: 1,
     in_progress: 2,
     resolved: 3,
   };
+  const rankOf = (report: T) =>
+    gerOverdueKinds(report, now).length > 0 ? 0 : rank[deriveGerResolutionDisplay(report, now)];
   return [...reports].sort((a, b) => {
-    const r = rank[deriveGerResolutionDisplay(a)] - rank[deriveGerResolutionDisplay(b)];
+    const r = rankOf(a) - rankOf(b);
     if (r !== 0) return r;
     return a.eventDate < b.eventDate ? 1 : a.eventDate > b.eventDate ? -1 : 0;
   });

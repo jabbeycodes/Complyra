@@ -198,3 +198,12 @@ test("the migration adds only the program manager to the three training read pol
   assert.equal(sql.match(/,program_manager\}/g)?.length, 3);
   assert.doesNotMatch(sql, /_write|_insert|_update|\bdsp\b(?! still)/);
 });
+
+test("D55/T404: the Training page never presents hours as a requirement", async () => {
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync(new URL("./StaffCompliancePage.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /training-hour minimum/i, "hours are a record, not a minimum to meet");
+  const notCleared = page.slice(page.indexOf("roster.notCleared.map"), page.lastIndexOf('aria-label="All staff training status"'));
+  assert.ok(notCleared.length > 100);
+  assert.doesNotMatch(notCleared, /hoursTotal|hoursWithHm/, "hours beside a not-cleared name read as the reason");
+});

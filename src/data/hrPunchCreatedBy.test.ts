@@ -8,13 +8,14 @@
  * worked while the row did not change, so the write's own response is never
  * the evidence.
  */
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   SupabaseHrStore,
   createHrStore,
   validateManagerPunch,
+  NO_BREAK_PUNCH_MESSAGE,
   type HrStore,
 } from "./hrStore";
 import { rollPayPeriodsForward, PAY_PERIOD_ROLL_MAX_DAYS } from "./hr";
@@ -91,9 +92,18 @@ function fakeDb(opts: { rpc?: (name: string, args: Row, rows: Row[]) => { data: 
   return { client, rows };
 }
 
-/** Central wall time today, as an ISO instant. */
-function todayAt(hour: number, minute = 0): string {
-  return new Date(zonedWallTimeMs(todayIso(), hour * 60 + minute, "America/Chicago")).toISOString();
+/**
+ * A fixed, past Central work day for punch fixtures. It used to be "today",
+ * and validateManagerPunch refuses a punch more than a minute in the future,
+ * so "today at 07:00 Central" (13:00 UTC) failed every run before 13:00 UTC.
+ * A fixed past day passes at any wall-clock time. Same day the hosted
+ * fixtures above use.
+ */
+const FIXTURE_DAY = "2026-12-04";
+
+/** Central wall time on FIXTURE_DAY, as an ISO instant. */
+function fixtureAt(hour: number, minute = 0): string {
+  return new Date(zonedWallTimeMs(FIXTURE_DAY, hour * 60 + minute, "America/Chicago")).toISOString();
 }
 
 describe("hosted clock in/out writes created_by (H-C1)", () => {
@@ -203,23 +213,33 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     assert.ok(stored.every((p) => p.createdBy === STAFF));
   });
 
-  test("a kiosk punch is created by the PIN-verified staff member, not the signed-in device user", async () => {
+  test("a kiosk punch is created by the verified staff member, not the signed-in device user", async () => {
     const seed = {
       rawToken: "hc1-token",
       siteId: "site-hc1",
       siteName: "Test Home",
       staffId: STAFF,
       displayName: "Test Staffer",
-      employeeIdNumber: "E0001",
-      pin: "1357",
+      employeeNumber: 1001,
+      ssnLast4: "1357",
     };
     const store = createHrStore({ agencyId: AGENCY, userId: MANAGER, kioskTestSeed: seed });
-    const punch = await store.submitKioskPunch(seed.rawToken, {
-      staffId: STAFF,
-      kind: "in",
-      punchedAt: todayAt(8),
-      offline: false,
-    });
+    // T262: sign in with employee number + last 4 at the punch time, then
+    // punch with that sign-in's clock pass.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse(fixtureAt(8)) });
+    let punch;
+    try {
+      const signedIn = await store.verifyKioskCredential(seed.rawToken, "1001", seed.ssnLast4);
+      punch = await store.submitKioskPunch(seed.rawToken, {
+        staffId: STAFF,
+        pass: String(signedIn.pass),
+        kind: "in",
+        punchedAt: fixtureAt(8),
+        offline: false,
+      });
+    } finally {
+      mock.timers.reset();
+    }
     const [stored] = (await store.listPunches(STAFF, "0000", "9999")).filter((p) => p.id === punch.id);
     assert.equal(stored.createdBy, STAFF);
   });
@@ -229,7 +249,7 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     const added = await store.addPunchForStaff({
       staffId: STAFF,
       kind: "out",
-      punchedAt: todayAt(7),
+      punchedAt: fixtureAt(7),
       reason: "Forgot to clock out",
     });
     const [stored] = (await store.listPunches(STAFF, "0000", "9999")).filter((p) => p.id === added.id);
@@ -246,21 +266,41 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     const added = await store.addPunchForStaff({
       staffId: STAFF,
       kind: "in",
-      punchedAt: todayAt(7),
+      punchedAt: fixtureAt(7),
       reason: "Kiosk was down",
     });
-    await store.editPunch(added.id, { kind: "in", punchedAt: todayAt(6, 45), reason: "Shift log says 6:45" });
+    await store.editPunch(added.id, { kind: "in", punchedAt: fixtureAt(6, 45), reason: "Shift log says 6:45" });
     const [stored] = (await store.listPunches(STAFF, "0000", "9999")).filter((p) => p.id === added.id);
-    assert.equal(Date.parse(stored.punchedAt), Date.parse(todayAt(6, 45)));
+    assert.equal(Date.parse(stored.punchedAt), Date.parse(fixtureAt(6, 45)));
     assert.equal(stored.editedBy, MANAGER);
     assert.ok(stored.editedAt);
     assert.equal(stored.createdBy, MANAGER);
   });
 
+  test("D59: a manager cannot add a break or turn a punch into one", async () => {
+    const store = createHrStore({ agencyId: AGENCY, userId: MANAGER });
+    await assert.rejects(
+      () => store.addPunchForStaff({ staffId: STAFF, kind: "break_in", punchedAt: fixtureAt(9), reason: "Lunch" }),
+      { message: NO_BREAK_PUNCH_MESSAGE },
+    );
+    const added = await store.addPunchForStaff({
+      staffId: STAFF,
+      kind: "in",
+      punchedAt: fixtureAt(7),
+      reason: "Kiosk was down",
+    });
+    await assert.rejects(
+      () => store.editPunch(added.id, { kind: "break_out", punchedAt: fixtureAt(7), reason: "Make it a break" }),
+      { message: NO_BREAK_PUNCH_MESSAGE },
+    );
+    const stored = await store.listPunches(STAFF, "0000", "9999");
+    assert.deepEqual(stored.map((p) => p.kind), ["in"], "no break punch was written");
+  });
+
   test("nobody adds or edits their own time", async () => {
     const store = createHrStore({ agencyId: AGENCY, userId: MANAGER });
     await assert.rejects(
-      () => store.addPunchForStaff({ staffId: MANAGER, kind: "in", punchedAt: todayAt(7), reason: "x" }),
+      () => store.addPunchForStaff({ staffId: MANAGER, kind: "in", punchedAt: fixtureAt(7), reason: "x" }),
       /your own time/,
     );
   });
@@ -271,8 +311,8 @@ describe("local store mirrors the database stamps (H-C1)", () => {
     const manager = createHrStore({ agencyId: AGENCY, userId: MANAGER });
     const report = await manager.reportMissedPunch({
       staffId: STAFF,
-      workDate: todayIso(),
-      claimedInAt: todayAt(6),
+      workDate: FIXTURE_DAY,
+      claimedInAt: fixtureAt(6),
       reason: "Kiosk was down",
     });
     await manager.decideMissedPunchReport(report.id, true);
@@ -355,5 +395,21 @@ describe("validateManagerPunch", () => {
       /future/,
     );
     assert.throws(() => validateManagerPunch({ ...ok, reason: "  " }), /Add a reason/);
+  });
+
+  test("D59: no new break punches; a historical break's time can be fixed with its kind unchanged", () => {
+    const ok = { kind: "in", punchedAt: "2026-12-04T14:00:00Z", reason: "Kiosk down" };
+    for (const kind of ["break_in", "break_out"]) {
+      assert.throws(() => validateManagerPunch({ ...ok, kind }), { message: NO_BREAK_PUNCH_MESSAGE },
+        `adding ${kind} is refused`);
+      assert.throws(() => validateManagerPunch({ ...ok, kind }, "in"), { message: NO_BREAK_PUNCH_MESSAGE },
+        `turning a clock-in into ${kind} is refused`);
+      assert.doesNotThrow(() => validateManagerPunch({ ...ok, kind }, kind),
+        `a historical ${kind} keeps its kind while its time is corrected`);
+    }
+    assert.throws(() => validateManagerPunch({ ...ok, kind: "break_out" }, "break_in"),
+      { message: NO_BREAK_PUNCH_MESSAGE }, "a break start cannot become a break end");
+    assert.doesNotThrow(() => validateManagerPunch({ ...ok, kind: "out" }, "break_in"),
+      "a historical break may be corrected into a clock-out");
   });
 });

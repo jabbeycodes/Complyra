@@ -38,6 +38,18 @@ const settingsMigration = readFileSync(
   "utf8",
 );
 
+/** D55: relabels the two training-hours rules as a reference figure. */
+const d55Migration = readFileSync(
+  join(migrationDir, "20261214120000_d55_training_hours_not_a_gate.sql"),
+  "utf8",
+);
+function d55Relabel(key: string): { label: string; help: string } | null {
+  const m = d55Migration.match(
+    new RegExp(`set label = '((?:[^']|'')*)',\\s*help = '((?:[^']|'')*)'\\s*where key = '${key.replace(/\./g, "\\.")}'`),
+  );
+  return m ? { label: m[1].replace(/''/g, "'"), help: m[2].replace(/''/g, "'") } : null;
+}
+
 interface SeedRow {
   key: string;
   category: string;
@@ -120,6 +132,8 @@ function row(partial: Partial<RuleValueRow> & Pick<RuleValueRow, "key" | "value"
 
 test("the TypeScript catalog matches the SQL seed", () => {
   const seeded = seedRows().map((row) => {
+    const relabel = d55Relabel(row.key);
+    if (relabel) return { ...row, ...relabel };
     if (row.key !== "documentation.note_grace_minutes") return row;
     const help = graceMigration.match(/help = '([^']*(?:''[^']*)*)'/)?.[1]?.replace(/''/g, "'");
     const next = settingsMigration.match(

@@ -19,9 +19,13 @@ import {
   canManageFamilyAccess,
   clockLabel,
   familyAccessStatus,
+  FAMILY_TOKEN_LENGTH,
+  RELATIONSHIP_KINDS,
+  familyActivationRoute,
   familyActivationToken,
   familyActivationUrl,
   mapViewerHome,
+  medicineTimesLabel,
   validateFamilyAccessGrant,
   type FamilyAccessGrant,
 } from "./familyAccess";
@@ -196,4 +200,65 @@ test("a house manager grants for a person at their home", async () => {
   await assert.rejects(() => api.grantFamilyAccess({
     individualId: person.id, personName: "The Person Again", relationshipKind: "self", username: "the.person.two",
   }), /already has their own access/);
+});
+
+// ── QA run 2 (2026-12-07) regressions ────────────────────────────────────
+
+test("every family-activate address reaches the family page; only a whole token is usable", () => {
+  const token = "c3".repeat(32);
+  assert.deepEqual(familyActivationRoute(`#/family-activate/${token}`), { token, complete: true });
+  const cut = familyActivationRoute(`#/family-activate/${token.slice(0, 53)}`);
+  assert.deepEqual(cut, { token: token.slice(0, 53), complete: false },
+    "a link cut to 53 characters is still a family link — it gets an explanation, not staff sign-in");
+  assert.equal(familyActivationToken(`#/family-activate/${token.slice(0, 53)}`), undefined);
+  assert.deepEqual(familyActivationRoute("#/family-activate/"), { token: "", complete: false });
+  assert.deepEqual(familyActivationRoute("#/family-activate"), { token: "", complete: false });
+  assert.equal(familyActivationRoute(`#/employee-activate/${token}`), undefined);
+  assert.equal(familyActivationRoute("#/individuals"), undefined);
+  assert.equal(FAMILY_TOKEN_LENGTH, 64);
+});
+
+test("medicine times read beside the frequency, in the page's clock style (F8-2)", () => {
+  assert.equal(medicineTimesLabel(["21:00", "08:00"]), "at 8:00 AM and 9:00 PM");
+  assert.equal(medicineTimesLabel(["08:00"]), "at 8:00 AM");
+  assert.equal(medicineTimesLabel(["08:00", "13:00", "21:00"]), "at 8:00 AM, 1:00 PM and 9:00 PM");
+  assert.equal(medicineTimesLabel([]), "");
+  const home = mapViewerHome({
+    profile: { fullName: "Test Person" },
+    medications: [{ name: "Medone", schedule: "Twice daily", times: ["08:00", "21:00", "junk", 7] }],
+  });
+  assert.deepEqual(home?.medications[0].times, ["08:00", "21:00"]);
+  const old = mapViewerHome({ profile: { fullName: "Test Person" }, medications: [{ name: "Medone" }] });
+  assert.deepEqual(old?.medications[0].times, [], "an older server without times still maps");
+});
+
+test("Sibling is a relationship kind", () => {
+  assert.ok((RELATIONSHIP_KINDS as readonly string[]).includes("sibling"));
+  assert.equal(validateFamilyAccessGrant({
+    individualId: "p", personName: "A Sibling", relationshipKind: "sibling", username: "a.sibling",
+  }), null);
+});
+
+test("demo store: New link issues a fresh 64-char token, logs it, and the old link dead-ends on open", async () => {
+  const { store, api } = setup();
+  const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const person = store.db.individuals.find((row) => row.agencyId === admin.agencyId)!;
+  const first = await api.grantFamilyAccess({
+    individualId: person.id, personName: "A Sibling", relationshipKind: "sibling", username: "a.sibling",
+  });
+  assert.equal(first.token.length, FAMILY_TOKEN_LENGTH, "token length at issuance");
+  assert.ok(store.db.audit.some((row) => row.action === "viewer.access_granted" && row.detail.includes("(sibling)")));
+  assert.equal(await api.checkDemoViewerLink(first.token), true, "a fresh link opens");
+  assert.equal(await api.checkDemoViewerLink(first.token.slice(0, 53)), false, "a cut-short link never opens");
+
+  const renewed = await api.renewFamilyAccessLink(first.relationshipId);
+  assert.match(renewed.token, /^[0-9a-f]{64}$/);
+  assert.notEqual(renewed.token, first.token);
+  assert.ok(store.db.audit.some((row) => row.action === "viewer.activation_renewed" && row.targetId === person.id
+    && row.actorId === admin.userId && row.detail.includes("A Sibling")), "New link writes an Activity log entry");
+  assert.equal(await api.checkDemoViewerLink(first.token), false, "the earlier link dead-ends on open");
+  assert.equal(await api.checkDemoViewerLink(renewed.token), true);
+
+  await api.activateDemoViewer(renewed.token, "a-long-family-password");
+  assert.equal(await api.checkDemoViewerLink(renewed.token), false, "a used link dead-ends on open (F8-3)");
 });

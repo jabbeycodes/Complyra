@@ -20,6 +20,9 @@ export const CHART_SECTION_IDS = {
   shiftNotes: "chart-shift-notes",
 } as const;
 
+/** T688: an appointment notice lands on the Health card's Appointments tab. */
+export const APPOINTMENTS_TAB_ID = "health-tab-appointments";
+
 export type ChartBoardAction = keyof typeof CHART_SECTION_IDS;
 
 export function chartSectionId(action: ChartBoardAction): string {

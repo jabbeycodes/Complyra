@@ -4,8 +4,9 @@
  *
  * Consumes Worker 1's `detectPunchExceptions` (kiosk-focused flags),
  * merges the legacy `detectExceptions` late/early/missed/overlap signals
- * (deduped — kiosk rows win), and shows Worker 1's `scoreTimecard` per
- * staff member plus `findAutoClockoutCandidates` for still-open clock-ins.
+ * (deduped — kiosk rows win), plus `findAutoClockoutCandidates` for
+ * still-open clock-ins. (The timecard score moved to the time exception
+ * queue, where it always carries its formula.)
  *
  * Each row carries a flag chip and one-tap actions that reuse the existing
  * punch-correction flow:
@@ -30,7 +31,8 @@ import { Empty } from "../../components";
 import { AppSelect } from "../../components/AppSelect";
 import { createSupabaseBrowserClient } from "../../data/index";
 import { centralTodayIso } from "../../data/menuRecords";
-import { detectExceptions, weeklyHoursStatus, workWeekStart } from "../../data/hr";
+import { detectExceptions, weeklyHoursStatus } from "../../data/hr";
+import { workWeekStart } from "../coverage/scheduleChecks";
 import { formatHours, overtimeFlagHours, workWeekRangeLabel } from "../../data/rules";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import type { HrPunch, HrPunchRules, HrShift } from "../../data/hr";
@@ -46,7 +48,6 @@ import {
   detectPunchExceptions,
   findAutoClockoutCandidates,
   remotePunchRows,
-  scoreTimecard,
   type PunchException,
   type PunchExceptionKind,
 } from "./punchInsights";
@@ -55,7 +56,6 @@ import { addDaysIso } from "../../data/menuRecords";
 import {
   agencyDaysRange,
   agencyInputToIso,
-  agencyToday,
   formatAgencyDate,
   formatAgencyTime,
   isoToAgencyInput,
@@ -96,11 +96,6 @@ const LEGACY_KIND_MAP: Record<string, DisplayKind | null> = {
   timecard_unapproved_at_lock: null,
 };
 
-/** The agency calendar day of an instant (never the device-local day). */
-function dayStamp(d: Date): string {
-  return agencyToday(d);
-}
-
 function fmtTime(iso: string): string {
   return formatAgencyTime(iso);
 }
@@ -125,6 +120,7 @@ export function PunchExceptions({
   sites,
   initialExceptions,
   onChanged,
+  onApproachingOvertimeCount,
 }: {
   session: SessionUser;
   store: HrStore;
@@ -132,6 +128,12 @@ export function PunchExceptions({
   sites: HubSite[];
   initialExceptions?: PunchException[];
   onChanged?: () => void;
+  /**
+   * Time exception system: the "approaching overtime" tile rides the same
+   * strip because this card already computes the week's hours — told the
+   * count of staff at or past the agency's approaching line.
+   */
+  onApproachingOvertimeCount?: (count: number) => void;
 }) {
   const notifyClient = useMemo(() => createSupabaseBrowserClient(), []);
   const overtimeLines = useOvertimeLines(session);
@@ -259,7 +261,7 @@ export function PunchExceptions({
         );
 
         // Minutes this work week per staff member (Sunday or Monday, from settings).
-        const weekStartMs = workWeekStart(new Date(`${date}T12:00:00`), overtimeLines.weekStartsOn).getTime();
+        const weekStartMs = Date.parse(agencyDaysRange(workWeekStart(date, overtimeLines.weekStartsOn)).from);
         const weekMin: Record<string, number> = {};
         for (const [staffId, list] of Object.entries(byStaff)) {
           let mins = 0;
@@ -295,7 +297,7 @@ export function PunchExceptions({
   // member, week and status while the dashboard is open; the server dedupes too.
   useEffect(() => {
     if (!notifyClient) return;
-    const weekLabel = dayStamp(workWeekStart(new Date(`${date}T12:00:00`), overtimeLines.weekStartsOn));
+    const weekLabel = workWeekStart(date, overtimeLines.weekStartsOn);
     for (const [staffId, minutes] of Object.entries(weekMinutesByStaff)) {
       const hours = minutes / 60;
       const status = weeklyHoursStatus(hours, overtimeLines);
@@ -349,14 +351,14 @@ export function PunchExceptions({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weekMinutesByStaff, notifyClient, date, overtimeLines, flagHours, weekRange]);
 
-  // Timecard scores per staff (Worker 1), for the row subtitles.
-  const scores = useMemo(() => {
-    const out = new Map<string, number>();
-    for (const [staffId, list] of Object.entries(punchesByStaff)) {
-      out.set(staffId, scoreTimecard({ punches: list, shifts, rules }).score);
-    }
-    return out;
-  }, [punchesByStaff, shifts, rules]);
+  useEffect(() => {
+    if (!onApproachingOvertimeCount) return;
+    onApproachingOvertimeCount(
+      Object.values(weekMinutesByStaff).filter((m) => weeklyHoursStatus(m / 60, overtimeLines) !== "ok").length,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [weekMinutesByStaff, overtimeLines]);
+
 
   const filtered = kindFilter === "all" ? exceptions : exceptions.filter((e) => e.kind === kindFilter);
   const kindsPresent = useMemo(
@@ -495,16 +497,15 @@ export function PunchExceptions({
       ) : (
         <ul className="hub-list">
           {filtered.map((ex, i) => {
-            const score = scores.get(ex.staffId);
             const actionable = ex.punchId !== null;
             return (
               <li className="hub-list-item" key={`${ex.staffId}:${ex.kind}:${ex.at}:${i}`}>
                 <div className="hub-item-main">
                   <span className="hub-item-title">
+                    {/* Time exception system: the timecard score lives with its
+                        plain-words formula on the Exceptions and Timecards tabs;
+                        this card no longer shows a second, unexplained score. */}
                     {staffName(ex.staffId)}
-                    {score != null && !initialExceptions && (
-                      <span className="hub-item-sub"> · timecard score {score}</span>
-                    )}
                   </span>
                   <span className="hub-item-sub">
                     {ex.detail} · {fmtDateTime(ex.at)}
@@ -585,7 +586,7 @@ export function PunchExceptions({
           .sort((a, b) => b.hours - a.hours);
         if (flagged.length === 0) return null;
         return (
-          <section aria-label="Weekly hours" style={{ marginTop: 20 }}>
+          <section aria-label="Weekly hours" id="weekly-hours" style={{ marginTop: 20 }}>
             <h3>Weekly hours ({weekRange})</h3>
             <p className="hub-sub">
               {overtimeLines.toleranceHours > 0

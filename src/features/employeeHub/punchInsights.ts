@@ -16,6 +16,7 @@
  * the timecard auto-approval decision (Worker 1 scores only; the app decides).
  */
 
+import { agencyDay } from "../../data/agencyDay";
 import {
   DEFAULT_PUNCH_RULES,
   detectPunchExceptions as hrDetectPunchExceptions,
@@ -32,7 +33,7 @@ import type {
   KioskPunchException,
   ScheduledVsActualDay,
 } from "../../data/hr";
-import { agencyDateKey } from "../../data/agencyTime";
+import { formatAgencyTime } from "../../data/agencyTime";
 
 export type { HrPunch, HrPunchRules, HrShift };
 
@@ -82,8 +83,7 @@ function anchorAt(row: KioskPunchException, punches: HrPunch[], nowIso: string):
 }
 
 function fmtClockTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 /**
@@ -167,8 +167,7 @@ export function scheduledVsActual(input: ScheduledVsActualInput): ScheduleVarian
   const labelsByDay = new Map<string, string[]>();
   for (const s of shifts) {
     if (s.staffId !== staffId || s.status !== "published") continue;
-    // Same agency-day key the worked minutes use (hr.ts dateKeyOf).
-    const day = agencyDateKey(s.startsAt);
+    const day = agencyDay(s.startsAt);
     const list = labelsByDay.get(day) ?? [];
     list.push(s.title);
     labelsByDay.set(day, list);

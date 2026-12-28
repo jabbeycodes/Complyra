@@ -19,6 +19,7 @@ import {
   normalizeLeaveKind,
   pendingTimeOffHours,
   sumRequestDayHours,
+  overBalanceWarning,
   timeOffBalanceView,
   validateTimeOffRequest,
   type HrAccrualLedgerEntry,
@@ -172,6 +173,15 @@ test("time-off domain: balance view = ledger − pending, projected after this r
     availableHours: 48,
     projectedHours: 40,
   });
+});
+
+test("time-off domain: a request past the balance is warned about; reaching zero is not", () => {
+  assert.equal(overBalanceWarning(null, "Unpaid"), null);
+  assert.equal(overBalanceWarning({ projectedHours: 0 }, "Earned Time Off"), null);
+  assert.match(
+    overBalanceWarning({ projectedHours: -8 }, "Earned Time Off") ?? "",
+    /more than your available Earned Time Off — submitting will be blocked/,
+  );
 });
 
 test("time-off domain: transition guards", () => {

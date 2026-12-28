@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, homePickerShown } from "./fixtures";
 
 // Same allowance the other mobile specs carry: the first navigation
 // cold-starts the dev server, and these page tours are long.
@@ -14,12 +14,8 @@ async function fillLoginForm(page: Page) {
   // width, so pick the home, then take the shell's explicit Desktop view
   // pick — an explicit pick yields the true desktop layout, which is
   // what every assertion below targets.
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Single-home landing: already in the shell home.
   }
   await expect(page.getByRole("heading", { name: /Today at/ })).toBeVisible({
     timeout: 30_000,

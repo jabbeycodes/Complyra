@@ -9,7 +9,7 @@ import {
   PacketLayout,
   type PacketBrand,
 } from '../../supabase/functions/_shared/packetLayout';
-import { agencyDateKey } from '../data/agencyTime';
+import { agencyDay } from '../data/agencyDay';
 
 /**
  * The Rights packet document — the printable version of the chart record,
@@ -71,7 +71,7 @@ export function buildRightsPacketPdf(
       `Packet date ${packet.packetOn} · Annual renewal due ${addOneYear(packet.packetOn)}`,
     );
     layout.body(
-      `Status: ${packet.status === 'filed' ? 'Signed paper copy filed' : 'Signed'} (recorded ${packet.signedAt ? agencyDateKey(packet.signedAt) : ''}).`,
+      `Status: ${packet.status === 'filed' ? 'Signed paper copy filed' : 'Signed'} (recorded ${packet.signedAt ? agencyDay(packet.signedAt) : ''}).`,
     );
   } else {
     layout.body('Status: Awaiting signature.');

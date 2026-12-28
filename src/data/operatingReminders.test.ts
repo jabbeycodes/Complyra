@@ -173,6 +173,42 @@ test("a closed app names yesterday's missing note on the Central day", () => {
   assert.equal(again[0]?.dedupeKey, notices[0]?.dedupeKey);
 });
 
+test("T558: a home on a schedule sends no missing-note notice for a day nobody worked", () => {
+  const rules = {
+    noteGraceMinutes: 30,
+    medWindowBeforeMinutes: 60,
+    medWindowAfterMinutes: 60,
+    unrecordedReminderMinutes: 60,
+    prnFollowupMinutes: 60,
+    prnReminderRepeatMinutes: 15,
+  };
+  const input = {
+    now: new Date("2026-10-16T03:30:00.000Z"),
+    rules,
+    sites: [{ id: "cedar", name: "Cedar House", facts: { staffed24h: true } }],
+    memberships: [
+      { userId: "alex", role: "dsp", siteId: "cedar", expiresOn: null },
+      { userId: "sarah", role: "administrator", siteId: null, expiresOn: null },
+    ],
+    profiles: [
+      { id: "alex", fullName: "Alex Morgan" },
+      { id: "sarah", fullName: "Sarah Mitchell" },
+    ],
+    individuals: [{ id: "morgan", name: "Morgan Pruitt", siteId: "cedar" }],
+    notes: [],
+    scheduledShifts: [],
+    aloneTime: [],
+    medications: [],
+    doseTimes: [],
+    marks: [],
+    prnEvents: [],
+  };
+  const onSchedule = noticesForAgency({ ...input, scheduledSiteIds: ["cedar"] });
+  assert.equal(onSchedule.filter((notice) => notice.type === "documentation.missing_note").length, 0);
+  const neverScheduled = noticesForAgency({ ...input, scheduledSiteIds: [] });
+  assert.ok(neverScheduled.some((notice) => notice.userId === "alex" && notice.type === "documentation.missing_note"));
+});
+
 const site = (id: string) => ({
   id,
   name: "Cedar House",

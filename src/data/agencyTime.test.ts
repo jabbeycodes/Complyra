@@ -1,26 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AGENCY_TIME_ZONE,
   agencyClockHHMM,
-  agencyDateKey,
-  agencyDayRange,
   agencyDaysRange,
   agencyInputToIso,
-  agencyToday,
   formatAgencyDate,
   formatAgencyDateTime,
   formatAgencyTime,
   isoToAgencyInput,
-  resolveAgencyTimeZone,
+  printedSignatureStamp,
 } from "./agencyTime";
+import { agencyDay } from "./agencyDay";
+import { zonedWallTimeMs } from "./dueItems";
+import { shiftFormFromSpan, shiftSpanFromForm } from "./shiftForm";
+import { describeOpenShiftWhen } from "./openShifts";
 import { dailyTotals, dateKeyOf, scheduledVsActual as hrScheduledVsActual, validateClockIn, type HrPunch, type HrShift } from "./hr";
 import { summarizePayPeriod } from "./payPeriod";
 import { openPunchWindow, punchDayRange } from "./hrStore";
 import { scheduledVsActual } from "../features/employeeHub/punchInsights";
 import { formatSignatureDate } from "../features/signatures/signatureUtils";
 import { formatDate, formatDateLong } from "../components";
-import { formatSignatureTimestamp } from "../pdf/delegationPdf";
+import { clockLabel } from "../features/overview/rightNow";
 
 /**
  * T1 — the UTC-boundary family. Every fixture sits in the evening split:
@@ -49,53 +49,60 @@ function punch(kind: HrPunch["kind"], punchedAt: string, id = `${kind}-${punched
 
 /* ------------------------------ the shared helper ------------------------- */
 
-test("T1 helper: an evening instant is today's agency day, not tomorrow's UTC day", () => {
-  assert.equal(AGENCY_TIME_ZONE, "America/Chicago");
-  assert.equal(agencyToday(EVENING_NOW), "2026-12-06");
-  assert.equal(agencyDateKey(EVENING_IN), "2026-12-06");
-  assert.equal(agencyDateKey("2026-12-07T01:00:00+00:00"), "2026-12-06");
+test("T1 helper: an evening instant reads on the agency day and clock", () => {
+  assert.equal(agencyDay(EVENING_IN), "2026-12-06");
   assert.equal(agencyClockHHMM(EVENING_IN), "19:00");
+  assert.equal(agencyClockHHMM("2026-12-07T06:00:00Z"), "00:00");
+  assert.equal(formatAgencyTime(EVENING_IN), "7:00 PM");
+  assert.equal(formatAgencyTime("2026-12-07T01:00:00+00:00"), "7:00 PM");
 });
 
 test("T1 helper: plain dates and zone-less wall-clock text are read as written", () => {
-  assert.equal(agencyDateKey("2026-12-06"), "2026-12-06");
-  assert.equal(agencyDateKey("2026-12-06T23:30:00"), "2026-12-06");
   assert.equal(agencyClockHHMM("2026-12-06T23:30:00"), "23:30");
   assert.equal(formatAgencyTime("2026-12-06T19:05:00"), "7:05 PM");
-});
-
-test("T1 helper: timezone-parameterized — the same instant buckets per zone", () => {
-  assert.equal(agencyDateKey(EVENING_IN, "America/New_York"), "2026-12-06");
-  assert.equal(agencyDateKey(EVENING_IN, "America/Los_Angeles"), "2026-12-06");
-  assert.equal(agencyDateKey(EVENING_IN, "UTC"), "2026-12-07");
-  assert.equal(agencyClockHHMM(EVENING_IN, "America/New_York"), "20:00");
-  assert.equal(formatAgencyTime(EVENING_IN, "America/Los_Angeles"), "5:00 PM");
-  assert.equal(resolveAgencyTimeZone("America/Denver"), "America/Denver");
-  assert.equal(resolveAgencyTimeZone("Not/AZone"), AGENCY_TIME_ZONE);
-  assert.equal(resolveAgencyTimeZone(null), AGENCY_TIME_ZONE);
+  assert.equal(formatAgencyDate("2026-12-06"), "Dec 6, 2026");
+  assert.equal(formatAgencyTime("not a time"), "not a time");
+  assert.equal(formatAgencyDate("not a date"), "not a date");
 });
 
 test("T1 helper: day ranges are real UTC instants covering the whole agency day", () => {
-  assert.deepEqual(agencyDayRange("2026-12-06"), {
-    from: "2026-12-06T06:00:00.000Z",
-    to: "2026-12-07T05:59:59.999Z",
-  });
+  assert.deepEqual(agencyDaysRange("2026-12-06"), { from: "2026-12-06T06:00:00.000Z", to: "2026-12-07T05:59:59.999Z" });
   // Daylight time: the offset follows the date.
-  assert.deepEqual(agencyDayRange("2026-07-14"), {
-    from: "2026-07-14T05:00:00.000Z",
-    to: "2026-07-15T04:59:59.999Z",
-  });
-  // Spanning a DST change (Nov 1, 2026 ends daylight time).
-  assert.deepEqual(agencyDaysRange("2026-10-31", "2026-11-01"), {
-    from: "2026-10-31T05:00:00.000Z",
-    to: "2026-11-02T05:59:59.999Z",
-  });
+  assert.deepEqual(agencyDaysRange("2026-07-14"), { from: "2026-07-14T05:00:00.000Z", to: "2026-07-15T04:59:59.999Z" });
+  // Spanning a clock change (Nov 1, 2026 ends daylight time).
+  assert.deepEqual(agencyDaysRange("2026-10-31", "2026-11-01"), { from: "2026-10-31T05:00:00.000Z", to: "2026-11-02T05:59:59.999Z" });
 });
 
 test("T1 helper: datetime-local inputs are agency wall-clock both ways", () => {
   assert.equal(agencyInputToIso("2026-12-06T19:00"), EVENING_IN);
   assert.equal(isoToAgencyInput(EVENING_IN), "2026-12-06T19:00");
   assert.equal(agencyInputToIso("garbage"), null);
+  assert.equal(isoToAgencyInput("garbage"), "");
+});
+
+test("every hour of both clock-change days saves and reads back as typed", () => {
+  for (const day of ["2026-11-01", "2027-03-14"]) {
+    for (let h = 0; h < 24; h += 1) {
+      if (day === "2027-03-14" && h === 2) continue; // 2 AM does not exist that day
+      const typed = `${day}T${String(h).padStart(2, "0")}:30`;
+      assert.equal(isoToAgencyInput(agencyInputToIso(typed)!), typed);
+    }
+  }
+  // The skipped time reads an hour later, as Postgres reads it.
+  assert.equal(new Date(zonedWallTimeMs("2027-03-14", 150, "America/Chicago")).toISOString(), "2027-03-14T08:30:00.000Z");
+  // A 6 AM to 2 PM shift on the November change used to save as 5 AM.
+  const span = shiftSpanFromForm("2026-11-01", "06:00", "14:00")!;
+  assert.deepEqual(span, { startsAt: "2026-11-01T12:00:00.000Z", endsAt: "2026-11-01T20:00:00.000Z" });
+  assert.deepEqual(shiftFormFromSpan(span.startsAt, span.endsAt), { date: "2026-11-01", start: "06:00", end: "14:00" });
+});
+
+test("an open shift offer and the Right now strip read the agency clock", () => {
+  assert.equal(
+    describeOpenShiftWhen({ kind: "temporary", startsAt: EVENING_IN, endsAt: EVENING_OUT, days: [], windowStart: null, windowEnd: null, effectiveFrom: null }),
+    "Sun, Dec 6, 7:00 p.m.–10:30 p.m.",
+  );
+  assert.equal(clockLabel(EVENING_IN), "7:00 PM");
+  assert.equal(clockLabel("2026-12-06T19:00:00"), "7:00 PM");
 });
 
 /* ------------------- surfaces 1 & 2: time clock / who's here ---------------- */
@@ -163,10 +170,8 @@ test("T1 surface 3: an evening scheduled shift lands on the same day as its work
 /* -------------------- surface 4: activity log rendering -------------------- */
 
 test("T1 surface 4: the activity log column renders the agency clock, zone named", () => {
-  // Same wording private.agency_time_text writes into the detail text
-  // ("Dec 6, 2026, 7:00 PM CST"), so column and detail read one clock.
-  assert.equal(formatAgencyDateTime(EVENING_IN), "Dec 6, 7:00 PM CST");
-  assert.equal(formatAgencyDateTime("2026-07-15T00:30:00.000Z"), "Jul 14, 7:30 PM CDT");
+  assert.equal(formatAgencyDateTime(EVENING_IN), "Dec 6, 7:00 PM Central");
+  assert.equal(formatAgencyDateTime("2026-07-15T00:30:00.000Z", { year: true }), "Jul 14, 2026, 7:30 PM Central");
 });
 
 /* ------------------- surface 5: signature dates agree ---------------------- */
@@ -177,8 +182,8 @@ test("T1 surface 5: the signature dialog and the packet view show the same date"
   assert.equal(formatDateLong(signedAt), "Dec 6, 2026");
   assert.equal(formatDate(signedAt), "Dec 6");
   assert.equal(formatAgencyDate(signedAt), formatSignatureDate(signedAt));
-  // The delegation PDF — a third renderer of the same signature — agrees too.
-  assert.equal(formatSignatureTimestamp(signedAt), "12/6/26 7:50 PM");
+  // The printed signature line agrees too.
+  assert.equal(printedSignatureStamp(signedAt), "12/6/26 7:50 PM");
   // Plain dates are untouched.
   assert.equal(formatDateLong("2026-12-06"), "Dec 6, 2026");
 });

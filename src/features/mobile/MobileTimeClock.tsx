@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
 import { Clock } from "lucide-react";
 import type { SessionUser } from "../../data/types";
-import type { HrStore } from "../../data/hrStore";
-import type { HrPunch } from "../../data/hr";
+import {
+  kioskStartLabel,
+  punchStateWindow,
+  selfClockView,
+  type HrStore,
+} from "../../data/hrStore";
+import type { HrPunch, HrShift } from "../../data/hr";
 import {
   isRemotePunchAvailable,
   resolvePunchAccess,
   type PunchAccess,
 } from "../employeeHub/kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
-import { centralTodayIso, formatCentralTime } from "./mar";
-import { agencyDayRange } from "../../data/agencyTime";
+import { clockShiftText, shiftForClock } from "./clockShift";
+import { centralTodayIso, formatCentralTimeLabeled } from "./mar";
 
 /**
  * Mobile Time Clock — the phone Time Clock tile's home (batches
@@ -24,13 +29,14 @@ import { agencyDayRange } from "../../data/agencyTime";
 export default function MobileTimeClock({
   store,
   session,
-  onBack,
+  sites = [],
   phoneClockAllowed,
   initialGrant,
 }: {
   store: HrStore;
   session: SessionUser;
-  onBack: () => void;
+  /** Names the home on the scheduled shift. */
+  sites?: ReadonlyArray<{ id: string; name: string }>;
   /** House phone clock: false when the person's home has it turned off. */
   phoneClockAllowed?: () => Promise<boolean>;
   /** Test/SSR seed for the punch access check. */
@@ -68,11 +74,39 @@ export default function MobileTimeClock({
     };
   }, [store, session.userId, initialGrant, phoneClockAllowed]);
 
+  // T659: the screen says which shift and home this is, in Central time.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const [schedule, setSchedule] = useState<{ shifts: HrShift[]; failed: boolean } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const at = Date.now();
+    // From 16 hours back (the longest shift) to a day ahead.
+    const from = new Date(at - 16 * 3_600_000).toISOString();
+    const to = new Date(at + 24 * 3_600_000).toISOString();
+    Promise.resolve()
+      .then(() => store.listShifts(from, to))
+      .then(
+        (shifts) => !cancelled && setSchedule({ shifts, failed: false }),
+        () => !cancelled && setSchedule({ shifts: [], failed: true }),
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [store, session.userId, stamp]);
+  const shift = schedule ? shiftForClock(schedule.shifts, session.userId, now) : null;
+
   const load = () => {
     setLoading(true);
     setError("");
+    // T544: real Central-day instants plus the kiosk lookback, so an
+    // evening (or last night's) open clock-in is found and can be closed.
+    const window = punchStateWindow();
     store
-      .listPunches(session.userId, agencyDayRange(stamp).from, agencyDayRange(stamp).to)
+      .listPunches(session.userId, window.from, window.to)
       .then((rows) => {
         setPunches(rows);
         setLoading(false);
@@ -87,8 +121,8 @@ export default function MobileTimeClock({
 
   useEffect(load, [store, session.userId, stamp]);
 
-  const last = punches[punches.length - 1];
-  const clockedIn = last?.kind === "in";
+  const view = selfClockView(punches);
+  const clockedIn = view.clockedIn;
 
   const act = async () => {
     setBusy(true);
@@ -112,10 +146,9 @@ export default function MobileTimeClock({
 
   return (
     <div>
-      <button type="button" className="msh-text-button" onClick={onBack}>
-        ‹ My Hub
-      </button>
-      <h3 className="msh-pass-title">Time clock</h3>
+      <p className="msh-clock-now">
+        <strong>{formatCentralTimeLabeled(now)}</strong> now
+      </p>
       {error && (
         <p className="msh-alert" role="alert">
           {error}
@@ -125,9 +158,26 @@ export default function MobileTimeClock({
         {loading
           ? "Loading today's punches…"
           : clockedIn
-            ? `Clocked in since ${formatCentralTime(last.punchedAt)}.`
+            ? `Clocked in since ${view.sinceIso ? `${kioskStartLabel(view.sinceIso)} Central` : "earlier"}.`
             : "You are clocked out."}
       </p>
+      {schedule && (
+        <p className="msh-section-note" data-testid="clock-shift">
+          {clockShiftText({
+            shift,
+            homeName: sites.find((site) => site.id === shift?.siteId)?.name ?? null,
+            failed: schedule.failed,
+          })}
+          {!shift && !clockedIn && grant === "allowed" &&
+            " You can still clock in if you are working. It saves your time, not a home."}
+        </p>
+      )}
+      {!loading && view.openFromEarlierDay && (
+        <p className="msh-empty">
+          This clock-in started on an earlier day. Clock out to close it, then
+          ask your manager to correct the time if it is wrong.
+        </p>
+      )}
       {grant === "house_off" ? (
         <p className="msh-empty">{PHONE_CLOCK_OFF_MESSAGE}</p>
       ) : grant === "denied" ? (
@@ -150,11 +200,11 @@ export default function MobileTimeClock({
       <h4 className="msh-pass-title">Today's punches</h4>
       {loading ? (
         <p className="msh-empty">Loading…</p>
-      ) : punches.length === 0 ? (
-        <p className="msh-empty">No punches today. Clock in to start your shift.</p>
+      ) : view.punches.length === 0 ? (
+        <p className="msh-empty">No punches today.</p>
       ) : (
         <div className="msh-list">
-          {punches.map((punch) => (
+          {view.punches.map((punch) => (
             <div
               key={punch.id}
               className={
@@ -175,7 +225,11 @@ export default function MobileTimeClock({
                           ? "Back from break"
                           : "Transferred"}
                 </strong>
-                <small>{formatCentralTime(punch.punchedAt)}</small>
+                <small>
+                  {view.openFromEarlierDay
+                    ? `${kioskStartLabel(punch.punchedAt)} Central`
+                    : formatCentralTimeLabeled(punch.punchedAt)}
+                </small>
               </span>
             </div>
           ))}

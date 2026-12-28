@@ -87,9 +87,11 @@ export interface FieldLogAccess {
   /** File incident reports (the ger.create permission the API asserts). */
   gerCreate: boolean;
   /**
-   * Read filed incident reports at the home (canViewGerReports restated
-   * against the tile context: individuals.view, and never the HR role —
-   * HR holds no clinical permissions; auditors ARE readers here).
+   * Open the incident-report log (canViewGerReports restated against the
+   * tile context: individuals.view, and never the HR role — HR holds no
+   * clinical permissions; auditors ARE readers here). The list inside is
+   * reporter-scoped by the API: managers and auditors read the home's
+   * reports, a DSP reads only the reports they filed.
    */
   gerView: boolean;
   /**

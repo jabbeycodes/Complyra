@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { Check, PenLine } from "lucide-react";
@@ -140,7 +141,7 @@ function MaterialPreview({ content }: { content: TrainingMaterialContent }) {
       </ul>
       {content.individualNotes.trim() !== "" && (
         <>
-          <h4>Notes for {content.individualName}</h4>
+          <h4>Notes for {plainText(content.individualName)}</h4>
           <p>{content.individualNotes}</p>
         </>
       )}
@@ -729,7 +730,7 @@ function ActivationCard({
             <div key={assignment.id} className="delegation-assignment">
               <div className="delegation-assignment-row">
                 <div>
-                  <strong>{assignment.individualName}</strong>
+                  <strong>{plainText(assignment.individualName)}</strong>
                   <div className="delegation-small">
                     Assigned {formatDate(assignment.assignedAt)} by{" "}
                     {assignment.assignedBy}
@@ -1031,7 +1032,7 @@ function DraftEditor({
         });
       }}
     >
-      <h4>Edit draft — individualize for {initial.individualName}</h4>
+      <h4>Edit draft — individualize for {plainText(initial.individualName)}</h4>
       <label>
         Purpose
         <textarea
@@ -1136,6 +1137,7 @@ function MyAcknowledgmentsTab({
   if (pairs.length === 0) {
     return (
       <Empty
+        mark="check"
         title="Nothing to acknowledge"
         text="No published delegation training material is waiting for your signature."
       />
@@ -1208,7 +1210,7 @@ function MyAckCard({
         <div>
           <strong>{assignment.templateName}</strong>
           <div className="delegation-small">
-            {assignment.individualName} · {assignment.siteName}
+            {plainText(assignment.individualName)} · {assignment.siteName}
           </div>
         </div>
         <Badge status={signed ? "Signed" : "Outstanding"} />
@@ -1271,7 +1273,7 @@ function MyAckCard({
               <Check size={20} />
               <div>
                 <strong>You signed this material</strong>
-                <p>{formatAgencyDateTime(ack.signedAt!)}</p>
+                <p>{formatAgencyDateTime(ack.signedAt!, { year: true })}</p>
               </div>
             </div>
           )}

@@ -26,7 +26,7 @@ import {
 } from "./hr";
 import type { OvertimeLines } from "./rules";
 
-import { AGENCY_TIME_ZONE } from "./agencyTime";
+import { AGENCY_TIME_ZONE } from "./agencyDay";
 
 export interface PayPeriodRange {
   /** YYYY-MM-DD, inclusive. */

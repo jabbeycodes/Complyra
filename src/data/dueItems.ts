@@ -26,6 +26,7 @@
  * Alone time does NOT exempt meds.
  */
 
+import { scheduledDoseTimesOn, type DoseScheduleStart } from "./doseSchedule";
 import type {
   AloneTimeWindow,
   MedDoseMark,
@@ -286,6 +287,11 @@ function zonedDayMinutes(when: Date, timeZone: string): { date: string; minutes:
 /**
  * Wall-clock instant in a named zone, as UTC milliseconds.
  * Minutes may pass midnight (an overnight block ends the next morning).
+ *
+ * The offset is read twice. Read once, at the wall time taken as UTC, it is
+ * the wrong side of a clock change for a few hours after it: a 6:00 AM shift
+ * on the November change was saved as 5:00 AM. A time the March change skips
+ * (2:30 AM) stays an hour later, as Postgres reads it.
  */
 export function zonedWallTimeMs(isoDate: string, minutesOfDay: number, timeZone: string): number {
   const extraDays = Math.floor(minutesOfDay / 1440);
@@ -298,7 +304,7 @@ export function zonedWallTimeMs(isoDate: string, minutesOfDay: number, timeZone:
     Math.floor(minuteOfDay / 60),
     minuteOfDay % 60,
   );
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const format = new Intl.DateTimeFormat("en-US", {
     timeZone,
     hourCycle: "h23",
     year: "numeric",
@@ -307,12 +313,18 @@ export function zonedWallTimeMs(isoDate: string, minutesOfDay: number, timeZone:
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-  }).formatToParts(new Date(utcGuess));
-  const read = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
-  let hour = read("hour");
-  if (hour === 24) hour = 0;
-  const shown = Date.UTC(read("year"), read("month") - 1, read("day"), hour, read("minute"), read("second"));
-  return utcGuess - (shown - utcGuess);
+  });
+  const offsetAt = (ms: number) => {
+    const parts = format.formatToParts(new Date(ms));
+    const read = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+    let hour = read("hour");
+    if (hour === 24) hour = 0;
+    return Date.UTC(read("year"), read("month") - 1, read("day"), hour, read("minute"), read("second")) - ms;
+  };
+  const first = utcGuess - offsetAt(utcGuess);
+  const offset = offsetAt(first);
+  const second = utcGuess - offset;
+  return offsetAt(second) === offset ? second : first;
 }
 
 /** True until this person's shift has ended plus the note grace. */
@@ -412,7 +424,7 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
 }
 
 /** Alone-time hours that fall inside a block, mapped into the block timeline. */
-function aloneIntervalsInBlock(
+export function aloneIntervalsInBlock(
   windows: AloneTimeWindow[],
   blockStart: number,
   blockEnd: number,
@@ -516,7 +528,9 @@ export interface ShiftNoteDetectorInput {
    * A shift with a person covers only the hours it actually spans. A row with
    * an empty staff id is an open posting: it marks the day as scheduled and
    * the usual DSP for that block still owes the note until someone takes it.
-   * An empty list means the house has no schedule, so every assigned DSP owes notes.
+   * T558: a list with no shift on the service day means nobody is scheduled
+   * that day, so no note is owed. Omitted (undefined) means the caller has no
+   * schedule data, and every assigned DSP owes the notes.
    */
   scheduledShifts?: Array<{
     id: string;
@@ -663,10 +677,33 @@ function writersForBlock(
     }
     return writers;
   }
-  // A published week names one person for the open block. An empty week stays
-  // with every assigned DSP, which is how the demo gap is still Alex's.
+  // A day with shifts names one person for a block nobody covers.
   if (dayHasSchedule && owner) return [{ userId: owner.userId, name: owner.name, shiftId: null }];
+  // T558: the schedule was read and nobody is scheduled at this house on this
+  // day, so nobody worked a shift to document. Naming every assigned DSP told
+  // managers that staff who were not on duty owed notes. Like Therap, a note
+  // is owed by the person on the shift; the empty day is a scheduling gap
+  // (the Overview's unpublished-week alert), not a missing note.
+  if (input.scheduledShifts !== undefined) return [];
+  // No schedule supplied at all (a caller without schedule data): the
+  // assigned house DSPs remain the people who owe the notes.
   return input.requiredWriters.map((writer) => ({ userId: writer.userId, name: writer.name, shiftId: null }));
+}
+
+/**
+ * T558: true when at least one shift (assigned or an open posting) touches
+ * the service date's calendar day. False means nobody is scheduled at the
+ * house that day, so no Shift note is owed by anyone.
+ */
+export function serviceDayHasShifts(
+  scheduledShifts: ShiftNoteDetectorInput["scheduledShifts"],
+  serviceDate: string,
+): boolean {
+  const day = serviceDate.slice(0, 10);
+  return (scheduledShifts ?? []).some((shift) => {
+    const span = shiftSpanOnServiceDate(shift.startsAt, shift.endsAt, day);
+    return Boolean(span && span.start < 1440 && span.end > 0);
+  });
 }
 
 /**
@@ -780,7 +817,7 @@ export function computeShiftNoteDueItems(
 
 // ─────────────────────────── Unmarked-meds detector ───────────────────────────
 
-export interface ScheduledDose {
+export interface ScheduledDose extends DoseScheduleStart {
   individualId: string;
   individualName: string;
   medicationId: string;
@@ -826,7 +863,8 @@ export function computeMedDueItems(input: MedDetectorInput): MedDueItem[] {
   const after = input.windowAfterMinutes ?? 60;
   const items: MedDueItem[] = [];
   for (const dose of input.scheduledDoses) {
-    for (const time of dose.doseTimes) {
+    // T119: slots before an activated order's first dose are not scheduled.
+    for (const time of scheduledDoseTimesOn(dose.doseTimes, dose, day)) {
       const t = hhmmToMinutes(time);
       const marked = input.marks.some(
         (m) =>
@@ -877,7 +915,14 @@ const ALREADY_MARKED_PHRASE: Record<MedDoseMarkStatus, string> = {
   missed: "Already marked missed",
   loa: "Already marked LOA",
   on_hold: "Already on hold",
+  refused: "Already marked refused",
+  held: "Already marked held",
+  wasted: "Already marked wasted",
 };
+
+/** T616: a correction to a recorded dose must say why (app and database). */
+export const MAR_CORRECTION_REASON_MESSAGE =
+  "A correction needs a reason. Say why this dose record is being corrected.";
 
 /**
  * Wave 7M — the graceful refusal for a second mark attempt on a dose that
@@ -981,7 +1026,7 @@ export function consecutiveRefusals(
 
 // ─────────────────────────── Combined typed rows ───────────────────────────
 
-export type SiteDueItemKind = "shift_note" | "medication";
+export type SiteDueItemKind = "shift_note" | "medication" | "controlled_count";
 
 export interface SiteDueItem {
   id: string;
@@ -1015,6 +1060,14 @@ export interface SiteDueItemsResult {
   medCount: number;
   /** True when writers were inferred from assignments (no real clock-in). */
   basedOnAssignedStaff: boolean;
+  /**
+   * T558: a 24/7 house with Individuals but no shift on the service day.
+   * The Due items panel says so plainly instead of naming staff who were
+   * never on duty. Optional so older callers read it as false.
+   */
+  noShiftsScheduled?: boolean;
+  /** The controlled count could not be read, so its absence here is not an all-clear. */
+  controlledCountUnavailable?: boolean;
   serviceDate: string;
   doseDate: string;
 }
@@ -1022,8 +1075,9 @@ export interface SiteDueItemsResult {
 export function buildSiteDueItems(
   shiftNoteItems: ShiftNoteDueItem[],
   medItems: MedDueItem[],
+  controlledCountItems: SiteDueItem[] = [],
 ): SiteDueItem[] {
-  const rows: SiteDueItem[] = [];
+  const rows: SiteDueItem[] = [...controlledCountItems];
 
   for (const s of shiftNoteItems) {
     rows.push({

@@ -1,16 +1,57 @@
-import { useEffect, useState } from "react";
-import { Lock } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  BriefcaseBusiness, CircleAlert, CircleCheck, FileText, FileUp, LifeBuoy,
+  LoaderCircle, Lock, PenLine, ShieldCheck, UserRound, type LucideIcon,
+} from "lucide-react";
 import SignaturePad from "../signatures/SignaturePad";
+import { ComplyRerWordmark } from "../../brand/ComplyrerBrand";
 import {
   collectUploads, I9_CHOICE_COPY, I9_MISSING_MESSAGE, I9_UPLOAD_KEYS, i9ChoiceLabels, intakeFields, INVITED_NOTE, invitedValues, uploadGroups,
   uploadMessages, UPLOAD_ACCEPT, UPLOAD_RULES, type Answers, type FieldKey, type I9Choice, type PublicIntake,
 } from "./intake";
 import "./candidateIntake.css";
 
+type IntakeField = typeof intakeFields[number];
+
 const firstUploadKey = intakeFields.find((field) => "upload" in field)?.key;
 
 // Plain-language server messages the applicant can act on; anything else gets the generic line.
 const applicantMessages = new Set<string>([...Object.values(uploadMessages), I9_MISSING_MESSAGE]);
+
+/* Presentational grouping only. Each section opens at the field named here
+ * and runs until the next section's first field, so the rendered order is
+ * always exactly the order of `intakeFields`. */
+const sectionStarts: Partial<Record<FieldKey, { title: string; icon: LucideIcon }>> = {
+  name: { title: "Personal details", icon: UserRound },
+  position: { title: "Experience and availability", icon: BriefcaseBusiness },
+  emergency_name: { title: "Emergency contacts and references", icon: LifeBuoy },
+  resume: { title: "Documents", icon: FileUp },
+  consent: { title: "Consent and signature", icon: PenLine },
+};
+
+const intakeSections = intakeFields.reduce<{ title: string; icon: LucideIcon; fields: IntakeField[] }[]>(
+  (sections, field) => {
+    const start = sectionStarts[field.key];
+    if (start || !sections.length) sections.push({ title: start?.title ?? "", icon: start?.icon ?? UserRound, fields: [] });
+    sections[sections.length - 1].fields.push(field);
+    return sections;
+  },
+  [],
+);
+
+function ModeTag({ required }: { required: boolean }) {
+  return <span className={required ? "applicant-tag applicant-tag-required" : "applicant-tag"}>{required ? "Required" : "Optional"}</span>;
+}
+
+function StatusPanel({ tone, role, children }: { tone: "good" | "missing" | "quiet"; role: "alert" | "status"; children: ReactNode }) {
+  const Icon = tone === "good" ? CircleCheck : tone === "missing" ? CircleAlert : LoaderCircle;
+  return (
+    <div className={`applicant-status applicant-status-${tone} cr-open`} role={role}>
+      <Icon size={20} aria-hidden="true" className={tone === "quiet" ? "applicant-spin" : undefined} />
+      <p>{children}</p>
+    </div>
+  );
+}
 
 async function requestIntake(token: string, answers?: Answers) {
   const url = import.meta.env.VITE_SUPABASE_URL;
@@ -68,13 +109,19 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   }, [intake, token]);
 
   const visible = (key: FieldKey) => ["required", "optional"].includes(intake?.fields[key] ?? "hidden");
+
+  /** One upload row: file icon, label, Required/Optional tag, the dashed file well. */
   const uploadInput = (key: FieldKey) => {
     const field = intakeFields.find((item) => item.key === key)!;
     const required = intake?.fields[key] === "required";
     const multi = "multi" in field;
-    return <label key={key}>
-      {field.label}{required ? " (required)" : ""}
-      {multi && <span className="candidate-upload-hint">You can choose up to 10 files.</span>}
+    return <label key={key} className="applicant-field applicant-upload">
+      <span className="applicant-label-row">
+        <FileText size={18} aria-hidden="true" className="applicant-label-icon" />
+        <span className="applicant-label-text">{field.label}</span>
+        <ModeTag required={required} />
+      </span>
+      {multi && <span className="applicant-hint">You can choose up to 10 files.</span>}
       <input name={key} type="file" accept={UPLOAD_ACCEPT} multiple={multi} required={required} />
     </label>;
   };
@@ -83,17 +130,24 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   const i9Mode = visible("i9_documents");
   const i9Section = () => {
     const required = intake?.fields.i9_documents === "required";
-    const slot = (key: FieldKey, label: string) => <label key={key}>
-      {label}
+    const slot = (key: FieldKey, label: string) => <label key={key} className="applicant-field applicant-upload">
+      <span className="applicant-label-row">
+        <FileText size={18} aria-hidden="true" className="applicant-label-icon" />
+        <span className="applicant-label-text">{label}</span>
+      </span>
       <input name={key} type="file" accept={UPLOAD_ACCEPT} />
     </label>;
-    return <fieldset key="i9" className="candidate-upload-group candidate-i9">
-      <legend>Form I-9 documents{required ? " (required)" : ""}</legend>
-      <p id="candidate-i9-copy">{I9_CHOICE_COPY}</p>
-      <div role="radiogroup" aria-describedby="candidate-i9-copy" aria-label="Documents you will present">
-        {(Object.keys(i9ChoiceLabels) as I9Choice[]).map((choice) => <label key={choice} className="candidate-intake-check">
+    return <fieldset key="i9" className="applicant-upload-group applicant-i9">
+      <legend className="applicant-label-row">
+        <span className="applicant-label-text">Form I-9 documents</span>
+        <ModeTag required={required} />
+      </legend>
+      <p id="candidate-i9-copy" className="applicant-hint">{I9_CHOICE_COPY}</p>
+      <div role="radiogroup" aria-describedby="candidate-i9-copy" aria-label="Documents you will present" className="applicant-choices">
+        {(Object.keys(i9ChoiceLabels) as I9Choice[]).map((choice) => <label key={choice} className="applicant-check">
           <input type="radio" name="i9_documents" value={choice} required={required}
-            checked={i9Choice === choice} onChange={() => setI9Choice(choice)} /> {i9ChoiceLabels[choice]}
+            checked={i9Choice === choice} onChange={() => setI9Choice(choice)} />
+          <span className="applicant-check-text">{i9ChoiceLabels[choice]}</span>
         </label>)}
       </div>
       {i9Choice === "list_a" && slot("i9_list_a", "List A document")}
@@ -112,92 +166,154 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   // the server stores the recorded values whatever the form sends.
   const locked = intake ? invitedValues(intake) : {};
   const firstLocked = intakeFields.find((field) => locked[field.key] !== undefined && visible(field.key))?.key;
+  const showPrivacyNote = intake ? !intake.followUp : false;
+  const showUploadNote = intake ? i9Mode || intakeFields.some((field) => "upload" in field && visible(field.key)) : false;
+
+  /** Same per-field rules as before the redesign; returns nothing for a hidden field. */
+  function renderField(field: IntakeField): ReactNode {
+    if (!intake) return null;
+    if ("upload" in field) {
+      if (field.key !== firstUploadKey) return null;
+      return uploadGroups.map((group) => {
+        // In I-9 mode the List A/B/C slots live only in the choice section.
+        const shown = group.keys.filter((key) => visible(key)
+          && !(i9Mode && (I9_UPLOAD_KEYS as readonly string[]).includes(key)));
+        const withI9 = group.id === "identity" && i9Mode;
+        if (!shown.length && !withI9) return null;
+        return <fieldset key={group.id} className="applicant-upload-group">
+          <legend>{group.heading}</legend>
+          {withI9 && i9Section()}
+          {shown.map((key) => uploadInput(key))}
+        </fieldset>;
+      }).filter(Boolean);
+    }
+    if (field.key === "i9_documents") return null;
+    const mode = intake.fields[field.key];
+    if (!mode || mode === "hidden") return null;
+    const required = mode === "required";
+    const lockedValue = locked[field.key];
+    if (lockedValue !== undefined) return <div key={field.key} className="applicant-field applicant-locked">
+      <label className="applicant-field">
+        <span className="applicant-label-row">
+          <Lock size={16} aria-hidden="true" className="applicant-label-icon" />
+          <span className="applicant-label-text">{field.label}</span>
+        </span>
+        <input type={"type" in field ? field.type : "text"} value={lockedValue} disabled readOnly
+          aria-describedby="candidate-invited-note" />
+      </label>
+      {field.key === firstLocked && <p id="candidate-invited-note" className="applicant-hint">{INVITED_NOTE}</p>}
+    </div>;
+    if (field.key === "consent") return <div key={field.key} className="applicant-consent">
+      {intake.consentText && <p className="applicant-consent-text">{intake.consentText}</p>}
+      <label className="applicant-check">
+        <input type="checkbox" name={field.key} value="accepted" required={required} />
+        <span className="applicant-check-text">I agree to the consent above.</span>
+        <ModeTag required={required} />
+      </label>
+    </div>;
+    if (field.key === "declaration") {
+      return <label key={field.key} className="applicant-check">
+        <input type="checkbox" name={field.key} value="accepted" required={required} />
+        <span className="applicant-check-text">{field.label}</span>
+        <ModeTag required={required} />
+      </label>;
+    }
+    if (field.key === "signature") return <fieldset key={field.key} className="applicant-signature">
+      <legend className="applicant-label-row">
+        <span className="applicant-label-text">{field.label}</span>
+        <ModeTag required={required} />
+      </legend>
+      <SignaturePad onChange={setSignature} />
+    </fieldset>;
+    return <label key={field.key} className="applicant-field">
+      <span className="applicant-label-row">
+        <span className="applicant-label-text">{field.label}</span>
+        <ModeTag required={required} />
+      </span>
+      {"multiline" in field
+        ? <textarea name={field.key} required={required} maxLength={4000} rows={3} />
+        : <input name={field.key} type={"type" in field ? field.type : "text"} required={required}
+            maxLength={field.key === "email" ? 254 : 4000} />}
+    </label>;
+  }
+
   return (
-    <main className="candidate-intake candidate-intake-public">
-      {logo && <img className="candidate-agency-logo" src={logo} alt="" />}
-      <h1>{heading}</h1>
-      {intake?.invitedName && !intake.followUp && !submitted && <p className="candidate-invited-agency">{intake.agency}</p>}
-      {error && <p role="alert">{error}</p>}
-      {submitted ? <p role="status">{intake?.followUp ? "Your documents were submitted." : "Your application was submitted."} This link is now closed.</p> : intake ? (
-        <form onSubmit={async (event) => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          if (intake.fields.signature === "required" && !signature) {
-            setError("Draw your declaration signature before submitting.");
-            return;
-          }
-          setBusy(true);
-          setError("");
-          try {
-            const answers = await collectUploads(new FormData(form));
-            if (signature) answers.signature = signature;
-            await requestIntake(token, answers);
-            setSubmitted(true);
-            window.history.replaceState(null, "", window.location.pathname + window.location.search);
-          } catch (failure) {
-            setError(failure instanceof Error ? failure.message : "Could not submit your application.");
-          } finally {
-            setBusy(false);
-          }
-        }}>
-          {!intake.followUp && <p>Enter only the requested information. Keep Social Security and government ID numbers out of this form.</p>}
-          {(i9Mode || intakeFields.some((field) => "upload" in field && visible(field.key))) &&
-            <p className="candidate-upload-rules">{UPLOAD_RULES}</p>}
-          {intakeFields.map((field) => {
-            if ("upload" in field) {
-              if (field.key !== firstUploadKey) return null;
-              return uploadGroups.map((group) => {
-                // In I-9 mode the List A/B/C slots live only in the choice section.
-                const shown = group.keys.filter((key) => visible(key)
-                  && !(i9Mode && (I9_UPLOAD_KEYS as readonly string[]).includes(key)));
-                const withI9 = group.id === "identity" && i9Mode;
-                if (!shown.length && !withI9) return null;
-                return <fieldset key={group.id} className="candidate-upload-group">
-                  <legend>{group.heading}</legend>
-                  {withI9 && i9Section()}
-                  {shown.map((key) => uploadInput(key))}
-                </fieldset>;
-              });
-            }
-            if (field.key === "i9_documents") return null;
-            const mode = intake.fields[field.key];
-            if (!mode || mode === "hidden") return null;
-            const required = mode === "required";
-            const lockedValue = locked[field.key];
-            if (lockedValue !== undefined) return <div key={field.key} className="candidate-locked-field">
-              <label>
-                <span className="candidate-locked-label"><Lock size={16} aria-hidden="true" /> {field.label}</span>
-                <input type={"type" in field ? field.type : "text"} value={lockedValue} disabled readOnly
-                  aria-describedby="candidate-invited-note" />
-              </label>
-              {field.key === firstLocked && <p id="candidate-invited-note" className="candidate-upload-hint">{INVITED_NOTE}</p>}
-            </div>;
-            if (field.key === "consent") return <div key={field.key}>
-              <p style={{ whiteSpace: "pre-wrap" }}>{intake.consentText}</p>
-              <label className="candidate-intake-check">
-                <input type="checkbox" name={field.key} value="accepted" required={required} /> I agree to the consent above.
-              </label>
-            </div>;
-            if (field.key === "declaration") {
-              return <label key={field.key} className="candidate-intake-check">
-                <input type="checkbox" name={field.key} value="accepted" required={required} /> {field.label}
-              </label>;
-            }
-            if (field.key === "signature") return <fieldset key={field.key}>
-              <legend>{field.label}{required ? " (required)" : ""}</legend>
-              <SignaturePad onChange={setSignature} />
-            </fieldset>;
-            return <label key={field.key}>
-              {field.label}{required ? " (required)" : ""}
-              {"multiline" in field
-                ? <textarea name={field.key} required={required} maxLength={4000} rows={3} />
-                : <input name={field.key} type={"type" in field ? field.type : "text"} required={required}
-                    maxLength={field.key === "email" ? 254 : 4000} />}
-            </label>;
-          })}
-          <button disabled={busy}>{busy ? "Submitting…" : intake.followUp ? "Submit documents" : "Submit application"}</button>
-        </form>
-      ) : !error && <p role="status">Opening application…</p>}
+    <main className="applicant-page">
+      <article className="applicant-sheet cr-open">
+        <header className="applicant-band">
+          {logo && <span className="applicant-logo"><img src={logo} alt="" /></span>}
+          <h1>{heading}</h1>
+          {intake?.invitedName && !intake.followUp && !submitted && <p className="applicant-band-agency">{intake.agency}</p>}
+        </header>
+        <div className="applicant-body">
+          {error && !(intake && !submitted) && <StatusPanel tone="missing" role="alert">{error}</StatusPanel>}
+          {submitted ? <StatusPanel tone="good" role="status">
+            {intake?.followUp ? "Your documents were submitted." : "Your application was submitted."} This link is now closed.
+          </StatusPanel> : intake ? (
+            <form className="applicant-form" onSubmit={async (event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              if (intake.fields.signature === "required" && !signature) {
+                setError("Draw your declaration signature before submitting.");
+                return;
+              }
+              setBusy(true);
+              setError("");
+              try {
+                const answers = await collectUploads(new FormData(form));
+                if (signature) answers.signature = signature;
+                await requestIntake(token, answers);
+                setSubmitted(true);
+                window.history.replaceState(null, "", window.location.pathname + window.location.search);
+              } catch (failure) {
+                setError(failure instanceof Error ? failure.message : "Could not submit your application.");
+              } finally {
+                setBusy(false);
+              }
+            }}>
+              {(showPrivacyNote || showUploadNote) && <section className="applicant-notes" aria-labelledby="applicant-notes-title">
+                <h2 id="applicant-notes-title">Before you start</h2>
+                <ul>
+                  {showPrivacyNote && <li>
+                    <ShieldCheck size={20} aria-hidden="true" />
+                    <p>Enter only the requested information. Keep Social Security and government ID numbers out of this form.</p>
+                  </li>}
+                  {showUploadNote && <li>
+                    <FileText size={20} aria-hidden="true" />
+                    <p>{UPLOAD_RULES}</p>
+                  </li>}
+                </ul>
+              </section>}
+              {intakeSections.map((section) => {
+                const fields = section.fields.flatMap((field) => {
+                  const node = renderField(field);
+                  if (Array.isArray(node)) return node;
+                  return node ? [node] : [];
+                });
+                if (!fields.length) return null;
+                const Icon = section.icon;
+                const titleId = `applicant-section-${section.fields[0].key}`;
+                return <section key={section.title} className="applicant-section" aria-labelledby={titleId}>
+                  <h2 id={titleId}>
+                    <span className="applicant-section-icon"><Icon size={18} aria-hidden="true" /></span>
+                    {section.title}
+                  </h2>
+                  <div className="applicant-fields">{fields}</div>
+                </section>;
+              })}
+              <div className="applicant-actions">
+                {error && <StatusPanel tone="missing" role="alert">{error}</StatusPanel>}
+                <button type="submit" className="button primary full applicant-submit" disabled={busy}>
+                  {busy ? "Submitting…" : intake.followUp ? "Submit documents" : "Submit application"}
+                </button>
+              </div>
+            </form>
+          ) : !error && <StatusPanel tone="quiet" role="status">Opening application…</StatusPanel>}
+        </div>
+      </article>
+      <footer className="applicant-footer">
+        <ComplyRerWordmark size={22} />
+      </footer>
     </main>
   );
 }
