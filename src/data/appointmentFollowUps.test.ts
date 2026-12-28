@@ -64,6 +64,7 @@ function timelineFacts(
 
 function renderHealthCard(appointments: Appointment[], followUps: Awaited<ReturnType<LocalApi["listAppointmentFollowUps"]>>) {
   const noop = async () => undefined;
+  const saved = async () => true;
   return renderToStaticMarkup(
     React.createElement(HealthCard, {
       individualName: "Individual A",
@@ -73,8 +74,9 @@ function renderHealthCard(appointments: Appointment[], followUps: Awaited<Return
       profile: { allergies: [], allergiesStamp: null } as never,
       canManage: true,
       canComplete: true,
-      onCreate: noop,
-      onUpdate: noop,
+      overlapsFor: () => ({ samePerson: [], sameHome: [] }),
+      onCreate: saved,
+      onUpdate: saved,
       onDelete: noop,
       onGenerate: noop,
       onComplete: noop,

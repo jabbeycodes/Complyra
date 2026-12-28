@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, hubSection, openHubSection, type Page } from "./fixtures";
 
 // Layout pass, 2026-12-03: tables read as one block per row on a phone, the
 // sidebar is a drawer on a tablet, and tab strips keep to one row.
@@ -54,15 +54,13 @@ test("the tablet sidebar is a drawer and the page keeps its width", async ({ pag
   await expect(page.locator(".sidebar")).not.toHaveClass(/mobile-open/);
 });
 
-test("hub tabs keep to one row with the selected tab in view", async ({ page }) => {
+test("the hub's sections are one button on a phone, with the open one named", async ({ page }) => {
   await signIn(page, 390);
   await open(page, "hub");
-  const strip = page.locator(".hub-tabs-wrap");
-  expect((await strip.boundingBox())!.height).toBeLessThan(70);
-  const tab = page.getByRole("tab", { name: "Payroll" });
-  await tab.click();
-  await expect(tab).toBeInViewport({ ratio: 1 });
-  await page.getByRole("tab", { name: "Team Compliance" }).click();
+  expect((await page.locator(".hub-section-nav").boundingBox())!.height).toBeLessThan(80);
+  await openHubSection(page, "Payroll");
+  await expect(hubSection(page)).toBeInViewport({ ratio: 1 });
+  await openHubSection(page, "Team Compliance");
   await page.waitForTimeout(500);
   await pageFits(page);
 });

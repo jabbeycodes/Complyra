@@ -1,0 +1,12 @@
+/* A Print / Download pair on its own row, with its result line below. */
+.print-download-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.print-download-note {
+  flex-basis: 100%;
+}

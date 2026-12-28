@@ -4,8 +4,9 @@
  *
  * Consumes Worker 1's `detectPunchExceptions` (kiosk-focused flags),
  * merges the legacy `detectExceptions` late/early/missed/overlap signals
- * (deduped — kiosk rows win), and shows Worker 1's `scoreTimecard` per
- * staff member plus `findAutoClockoutCandidates` for still-open clock-ins.
+ * (deduped — kiosk rows win), plus `findAutoClockoutCandidates` for
+ * still-open clock-ins. (The timecard score moved to the time exception
+ * queue, where it always carries its formula.)
  *
  * Each row carries a flag chip and one-tap actions that reuse the existing
  * punch-correction flow:
@@ -46,7 +47,6 @@ import {
   detectPunchExceptions,
   findAutoClockoutCandidates,
   remotePunchRows,
-  scoreTimecard,
   type PunchException,
   type PunchExceptionKind,
 } from "./punchInsights";
@@ -61,7 +61,7 @@ const KIND_LABELS: Record<DisplayKind, string> = {
   early: "Early",
   missed_punch: "Missed punch",
   offline: "Offline",
-  auto_clockout: "Auto clock-out",
+  auto_clockout: "Still clocked in",
   overtime_trending: "Over schedule",
   overlap: "Overlap",
   remote: "Remote",
@@ -126,6 +126,7 @@ export function PunchExceptions({
   sites,
   initialExceptions,
   onChanged,
+  onApproachingOvertimeCount,
 }: {
   session: SessionUser;
   store: HrStore;
@@ -133,6 +134,12 @@ export function PunchExceptions({
   sites: HubSite[];
   initialExceptions?: PunchException[];
   onChanged?: () => void;
+  /**
+   * Time exception system: the "approaching overtime" tile rides the same
+   * strip because this card already computes the week's hours — told the
+   * count of staff at or past the agency's approaching line.
+   */
+  onApproachingOvertimeCount?: (count: number) => void;
 }) {
   const notifyClient = useMemo(() => createSupabaseBrowserClient(), []);
   const overtimeLines = useOvertimeLines(session);
@@ -352,14 +359,14 @@ export function PunchExceptions({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weekMinutesByStaff, notifyClient, date, overtimeLines, flagHours, weekRange]);
 
-  // Timecard scores per staff (Worker 1), for the row subtitles.
-  const scores = useMemo(() => {
-    const out = new Map<string, number>();
-    for (const [staffId, list] of Object.entries(punchesByStaff)) {
-      out.set(staffId, scoreTimecard({ punches: list, shifts, rules }).score);
-    }
-    return out;
-  }, [punchesByStaff, shifts, rules]);
+  useEffect(() => {
+    if (!onApproachingOvertimeCount) return;
+    onApproachingOvertimeCount(
+      Object.values(weekMinutesByStaff).filter((m) => weeklyHoursStatus(m / 60, overtimeLines) !== "ok").length,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [weekMinutesByStaff, overtimeLines]);
+
 
   const filtered = kindFilter === "all" ? exceptions : exceptions.filter((e) => e.kind === kindFilter);
   const kindsPresent = useMemo(
@@ -498,16 +505,15 @@ export function PunchExceptions({
       ) : (
         <ul className="hub-list">
           {filtered.map((ex, i) => {
-            const score = scores.get(ex.staffId);
             const actionable = ex.punchId !== null;
             return (
               <li className="hub-list-item" key={`${ex.staffId}:${ex.kind}:${ex.at}:${i}`}>
                 <div className="hub-item-main">
                   <span className="hub-item-title">
+                    {/* Time exception system: the timecard score lives with its
+                        plain-words formula on the Exceptions and Timecards tabs;
+                        this card no longer shows a second, unexplained score. */}
                     {staffName(ex.staffId)}
-                    {score != null && !initialExceptions && (
-                      <span className="hub-item-sub"> · timecard score {score}</span>
-                    )}
                   </span>
                   <span className="hub-item-sub">
                     {ex.detail} · {fmtDateTime(ex.at)}
@@ -588,7 +594,7 @@ export function PunchExceptions({
           .sort((a, b) => b.hours - a.hours);
         if (flagged.length === 0) return null;
         return (
-          <section aria-label="Weekly hours" style={{ marginTop: 20 }}>
+          <section aria-label="Weekly hours" id="weekly-hours" style={{ marginTop: 20 }}>
             <h3>Weekly hours ({weekRange})</h3>
             <p className="hub-sub">
               {overtimeLines.toleranceHours > 0
@@ -613,11 +619,13 @@ export function PunchExceptions({
       })()}
       {candidates.length > 0 && (
         <div style={{ marginTop: 16 }}>
-          <h3>Auto clock-out candidates ({candidates.length})</h3>
+          <h3>Still clocked in after their shift ({candidates.length})</h3>
           <p className="hub-sub">
-            Still clocked in past their shift end plus the auto-clock-out
-            buffer. The system closes these automatically; no action needed
-            unless the time is wrong.
+            {/* T640: nothing closes these automatically yet. Saying it did let a
+                missed clock-out pair with the next clock-out days later. */}
+            Still clocked in well past their shift end. Complyrer does not clock anyone out on its own: add the
+            clock-out on their timecard now, or the next clock-out will be
+            paired with this one and count every hour in between.
           </p>
           <ul className="hub-list">
             {candidates.map((c) => (
@@ -626,10 +634,10 @@ export function PunchExceptions({
                   <span className="hub-item-title">{staffName(c.punch.staffId)}</span>
                   <span className="hub-item-sub">
                     Clocked in {fmtTime(c.punch.punchedAt)} · {c.shift.title}{" "}
-                    (shift ended {fmtTime(c.shift.endsAt)}) · closes at {fmtTime(c.clockOutAt)}
+                    (shift ended {fmtTime(c.shift.endsAt)}) · no clock-out yet
                   </span>
                 </div>
-                <span className="hub-status locked">Auto clock-out</span>
+                <span className="hub-status overdue">Needs a clock-out</span>
               </li>
             ))}
           </ul>

@@ -28,7 +28,7 @@ test("compliance report PDF includes scores, site mix, status sections, and regi
   assert.ok(text.includes("Evergreen Care"), "agency name");
   assert.ok(text.includes("September 14, 2026"), "report date");
   assert.ok(text.includes("All sites"), "filter context");
-  assert.ok(text.includes("2026-09-14"), "as-of date");
+  assert.ok(text.includes("Sep 14, 2026"), "as-of date");
   assert.ok(text.includes("Executive Summary"), "summary");
   assert.ok(text.includes("Breakdown by site"), "site breakdown");
   assert.ok(text.includes("Cedar House"), "maple in site table");

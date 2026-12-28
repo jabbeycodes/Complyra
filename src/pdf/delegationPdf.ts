@@ -7,6 +7,7 @@ import {
   type DelegationRosterRow,
 } from "../data/types";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 
 const PAGE_BOTTOM = 740;
 
@@ -47,7 +48,7 @@ function fieldLine(
   doc.setFontSize(9);
   doc.text(`${label}:`, margin, y);
   doc.setFont("helvetica", "normal");
-  const shown = value || "—";
+  const shown = plainDates(value) || "—";
   doc.text(shown, margin, y + 12, { maxWidth: width });
   const lines = doc.splitTextToSize(shown, width);
   return y + 12 + lines.length * 11 + 6;
@@ -100,8 +101,8 @@ function rosterTable(
     const signed = row.signedAt ? formatSignatureTimestamp(row.signedAt) : "";
     const training = row.rescindedDate
       ? signed
-        ? `${signed}\nEnded ${row.rescindedDate}`
-        : `Ended ${row.rescindedDate}`
+        ? `${signed}\nEnded ${plainDates(row.rescindedDate)}`
+        : `Ended ${plainDates(row.rescindedDate)}`
       : signed;
     const cells = [
       name,
@@ -130,7 +131,7 @@ function rosterTable(
     doc.line(margin, y + rowH - 2, margin + width, y + rowH - 2);
     y += rowH;
   }
-  return y + 6;
+  return y + 18;
 }
 
 export function buildDelegationPdf(input: {

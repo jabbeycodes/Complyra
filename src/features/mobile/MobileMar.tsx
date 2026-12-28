@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   SegmentedControl,
   SegmentedControlIndicator,
@@ -9,15 +9,16 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "@ui-sdk/react/collapsible";
-import { ChevronLeft, ChevronRight, FileText, Pill, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Pill } from "lucide-react";
 import type { ComplyraApi } from "../../data/localApi";
-import type {
-  DoseExceptionKind,
-  MedDoseMark,
-  MedDoseMarkStatus,
-  MedInventoryView,
-  PrnDoseLog,
-  SessionUser,
+import {
+  MAR_EXCEPTION_MARKS,
+  type DoseExceptionKind,
+  type MedDoseMark,
+  type MedDoseMarkStatus,
+  type MedInventoryView,
+  type PrnDoseLog,
+  type SessionUser,
 } from "../../data/types";
 import {
   canLogDoseException,
@@ -25,13 +26,17 @@ import {
   canRecordDelivery,
 } from "../../data/chart";
 import { hhmmToMinutes } from "../../data/dueItems";
-import { deliveryHistoryLabel } from "../../data/medInventory";
+import {
+  countUnknownNote,
+  deliveryHistoryLabel,
+  expectedCountNow,
+  supplyCountdown,
+} from "../../data/medInventory";
+import { CountUnknownForm } from "../medInventory/CountUnknownForm";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../../data/medClearance";
-import { canSeeConsents, type ConsentRegister } from "../../data/consents";
-import { MedConsentWarning } from "../consents/MedConsentWarning";
 import { AppSelect } from "../../components/AppSelect";
-import { useMedAdminLock } from "../medAdminLock";
-import { formatPillCount, medCountdown, type MedCountdown } from "./medcount";
+import { useMedAdminLockState } from "../medAdminLock";
+import { formatPillCount, type MedCountdown } from "./medcount";
 import MobilePeopleList, { PersonAvatar } from "./MobilePeopleList";
 import type { WorkspaceIndividual } from "./types";
 import { chartSectionId } from "../sectionLinks";
@@ -53,9 +58,13 @@ import {
   type MarPassMed,
 } from "./mar";
 import MarMonthGrid from "../MarMonthGrid";
+import { AllergyLine, MedFactLines, MedFacts } from "../MedVerify";
+import { startAtTop } from "../../navigation/scrollPlace";
+import { pairMarksWithExceptions } from "../../data/marMonth";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
 import "../marMonth.css";
+import MedicationScriptLink from "../medicationOrders/MedicationScriptLink";
 
 type MarTab = "scheduled" | "prn" | "other" | "month";
 type RecordChoice = MedDoseMarkStatus | DoseExceptionKind;
@@ -65,7 +74,7 @@ const RECORD_GROUPS: {
   choices: { value: RecordChoice; label: string }[];
 }[] = [
   {
-    legend: "Dose marks",
+    legend: "Given or not due",
     choices: [
       { value: "given", label: "Given" },
       { value: "missed", label: "Missed" },
@@ -74,7 +83,7 @@ const RECORD_GROUPS: {
     ],
   },
   {
-    legend: "Exceptions",
+    legend: "Not given — reason needed",
     choices: [
       { value: "refused", label: "Refused" },
       { value: "held", label: "Held" },
@@ -83,7 +92,37 @@ const RECORD_GROUPS: {
   },
 ];
 
-const MARK_CHOICES: MedDoseMarkStatus[] = ["given", "missed", "loa", "on_hold"];
+/**
+ * T545/T614: every choice records the dose itself on the MAR (a
+ * med_dose_marks row for this exact slot), so the pass shows it at once,
+ * a reload shows it, the unmarked-dose sweep stops counting it, and a
+ * second save is refused with "Already marked … by". Refused, Held and
+ * (T614) Wasted are MAR outcomes too: each records the dose slot and also
+ * logs the exception (reason, pills, refusal streak). Only Wasted pills
+ * leave the supply count (T615).
+ */
+const RECORD_LABEL = Object.fromEntries(
+  RECORD_GROUPS.flatMap((group) => group.choices.map((choice) => [choice.value, choice.label])),
+) as Record<RecordChoice, string>;
+
+/** "Refused recorded · QA Vitamin D3 1000 IU · 8:00 AM pass". */
+function savedDoseText(
+  choice: RecordChoice,
+  med: MedInventoryView,
+  doseTime: string,
+): string {
+  const what = `${RECORD_LABEL[choice]} recorded`;
+  return `${what} · ${med.medicationName} ${med.strength} · ${formatDoseTime(doseTime)} pass`;
+}
+
+const MARK_CHOICES: MedDoseMarkStatus[] = [
+  "given",
+  "missed",
+  "loa",
+  "on_hold",
+  ...MAR_EXCEPTION_MARKS,
+];
+const EXCEPTION_CHOICES: DoseExceptionKind[] = ["refused", "held", "wasted"];
 
 /**
  * Person header band: who the medications are for, with active allergies
@@ -118,16 +157,7 @@ export function PersonHeader({
           <FileText size={16} aria-hidden="true" /> Chart
         </button>
       </div>
-      {allergies.length > 0 ? (
-        <p className="msh-allergy-line">
-          <TriangleAlert size={16} aria-hidden="true" />
-          <span>
-            Allergic to {allergies.map((allergy) => allergy.allergen).join(", ")}
-          </span>
-        </p>
-      ) : (
-        <p className="msh-allergy-line is-none">No known allergies</p>
-      )}
+      <AllergyLine profile={profile} />
       <Collapsible open={open} onOpenChange={(next) => setOpen(next)}>
       <CollapsibleTrigger className="msh-facts-toggle">
         {open ? "Hide" : "Show"} contacts and diagnoses
@@ -135,7 +165,7 @@ export function PersonHeader({
       <CollapsiblePanel className="msh-facts">
           <div>
             <h4>Allergies</h4>
-            {allergies.length === 0 && <p>No active allergies on file.</p>}
+            {allergies.length === 0 && <p>No allergies listed.</p>}
             {allergies.map((allergy) => (
               <p key={allergy.allergen}>
                 <strong>{allergy.allergen}</strong>
@@ -174,6 +204,62 @@ export function PersonHeader({
   );
 }
 
+/**
+ * T746: the check at the top of every dose form. Person, allergies, dose,
+ * route, time and directions come first; everything staff fill in or press
+ * comes after. Opening a form lands here, not wherever the list was scrolled.
+ */
+function VerifyPanel({
+  person,
+  med,
+  time,
+}: {
+  person: WorkspaceIndividual;
+  med: MedInventoryView;
+  time?: string;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    title.current?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView({ block: "start" });
+  }, []);
+  return (
+    <div className="med-verify" ref={panel}>
+      <div className="med-verify-person">
+        <PersonAvatar person={person} size={44} />
+        <span>
+          <strong>{person.name}</strong>
+          <small>{person.site}</small>
+        </span>
+      </div>
+      <AllergyLine profile={person.profile} />
+      <h3 className="msh-form-title" ref={title} tabIndex={-1}>
+        {med.medicationName}
+      </h3>
+      <MedFacts med={med} time={time} />
+    </div>
+  );
+}
+
+/**
+ * T758: the open pass's heading. Opened from far down the list, or returned to
+ * from a dose form, the page keeps its scroll; the heading comes into view if
+ * the header or the navigation would cut it, and nothing moves otherwise.
+ */
+function PassTitle({ doseTime }: { doseTime: string }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  // Braces: current browsers return a promise here, which is not a cleanup.
+  useLayoutEffect(() => {
+    title.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  return (
+    <h3 className="msh-pass-title" ref={title}>
+      {formatDoseTime(doseTime)} pass
+    </h3>
+  );
+}
+
 function AdministerForm({
   api,
   session,
@@ -184,6 +270,7 @@ function AdministerForm({
   onDone,
   onCancel,
   onConflict,
+  onPartial,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -191,12 +278,16 @@ function AdministerForm({
   med: MedInventoryView;
   doseTime: string;
   doseDate: string;
-  onDone: () => void;
+  /** Called with the saved choice once the record lands. */
+  onDone: (choice: RecordChoice) => void;
   onCancel: () => void;
   /** Wave 7M: the dose was marked by someone else after this screen
    * loaded — the API refused with "Already given by …"; the parent
    * closes the form, reloads the pass, and shows that message. */
   onConflict: (message: string) => void;
+  /** T545: the dose mark saved but the exception note did not; the parent
+   * closes the form, reloads (the dose shows recorded) and shows why. */
+  onPartial: (message: string) => void;
 }) {
   const [recordType, setRecordType] = useState<RecordChoice>("given");
   const [confirmTime, setConfirmTime] = useState(false);
@@ -213,14 +304,17 @@ function AdministerForm({
     return () => window.clearInterval(timer);
   }, []);
 
-  const isException = !MARK_CHOICES.includes(recordType as MedDoseMarkStatus);
+  // Refused / Held / Wasted ask for pills + reason (they log an exception);
+  // every choice but Wasted also marks the dose slot.
+  const isException = EXCEPTION_CHOICES.includes(recordType as DoseExceptionKind);
+  const marksDose = MARK_CHOICES.includes(recordType as MedDoseMarkStatus);
   const nowLabel = `${formatDoseTime(centralNowHhmm())} Central · ${marDayHeading(centralTodayIso(), centralTodayIso())}`;
   // A mark recorded after the dose window ends is stamped Late and must
   // carry a brief reason; the API is the final judge on the window, this
   // prompt (past day, or an hour past today's dose time) mirrors it.
   const todayCentral = centralTodayIso();
   const needsLateReason =
-    !isException &&
+    marksDose &&
     (doseDate < todayCentral ||
       (doseDate === todayCentral &&
         hhmmToMinutes(centralNowHhmm()) > hhmmToMinutes(doseTime) + 60));
@@ -233,20 +327,15 @@ function AdministerForm({
   const submit = async () => {
     setBusy(true);
     setError("");
+    let marked = false;
     try {
-      if (isException) {
-        await api.addMedDoseException({
-          medicationId: med.medicationId,
-          kind: recordType as DoseExceptionKind,
-          pillsAffected: pills,
-          reason: reason.trim(),
-          occurredOn: doseDate,
-        });
-      } else {
+      if (marksDose) {
         // The MAR API stamps the administration time itself (server time,
         // judged in Central) and enforces the agency's med-pass windows, so
         // the time staff confirm here is the current Central time — the form
-        // confirms it rather than letting it be back-dated.
+        // confirms it rather than letting it be back-dated. The mark goes
+        // first: it is the dose record, and it carries the window, late and
+        // "Already marked" checks.
         await api.markMedDose({
           medicationId: med.medicationId,
           doseDate,
@@ -257,10 +346,29 @@ function AdministerForm({
               ? lateReason.trim()
               : undefined,
         });
+        marked = true;
       }
-      onDone();
+      if (isException) {
+        await api.addMedDoseException({
+          medicationId: med.medicationId,
+          kind: recordType as DoseExceptionKind,
+          pillsAffected: pills,
+          reason: reason.trim(),
+          occurredOn: doseDate,
+        });
+      }
+      onDone(recordType);
     } catch (err) {
       const message = (err as Error).message;
+      if (marked) {
+        // The dose is on the MAR; only the reason/pill note failed. Close
+        // the form so the pass shows the recorded dose (never a fresh,
+        // unrecorded-looking form) and say exactly what is missing.
+        onPartial(
+          `${RECORD_LABEL[recordType]} is recorded on the MAR, but the reason and pill count did not save (${message}). Add them from the chart's medication board.`,
+        );
+        return;
+      }
       if (message.startsWith("Already ")) {
         onConflict(message);
         return;
@@ -278,20 +386,13 @@ function AdministerForm({
         if (canSubmit) void submit();
       }}
     >
-      <h3 className="msh-form-title">
-        {med.medicationName} {med.strength}
-      </h3>
-      <p className="msh-form-sub">
-        For {person.name} · {frequencyText(med.doseTimes)}
-      </p>
+      <VerifyPanel
+        person={person}
+        med={med}
+        time={`${formatDoseTime(doseTime)} Central · ${marDayHeading(doseDate, centralTodayIso())}`}
+      />
 
       <dl className="msh-dl">
-        <div>
-          <dt>Scheduled time</dt>
-          <dd>
-            {formatDoseTime(doseTime)} Central · {marDayHeading(doseDate, centralTodayIso())}
-          </dd>
-        </div>
         <div>
           <dt>Administered at</dt>
           <dd>{nowLabel}</dd>
@@ -369,7 +470,7 @@ function AdministerForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -445,6 +546,7 @@ function RefillCountForm({
   med,
   individualName,
   countdown,
+  expected,
   onDone,
   onCancel,
 }: {
@@ -452,6 +554,8 @@ function RefillCountForm({
   med: MedInventoryView;
   individualName: string;
   countdown: MedCountdown;
+  /** The figure a new count is checked against; kept while a count is unknown. */
+  expected: number | null;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -462,7 +566,6 @@ function RefillCountForm({
   const pills = Number(pillsText);
   // A count that disagrees with the countdown's expected on-hand figure
   // must carry an explanation — the API refuses it otherwise.
-  const expected = countdown.hasBaseline ? countdown.pillsLeft : null;
   const differs =
     expected !== null &&
     pillsText.trim() !== "" &&
@@ -495,7 +598,20 @@ function RefillCountForm({
     }
   };
 
+  const markUnknown = async (reason: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.markMedCountUnknown({ medicationId: med.medicationId, reason });
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
   return (
+    <>
     <form
       className="msh-form"
       onSubmit={(event) => {
@@ -518,6 +634,11 @@ function RefillCountForm({
           <dd>{countdown.countedLabel ?? "No count recorded yet"}</dd>
         </div>
       </dl>
+      {med.countUnknown && (
+        <p className="msh-section-note" role="note">
+          {countUnknownNote(med.countUnknown)}
+        </p>
+      )}
 
       <label className="msh-field">
         <span>Pills now on hand</span>
@@ -534,7 +655,7 @@ function RefillCountForm({
       </label>
       {expected !== null && (
         <p className="msh-section-note">
-          Expected on hand: {formatPillCount(expected)} pills
+          {countdown.hasBaseline ? "Expected" : "Last known"} on hand: {formatPillCount(expected)} pills
         </p>
       )}
       {differs && (
@@ -572,7 +693,7 @@ function RefillCountForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -581,6 +702,10 @@ function RefillCountForm({
         </button>
       </div>
     </form>
+    {!med.countUnknown && (
+      <CountUnknownForm phone onMark={(reason) => void markUnknown(reason)} />
+    )}
+    </>
   );
 }
 
@@ -590,11 +715,13 @@ function RefillCountForm({
  */
 function PrnDoseForm({
   api,
+  person,
   med,
   onDone,
   onCancel,
 }: {
   api: ComplyraApi;
+  person: WorkspaceIndividual;
   med: MedInventoryView;
   onDone: () => void;
   onCancel: () => void;
@@ -629,10 +756,8 @@ function PrnDoseForm({
         if (valid) void submit();
       }}
     >
-      <h3 className="msh-form-title">
-        {med.medicationName} {med.strength}
-      </h3>
-      <p className="msh-form-sub">PRN dose · recorded with your name and the time now (Central)</p>
+      <VerifyPanel person={person} med={med} />
+      <p className="msh-section-note">PRN dose · recorded with your name and the time now (Central)</p>
       <label className="msh-field">
         <span>Why it was given (required)</span>
         <textarea
@@ -640,7 +765,6 @@ function PrnDoseForm({
           onChange={(event) => setReason(event.target.value)}
           rows={3}
           placeholder="What was happening that called for this dose?"
-          autoFocus
         />
       </label>
       <label className="msh-field">
@@ -657,7 +781,7 @@ function PrnDoseForm({
           {error}
         </p>
       )}
-      <div className="msh-form-actions">
+      <div className="msh-form-actions clear-of-nav">
         <button type="button" className="msh-button secondary" onClick={onCancel}>
           Back
         </button>
@@ -706,34 +830,31 @@ export default function MobileMar({
   const [countsUnavailable, setCountsUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  // Founder decision 2026-11-11: the phone MAR carries the same
-  // loud, non-blocking medication-consent warning as the chart.
-  // The register is agency-wide, so it loads once per mount; an
-  // excluded role never requests it, and a failed read leaves it
-  // null — no banner rather than a guessed verdict.
-  const [consentRegister, setConsentRegister] =
-    useState<ConsentRegister | null>(null);
+  // T545: the outcome of the last dose save. Kept apart from `error`
+  // because reload() clears `error`, which used to wipe this message the
+  // moment the pass reloaded. Cleared when staff move to another pass,
+  // day, person or form.
+  const [notice, setNotice] = useState<{ tone: "ok" | "alert"; text: string } | null>(null);
+  // D65 (founder, 2026-12-17): the phone MAR shows no medication-
+  // consent banner and never loads the consent register; consent
+  // state never blocks a dose. Gaps stay on chart/compliance surfaces.
+
+  // A save notice belongs to the pass it was saved on.
   useEffect(() => {
-    if (!canSeeConsents(session.roleKey)) return;
-    let live = true;
-    api
-      .getConsents()
-      .then((register) => {
-        if (live) setConsentRegister(register);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [api, session.roleKey]);
+    setNotice(null);
+  }, [personId, dateIso, tab, passTime]);
 
   const person = people.find((row) => row.id === personId) ?? null;
+  // T758: a person's page starts at its top, not where the list was scrolled.
+  useLayoutEffect(startAtTop, [personId]);
   // The agency's med-pass window places each pass on the timeline.
   const rules = useOperatingRules(session);
   const nowMinutes = hhmmToMinutes(centralNowHhmm());
   // Clearance gate: an uncleared DSP keeps the MAR view but cannot open
   // the dose/exception forms or the PRN log (the APIs refuse them too).
-  const medLocked = useMedAdminLock(api, session);
+  // The lock reason names what still gates (D55: never training hours).
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   const canMark = canLogDoseException(session.roleKey) && !medLocked;
   const canPrn = canLogPrnDose(session.roleKey) && !medLocked;
   const canReset = canRecordDelivery(session.roleKey);
@@ -791,14 +912,14 @@ export default function MobileMar({
   const countdowns = useMemo(() => {
     const map = new Map<string, MedCountdown>();
     for (const view of inventory) {
-      map.set(view.medicationId, medCountdown(view, marksRange, todayIso));
+      map.set(view.medicationId, supplyCountdown(view, marksRange, todayIso));
     }
     return map;
   }, [inventory, marksRange, todayIso]);
 
   const passes = useMemo(
-    () => groupPasses(inventory, marks),
-    [inventory, marks],
+    () => groupPasses(inventory, marks, dateIso),
+    [inventory, marks, dateIso],
   );
   const activePass = passes.find((pass) => pass.doseTime === passTime) ?? null;
   const ringReady =
@@ -820,9 +941,19 @@ export default function MobileMar({
     [inventory],
   );
   const otherMarks = marks.filter((mark) => mark.status !== "given");
+  // T545: a Refused/Held save writes a mark and an exception; show the
+  // pair once (the mark row carries the reason and pills), and list only
+  // exceptions with no mark (Wasted, older records) on their own.
+  const { byMarkId: markException, unpaired: unpairedExceptions } = pairMarksWithExceptions(
+    marks,
+    inventory.flatMap((item) =>
+      item.doseExceptions.filter((exception) => exception.occurredOn === dateIso),
+    ),
+  );
+  const unpairedIds = new Set(unpairedExceptions.map((exception) => exception.id));
   const otherExceptions = inventory.flatMap((item) =>
     item.doseExceptions
-      .filter((exception) => exception.occurredOn === dateIso)
+      .filter((exception) => unpairedIds.has(exception.id))
       .map((exception) => ({ item, exception })),
   );
 
@@ -845,53 +976,57 @@ export default function MobileMar({
     );
   }
 
+  // T746: a dose form carries the person, allergies and day itself. The band,
+  // view switch and week strip step aside so the check and the form's own
+  // buttons share the screen; Back brings them back.
+  const doseFormOpen = Boolean((administer && activePass) || prnMed);
+
   return (
     <div className="msh-mar">
-      <button
-        type="button"
-        className="msh-text-button"
-        onClick={() => {
-          setPersonId(null);
-          setPassTime(null);
-          setAdminister(null);
-          setRefillMed(null);
-        }}
-      >
-        ‹ All Individuals
-      </button>
-      <PersonHeader person={person} onOpenChart={onOpenChart} />
-      <MedConsentWarning
-        register={consentRegister}
-        individualId={person.id}
-        roleKey={session.roleKey}
-      />
-      <SegmentedControl
-        className="msh-mar-segments"
-        aria-label="Medication views"
-        value={tab}
-        onValueChange={(next) => {
-          if (!next) return;
-          setTab(next as MarTab);
-          setAdminister(null);
-          setRefillMed(null);
-        }}
-      >
-        <SegmentedControlIndicator className="msh-mar-segment-indicator" />
-        {(
-          [
-            ["scheduled", "Scheduled"],
-            ["prn", "PRN"],
-            ["other", "Other"],
-            ["month", "Month"],
-          ] as [MarTab, string][]
-        ).map(([value, label]) => (
-          <SegmentedControlItem key={value} value={value} className="msh-mar-segment">
-            {label}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      {!doseFormOpen && (
+        <>
+          <button
+            type="button"
+            className="msh-text-button"
+            onClick={() => {
+              setPersonId(null);
+              setPassTime(null);
+              setAdminister(null);
+              setRefillMed(null);
+            }}
+          >
+            ‹ All Individuals
+          </button>
+          <PersonHeader person={person} onOpenChart={onOpenChart} />
+          <SegmentedControl
+            className="msh-mar-segments"
+            aria-label="Medication views"
+            value={tab}
+            onValueChange={(next) => {
+              if (!next) return;
+              setTab(next as MarTab);
+              setAdminister(null);
+              setRefillMed(null);
+            }}
+          >
+            <SegmentedControlIndicator className="msh-mar-segment-indicator" />
+            {(
+              [
+                ["scheduled", "Scheduled"],
+                ["prn", "PRN"],
+                ["other", "Other"],
+                ["month", "Month"],
+              ] as [MarTab, string][]
+            ).map(([value, label]) => (
+              <SegmentedControlItem key={value} value={value} className="msh-mar-segment">
+                {label}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </>
+      )}
 
-      {tab !== "month" && (
+      {tab !== "month" && !doseFormOpen && (
         <div className="msh-week">
           <div className="msh-week-strip" role="group" aria-label="Choose a day">
             <button
@@ -970,6 +1105,14 @@ export default function MobileMar({
           {error}
         </p>
       )}
+      {notice && !administer && (
+        <p
+          className={notice.tone === "ok" ? "msh-notice" : "msh-alert"}
+          role={notice.tone === "ok" ? "status" : "alert"}
+        >
+          {notice.text}
+        </p>
+      )}
       {loading && <p className="msh-empty">Loading medications…</p>}
 
       {!administer && !refillMed && !activePass && tab === "scheduled" && !loading && (
@@ -996,7 +1139,9 @@ export default function MobileMar({
                       <span className="msh-tl-node" aria-hidden="true" />
                       <span className="msh-tl-body">
                         <span className="msh-tl-head">
-                          <span className="msh-tl-time">{formatDoseTime(pass.doseTime)}</span>
+                          <span className="msh-tl-time">
+                            <small>Scheduled time</small> {formatDoseTime(pass.doseTime)}
+                          </span>
                           <span className="msh-tl-state">{PASS_STATE_LABEL[state]}</span>
                         </span>
                         <span className="msh-tl-meds">
@@ -1005,7 +1150,8 @@ export default function MobileMar({
                               key={med.inventory.medicationId}
                               className={med.mark ? "msh-tl-med is-recorded" : "msh-tl-med"}
                             >
-                              {med.inventory.medicationName}
+                              <strong>{med.inventory.medicationName}</strong>{" "}
+                              <MedFactLines med={med.inventory} />
                             </span>
                           ))}
                         </span>
@@ -1030,7 +1176,7 @@ export default function MobileMar({
           >
             ‹ All passes
           </button>
-          <h3 className="msh-pass-title">{formatDoseTime(activePass.doseTime)} pass</h3>
+          <PassTitle doseTime={activePass.doseTime} />
           <p className="msh-pass-summary">{passSummaryText(activePass)}</p>
           <div className="msh-list">
             {activePass.meds.map((med) => {
@@ -1051,15 +1197,21 @@ export default function MobileMar({
                     type="button"
                     className="msh-med-main"
                     disabled={!tappable}
-                    onClick={() => tappable && setAdminister(med)}
+                    onClick={() => {
+                      if (!tappable) return;
+                      setNotice(null);
+                      setAdminister(med);
+                    }}
                   >
                     <span className="msh-med-thumb" aria-hidden="true">
                       <Pill size={22} />
                     </span>
                     <span className="msh-row-main">
-                      <strong>
-                        {med.inventory.medicationName} {med.inventory.strength}
-                      </strong>
+                      <strong>{med.inventory.medicationName}</strong>
+                      <MedFactLines
+                        med={med.inventory}
+                        time={`${formatDoseTime(activePass.doseTime)} Central`}
+                      />
                       <small>{frequencyText(med.inventory.doseTimes)}</small>
                       <small className="msh-status-text">
                         {doseStatusText(med.mark)}
@@ -1082,13 +1234,19 @@ export default function MobileMar({
                       />
                     )
                   )}
+                  {/* D61: the medication's script (share sheet in the app). */}
+                  <MedicationScriptLink
+                    compact
+                    fileId={med.inventory.prescriptionFileId}
+                    medicationName={med.inventory.medicationName}
+                  />
                 </div>
               );
             })}
           </div>
           {medLocked ? (
             <p className="msh-section-note">
-              {MED_ADMIN_CLEARANCE_MESSAGE}.
+              {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
             </p>
           ) : (
             !canMark && (
@@ -1109,13 +1267,23 @@ export default function MobileMar({
           doseTime={activePass.doseTime}
           doseDate={dateIso}
           onCancel={() => setAdminister(null)}
-          onDone={() => {
+          onDone={(choice) => {
             setJustRecorded(administer.inventory.medicationId);
+            setNotice({
+              tone: "ok",
+              text: savedDoseText(choice, administer.inventory, activePass.doseTime),
+            });
             setAdminister(null);
             void reload();
           }}
           onConflict={(message) => {
-            setError(message);
+            setNotice({ tone: "alert", text: message });
+            setAdminister(null);
+            void reload();
+          }}
+          onPartial={(message) => {
+            setJustRecorded(administer.inventory.medicationId);
+            setNotice({ tone: "alert", text: message });
             setAdminister(null);
             void reload();
           }}
@@ -1129,8 +1297,9 @@ export default function MobileMar({
           individualName={person.name}
           countdown={
             countdowns.get(refillMed.medicationId) ??
-            medCountdown(refillMed, marksRange, todayIso)
+            supplyCountdown(refillMed, marksRange, todayIso)
           }
+          expected={expectedCountNow(refillMed, marksRange, todayIso)}
           onCancel={() => setRefillMed(null)}
           onDone={() => {
             setRefillMed(null);
@@ -1142,6 +1311,7 @@ export default function MobileMar({
       {prnMed && (
         <PrnDoseForm
           api={api}
+          person={person}
           med={prnMed}
           onCancel={() => setPrnMed(null)}
           onDone={() => {
@@ -1155,7 +1325,7 @@ export default function MobileMar({
         <div className="msh-list">
           {medLocked && (
             <p className="msh-section-note">
-              {MED_ADMIN_CLEARANCE_MESSAGE}.
+              {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
             </p>
           )}
           {prnMeds.length === 0 && (
@@ -1168,9 +1338,8 @@ export default function MobileMar({
                   <Pill size={22} />
                 </span>
                 <span className="msh-row-main">
-                  <strong>
-                    {item.medicationName} {item.strength}
-                  </strong>
+                  <strong>{item.medicationName}</strong>
+                  <MedFactLines med={item} />
                   <small>As needed (PRN)</small>
                   <small>
                     {item.prnDosesSinceDelivery} dose
@@ -1188,6 +1357,11 @@ export default function MobileMar({
                 </button>
               )}
               </div>
+              <MedicationScriptLink
+                compact
+                fileId={item.prescriptionFileId}
+                medicationName={item.medicationName}
+              />
               {countsUnavailable ? (
                 <CountUnavailable onRetry={() => void reload()} />
               ) : (
@@ -1241,16 +1415,25 @@ export default function MobileMar({
               No missed doses or exceptions recorded this day.
             </p>
           )}
-          {otherMarks.map((mark) => (
-            <div key={mark.id} className="msh-row static">
-              <span className="msh-row-main">
-                <strong>
-                  {medName(mark.medicationId)} · {formatDoseTime(mark.doseTime)}
-                </strong>
-                <small>{doseStatusText(mark)}</small>
-              </span>
-            </div>
-          ))}
+          {otherMarks.map((mark) => {
+            const paired = markException.get(mark.id);
+            return (
+              <div key={mark.id} className="msh-row static">
+                <span className="msh-row-main">
+                  <strong>
+                    {medName(mark.medicationId)} · {formatDoseTime(mark.doseTime)}
+                  </strong>
+                  <small>{doseStatusText(mark)}</small>
+                  {paired && (
+                    <small>
+                      {paired.pillsAffected} pill
+                      {paired.pillsAffected === 1 ? "" : "s"} · {paired.reason}
+                    </small>
+                  )}
+                </span>
+              </div>
+            );
+          })}
           {otherExceptions.map(({ item, exception }) => (
             <div key={exception.id} className="msh-row static">
               <span className="msh-row-main">
@@ -1274,18 +1457,20 @@ export default function MobileMar({
         </div>
       )}
 
-      <button
-        type="button"
-        className="msh-supply-row"
-        onClick={() => onOpenChart(person.name, chartSectionId("medicationBoard"))}
-      >
-        <Pill size={18} aria-hidden="true" />
-        <span>
-          <strong>Med count &amp; supply</strong>
-          <small>Counts, deliveries and reorders in the chart</small>
-        </span>
-        <ChevronRight size={18} aria-hidden="true" />
-      </button>
+      {!doseFormOpen && (
+        <button
+          type="button"
+          className="msh-supply-row"
+          onClick={() => onOpenChart(person.name, chartSectionId("medicationBoard"))}
+        >
+          <Pill size={18} aria-hidden="true" />
+          <span>
+            <strong>Med count &amp; supply</strong>
+            <small>Counts, deliveries and reorders in the chart</small>
+          </span>
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }

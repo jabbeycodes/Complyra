@@ -17,7 +17,9 @@
  * assigned, annotated with the marker, and counted as flagged so the
  * approver sees it in the outcome.
  */
+import { agencyDay } from "./agencyDay";
 import { centralTodayIso } from "./menuRecords";
+import { zonedWallTimeMs } from "./dueItems";
 import type { HrShift, HrTimeOffRequest } from "./hr";
 import type { HrStore } from "./hrStore";
 import type { OpenShiftStore } from "./openShiftStore";
@@ -69,15 +71,23 @@ export function shiftsForTimeOffRequest(
     (s) =>
       s.staffId === request.staffId &&
       s.status !== "cancelled" &&
-      days.has(s.startsAt.slice(0, 10)),
+      days.has(agencyDay(s.startsAt)),
   );
 }
 
-function requestWindow(request: Pick<HrTimeOffRequest, "startsOn" | "endsOn">): {
+/**
+ * What to load for a request: every shift starting on one of its Central days.
+ * listShifts keeps shifts that also END inside the window, so it runs to the
+ * end of the following day or a last-day overnight would never be loaded.
+ */
+export function timeOffShiftWindow(request: Pick<HrTimeOffRequest, "startsOn" | "endsOn">): {
   from: string;
   to: string;
 } {
-  return { from: `${request.startsOn}T00:00:00`, to: `${request.endsOn}T23:59:59.999` };
+  return {
+    from: new Date(zonedWallTimeMs(request.startsOn, 0, "America/Chicago")).toISOString(),
+    to: new Date(zonedWallTimeMs(request.endsOn, 2 * 1440, "America/Chicago")).toISOString(),
+  };
 }
 
 /**
@@ -94,7 +104,7 @@ export async function releaseShiftsForApprovedTimeOff(args: {
   const { hrStore, openShiftStore, request, staffName } = args;
   const outcome = emptyOutcome();
   const marker = timeOffReleaseMarker(request.id);
-  const { from, to } = requestWindow(request);
+  const { from, to } = timeOffShiftWindow(request);
   let scheduled: HrShift[] = [];
   try {
     scheduled = shiftsForTimeOffRequest(await hrStore.listShifts(from, to), request);
@@ -198,7 +208,7 @@ export async function restoreShiftsForCancelledTimeOff(args: {
       `Could not load open shifts to reverse the release: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  const { from, to } = requestWindow(request);
+  const { from, to } = timeOffShiftWindow(request);
   try {
     const shifts = await hrStore.listShifts(from, to);
     for (const shift of shifts) {
@@ -212,6 +222,8 @@ export async function restoreShiftsForCancelledTimeOff(args: {
       try {
         await hrStore.updateShift(shift.id, {
           status: "published",
+          // Used only when the shift has already ended.
+          correctionReason: "The approved time off was cancelled",
           notes: appendNote(
             shift.notes,
             `Time off cancelled on ${todayStamp()} — shift restored.`,

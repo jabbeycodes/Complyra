@@ -271,7 +271,7 @@ describe("dispute state machine", () => {
 
   it("requires a note and at least one photo", () => {
     assert.throws(() => raiseQaDisputeState(scoredNo(), "  ", [photo], "u2", "HM"), /note/);
-    assert.throws(() => raiseQaDisputeState(scoredNo(), "note", [], "u2", "HM"), /photo/);
+    assert.throws(() => raiseQaDisputeState(scoredNo(), "note", [], "u2", "HM"), /picture or file/);
   });
 
   it("rejects disputes on unscored items", () => {
