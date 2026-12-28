@@ -64,6 +64,13 @@ import {
 } from "./readinessRequirementDraft";
 import { useData } from "../../data/DataProvider";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
+import {
+  agencyDaysRange,
+  agencyInputToIso,
+  formatAgencyDate,
+  formatAgencyTime,
+  isoToAgencyInput,
+} from "../../data/agencyTime";
 import { createSupabaseBrowserClient } from "../../data/index";
 import {
   hasHubTeamPermission,
@@ -402,11 +409,9 @@ interface EmployeeHubShellProps {
 
 /* --------------------------------- utils --------------------------------- */
 
+/** The agency calendar day of an instant (never the device-local day). */
 function dayStamp(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return agencyToday(d);
 }
 
 function addDays(d: Date, n: number): Date {
@@ -415,18 +420,13 @@ function addDays(d: Date, n: number): Date {
   return x;
 }
 
+/** Punch / shift times read on the agency clock, whoever is looking. */
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 function fmtDate(iso: string): string {
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return formatAgencyDate(iso);
 }
 
 function fmtDateTime(iso: string): string {
@@ -624,11 +624,9 @@ function timecardOptions(
   return { weekStartsOn, ...(overtimeRules ? { overtimeRules } : {}) };
 }
 
+/** datetime-local value on the agency clock (pairs with agencyInputToIso). */
 function toLocalInputValue(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isoToAgencyInput(iso);
 }
 
 /* ------------------------------- tab registry ----------------------------- */
@@ -945,12 +943,12 @@ export function EmployeeHubShell({
           const stamp = centralTodayIso();
           const [shiftsToday, perStaff] = await Promise.all([
             store
-              .listShifts(`${stamp}T00:00:00`, `${stamp}T23:59:59`)
+              .listShifts(agencyDaysRange(stamp).from, agencyDaysRange(stamp).to)
               .catch(() => [] as HrShift[]),
             Promise.all(
               staffList.map((s) =>
                 store
-                  .listPunches(s.userId, `${stamp}T00:00:00`, `${stamp}T23:59:59`)
+                  .listPunches(s.userId, agencyDaysRange(stamp).from, agencyDaysRange(stamp).to)
                   .catch(() => [] as HrPunch[]),
               ),
             ),
@@ -2470,7 +2468,7 @@ export function MyTimecardTab({
     try {
       const c = await store.requestPunchCorrection(punchId, {
         requestedKind: corrKind,
-        requestedAt: new Date(corrAt).toISOString(),
+        requestedAt: agencyInputToIso(corrAt) ?? new Date(corrAt).toISOString(),
         reason: corrReason.trim(),
       });
       setCorrections((prev) => [c, ...prev]);
@@ -5042,7 +5040,7 @@ function AttendanceTab({
     Promise.all(
       visibleStaff.map((s) =>
         store
-          .listPunches(s.userId, `${date}T00:00:00`, `${date}T23:59:59`)
+          .listPunches(s.userId, agencyDaysRange(date).from, agencyDaysRange(date).to)
           .catch(() => [] as HrPunch[]),
       ),
     )
@@ -5237,7 +5235,7 @@ function TimecardsTab({
     const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
     Promise.all([
       store.listPunches(staffId, punchWindow.from, punchWindow.to),
-      store.listShifts(`${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
+      store.listShifts(agencyDaysRange(period.startsOn, period.endsOn).from, agencyDaysRange(period.startsOn, period.endsOn).to),
       store.getTimecardApproval(period.id, staffId),
       store.listPunchCorrections({ staffId }),
       // History is additive: a missing history never blocks the card.
