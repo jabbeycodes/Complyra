@@ -19,7 +19,7 @@ import {
   type DocumentUploadSummary,
 } from "./documents";
 import { pickPhysicianContact } from "../../data/physicianOrderLetter";
-import { formatHealthDateTime } from "../../data/appointments";
+import { formatAgencyDateTime } from "../../data/agencyTime";
 import type { PcspAcknowledgmentApproval } from "../../data/types";
 import type { ProviderContact } from "../../data/planStack";
 
@@ -49,7 +49,7 @@ export function intakeChips(facts: IntakeFacts): IntakeChip[] {
   if (pcspApproval) {
     chips.push({
       key: "pcsp-acknowledgment",
-      text: `PCSP reviewed · Approved by ${pcspApproval.approvedBy ?? "former staff member"} · ${formatHealthDateTime(pcspApproval.approvedAt)}`,
+      text: `PCSP reviewed · Approved by ${pcspApproval.approvedBy ?? "former staff member"} · ${formatAgencyDateTime(pcspApproval.approvedAt, { year: true })}`,
       tone: "ok",
     });
   }
