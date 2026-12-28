@@ -326,6 +326,14 @@ import {
   resolvePunchAccess,
 } from "./kioskContracts";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
+import { punchLocationWords, type ClockLocationRequirement } from "../../data/geofence";
+import {
+  CLOCK_LOCATION_EXPLAINER,
+  missingLocationNote,
+  preparePunchLocation,
+  type PositionReader,
+} from "../../data/punchLocationCapture";
+import { useClockLocationNeeded } from "./useClockLocationNeeded";
 import "./employeeHub.css";
 
 export interface HubStaffEntry {
@@ -815,6 +823,11 @@ export function EmployeeHubShell({
     () => (api ? () => api.phoneClockAllowed() : undefined),
     [api],
   );
+  // D71: does the next punch need a location (every house pinned + locked)?
+  const clockLocationCheck = useMemo(
+    () => (api ? () => api.clockLocationRequirement() : undefined),
+    [api],
+  );
   // HR owns Attendance / Timecards / Payroll by role (founder decision
   // 2026-10-31), independent of stored template keys — the render and
   // badge gates below use the same helper as the tab registry's roleAny.
@@ -1084,6 +1097,7 @@ export function EmployeeHubShell({
             store={store}
             onChanged={refresh}
             phoneClockAllowed={phoneClockCheck}
+            clockLocation={clockLocationCheck}
             onLateClockIn={onLateClockIn}
           />
         </TabsPanel>
@@ -1193,6 +1207,7 @@ export function EmployeeHubShell({
             session={session}
             store={store}
             staffList={staffList}
+            sites={sites}
             onChanged={refresh}
             focusStaffId={timecardFocusId}
           />
@@ -2068,6 +2083,8 @@ export function TimeClockTab({
   onChanged,
   initialGrant,
   phoneClockAllowed,
+  clockLocation,
+  readLocation,
   onLateClockIn,
 }: {
   session: SessionUser;
@@ -2077,6 +2094,10 @@ export function TimeClockTab({
   initialGrant?: "allowed" | "denied" | "house_off";
   /** House phone clock: false when the person's home has it turned off. */
   phoneClockAllowed?: () => Promise<boolean>;
+  /** D71 GPS clock-in: does the punch need a location? */
+  clockLocation?: () => Promise<ClockLocationRequirement>;
+  /** Test seam: how the phone's position is read (default: the device). */
+  readLocation?: PositionReader;
   onLateClockIn?: (input: {
     staffId: string;
     scheduledStart: string;
@@ -2147,13 +2168,25 @@ export function TimeClockTab({
   const view = selfClockView(punches);
   const clockedIn = view.clockedIn;
 
+  const [locating, setLocating] = useState(false);
+  // D71: said after a punch that saved without a location.
+  const [locationNote, setLocationNote] = useState<string | null>(null);
+  const asksLocation = useClockLocationNeeded(clockLocation);
+
   const act = async (kind: "in" | "out") => {
     setBusy(true);
     setError("");
+    setLocationNote(null);
     try {
+      // D71: read the location at the punch moment, only when a house asks
+      // for it. No location never stops the punch; the database decides.
+      setLocating(Boolean(clockLocation));
+      const prepared = await preparePunchLocation({ requirement: clockLocation, read: readLocation });
+      setLocating(false);
       if (kind === "in") {
-        const punch = await store.clockIn();
+        const punch = await store.clockIn(undefined, prepared.location);
         setRingPunchId(punch.id);
+        setLocationNote(missingLocationNote("in", prepared.status, punch));
         if (onLateClockIn) {
           try {
             const day = punchDayRange();
@@ -2177,12 +2210,17 @@ export function TimeClockTab({
             // The punch is already saved. A missing schedule must not undo it.
           }
         }
-      } else setRingPunchId((await store.clockOut()).id);
+      } else {
+        const punch = await store.clockOut(undefined, prepared.location);
+        setRingPunchId(punch.id);
+        setLocationNote(missingLocationNote("out", prepared.status, punch));
+      }
       onChanged();
       load();
     } catch (err) {
       setError(errMessage(err, kind === "in" ? "Could not clock in." : "Could not clock out."));
     } finally {
+      setLocating(false);
       setBusy(false);
     }
   };
@@ -2226,8 +2264,14 @@ export function TimeClockTab({
           onClick={() => act(clockedIn ? "out" : "in")}
         >
           <Clock size={28} aria-hidden="true" />
-          {busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
+          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
         </button>
+      )}
+      {locationNote ? (
+        <p className="hub-clock-note" role="status">{locationNote}</p>
+      ) : (
+        asksLocation &&
+        (grant === "allowed" || grant === "unknown") && <p className="hub-sub">{CLOCK_LOCATION_EXPLAINER}</p>
       )}
       <h3 style={{ margin: "20px 0 8px" }}>Today's punches</h3>
       {loading ? (
@@ -2279,17 +2323,20 @@ function noPayPeriodsText(session: SessionUser): string {
     : "Pay periods appear here once HR or an administrator sets one up.";
 }
 
-function MyTimecardTab({
+export function MyTimecardTab({
   session,
   store,
-  staffList,
+  staffList = [],
   onChanged,
 }: {
   session: SessionUser;
   store: HrStore;
-  staffList: HubStaffEntry[];
+  /** For naming the manager who added/edited a punch (attribution). */
+  staffList?: HubStaffEntry[];
   onChanged: () => void;
 }) {
+  const nameOf = (userId: string | null | undefined): string | null =>
+    userId ? (staffList.find((s) => s.userId === userId)?.fullName ?? null) : null;
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
@@ -2442,7 +2489,7 @@ function MyTimecardTab({
       <h2>My Timecard</h2>
       <p className="hub-sub">Review your hours, then submit for approval.</p>
       {error && <div className="hub-error" role="alert">{error}</div>}
-      <div className="hub-form" style={{ marginBottom: 16 }}>
+      <div className="hub-form hub-timecard-filters" style={{ marginBottom: 16 }}>
         <label>
           Pay period
           <AppSelect
@@ -2450,7 +2497,7 @@ function MyTimecardTab({
             onChange={setPeriodId}
             options={periods.map((p) => ({
               value: p.id,
-              label: `${fmtDate(p.startsOn)} – ${fmtDate(p.endsOn)} (${p.status})`,
+              label: describePayPeriod(p),
             }))}
           />
         </label>
@@ -2493,23 +2540,34 @@ function MyTimecardTab({
                     const { key, clockIn, clockOut, hours, punch } = timecardLineCells(line);
                     return (
                       <tr key={key}>
-                        <td>{clockIn}</td>
+                        <td>
+                          {clockIn}
+                          {punch.editedAt && (
+                            <span className="hub-item-sub hub-punch-edit">
+                              Edited {fmtDateTime(punch.editedAt)}
+                              {nameOf(punch.editedBy) ? ` by ${nameOf(punch.editedBy)}` : ""}
+                            </span>
+                          )}
+                        </td>
                         <td>{clockOut}</td>
                         <td>{hours}</td>
                         <td>
-                          <button
-                            className="hub-btn"
-                            onClick={() => {
-                              setCorrectingId(punch.id);
-                              // Corrections target in/out punches only: a
-                              // shift or repeat line's punch is its clock-in,
-                              // a stray line's punch is its clock-out.
-                              setCorrKind(punch.kind === "out" ? "out" : "in");
-                              setCorrAt(toLocalInputValue(punch.punchedAt));
-                            }}
-                          >
-                            Request correction
-                          </button>
+                          {/* Wrapped, so a stacked phone row gives it its own line. */}
+                          <div className="hub-row">
+                            <button
+                              className="hub-btn"
+                              onClick={() => {
+                                setCorrectingId(punch.id);
+                                // Corrections target in/out punches only: a
+                                // shift or repeat line's punch is its clock-in,
+                                // a stray line's punch is its clock-out.
+                                setCorrKind(punch.kind === "out" ? "out" : "in");
+                                setCorrAt(toLocalInputValue(punch.punchedAt));
+                              }}
+                            >
+                              Request correction
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -2559,17 +2617,36 @@ function MyTimecardTab({
             <>
               <h3 style={{ margin: "20px 0 8px" }}>My correction requests</h3>
               <ul className="hub-list">
-                {corrections.map((c) => (
-                  <li className="hub-list-item" key={c.id}>
-                    <div className="hub-item-main">
-                      <span className="hub-item-title">
-                        {c.requestedKind === "in" ? "Clock in" : c.requestedKind === "out" ? "Clock out" : "Punch"} → {c.requestedAt ? fmtDateTime(c.requestedAt) : "pending review"}
-                      </span>
-                      <span className="hub-item-sub">{c.reason}</span>
-                    </div>
-                    <span className={statusClass(c.status)}>{c.status}</span>
-                  </li>
-                ))}
+                {corrections.map((c) => {
+                  // Manager adds/edits land here as approved ledger entries:
+                  // name the manager who made the change, not just the reason.
+                  const actor = c.reviewedBy ? (nameOf(c.reviewedBy) ?? "a manager") : null;
+                  const attribution = actor
+                    ? c.reviewNote?.startsWith("Edited by")
+                      ? `Edited by ${actor}`
+                      : c.reviewNote?.startsWith("Punch added by")
+                        ? `Added by ${actor}`
+                        : c.status === "approved"
+                          ? `Approved by ${actor}`
+                          : c.status === "denied"
+                            ? `Denied by ${actor}`
+                            : null
+                    : null;
+                  return (
+                    <li className="hub-list-item" key={c.id}>
+                      <div className="hub-item-main">
+                        <span className="hub-item-title">
+                          {c.requestedKind === "in" ? "Clock in" : c.requestedKind === "out" ? "Clock out" : "Punch"} → {c.requestedAt ? fmtDateTime(c.requestedAt) : "pending review"}
+                        </span>
+                        <span className="hub-item-sub">
+                          {c.reason}
+                          {attribution ? ` · ${attribution}` : ""}
+                        </span>
+                      </div>
+                      <span className={statusClass(c.status)}>{c.status}</span>
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}
@@ -5047,6 +5124,14 @@ function AttendanceTab({
                             .map((p) => `${p.kind === "in" ? "In" : "Out"} ${fmtTime(p.punchedAt)}`)
                             .join(" · ")}
                     </span>
+                    {punches.map((p) => {
+                      const where = punchLocationWords(p, sites.find((x) => x.id === p.geofenceSiteId)?.name);
+                      return where ? (
+                        <span className="hub-item-sub" key={p.id}>
+                          {p.kind === "in" ? "In" : p.kind === "out" ? "Out" : "Transfer"} {fmtTime(p.punchedAt)}: {where}
+                        </span>
+                      ) : null;
+                    })}
                   </div>
                   {last && (
                     <span className={statusClass(last.kind === "in" ? "submitted" : "complete")}>
@@ -5069,12 +5154,14 @@ function TimecardsTab({
   session,
   store,
   staffList,
+  sites,
   onChanged,
   focusStaffId = null,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
+  sites: HubSite[];
   onChanged: () => void;
   /** The exception queue's "Fix on the timecard": open this person's card. */
   focusStaffId?: string | null;
@@ -5306,7 +5393,7 @@ function TimecardsTab({
       <h2>Timecards</h2>
       <p className="hub-sub">Review hours, decide punch corrections, and approve timecards.</p>
       {error && <div className="hub-error" role="alert">{error}</div>}
-      <div className="hub-form" style={{ marginBottom: 16 }}>
+      <div className="hub-form hub-timecard-filters" style={{ marginBottom: 16 }}>
         <label>
           Pay period
           <AppSelect
@@ -5314,7 +5401,7 @@ function TimecardsTab({
             onChange={setPeriodId}
             options={periods.map((p) => ({
               value: p.id,
-              label: `${fmtDate(p.startsOn)} – ${fmtDate(p.endsOn)} (${p.status})`,
+              label: describePayPeriod(p),
             }))}
           />
         </label>
@@ -5414,7 +5501,14 @@ function TimecardsTab({
               store={store}
               staffId={staffId}
               staffLabel={staffName(staffList, staffId)}
+              siteNameOf={(id) => sites.find((x) => x.id === id)?.name ?? null}
               punches={punches}
+              corrections={corrections}
+              nameOf={(userId) =>
+                userId
+                  ? (staffList.find((s) => s.userId === userId)?.fullName ?? null)
+                  : null
+              }
               readOnlyReason={
                 isOwn
                   ? "Someone else must change your own time."

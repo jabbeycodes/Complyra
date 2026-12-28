@@ -81,6 +81,7 @@ import { canSeeMeds } from "../../data/chart";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
+import MobileTrackingHero from "./MobileTrackingHero";
 import MobileComplianceBand from "./MobileComplianceBand";
 import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
@@ -635,6 +636,8 @@ export default function MobileShell({
     [session.agencyId, session.userId],
   );
   const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
+  // D71: does the next punch need a location (every house pinned + locked)?
+  const clockLocationCheck = useCallback(() => api.clockLocationRequirement(), [api]);
 
   // Houses the Scheduling board may show this viewer — the desktop
   // page's own scoping (an HM's houses; PM/admin every house).
@@ -954,6 +957,12 @@ export default function MobileShell({
               </p>
             </section>
 
+            {/* The hero: the home's day leads, above every alert and card
+                (founder ruling, 2026-12-23). */}
+            {scopedSite && (
+              <MobileTrackingHero tracking={tracking} onOpenCategory={openCategory} />
+            )}
+
             {/* T645: a new agency's first steps, until each is done. */}
             <FirstStepsCard
               onOpen={(page) =>
@@ -1029,7 +1038,6 @@ export default function MobileShell({
                 tracking={tracking}
                 queueItems={homeQueueItems}
                 homeName={scopedSite.name}
-                onOpenCategory={openCategory}
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}
@@ -1397,6 +1405,7 @@ export default function MobileShell({
             session={session}
             sites={workspace.sites}
             phoneClockAllowed={phoneClockCheck}
+            clockLocation={clockLocationCheck}
           />
         )}
 

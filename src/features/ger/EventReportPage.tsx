@@ -37,6 +37,8 @@ export default function EventReportPage({
   const [prompt, setPrompt] = useState<FallPrompt | null>(null);
   // A report already begun for this fall is picked up again, not started twice.
   const [begunId, setBegunId] = useState<string | null>(null);
+  // Its report may be a colleague's, which a DSP cannot open.
+  const [canOpenReported, setCanOpenReported] = useState(false);
   const [siteId, setSiteId] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
@@ -51,8 +53,10 @@ export default function EventReportPage({
           const site = workspace?.sites.find((entry) => entry.id === person?.siteId || entry.name === person?.site);
           if (!row || !site) return null;
           const mine = row.status === "open" ? await api.listGerReports({ siteId: site.id, individualId: row.individualId }) : [];
+          const reported = row.status === "reported" && row.gerReportId ? await api.getGerReport(row.gerReportId) : null;
           if (!live) return null;
           setPrompt(row);
+          setCanOpenReported(reported !== null);
           setBegunId(mine.find((report) => report.status === "draft" && report.createdByUserId === session?.userId &&
             reportCoversFall({ ...report, status: "submitted" }, row.individualId, row.noteDate))?.id ?? null);
           return { siteId: site.id };
@@ -94,7 +98,7 @@ export default function EventReportPage({
         <Empty
           mark="quiet"
           title="This event report is not available"
-          text="It may have been deleted, or it belongs to a home you do not work with."
+          text="It may have been deleted, or it is not one you can open."
         />
       )}
       {state === "error" && (
@@ -112,12 +116,14 @@ export default function EventReportPage({
             <p>
               {prompt.dismissedByName || "A staff member"} gave this reason: {prompt.dismissReason}
             </p>
-          ) : (
+          ) : canOpenReported ? (
             prompt.gerReportId && (
               <a className="button" style={{ minHeight: 48 }} href={routeHash({ page: "Event report", reportId: prompt.gerReportId })}>
                 Open event report
               </a>
             )
+          ) : (
+            prompt.gerReportId && <p>Another staff member filed it. Managers and nurses can open it.</p>
           )}
         </div>
       )}

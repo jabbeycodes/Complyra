@@ -62,6 +62,15 @@ export interface SiteRecord {
   zip?: string;
   /** House phone clock: staff whose home this is may clock in from their phone. Missing = on. */
   phoneClockEnabled?: boolean;
+  /* D71 house pin (GPS clock-in lock). Missing latitude = no pin. */
+  latitude?: number | null;
+  longitude?: number | null;
+  /** Meters; missing = 150. */
+  geofenceRadiusM?: number;
+  /** Per-house GPS lock switch; missing = on (applies once a pin is set). */
+  gpsRequired?: boolean;
+  pinSource?: "geocoded" | "device" | "manual" | null;
+  pinSetAt?: string | null;
 }
 
 export interface Profile {

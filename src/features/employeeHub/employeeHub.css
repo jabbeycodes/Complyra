@@ -243,6 +243,24 @@
   font-size: 0.88rem;
 }
 
+/* Sub-lines inside hub tables (shift labels, punch attribution) get the
+   same secondary treatment as list sub-lines, so they read as supporting
+   detail next to the primary cell value instead of competing with it. */
+.hub-table .hub-item-sub {
+  color: var(--muted, var(--color-h-4a4036));
+  font-size: 0.88rem;
+}
+
+/* Who changed a punch: its own quiet line under the time, on every width
+   (a stacked phone row prints the time as the card's bold title). */
+.hub-table .hub-punch-edit {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+}
+
 .hub-clock-btn {
   width: 100%;
   min-height: 72px;
@@ -256,6 +274,17 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
+}
+
+/* A plain note after a punch that worked (not an error). */
+.hub-clock-note {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: 1rem;
+  line-height: 1.5;
 }
 
 .hub-clock-btn.clock-out {
@@ -2024,8 +2053,9 @@ button.hub-chip:focus-visible {
   margin-bottom: 16px;
 }
 /* The chosen person or "Open shift (unassigned)" wraps on a narrow phone
-   instead of being cut short; the hidden sizer stays on one line. */
-.hub-shift-form .app-select-value-stack > :not(.app-select-sizer) {
+   instead of being cut short; the hidden sizer stays on one line. So do a
+   timecard's pay period, which ends with whether it is open, and its person. */
+:is(.hub-shift-form, .hub-timecard-filters, .hub-exc-filters) .app-select-value-stack > :not(.app-select-sizer) {
   white-space: normal;
   overflow-wrap: anywhere;
 }
