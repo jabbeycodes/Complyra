@@ -8,7 +8,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   HEALTH_TRACK_KINDS,
-  canEditHealthTrackEntry,
   canRecordHealthEntry,
   dailyIntakeTotals,
   glucoseOutOfRange,
@@ -468,16 +467,4 @@ test("X8: seizure log uses the shared entry-type model (seizure or no activity)"
     healthEntryNeedsAlert(entry({ kind: "seizure", details: { entryType: "no activity" } })),
     false,
   );
-});
-
-test("X8: who may edit a health entry — the author, or an oversight role", () => {
-  const own = { recordedByUserId: "u-dsp" };
-  const other = { recordedByUserId: "u-someone" };
-  assert.equal(canEditHealthTrackEntry("dsp", "u-dsp", own), true);
-  assert.equal(canEditHealthTrackEntry("dsp", "u-dsp", other), false);
-  for (const role of ["house_manager", "program_manager", "nurse", "administrator"]) {
-    assert.equal(canEditHealthTrackEntry(role, "u-x", other), true, role);
-  }
-  assert.equal(canEditHealthTrackEntry("auditor", "u-x", other), false);
-  assert.equal(canEditHealthTrackEntry("hr", "u-x", other), false);
 });

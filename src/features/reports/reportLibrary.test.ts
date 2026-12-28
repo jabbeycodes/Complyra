@@ -6,13 +6,16 @@ import {
   REPORT_LIBRARY_ROLES,
   canAccessReportLibrary,
   canRunReport,
+  reportMatches,
   reportsForRole,
   type ReportScopeKind,
 } from "./reportLibrary";
 import { REPORT_RUNNERS } from "./reportRunners";
 import { ROLE_KEYS, ROLE_TEMPLATE_BY_KEY, type RoleKey } from "../../data/permissions";
 import { pageVisible } from "../../data/status";
-import type { SessionUser } from "../../data/types";
+import { DEMO_PASSWORD, type SessionUser } from "../../data/types";
+import { LocalApi, MemoryStore } from "../../data/localApi";
+import { createEvergreenSeed, DEMO_AGENCY_CODE, DEMO_HM_USERNAME } from "../../data/seed";
 
 const VALID_SCOPE_KINDS: ReportScopeKind[] = [
   "agency",
@@ -156,4 +159,36 @@ test("pageVisible gate in data/status agrees with the library role set", () => {
       `page gate disagrees for ${roleKey}`,
     );
   }
+});
+
+test("T663: searching GER or incident finds the event report, and only that", () => {
+  const find = (query: string) => REPORT_LIBRARY.filter((entry) => reportMatches(entry, query)).map((entry) => entry.id);
+  assert.deepEqual(find("GER"), ["event-reports"]);
+  assert.deepEqual(find("incident"), ["event-reports"]);
+  assert.ok(find("house manager").includes("hm-checklists"));
+  assert.equal(find("").length, REPORT_LIBRARY.length);
+});
+
+test("T663: the event reports PDF lists filed reports for the home and dates, never drafts", async () => {
+  const api = new LocalApi(new MemoryStore(structuredClone(createEvergreenSeed())));
+  const session = await api.signIn({ agencyCode: DEMO_AGENCY_CODE, username: DEMO_HM_USERNAME, password: DEMO_PASSWORD });
+  const workspace = await api.loadWorkspace(session);
+  const site = workspace.sites.find((row) => row.id === session.siteId)!;
+  const person = workspace.individuals.find((row) => row.siteId === site.id)!;
+  const file = async (eventDate: string, description: string, submit: boolean) => {
+    const saved = await api.createGerReport({
+      siteId: site.id, individualId: person.id, eventDate, eventTime: "", location: "", eventType: "Fall", severity: "Low",
+      description, immediateActions: "", reporterName: "House Manager", reporterSignature: "House Manager", reporterDate: eventDate,
+    });
+    if (submit) await api.submitGerReport(saved.id);
+  };
+  await file("2024-03-10", "FILEDINRANGE", true);
+  await file("2024-03-11", "STILLADRAFT", false);
+  await file("2024-05-01", "OUTOFRANGE", true);
+  const result = await REPORT_RUNNERS["event-reports"]!({ api, session, workspace }, { siteId: site.id, from: "2024-03-01", to: "2024-03-31" });
+  const text = Buffer.from(await result.blob.arrayBuffer()).toString("latin1");
+  assert.match(text, /^%PDF/);
+  assert.match(text, /FILEDINRANGE/);
+  assert.doesNotMatch(text, /STILLADRAFT|OUTOFRANGE/);
+  assert.match(result.name, /event-reports-2024-03-01-to-2024-03-31\.pdf$/);
 });

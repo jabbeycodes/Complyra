@@ -198,6 +198,7 @@ test("a stale second attempt refuses and never overwrites the original mark", as
         doseTime: "08:00",
         status: "missed",
         baseMarkedAt: "2000-01-01T00:00:00.000Z",
+        correctionReason: "Corrected after review",
       }),
     { message: /^Already given by / },
   );
@@ -214,6 +215,7 @@ test("a stale second attempt refuses and never overwrites the original mark", as
     doseTime: "08:00",
     status: "missed",
     baseMarkedAt: first.markedAt,
+    correctionReason: "Corrected after review",
   });
   const corrected = (await api.getMedDoseMarks(ellis.id, day)).find((m) => m.doseTime === "08:00")!;
   assert.equal(corrected.status, "missed");
@@ -230,6 +232,7 @@ test("a stale second attempt refuses and never overwrites the original mark", as
         doseTime: "08:00",
         status: "given",
         baseMarkedAt: corrected.markedAt,
+        correctionReason: "Corrected after review",
       }),
     /correct only MAR entries you recorded/,
   );
@@ -282,6 +285,7 @@ test("two correctors racing on one base: exactly one wins, the loser is refused"
     doseTime: "08:00",
     status: "missed",
     baseMarkedAt: base,
+    correctionReason: "Corrected after review",
   });
   const winning = (await api.getMedDoseMarks(ellis.id, day)).find((m) => m.doseTime === "08:00")!;
   assert.equal(winning.status, "missed");
@@ -300,6 +304,7 @@ test("two correctors racing on one base: exactly one wins, the loser is refused"
         doseTime: "08:00",
         status: "given",
         baseMarkedAt: base,
+        correctionReason: "Corrected after review",
       }),
     { message: new RegExp(`^Already marked missed by ${hmSession.fullName} · `) },
   );
@@ -316,6 +321,7 @@ test("two correctors racing on one base: exactly one wins, the loser is refused"
     doseTime: "08:00",
     status: "given",
     baseMarkedAt: after.markedAt,
+    correctionReason: "Corrected after review",
   });
   const final = (await api.getMedDoseMarks(ellis.id, day)).find((m) => m.doseTime === "08:00")!;
   assert.equal(final.status, "given");
@@ -607,6 +613,7 @@ test("hosted: a deliberate correction goes through the CAS RPC, never an upsert"
     doseTime: "20:00",
     status: "missed",
     baseMarkedAt: AVERY_MARK.marked_at,
+    correctionReason: "Corrected after review",
   });
   // The table itself is never written directly for a correction: the
   // compare-and-set lives in the correct_med_dose_mark RPC, keyed on
@@ -623,6 +630,8 @@ test("hosted: a deliberate correction goes through the CAS RPC, never an upsert"
   assert.equal(cas[0].args.p_status, "missed");
   assert.equal(cas[0].args.p_late, true, "the original Late stamp is kept");
   assert.equal(cas[0].args.p_late_reason, AVERY_MARK.late_reason);
+  // T616: the correction reason travels to the RPC (the database requires it).
+  assert.equal(cas[0].args.p_correction_reason, "Corrected after review");
 });
 
 test("hosted: a correction that loses the CAS race refuses naming the winner", async () => {
@@ -650,6 +659,7 @@ test("hosted: a correction that loses the CAS race refuses naming the winner", a
         doseTime: "20:00",
         status: "given",
         baseMarkedAt: AVERY_MARK.marked_at,
+        correctionReason: "Corrected after review",
       }),
     {
       message: alreadyMarkedDoseMessage({

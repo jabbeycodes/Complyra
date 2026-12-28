@@ -32,3 +32,70 @@ export async function openMobileMar(page: Page) {
   if (await healthRow.isVisible()) await healthRow.click();
   await expect(picker).toBeVisible();
 }
+
+/**
+ * Phone sign-in lands on the home picker (several homes) or straight in the
+ * shell home (one home). Waits for whichever comes and says if it is the
+ * picker. Waiting on the picker alone costs its whole timeout, every run,
+ * for people who have one home.
+ */
+export async function homePickerShown(page: Page): Promise<boolean> {
+  const picker = page.getByText("Select your home");
+  await picker
+    .or(page.getByRole("heading", { name: /Today at/ }))
+    .first()
+    .waitFor({ timeout: 30_000 });
+  return picker.isVisible();
+}
+
+/**
+ * The Employee Hub's sections on a phone (T754): one button naming the open
+ * section, and a sheet listing them all.
+ */
+export const hubSection = (page: Page) => page.locator(".hub-section-nav .section-picker-current strong");
+export async function openHubSection(page: Page, name: string) {
+  await page.getByRole("navigation", { name: "Employee Hub sections" }).getByRole("button").click();
+  await page.getByRole("dialog", { name: "Employee Hub sections" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  await expect(hubSection(page)).toHaveText(name);
+}
+
+/**
+ * Change the demo's saved database, then reload into it.
+ *
+ * The page on screen keeps its own copy in memory and writes the whole of it
+ * back whenever anything saves: messages and reminder sweeps go on saving for
+ * a while after sign-in. An edit written to storage from that page is lost if
+ * one of those saves lands before the reload. So the edit is made as the next
+ * page starts: the old page is gone, and the app has not read the store yet.
+ *
+ * `edit` runs in the browser: it can use `arg` and nothing else from the spec.
+ * What it returns comes back; an edit that throws or never ran fails the test.
+ */
+type DemoDb = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+export async function reloadWithDemoEdit<Arg, Result>(
+  page: Page,
+  edit: (db: DemoDb, arg: Arg, saved: { sessionUserId: string | null }) => Result,
+  arg?: Arg,
+): Promise<Result> {
+  const mark = `demo-edit-${Date.now()}-${Math.random()}`;
+  // An init script runs in every frame and load until disposed; the mark keeps it to one.
+  const script = await page.addInitScript({
+    content: `(() => {
+      const mark = ${JSON.stringify(mark)}, key = "complyra-v2-meta";
+      if (window !== window.top || sessionStorage.getItem(mark)) return;
+      try {
+        const saved = JSON.parse(localStorage.getItem(key));
+        const result = (${edit.toString()})(saved.db, ${JSON.stringify(arg) ?? "undefined"}, saved);
+        localStorage.setItem(key, JSON.stringify(saved));
+        sessionStorage.setItem(mark, JSON.stringify({ result }));
+      } catch (error) {
+        sessionStorage.setItem(mark, JSON.stringify({ error: String(error) }));
+      }
+    })()`,
+  });
+  await page.reload();
+  await script.dispose();
+  const outcome = JSON.parse((await page.evaluate((key) => sessionStorage.getItem(key), mark)) ?? '{"error":"the edit did not run"}');
+  if (outcome.error) throw new Error(`Demo edit: ${outcome.error}`);
+  return outcome.result as Result;
+}

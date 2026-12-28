@@ -154,7 +154,7 @@
   grid-area: bar;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--color-sheet-soft);
+  background: var(--meter-track);
   overflow: hidden;
 }
 .msh-legend-bar > span {
@@ -164,6 +164,32 @@
 }
 .msh-donut-card .msh-legend-row {
   width: 100%;
+  min-height: var(--tap-min);
+}
+/* Home's hero: three rows tall from the first paint, loading or loaded. */
+.msh-donut-card .msh-donut-flex {
+  min-height: calc(3 * var(--tap-min) + 4px);
+}
+.msh-donut-card .msh-donut-center strong {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+}
+/* The smallest phones: a smaller ring, so each bar keeps a readable length. */
+@media (max-width: 374px) {
+  .msh-donut-card .msh-donut-flex {
+    gap: 12px;
+  }
+  .msh-donut-card :is(.msh-donut-wrap, .msh-donut) {
+    width: 108px;
+    height: 108px;
+  }
+  .msh-donut-card .msh-donut-center strong {
+    font-size: 26px;
+  }
+  .msh-donut-card .msh-legend-row {
+    padding-inline: 0;
+  }
 }
 
 /* ---- Section launcher: compact icon grid ---- */
@@ -216,4 +242,13 @@
   position: absolute;
   top: 6px;
   right: calc(50% - 32px);
+}
+
+/* T633: an empty day shows a dash and "Nothing due today", never "0%". */
+.msh-donut-center .msh-donut-none {
+  color: var(--color-muted);
+}
+/* T633: Up next names its scope under the heading. */
+.msh-upnext-scope {
+  margin: 2px 0 0;
 }

@@ -98,8 +98,8 @@ test("health trackers section renders at a mobile width", async ({ page }) => {
   const panel = chart.getByRole("tabpanel");
   await expect(panel.getByLabel("Test")).toBeVisible();
   await expect(
-    // The add form and the edit/correction form share this label; only
-    // the add form is open here.
+    // The Lab results add-form flag reads "concerning"; "Flag this
+    // result abnormal" is the correction form's label.
     panel.getByLabel("Flag this record as concerning (alerts the home's managers)"),
   ).toBeVisible();
 });

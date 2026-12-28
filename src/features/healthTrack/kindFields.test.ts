@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { HEALTH_TRACK_KINDS, healthTrackTitle } from "../../data/healthTrack";
 import {
   HEALTH_KIND_FIELDS,
+  formatHealthTime,
   healthTrackDetailLines,
   shownHealthDetails,
 } from "./kindFields";
@@ -32,7 +33,10 @@ test("X8: every entered detail value of every kind appears in the history lines"
       const line = lines.find((l) => l.key === field.key);
       assert.ok(line, `${kind}.${field.key} is shown in history`);
       assert.equal(line!.label, field.label);
-      assert.equal(line!.rawValue, details[field.key]);
+      assert.equal(
+        line!.value,
+        field.type === "time" ? formatHealthTime(details[field.key]) : details[field.key],
+      );
     }
   }
 });

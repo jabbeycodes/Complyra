@@ -6,17 +6,17 @@ import {
   createEvergreenSeed,
   DEMO_AGENCY_CODE,
   DEMO_DSP_USERNAME,
-  DEMO_ADMIN_USERNAME,
 } from "../../data/seed";
 import { DEMO_PASSWORD } from "../../data/types";
 
 /**
- * X8 (live test of the hosted app): the Trackers-and-logs history showed
- * only each entry's one-line title, so values that were entered (a
- * vitals check's respirations, weight and height; a seizure's triggers;
- * sleep quality …) never appeared again. Weight had no tracker of its
- * own, and no tracker entry could be edited. This renders the real
- * section against the demo workspace signed in as a DSP.
+ * X8 (live test of the hosted app): weight had no tracker of its own, and
+ * the seizure log could only record a seizure, never a "no seizure
+ * activity" observation. This renders the real section against the demo
+ * workspace signed in as a DSP. (History showing every entered value and
+ * the audited Edit are covered against main's T493 cards in
+ * healthLogTrust.test.tsx; the vitals case here stays as an X8
+ * regression.)
  */
 
 describe("HealthTrackSection (X8)", () => {
@@ -109,17 +109,46 @@ describe("HealthTrackSection (X8)", () => {
     });
   }
 
-  async function type(input: HTMLInputElement, value: string) {
-    const setter = Object.getOwnPropertyDescriptor(
-      dom.window.HTMLInputElement.prototype,
-      "value",
-    )?.set;
+  /** The control inside the label whose own text starts with `text`. */
+  function control(scope: ParentNode, text: string): HTMLInputElement | null {
+    const label = [...scope.querySelectorAll("label")].find((l) =>
+      (l.firstChild?.textContent ?? l.textContent ?? "").trim().startsWith(text),
+    );
+    return (label?.querySelector("input, select, textarea") as HTMLInputElement) ?? null;
+  }
+
+  async function type(scope: ParentNode, text: string, value: string) {
+    const el = control(scope, text);
+    assert.ok(el, `a "${text}" field renders`);
+    const w = dom.window;
+    const isSelect = el instanceof w.HTMLSelectElement;
+    const proto = isSelect
+      ? w.HTMLSelectElement.prototype
+      : el instanceof w.HTMLTextAreaElement
+        ? w.HTMLTextAreaElement.prototype
+        : w.HTMLInputElement.prototype;
     await React.act(async () => {
-      setter?.call(input, value);
-      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+      el.dispatchEvent(new w.Event(isSelect ? "change" : "input", { bubbles: true }));
       await settle();
     });
   }
+
+  async function submit(form: Element) {
+    await React.act(async () => {
+      form.dispatchEvent(
+        new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+      );
+      await settle();
+    });
+    await settle();
+  }
+
+  /** The tracker card whose title is exactly `title`. */
+  const cardTitled = (scope: ParentNode, title: string) =>
+    [...scope.querySelectorAll(".record-row.health-entry")].find(
+      (row) => row.querySelector("strong")?.textContent === title,
+    ) as HTMLElement | undefined;
 
   const login = (username: string) => ({
     agencyCode: DEMO_AGENCY_CODE,
@@ -134,16 +163,7 @@ describe("HealthTrackSection (X8)", () => {
     const person = store.db.individuals.find(
       (row) => row.siteId === dspSession.siteId,
     )!;
-    await api.signOut();
-    // Another recorder's entry (an administrator's) at the same home.
-    await api.signIn(login(DEMO_ADMIN_USERNAME));
-    const otherVitals = await api.addHealthTrackEntry(person.id, {
-      kind: "vitals",
-      occurredOn: "2026-10-25",
-      details: { pulse: "68" },
-    });
-    await api.signOut();
-    const session = await api.signIn(login(DEMO_DSP_USERNAME));
+    const session = dspSession;
     const ownVitals = await api.addHealthTrackEntry(person.id, {
       kind: "vitals",
       occurredOn: "2026-10-26",
@@ -185,71 +205,66 @@ describe("HealthTrackSection (X8)", () => {
       );
       await settle();
     });
-    await click(container.querySelector("#health-track-tab-vitals")!);
-    const rowFor = (id: string) =>
-      container.querySelector(`li[data-entry-id="${id}"]`) as HTMLElement | null;
     const cleanup = async () => {
       await React.act(async () => root.unmount());
       container.remove();
     };
-    return { api, person, container, rowFor, ownVitals, otherVitals, cleanup };
+    return { api, person, container, ownVitals, cleanup };
   }
 
   it("history shows every entered value, not just the title", async () => {
     const view = await setup();
-    const row = view.rowFor(view.ownVitals.id);
+    await click(view.container.querySelector("#health-track-tab-vitals")!);
+    const row = cardTitled(view.container, view.ownVitals.title);
     assert.ok(row, "the entry is listed");
     const text = row!.textContent ?? "";
-    assert.match(text, /Respirations: 16/);
-    assert.match(text, /Weight \(lb\): 152/);
-    assert.match(text, /Height \(in\): 66/);
-    assert.match(text, /Temperature \(°F\): 98\.6/);
+    assert.match(text, /Respirations:?\s*16/);
+    assert.match(text, /Weight \(lb\):?\s*152/);
+    assert.match(text, /Height \(in\):?\s*66/);
+    assert.match(text, /Temperature \(°F\):?\s*98\.6/);
     await view.cleanup();
   });
 
-  it("weight has its own tracker tab", async () => {
+  it("weight has its own tracker tab, and a weigh-in records under it", async () => {
     const view = await setup();
     const tab = view.container.querySelector("#health-track-tab-weight");
     assert.ok(tab, "a Weight tab renders");
     assert.equal(tab!.textContent, "Weight");
+    await click(tab!);
+    const form = view.container.querySelector("form.health-track-form")!;
+    assert.ok(form, "the weight form renders");
+    assert.equal(control(form, "Time")?.type, "time");
+    await type(form, "Time", "07:10");
+    await type(form, "Weight (lb)", "151.2");
+    await type(form, "How weighed", "Standing scale");
+    await submit(form);
+    assert.equal(view.container.querySelector(".form-error"), null, "no error on a good save");
+    const card = cardTitled(view.container, "Weight 151.2 lb");
+    assert.ok(card, "the weigh-in card renders on the Weight tab");
+    assert.match(card!.textContent ?? "", /Standing scale/);
+    const listed = await view.api.listHealthTrackEntries({
+      individualId: view.person.id,
+      kind: "weight",
+    });
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].details.weightLb, "151.2");
     await view.cleanup();
   });
 
-  it("the author can edit their entry; others' entries offer no Edit to a DSP", async () => {
+  it("seizure log: 'no activity' hides the seizure fields and saves without a description", async () => {
     const view = await setup();
-    const buttonIn = (row: HTMLElement | null, label: string) =>
-      [...(row?.querySelectorAll("button") ?? [])].find(
-        (b) => b.textContent === label,
-      );
-    assert.equal(buttonIn(view.rowFor(view.otherVitals.id), "Edit"), undefined);
-    const edit = buttonIn(view.rowFor(view.ownVitals.id), "Edit");
-    assert.ok(edit, "Edit is offered on the DSP's own entry");
-    await click(edit!);
-
-    const form = view.container.querySelector(
-      'form[aria-label="Edit record"]',
-    ) as HTMLFormElement;
-    assert.ok(form, "the edit form opens");
-    const pulse = [...form.querySelectorAll("label")]
-      .find((l) => l.textContent?.startsWith("Pulse"))
-      ?.querySelector("input") as HTMLInputElement;
-    assert.equal(pulse.value, "72", "the form is pre-filled with the entry");
-    await type(pulse, "80");
-    const save = [...form.querySelectorAll("button")].find(
-      (b) => b.textContent === "Save changes",
-    )!;
-    await click(save);
-
-    const listed = await view.api.listHealthTrackEntries({
-      individualId: view.person.id,
-      kind: "vitals",
-    });
-    assert.equal(listed.find((e) => e.id === view.ownVitals.id)?.details.pulse, "80");
-    assert.match(view.rowFor(view.ownVitals.id)?.textContent ?? "", /Pulse: 80/);
-    assert.equal(
-      view.container.querySelector('form[aria-label="Edit record"]'),
-      null,
-      "the edit form closes after saving",
+    await click(view.container.querySelector("#health-track-tab-seizure")!);
+    const form = view.container.querySelector("form.health-track-form")!;
+    assert.ok(control(form, "Type / description"), "a seizure asks for its description");
+    await type(form, "Seizure or no activity", "no activity");
+    assert.equal(control(form, "Type / description"), null, "description hidden");
+    assert.equal(control(form, "Duration (minutes)"), null, "duration hidden");
+    await type(form, "Time", "22:00");
+    await submit(form);
+    assert.equal(view.container.querySelector(".form-error"), null, "no error on a good save");
+    assert.ok(
+      cardTitled(view.container, "No seizure activity observed"),
+      "the observation is listed",
     );
     await view.cleanup();
   });

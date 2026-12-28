@@ -147,6 +147,8 @@ export const HEALTH_KIND_FIELDS: Record<HealthTrackKind, KindField[]> = {
     },
   ],
   vitals: [
+    // T493: a vitals check is a moment in the day — capture when it was taken.
+    { key: "timeOfDay", label: "Time", type: "time" },
     { key: "temperatureF", label: "Temperature (°F)" },
     { key: "systolic", label: "Systolic" },
     { key: "diastolic", label: "Diastolic" },
@@ -253,11 +255,20 @@ export const HEALTH_DATE_LABELS: Record<HealthTrackKind, string> = {
   respiratory: "Date",
 };
 
+/** "8:30 AM" for a stored "08:30"; anything else is shown as stored. */
+export function formatHealthTime(hhmm: string): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return hhmm.trim();
+  const hour24 = Number(match[1]);
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${hour12}:${match[2]} ${hour24 < 12 ? "AM" : "PM"}`;
+}
+
 /**
  * The details a form actually shows: values typed into a field that a
- * later choice hid (a seizure description left behind after switching to
- * "no activity", meal fields on a fluid entry) are not saved, so history
- * never shows a value the form was no longer asking for.
+ * later choice hid (meal fields left behind on a fluid entry, bowel
+ * fields on a urination entry) are not saved, so a card never shows a
+ * value the form had stopped asking for.
  */
 export function shownHealthDetails(
   kind: HealthTrackKind,
@@ -276,26 +287,27 @@ export function shownHealthDetails(
 export interface HealthDetailLine {
   key: string;
   label: string;
-  /** The value as displayed (dates formatted for reading). */
+  /** The value as displayed (dates and times formatted for reading). */
   value: string;
-  /** The value exactly as stored. */
-  rawValue: string;
 }
 
-/**
- * Every entered detail value of an entry, labeled, in the kind's field
- * order — what the chart's history list and print show under the title.
- * The title is a one-line summary that leaves fields out (a vitals title
- * has no respirations, weight, or height), so history must never rely on
- * it alone. Blank values are skipped; a stored key with no field
- * definition (an older or newer shape) is still shown, never dropped.
- */
 /** jsonb may hand back a number or boolean; show it rather than drop it. */
 function asText(value: unknown): string {
   if (value === null || value === undefined) return "";
   return typeof value === "string" ? value : String(value);
 }
 
+/**
+ * Every captured detail of an entry, labeled, in the kind's field order —
+ * what the chart's cards and the printout show under the title (T493).
+ * The title is a one-line summary that leaves fields out (a vitals title
+ * has no respirations, weight, or height; a bowel-movement title has no
+ * blood or pain answer), so a card must never rely on it alone. Blank
+ * values are skipped; a stored key with no field definition (an older or
+ * newer shape) is still shown, never dropped. Captured yes/no flags such
+ * as "Blood present" and "Pain noted" are shown exactly as recorded —
+ * data on the entry, not a separate log.
+ */
 export function healthTrackDetailLines(
   kind: HealthTrackKind,
   details: Record<string, string>,
@@ -305,20 +317,24 @@ export function healthTrackDetailLines(
   const fields = HEALTH_KIND_FIELDS[kind] ?? [];
   const known = new Set(fields.map((field) => field.key));
   for (const field of fields) {
-    const raw = asText(details[field.key]);
-    if (!raw.trim()) continue;
+    const raw = asText(details[field.key]).trim();
+    if (!raw) continue;
     lines.push({
       key: field.key,
       label: field.label,
-      value: field.type === "date" ? formatDate(raw.trim()) : raw.trim(),
-      rawValue: raw,
+      value:
+        field.type === "date"
+          ? formatDate(raw)
+          : field.type === "time"
+            ? formatHealthTime(raw)
+            : raw,
     });
   }
   for (const [key, stored] of Object.entries(details)) {
     if (known.has(key)) continue;
-    const raw = asText(stored);
-    if (!raw.trim()) continue;
-    lines.push({ key, label: key, value: raw.trim(), rawValue: raw });
+    const raw = asText(stored).trim();
+    if (!raw) continue;
+    lines.push({ key, label: key, value: raw });
   }
   return lines;
 }

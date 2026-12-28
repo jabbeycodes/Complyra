@@ -1,0 +1,164 @@
+/* T269 training course catalog (CourseCatalogPanel) — Paper palette,
+   rounded cards, Manrope headings over DM Sans body, >= 48px targets. */
+.course-catalog .catalog-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.course-catalog h2,
+.course-catalog h3 {
+  font-family: "Manrope Variable", sans-serif;
+  margin: 0 0 4px;
+}
+.course-catalog h3 {
+  font-size: 16px;
+}
+.course-catalog .button {
+  min-height: 48px;
+  padding-inline: 18px;
+}
+.course-catalog .button.catalog-inline {
+  min-height: 48px;
+  margin-left: 6px;
+}
+.catalog-earned {
+  margin: 10px 0 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--sand);
+}
+.catalog-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.catalog-course {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--white);
+}
+.catalog-course--completed {
+  border-color: var(--moss);
+}
+.catalog-course--overdue {
+  border-color: var(--color-overdue-text);
+}
+.catalog-course--draft {
+  border-style: dashed;
+}
+.catalog-course-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.catalog-status {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.catalog-meta,
+.catalog-note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-quiet);
+}
+.catalog-description {
+  margin: 8px 0 0;
+}
+.catalog-note {
+  margin-top: 6px;
+}
+.catalog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.catalog-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--color-sheet-soft);
+}
+.catalog-form label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.catalog-form input:not([type="checkbox"]):not([type="radio"]),
+.catalog-form select,
+.catalog-form textarea {
+  min-height: 48px;
+  font: inherit;
+  font-weight: 400;
+}
+.catalog-form-row {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+.catalog-delivery {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.catalog-delivery legend {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.catalog-form .catalog-delivery-option,
+.catalog-form .catalog-confirm {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 48px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.catalog-delivery-option input,
+.catalog-confirm input {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  flex: none;
+}
+.catalog-delivery-option > span {
+  display: grid;
+  gap: 2px;
+}
+.catalog-drafts {
+  margin-top: 20px;
+}
+.catalog-archived,
+.catalog-history {
+  margin-top: 16px;
+}
+.catalog-archived summary,
+.catalog-history summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.catalog-archived ul,
+.catalog-history ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+}
+.catalog-voided strong {
+  text-decoration: line-through;
+}

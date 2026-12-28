@@ -6,6 +6,7 @@
  * surfaces use, so the phone never disagrees with the hub or the QA
  * page about what a record says.
  */
+import { agencyDay } from "../../data/agencyDay";
 import {
   approvedTimeOffHours,
   LEAVE_TYPES,
@@ -152,7 +153,7 @@ export function correctiveActionLine(
   const parts: string[] = [];
   if (action.assignedToName) parts.push(`Assigned to ${action.assignedToName}`);
   if (action.dueOn) parts.push(`Due ${action.dueOn}`);
-  if (action.resolvedAt) parts.push(`Resolved ${action.resolvedAt.slice(0, 10)}`);
+  if (action.resolvedAt) parts.push(`Resolved ${agencyDay(action.resolvedAt)}`);
   return {
     id: action.id,
     title: action.title,
