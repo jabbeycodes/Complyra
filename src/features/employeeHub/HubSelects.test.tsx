@@ -1011,7 +1011,8 @@ describe("Hub selects migration (slice 11b)", () => {
   });
 
   it("T640: a person still clocked in after their shift is never said to be closed automatically", async () => {
-    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const now = Date.now();
+    const ago = (h: number) => new Date(now - h * 3_600_000).toISOString();
     const store = {
       listPunches: async (staffId: string) =>
         staffId === staffList[0].userId
