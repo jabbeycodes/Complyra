@@ -121,6 +121,11 @@
 .cx-req { color: var(--color-muted); font-weight: 500; font-size: 13px; }
 .cx-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; min-width: 170px; }
 .cx-actions details { flex-basis: 100%; }
+/* Rows stack through the shared table[data-stack] rules (layout.css). The
+   versions are paragraphs, so the actions take the card's full width there:
+   the buttons name themselves and need no column label beside them. */
+.consent-table table[data-stack] > tbody > tr > .cx-actions { display: flex; }
+.consent-table table[data-stack] > tbody > tr > .cx-actions::before { content: none; }
 .consents summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--color-accent); padding: 4px 0; }
 .consent-version { margin: 8px 0; padding: 10px 12px; border-left: 3px solid var(--color-line); background: var(--color-sheet-soft); border-radius: 0 8px 8px 0; overflow-wrap: anywhere; font-size: 13.5px; display: grid; gap: 4px; }
 .consent-version p { margin: 0; }
@@ -155,11 +160,6 @@
 .cx-link p { margin: 0; font-size: 13.5px; }
 @media (max-width: 560px) {
   .cx-steps li { font-size: 13px; }
-  .consent-table table, .consent-table tbody, .consent-table tr, .consent-table tbody th, .consent-table tbody td { display: block; }
-  .consent-table thead, .consent-table thead th { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .consent-table tbody tr { padding: 10px 0; border-bottom: 1px solid var(--color-line); }
-  .consent-table tbody th, .consent-table tbody td { border: 0; padding: 3px 0; }
-  .consent-table tbody td[data-label="Decision"]::before, .consent-table tbody td[data-label="Expiry/review"]::before { content: attr(data-label) ": "; color: var(--color-muted); font-size: 13px; }
 }
 
 /* Next step callout at the top of an Individual's panel */
