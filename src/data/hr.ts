@@ -126,6 +126,18 @@ export interface HrPunch {
   /** True when the app auto-closed this punch after the auto-clockout buffer. */
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
+  /*
+   * D71 GPS clock-in: how far from the house a phone / web punch was taken.
+   * The phone sends the fix with the punch, and the coordinates never come
+   * back: the database keeps them private, computes distanceM (to
+   * geofenceSiteId's pin) and stamps the location exception flags
+   * (outside_geofence / no_location / mock_location). Null on kiosk and
+   * manager punches.
+   */
+  accuracyM?: number | null;
+  distanceM?: number | null;
+  geofenceSiteId?: string | null;
+  locationMock?: boolean;
   /** Who recorded the punch (hr_punches.created_by, NOT NULL in the database). */
   createdBy?: string;
   /** Who last changed the punch after it was recorded, and when. */
