@@ -2917,7 +2917,7 @@ function staffDayScheduleVsActual(
           (parseTime(shift.endsAt) - parseTime(shift.startsAt)) / MS_PER_MINUTE,
         ),
       );
-      cell(`${segment.in.staffId}|${dateKeyOf(shift.startsAt)}`).scheduled += minutes;
+      cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).scheduled += minutes;
     }
     cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).actual +=
       minutesBetween(segment.in.punchedAt, segment.out.punchedAt);
