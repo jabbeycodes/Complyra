@@ -9,6 +9,7 @@ import { downloadBlob } from '../../data/openFile';
 import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import { todayStamp } from '../../data/status';
 import PacketForm from './PacketForm';
+import SigningLinkBox from './SigningLinkBox';
 import { PacketSigners, blankPaperSigner } from './PacketSections';
 import { Download } from 'lucide-react';
 import { REQUEST_STEPS, requestStep } from './consentsView';
@@ -73,7 +74,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     return <section aria-label="Consent packets">
  <div className="cx-section-head"><h2>Consent packet</h2><p>One packet covers every consent type. Send a private signing link to the signer, or file a signed paper copy; either way the register updates itself.</p></div>
  {error && <p className="cx-alert" role="alert">{error}</p>}
- {link && <div className="cx-link" role="status"><p>Signing link issued. Share it only with the intended signer; anyone holding it can sign this packet until it expires.</p><label>Secure signing link<input readOnly value={link}/></label><div className="cx-buttons"><button className="button primary" onClick={() => void navigator.clipboard.writeText(link).catch(() => setError('Copy the signing link from the field.'))}>Copy signing link</button><a className="button" href={`mailto:?subject=${encodeURIComponent('Your ComplyRer consent packet')}&body=${encodeURIComponent('Review and sign your consent packet using this private link: ' + link)}`}>Open email to signer</a><button className="button ghost" onClick={() => setLink('')}>Hide link</button></div></div>}
+ {link && <SigningLinkBox key={link} link={link} onHide={() => setLink('')}/>}
  {shown.length === 0 && <p className="cx-muted">{individualId ? 'No packet has been prepared for this Individual.' : 'No packets in this scope.'}</p>}
  {shown.map(p => {
         const step = requestStep(p);

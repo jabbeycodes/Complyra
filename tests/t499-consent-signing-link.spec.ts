@@ -1,4 +1,5 @@
 import { test, expect, type Page } from './fixtures';
+import { shownSigningLink } from './one-time-link';
 
 // T499 (2026-12-18): the consent secure-signing link, opened signed out,
 // landed on the staff Sign in page instead of the signer page, stranding a
@@ -7,7 +8,7 @@ import { test, expect, type Page } from './fixtures';
 // short when copied or read back (the browser harness reads long field
 // values truncated), a trailing slash, capital hex — fell through to Sign in
 // with no explanation. These specs carry the link machine-exactly (read from
-// the field, length-gated) and prove: the exact link opens the signer page
+// the page, length-gated) and prove: the exact link opens the signer page
 // signed out, signs, and records signer, witness and date; harmless copy
 // damage still opens it; a cut-short, unknown, used or empty link explains
 // itself in plain words and never shows Sign in; and staff can hand their own
@@ -53,7 +54,7 @@ async function issueLink(page: Page) {
     await packets.getByRole('button', { name: 'Create draft packet', exact: true }).click();
     await packets.getByRole('button', { name: 'Generate packet', exact: true }).click();
     await packets.getByRole('button', { name: 'Issue secure link for sharing', exact: true }).click();
-    const link = await packets.getByLabel('Secure signing link', { exact: true }).inputValue();
+    const link = await shownSigningLink(packets);
     // Length gate: the whole link, token exactly 64 hex characters.
     const token = /#\/consent-sign\/([0-9a-f]+)$/.exec(link)?.[1] ?? '';
     expect(token.length, `token read back at ${token.length} characters`).toBe(64);

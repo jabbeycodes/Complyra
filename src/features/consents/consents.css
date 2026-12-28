@@ -158,6 +158,11 @@
 .cx-request-state.is-late { color: var(--color-status-missing); }
 .cx-link { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--color-status-good-bg); margin: 12px 0; }
 .cx-link p { margin: 0; font-size: 13.5px; }
+.cx-link .cx-buttons { margin-top: 0; }
+/* The box is also on the phone chart, outside .consents. */
+.cx-link .button { min-height: var(--tap-min); }
+.cx-link a.button { color: var(--color-ink); text-decoration: none; }
+.cx-link .button.ghost { border-color: var(--color-line); text-decoration: none; background: transparent; }
 @media (max-width: 560px) {
   .cx-steps li { font-size: 13px; }
 }

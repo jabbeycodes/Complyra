@@ -30,6 +30,7 @@ import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import MobileSheet from "./MobileSheet";
 import { todayStamp } from "../../data/status";
 import PacketForm from "../consents/PacketForm";
+import SigningLinkBox from "../consents/SigningLinkBox";
 import { PacketSigners, blankPaperSigner } from "../consents/PacketSections";
 import RightsPacketForm from "../consents/RightsPacketForm";
 import {
@@ -457,39 +458,7 @@ export default function MobileConsents({
             signed paper copy. Issuing a replacement link closes the
             previous link. New packets are prepared on the desktop chart.
           </p>
-          {link && (
-            <div className="msh-record-card" role="status">
-              <p>
-                Signing link issued. Share it only with the intended
-                signer; anyone holding it can sign this packet until it
-                expires.
-              </p>
-              <label className="msh-field">
-                <span>Secure signing link</span>
-                <input readOnly value={link} />
-              </label>
-              <div className="msh-form-actions">
-                <button
-                  type="button"
-                  className="msh-button secondary"
-                  onClick={() =>
-                    void navigator.clipboard
-                      .writeText(link)
-                      .catch(() => setError("Copy the signing link from the field."))
-                  }
-                >
-                  Copy signing link
-                </button>
-                <button
-                  type="button"
-                  className="msh-button secondary"
-                  onClick={() => setLink("")}
-                >
-                  Hide link
-                </button>
-              </div>
-            </div>
-          )}
+          {link && <SigningLinkBox key={link} link={link} onHide={() => setLink("")} />}
           {packets.length === 0 && (
             <p className="msh-empty">No packets for {person.name} yet.</p>
           )}
