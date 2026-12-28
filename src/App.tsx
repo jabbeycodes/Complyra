@@ -4380,23 +4380,25 @@ function WorkspaceApp() {
             may sign.
           </p>
           <ProfileSignatureSection />
-          <button
-            className="button full"
-            onClick={() => {
-              setModal(null);
-              navigate("Settings");
-            }}
-          >
-            <Settings size={16} /> Workspace settings
-          </button>
-          <button
-            className="button full"
-            onClick={async () => {
-              await signOut();
-            }}
-          >
-            <LogOut size={16} /> Sign out
-          </button>
+          <div className="profile-actions">
+            <button
+              className="button full"
+              onClick={() => {
+                setModal(null);
+                navigate("Settings");
+              }}
+            >
+              <Settings size={16} /> Workspace settings
+            </button>
+            <button
+              className="button full"
+              onClick={async () => {
+                await signOut();
+              }}
+            >
+              <LogOut size={16} /> Sign out
+            </button>
+          </div>
         </Modal>
       )}
       {modal === "invite" && (
