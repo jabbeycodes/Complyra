@@ -155,6 +155,7 @@ import {
   overlappingPayPeriod,
   payPeriodOverlapMessage,
   payrollDate,
+  payrollDateRange,
   payrollIntro,
   timecardGate,
   type HrTimecardDoubleApproval,
@@ -165,6 +166,7 @@ import {
   overlappingPeriodPairs,
   payDateProblem,
   payPeriodFrequencyLabel,
+  payPeriodGaps,
   suggestNextPayPeriod,
   weekStartLabel,
   workWeekAlignmentNote,
@@ -6094,6 +6096,7 @@ function PayrollTab({
   const newPeriodClash = endsOn >= startsOn ? overlappingPayPeriod(periods, startsOn, endsOn) : null;
   const newPayDateProblem = endsOn >= startsOn ? payDateProblem(endsOn, payDate) : null;
   const existingOverlaps = overlappingPeriodPairs(periods);
+  const gaps = payPeriodGaps(periods);
 
   const create = async () => {
     if (endsOn < startsOn) {
@@ -6525,6 +6528,13 @@ function PayrollTab({
                   </>
                 )}
               </div>
+              {gaps.has(p.id) && (
+                <p className="hub-clearance-warning" data-testid="payroll-gap">
+                  <AlertTriangle size={16} aria-hidden="true" /> No pay period covers {payrollDateRange(gaps.get(p.id)!)}. Hours worked
+                  then are not on a timecard.
+                  {canCreatePeriod && " If anyone worked, create a period for those days."}
+                </p>
+              )}
               {p.status === "open" && p.reopenReason && (
                 <span className="hub-item-sub">Reopened: {p.reopenReason}</span>
               )}
