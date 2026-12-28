@@ -15,11 +15,13 @@
 --     override note, which is stored and logged; an acknowledged exception
 --     does not block, and a note nobody needed is not stored;
 --   * a missed-punch denial needs a note; approval creates the attributed
---     punch, the exceptions resolve, and the employee is told.
+--     punch, the exceptions resolve, and the employee is told;
+--   * an early clock-in matches the person's own nearest published shift, up
+--     to 4 hours before it starts (same cases as timeExceptions.test.ts).
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(38);
+select plan(45);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id,name,agency_code,state_code,status) values
@@ -227,6 +229,47 @@ select is((select count(*)::int from private.derive_time_exceptions('a7e00000-00
 select is((select count(*)::int from notifications where type='hr.missed_punch_decided'
   and user_id='d7e00000-0000-0000-0000-000000000010' and body like '%is now on your timecard%'), 1,
   'The employee is told the decision');
+
+-- ── H. An early clock-in matches the nearest own published shift ──
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into hr_shifts(agency_id,site_id,staff_id,title,starts_at,ends_at,status,created_by) values
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','Early match','2026-11-17T14:00:00Z','2026-11-17T22:00:00Z','published','d7e00000-0000-0000-0000-000000000004'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','Early match','2026-11-20T14:00:00Z','2026-11-20T22:00:00Z','published','d7e00000-0000-0000-0000-000000000004'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','Early match','2026-11-23T14:00:00Z','2026-11-23T22:00:00Z','published','d7e00000-0000-0000-0000-000000000004'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','Early match','2026-11-29T14:00:00Z','2026-11-29T22:00:00Z','published','d7e00000-0000-0000-0000-000000000004'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','Early match','2026-11-20T06:00:00Z','2026-11-20T14:00:00Z','published','d7e00000-0000-0000-0000-000000000004'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002',null,'Early match','2026-11-26T14:00:00Z','2026-11-26T22:00:00Z','published','d7e00000-0000-0000-0000-000000000004'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','Early match','2026-12-02T14:00:00Z','2026-12-02T22:00:00Z','published','d7e00000-0000-0000-0000-000000000004'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000001','d7e00000-0000-0000-0000-000000000006','Early match',now() - interval '8 hours',now() - interval '30 minutes','published','d7e00000-0000-0000-0000-000000000004');
+insert into hr_punches(agency_id,site_id,staff_id,kind,punched_at,created_by,verification_method) values
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','in','2026-11-17T13:58:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','in','2026-11-20T13:58:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','out','2026-11-20T22:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','in','2026-11-23T12:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','out','2026-11-23T13:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','in','2026-11-26T13:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','out','2026-11-26T15:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','in','2026-11-29T10:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','out','2026-11-29T22:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','in','2026-12-02T09:59:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000002','d7e00000-0000-0000-0000-000000000002','out','2026-12-02T22:00:00Z','d7e00000-0000-0000-0000-000000000002','web'),
+ ('a7e00000-0000-0000-0000-000000000001','c7e00000-0000-0000-0000-000000000001','d7e00000-0000-0000-0000-000000000006','in',now() - interval '8 hours 2 minutes','d7e00000-0000-0000-0000-000000000006','web');
+select is((select count(*)::int from private.derive_time_exceptions('a7e00000-0000-0000-0000-000000000001',
+    (now() at time zone 'America/Chicago')::date - 1, (now() at time zone 'America/Chicago')::date, 'd7e00000-0000-0000-0000-000000000006')
+  where ex_kind='missed_out' and ex_shift_ends_at = now() - interval '30 minutes'), 1,
+  'Two minutes early and never closed: missed 15 minutes after the shift, not 16 hours after the clock-in');
+select is((select ex_shift_ends_at from private.derive_time_exceptions('a7e00000-0000-0000-0000-000000000001','2026-11-17','2026-11-17','d7e00000-0000-0000-0000-000000000002')
+  where ex_kind='missed_out'), '2026-11-17T22:00:00Z'::timestamptz, 'The missed clock-out names the shift it was early for');
+select is((select coalesce(string_agg(ex_kind, ',' order by ex_kind), '') from private.derive_time_exceptions('a7e00000-0000-0000-0000-000000000001','2026-11-20','2026-11-20','d7e00000-0000-0000-0000-000000000002')), '',
+  'Early for the second of two back-to-back shifts is not late for the first');
+select is((select coalesce(string_agg(ex_kind, ',' order by ex_kind), '') from private.derive_time_exceptions('a7e00000-0000-0000-0000-000000000001','2026-11-23','2026-11-23','d7e00000-0000-0000-0000-000000000002')), '',
+  'Time closed before the shift began is not an early clock-out from it');
+select is((select coalesce(string_agg(ex_kind, ',' order by ex_kind), '') from private.derive_time_exceptions('a7e00000-0000-0000-0000-000000000001','2026-11-26','2026-11-26','d7e00000-0000-0000-0000-000000000002')), '',
+  'An unassigned shift is never matched before it starts');
+select is((select coalesce(string_agg(ex_kind, ',' order by ex_kind), '') from private.derive_time_exceptions('a7e00000-0000-0000-0000-000000000001','2026-11-29','2026-11-29','d7e00000-0000-0000-0000-000000000002')), 'over_schedule',
+  'Four hours before the start still matches');
+select is((select coalesce(string_agg(ex_kind, ',' order by ex_kind), '') from private.derive_time_exceptions('a7e00000-0000-0000-0000-000000000001','2026-12-02','2026-12-02','d7e00000-0000-0000-0000-000000000002')), '',
+  'A minute more does not');
 
 select * from finish();
 rollback;

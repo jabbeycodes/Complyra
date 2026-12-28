@@ -3,7 +3,7 @@
  * chart and the Report Library both come through here, so the two can never
  * print different packets.
  */
-import { canViewGerReports } from "../../data/ger";
+import { canReadAllGerReports } from "../../data/ger";
 import { canViewHealthTrack } from "../../data/healthTrack";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import { buildMarMonth, monthDays, type MarMonth } from "../../data/marMonth";
@@ -55,8 +55,9 @@ export async function loadMonthlyPacket({ api, session, workspace, individualId,
     canViewMedicationOrders(session.roleKey) ? orNull(api.listMedicationOrders(individualId)) : Promise.resolve("hidden" as const),
     orNull(api.getIspData(individualId, { from, to })),
     // Someone who may not open these gets an empty list from the read, which would print as "none".
+    // A DSP reads only the event reports they filed, which would print as the whole month's list.
     !canViewHealthTrack(session) ? null : orNull(api.listHealthTrackEntries({ individualId, range: { from, to } })),
-    !canViewGerReports(session) ? null : orNull(api.listGerReports({ siteId: person.siteId, individualId, from, to })),
+    !canReadAllGerReports(session) ? null : orNull(api.listGerReports({ siteId: person.siteId, individualId, from, to })),
     orNull(api.listAppointments(individualId)),
     medWindow(session),
     imageDataUrlForPdf(person.photoUrl),

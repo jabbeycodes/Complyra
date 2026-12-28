@@ -58,6 +58,7 @@ async function serveRequest(page: Page, state: { live: boolean }) {
   return { sent, called };
 }
 
+const incomplete = (page: Page) => page.getByText("This link is not complete.");
 const closed = (page: Page) => page.getByText("This link has expired, was revoked, or has already been used.");
 
 /** Follow another intake link in the same tab (one app load for the whole file). */
@@ -111,4 +112,65 @@ test("the I-9 link takes the person's own choice of documents, once", async ({ p
   await follow(page, TOKEN);
   await expect(closed(page)).toBeVisible();
   await expect(form).toHaveCount(0);
+});
+
+test("a damaged link explains itself and never lands on staff sign-in (T13)", async ({ page }) => {
+  const { called } = await serveRequest(page, { live: true });
+  const signIn = page.getByRole("button", { name: "Sign in" });
+
+  // Cut off when it was copied: opened cold, then pasted into the open tab.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${origin}/#/candidate-intake/${TOKEN.slice(0, 51)}`);
+  await expect(incomplete(page)).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("Open the link from the original message again")).toBeVisible();
+  for (const hash of ["#/candidate-intake", "#/candidate-intake/", `#/candidate-intake/${TOKEN}0`]) {
+    await page.evaluate((value) => { window.location.hash = value; }, hash);
+    await expect(incomplete(page)).toBeVisible();
+    expect(await page.evaluate(() => window.location.hash)).toBe(hash);
+  }
+  await expect(signIn).toHaveCount(0);
+  await expect(page.locator("form")).toHaveCount(0);
+  // Nothing about a link that is not whole is asked of the server.
+  expect([...called]).toEqual([]);
+
+  // A closed link and a damaged one both fit the narrowest phones.
+  for (const [name, token, message] of [["cut-short", TOKEN.slice(0, 51), incomplete], ["closed", REPLACED, closed]] as const) {
+    await follow(page, token);
+    await expect(message(page)).toBeVisible();
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/candidate-link-${name}-${width}.png`, fullPage: true });
+    }
+  }
+
+  // What mail and chat apps do to a whole link does not break it.
+  for (const token of [TOKEN.toUpperCase(), `${TOKEN}.`, `${TOKEN}%20`]) {
+    await follow(page, REPLACED);
+    await expect(closed(page)).toBeVisible();
+    await follow(page, token);
+    await expect(page.getByRole("heading", { name: "Send documents to Test Agency" })).toBeVisible();
+  }
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/candidate-link-open-${width}.png`, fullPage: true });
+  }
+});
+
+test("a damaged link pasted into a signed-in tab opens the link's page, not Overview (T13)", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const workspace = page.locator(".topbar");
+  await expect(workspace).toBeVisible({ timeout: 10_000 });
+
+  for (const hash of ["#/candidate-intake", `#/candidate-intake/${TOKEN.slice(0, 51)}`]) {
+    await page.evaluate((value) => { window.location.hash = value; }, hash);
+    await expect(incomplete(page)).toBeVisible();
+    await expect(workspace).toHaveCount(0);
+    expect(await page.evaluate(() => window.location.hash)).toBe(hash);
+  }
 });

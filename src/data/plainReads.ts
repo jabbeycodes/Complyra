@@ -50,6 +50,7 @@ const DISPLAY_READS = new Set<keyof ComplyraApi>([
   "listStaffAssignmentOptions",
   "listQaAudits",
   "listDischargeHistory",
+  "listHouseGpsPins",
   // T777. The set call answers with the card it just changed.
   "getAdmissionOwner",
   "setAdmissionOwner",

@@ -1,4 +1,16 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
+import {
+  DEFAULT_GEOFENCE_RADIUS_M,
+  GEOFENCE_PIN_REFUSED_MESSAGE,
+  locationRequiredFor,
+  validateHousePin,
+  type ClockLocationRequirement,
+  type GeofenceHouse,
+  type HouseGpsPin,
+  type HouseGpsPinInput,
+} from "./geofence";
+import type { GeocodeMatch } from "./geocode";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -103,6 +115,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -634,6 +647,7 @@ import {
   buildGerReportRow,
   canDecideGerReport,
   canEditGerReportBody,
+  canReadGerReport,
   canViewGerReports,
   gerNeedsFollowUp,
   gerReportFromRow,
@@ -751,7 +765,7 @@ import {
   normalizeSiteReview,
   type SiteFacts,
 } from "./siteReview";
-import { agencyStateCode, siteLocationFrom, type SiteAddressParts } from "./siteAddress";
+import { agencyStateCode, formatSiteAddressLine, siteLocationFrom, type SiteAddressParts } from "./siteAddress";
 import {
   blobToDataUrl,
   canManageAgencyLogo,
@@ -3399,13 +3413,16 @@ export class HostedApi implements ComplyraApi {
     await this.logSignatureAudit({ action: "logout" });
     // T525: end THIS device's session only. supabase-js defaults to the
     // global scope, which revokes every session the account holds, so a
-    // sign-out (or the 15-minute inactivity logoff) on one device ended the
+    // sign-out (or the idle sign-out) on one device ended the
     // person's session on every other device mid-task: watchSessionLoss
     // there found its session revoked and dropped to the sign-in screen
     // right after a save. "local" still revokes this session on the server.
     // Other flows that must end every session keep their own server calls.
-    await this.client.auth.signOut({ scope: "local" });
+    const { error } = await this.client.auth.signOut({ scope: "local" });
     this.forgetSession();
+    // Offline with an expired token, the library leaves the saved sign-in on
+    // the device. On a shared device the person has to be told.
+    throwIf(error, "Could not complete sign-out.");
   }
 
   // ── PHASE 8 FAMILY ACCESS ───────────────────────────────────────────────
@@ -3764,6 +3781,20 @@ export class HostedApi implements ComplyraApi {
       email: String(row.email ?? ""),
       phone: String(row.phone ?? ""),
     }));
+  }
+
+  async getIdleTimeout(agencyId: string) {
+    const { data, error } = await this.client.from("agency_idle_timeout")
+      .select("timeout_minutes").eq("agency_id", agencyId).maybeSingle();
+    throwIf(error, "Could not load the idle timeout.");
+    return data ? data.timeout_minutes as number | null : DEFAULT_IDLE_TIMEOUT_MINUTES;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const { error } = await this.client.from("agency_idle_timeout")
+      .upsert({ agency_id: agencyId, timeout_minutes: minutes });
+    throwIf(error, "Could not save the idle timeout.");
   }
 
   async updateAgencyIdentity(identity: AgencyIdentity) {
@@ -4591,6 +4622,14 @@ export class HostedApi implements ComplyraApi {
       "requirement",
       id,
     );
+  }
+
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const { data, error } = await this.client
+      .rpc("get_pcsp_acknowledgment_approval", { p_individual_id: individualId })
+      .maybeSingle<{ approved_by: string | null; approved_at: string }>();
+    throwIf(error, "Could not load PCSP acknowledgment approval.");
+    return data ? { approvedBy: data.approved_by, approvedAt: data.approved_at } : null;
   }
 
   async completeRequirement(id: string, evidence: string) {
@@ -7966,6 +8005,57 @@ export class HostedApi implements ComplyraApi {
       p_enabled: enabled,
     });
     throwIf(error, "Could not change phone clock-in.");
+  }
+
+  async clockLocationRequirement(): Promise<ClockLocationRequirement> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client.rpc("clock_location_required", {
+      p_agency_id: session.agencyId,
+    });
+    // Until the migration is applied there is no lock, so nobody is asked.
+    if (error && isMissingRpc(error)) return { required: false, houses: [] };
+    throwIf(error, "Could not check GPS clock-in.");
+    // The database decides the punch itself (hr_punches_b_geofence), so the
+    // house list stays on the server.
+    return { required: data === true, houses: [] };
+  }
+
+  async listHouseGpsPins(): Promise<HouseGpsPin[]> {
+    const session = await this.requireSession();
+    if (!seesHousePhoneClock(session)) return [];
+    const { data, error } = await this.client.rpc("list_site_gps_pins", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not load the house pins.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => mapHouseGpsPin(row, session));
+  }
+
+  async setHouseGpsPin(siteId: string, input: HouseGpsPinInput) {
+    const session = await this.requireSession();
+    if (!canChangeHousePhoneClock(session, siteId)) throw new Error(GEOFENCE_PIN_REFUSED_MESSAGE);
+    validateHousePin(input);
+    // The database checks timeclock.manage_remote_punch again and writes the
+    // audit row (site.gps_pin_changed).
+    const { error } = await this.client.rpc("set_site_gps_pin", {
+      p_site_id: siteId,
+      p_latitude: input.latitude,
+      p_longitude: input.longitude,
+      p_radius_m: input.radiusM,
+      p_gps_required: input.gpsRequired,
+      p_source: input.source,
+    });
+    if (error && (error as { code?: string }).code === "P0001") throw new Error(error.message);
+    throwIf(error, "Could not save the house pin.");
+  }
+
+  async geocodeHouseAddress(addressLine: string): Promise<GeocodeMatch | null> {
+    await this.requireSession();
+    const address = addressLine.trim();
+    if (!address) return null;
+    const result = await invokeEdgeFunction<{ match?: GeocodeMatch | null }>(this.client, "geocode-address", {
+      address,
+    });
+    return result?.match ?? null;
   }
 
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {
@@ -13853,6 +13943,11 @@ export class HostedApi implements ComplyraApi {
     if (!canAccessSite(session, report.siteId) && session.roleKey !== "nurse") {
       throw new Error("Event report not found.");
     }
+    // Reporter-only read for DSPs: a report they did not author is
+    // indistinguishable from one that does not exist.
+    if (!canReadGerReport(report, session)) {
+      throw new Error("Event report not found.");
+    }
     return report;
   }
 
@@ -13872,7 +13967,7 @@ export class HostedApi implements ComplyraApi {
       if (to) query = query.lte("event_date", to);
       return query.order("event_date", { ascending: false }).order("id", { ascending: true }).range(first, last);
     }, "Could not load every event report. Try again.");
-    const rows = found.map((row) => gerReportFromRow(row));
+    const rows = found.map((row) => gerReportFromRow(row)).filter((row) => canReadGerReport(row, session));
     // Overdue alerts go out when the home's list is opened, not when one person's month is printed.
     if (!individualId) await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
@@ -13905,7 +14000,9 @@ export class HostedApi implements ComplyraApi {
     const rows = (data ?? [])
       .map((row) => gerReportFromRow(row as Record<string, unknown>))
       .filter(
-        (row) => canAccessSite(session, row.siteId) || session.roleKey === "nurse",
+        (row) =>
+          (canAccessSite(session, row.siteId) || session.roleKey === "nurse") &&
+          canReadGerReport(row, session),
       );
     await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
@@ -20104,6 +20201,31 @@ function mapHmDspReview(
     dspId: row.dsp_id as string,
     rating: Number(row.rating) as 1 | 2 | 3 | 4 | 5,
     updatedAt: row.updated_at as string,
+  };
+}
+
+/** D71: one row of public.list_site_gps_pins. */
+function mapHouseGpsPin(
+  row: Record<string, unknown>,
+  session: Parameters<typeof canChangeHousePhoneClock>[0],
+): HouseGpsPin {
+  const source = row.pin_source;
+  return {
+    siteId: row.id as string,
+    name: row.name as string,
+    addressLine: formatSiteAddressLine({
+      address: row.address as string | null,
+      city: row.city as string | null,
+      zip: row.zip as string | null,
+      stateCode: row.state_code as string | null,
+    }),
+    latitude: row.latitude == null ? null : Number(row.latitude),
+    longitude: row.longitude == null ? null : Number(row.longitude),
+    radiusM: row.geofence_radius_m == null ? DEFAULT_GEOFENCE_RADIUS_M : Number(row.geofence_radius_m),
+    gpsRequired: row.gps_required !== false,
+    pinSource: source === "geocoded" || source === "device" || source === "manual" ? source : null,
+    pinSetAt: row.pin_set_at == null ? null : String(row.pin_set_at),
+    canChange: canChangeHousePhoneClock(session, row.id as string),
   };
 }
 

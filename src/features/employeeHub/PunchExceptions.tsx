@@ -31,7 +31,8 @@ import { Empty } from "../../components";
 import { AppSelect } from "../../components/AppSelect";
 import { createSupabaseBrowserClient } from "../../data/index";
 import { centralTodayIso } from "../../data/menuRecords";
-import { detectExceptions, weeklyHoursStatus, workWeekStart } from "../../data/hr";
+import { detectExceptions, weeklyHoursStatus } from "../../data/hr";
+import { workWeekStart } from "../coverage/scheduleChecks";
 import { formatHours, overtimeFlagHours, workWeekRangeLabel } from "../../data/rules";
 import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import type { HrPunch, HrPunchRules, HrShift } from "../../data/hr";
@@ -51,6 +52,14 @@ import {
   type PunchExceptionKind,
 } from "./punchInsights";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
+import { addDaysIso } from "../../data/menuRecords";
+import {
+  agencyDaysRange,
+  agencyInputToIso,
+  formatAgencyDate,
+  formatAgencyTime,
+  isoToAgencyInput,
+} from "../../data/agencyTime";
 
 /** Display kinds: Worker 1's flags plus legacy overlap (kiosk detection
  *  doesn't flag overlaps; the legacy signal still does). */
@@ -61,7 +70,7 @@ const KIND_LABELS: Record<DisplayKind, string> = {
   early: "Early",
   missed_punch: "Missed punch",
   offline: "Offline",
-  auto_clockout: "Auto clock-out",
+  auto_clockout: "Still clocked in",
   overtime_trending: "Over schedule",
   overlap: "Overlap",
   remote: "Remote",
@@ -87,32 +96,17 @@ const LEGACY_KIND_MAP: Record<string, DisplayKind | null> = {
   timecard_unapproved_at_lock: null,
 };
 
-function dayStamp(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 function fmtDateTime(iso: string): string {
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${fmtTime(iso)}`;
+  return `${formatAgencyDate(iso, { year: false })} · ${fmtTime(iso)}`;
 }
 
+/** datetime-local value on the agency clock (pairs with agencyInputToIso). */
 function toLocalInputValue(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isoToAgencyInput(iso);
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -181,10 +175,8 @@ export function PunchExceptions({
     let cancelled = false;
     setLoading(true);
     setError("");
-    const windowStart = new Date(`${date}T00:00:00`);
-    windowStart.setDate(windowStart.getDate() - 6);
-    const fromIso = `${dayStamp(windowStart)}T00:00:00`;
-    const toIso = `${date}T23:59:59`;
+    // Seven agency days ending on the selected one, as real instants.
+    const { from: fromIso, to: toIso } = agencyDaysRange(addDaysIso(date, -6), date);
     const nowIso = new Date().toISOString();
 
     (async () => {
@@ -269,7 +261,7 @@ export function PunchExceptions({
         );
 
         // Minutes this work week per staff member (Sunday or Monday, from settings).
-        const weekStartMs = workWeekStart(new Date(`${date}T12:00:00`), overtimeLines.weekStartsOn).getTime();
+        const weekStartMs = Date.parse(agencyDaysRange(workWeekStart(date, overtimeLines.weekStartsOn)).from);
         const weekMin: Record<string, number> = {};
         for (const [staffId, list] of Object.entries(byStaff)) {
           let mins = 0;
@@ -305,7 +297,7 @@ export function PunchExceptions({
   // member, week and status while the dashboard is open; the server dedupes too.
   useEffect(() => {
     if (!notifyClient) return;
-    const weekLabel = dayStamp(workWeekStart(new Date(`${date}T12:00:00`), overtimeLines.weekStartsOn));
+    const weekLabel = workWeekStart(date, overtimeLines.weekStartsOn);
     for (const [staffId, minutes] of Object.entries(weekMinutesByStaff)) {
       const hours = minutes / 60;
       const status = weeklyHoursStatus(hours, overtimeLines);
@@ -409,7 +401,7 @@ export function PunchExceptions({
     try {
       const correction = await store.requestPunchCorrection(ex.punchId, {
         requestedKind: flagKind,
-        requestedAt: new Date(flagAt).toISOString(),
+        requestedAt: agencyInputToIso(flagAt) ?? new Date(flagAt).toISOString(),
         reason: flagReason.trim(),
       });
       if (notifyClient) {
@@ -619,11 +611,13 @@ export function PunchExceptions({
       })()}
       {candidates.length > 0 && (
         <div style={{ marginTop: 16 }}>
-          <h3>Auto clock-out candidates ({candidates.length})</h3>
+          <h3>Still clocked in after their shift ({candidates.length})</h3>
           <p className="hub-sub">
-            Still clocked in past their shift end plus the auto-clock-out
-            buffer. The system closes these automatically; no action needed
-            unless the time is wrong.
+            {/* T640: nothing closes these automatically yet. Saying it did let a
+                missed clock-out pair with the next clock-out days later. */}
+            Still clocked in well past their shift end. Complyrer does not clock anyone out on its own: add the
+            clock-out on their timecard now, or the next clock-out will be
+            paired with this one and count every hour in between.
           </p>
           <ul className="hub-list">
             {candidates.map((c) => (
@@ -632,10 +626,10 @@ export function PunchExceptions({
                   <span className="hub-item-title">{staffName(c.punch.staffId)}</span>
                   <span className="hub-item-sub">
                     Clocked in {fmtTime(c.punch.punchedAt)} · {c.shift.title}{" "}
-                    (shift ended {fmtTime(c.shift.endsAt)}) · closes at {fmtTime(c.clockOutAt)}
+                    (shift ended {fmtTime(c.shift.endsAt)}) · no clock-out yet
                   </span>
                 </div>
-                <span className="hub-status locked">Auto clock-out</span>
+                <span className="hub-status overdue">Needs a clock-out</span>
               </li>
             ))}
           </ul>

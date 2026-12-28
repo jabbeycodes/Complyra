@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "./fixtures";
 import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
-import { activateEmployee } from "./employee-activation";
+import { activateEmployee, shownActivationLink } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -182,7 +182,7 @@ test("inviting qa.pm then signing in is recognized", async ({ page }) => {
   await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("qa.pm");
   await expect(dialog).toContainText("EVERGREEN-MO");
-  const link = await dialog.getByLabel("Activation link").inputValue();
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();

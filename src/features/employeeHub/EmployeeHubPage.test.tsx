@@ -441,6 +441,10 @@ function makeStubStore(): HrStore {
     reverseLedgerEntry: async () => {
       throw new Error("not used in this test");
     },
+    previewLeaveCarryover: async (basis, year) => ({ basis, year, run: null, canRun: false, fingerprint: "", lines: [] }),
+    runLeaveCarryover: async () => {
+      throw new Error("not used in this test");
+    },
     listShiftSwaps: async () => [],
     createShiftSwap: async (input) => ({
       id: "swap-new",

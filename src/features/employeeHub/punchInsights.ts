@@ -33,6 +33,7 @@ import type {
   KioskPunchException,
   ScheduledVsActualDay,
 } from "../../data/hr";
+import { formatAgencyTime } from "../../data/agencyTime";
 
 export type { HrPunch, HrPunchRules, HrShift };
 
@@ -82,8 +83,7 @@ function anchorAt(row: KioskPunchException, punches: HrPunch[], nowIso: string):
 }
 
 function fmtClockTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 /**

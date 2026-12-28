@@ -44,7 +44,7 @@ describe("event report needed after a fall", () => {
   });
   after(() => dom.window.close());
 
-  async function render(surface: "list" | "page", row: FallPrompt, options: { permissions?: Record<string, boolean>; reports?: unknown[]; fail?: string; timezone?: string } = {}) {
+  async function render(surface: "list" | "page", row: FallPrompt, options: { permissions?: Record<string, boolean>; reports?: unknown[]; readable?: boolean; fail?: string; timezone?: string } = {}) {
     const dismissed: string[][] = [];
     let fail = options.fail;
     const api = {
@@ -55,6 +55,7 @@ describe("event report needed after a fall", () => {
       getFallPrompt: async () => row,
       dismissFallPrompt: async (id: string, reason: string) => { dismissed.push([id, reason]); },
       listGerReports: async () => options.reports ?? [],
+      getGerReport: async (id: string) => (options.readable === false ? null : { id, siteId: "s" }),
     };
     const session = { userId: "me", fullName: "Staff One", roleKey: "dsp", agencyId: "a", agencyIdentity: { timezone: options.timezone ?? "" }, permissions: options.permissions ?? { "ger.create": true } };
     const people = [{ id: "p", name: "Person One", site: "Home A", siteId: "s" }];
@@ -142,6 +143,14 @@ describe("event report needed after a fall", () => {
     for (const value of ["p", "2026-12-10", "Fall"]) assert.ok(values.includes(value), `${value} is filled in`);
     assert.ok([...view.container.querySelectorAll("textarea")].every((el) => el.value === ""));
     assert.doesNotMatch(view.text(), /Event report needed/, "no second reminder over the form");
+    await view.done();
+  });
+
+  it("a fall a colleague reported offers no button to a report this person cannot open", async () => {
+    const view = await render("page", prompt({ status: "reported", gerReportId: "g9" }), { readable: false });
+    assert.match(view.text(), /This fall has an event report/);
+    assert.match(view.text(), /Another staff member filed it\. Managers and nurses can open it\./);
+    assert.equal(view.container.querySelector("a"), null);
     await view.done();
   });
 
