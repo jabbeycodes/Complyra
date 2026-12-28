@@ -171,7 +171,7 @@ test("QA audit: HM disputes with photo, auditor resolves and flips the score", a
   // Dispute without a photo is rejected.
   await assert.rejects(
     () => api.raiseQaDispute(audit.id, target.key, "Fixed", []),
-    /photo/i,
+    /picture or file/i,
   );
   // Dispute without a note is rejected.
   await assert.rejects(

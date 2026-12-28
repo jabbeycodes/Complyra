@@ -62,7 +62,7 @@ test('manager packet -> account-free signing -> filed register outcomes and clos
     await page.getByRole('button', { name: 'Download your signed copy', exact: true }).click();
     expect((await copy).suggestedFilename()).toBe('Signed consent packet.pdf');
     await page.reload();
-    await expect(page.getByRole('alert')).toContainText('unavailable or expired');
+    await expect(page.getByRole('alert')).toContainText('no longer available');
     await signIn(page);
     await openPerson(page, packets.person);
     await expect(page.getByRole('heading', { name: /— filed$/ })).toBeVisible();

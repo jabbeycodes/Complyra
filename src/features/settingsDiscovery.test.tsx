@@ -86,13 +86,13 @@ test("discovery links follow each editor's own gate, per role", () => {
     "consent-types",
     "delegation-templates",
   ]);
-  // Agency-wide program manager: every link, including consent types.
+  // Agency-wide program manager: consent types and the libraries. D64
+  // (2026-12-17): pay settings are HR / administrator by default, so the
+  // pay and clock links are gone unless the PM is granted them.
   assert.deepEqual(
     ids(session({ roleKey: "program_manager" })),
     [
       "binder-templates",
-      "pay-settings",
-      "clock-settings",
       "consent-types",
       "delegation-templates",
     ],

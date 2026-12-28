@@ -194,6 +194,12 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
   it("Save to chart without AI processing files the PDF on the chart, labelled not AI-processed", async () => {
     const { api, store, context, person } = await aiOnContext();
     const docsBefore = store.db.documents.length;
+    // The app's workspace must reload after filing, or the Documents page
+    // and Activity log keep showing the pre-filing snapshot.
+    let refreshed: Awaited<ReturnType<typeof api.loadWorkspace>> | null = null;
+    (context as { refresh: () => Promise<void> }).refresh = async () => {
+      refreshed = await api.loadWorkspace((await api.getSession())!);
+    };
     const { host, root } = await mount(context);
     const bytes = fixtures.scannedPdf(20);
     await chooseAndSubmit(host, person.id, bytes, "scanned-pcsp.pdf");
@@ -218,6 +224,19 @@ describe("DocumentUploadCard: scanned PDF with no readable text", () => {
     assert.match(notice.textContent ?? "", /not AI-processed/);
     assert.ok(notice.querySelector("svg"));
     assert.deepEqual(await api.listDocumentUploads(), [], "still nothing in the AI review queue");
+
+    // The workspace was reloaded after filing and now lists the filing on
+    // the Documents page and the upload in the Activity log.
+    assert.ok(refreshed, "the workspace is refreshed after filing");
+    const view = refreshed as unknown as Awaited<ReturnType<typeof api.loadWorkspace>>;
+    assert.ok(
+      view.plans.some((p) => p.name === title && p.person === person.name),
+      "the Documents page list includes the not-AI-processed filing",
+    );
+    assert.ok(
+      view.activity.some((a) => a.detail.includes(title)),
+      "the Activity log includes the filing",
+    );
 
     // Start over returns to an empty form.
     await act(async () => {

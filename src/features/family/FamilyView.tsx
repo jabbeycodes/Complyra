@@ -10,7 +10,7 @@
  */
 import { formatDateLong } from "../../components";
 import { ComplyRerWordmark } from "../../brand/ComplyrerBrand";
-import { RELATIONSHIP_LABELS, clockLabel, type ViewerHome } from "../../data/familyAccess";
+import { RELATIONSHIP_LABELS, clockLabel, medicineTimesLabel, type ViewerHome } from "../../data/familyAccess";
 import "./family.css";
 
 function dayLabel(iso: string) {
@@ -147,7 +147,11 @@ export default function FamilyView({ home, onSignOut }: { home: ViewerHome; onSi
                     {med.strength ? ` ${med.strength}` : ""}
                   </p>
                   <p>
-                    {[med.dose, med.asNeeded ? "Only when needed" : med.schedule].filter(Boolean).join(" · ")}
+                    {[
+                      med.dose,
+                      med.asNeeded ? "Only when needed" : med.schedule,
+                      med.asNeeded ? "" : medicineTimesLabel(med.times),
+                    ].filter(Boolean).join(" · ")}
                   </p>
                   {med.purpose && <p className="family-quiet">For: {med.purpose}</p>}
                 </li>

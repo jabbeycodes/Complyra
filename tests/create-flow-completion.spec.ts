@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
 import { activateEmployee } from "./employee-activation";
 
 // Wave 7G — create-flow completion (simulation batches 2 + 3).
@@ -49,7 +50,9 @@ async function addPersonByHand(
   await dialog.getByLabel("Legal name").fill(name);
   await dialog.getByLabel("Date of birth").fill("1990-05-05");
   await dialog.getByLabel("Program site").selectOption({ label: siteName });
+  await fillAdmissionEssentials(dialog);
   await dialog.getByRole("button", { name: "Add Individual", exact: true }).click();
+  await confirmAdmit(page);
   // The chart's <h1> is the person's name (a consents subheading repeats
   // it, so target the h1 itself).
   await expect(page.locator("h1").filter({ hasText: name })).toBeVisible();

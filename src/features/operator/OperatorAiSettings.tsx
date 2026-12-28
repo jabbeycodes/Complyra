@@ -7,6 +7,7 @@
  * the operator's confirmation that the Google Cloud BAA and the agency's
  * authorization are in place; it does not create either.
  */
+import { softBreaks } from "../../components/softBreaks";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, PageHeading } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -14,9 +15,11 @@ import {
   AI_LIMITS,
   AI_USES,
   SUGGESTED_AI_MODELS,
+  capCentsFromDollars,
   validateAiModel,
   type OperatorAiSetup,
 } from "../../data/operatorAi";
+import { formatUsdFromMicro } from "../../data/aiShiftNoteDraft";
 import "./operator.css";
 
 const when = (iso: string | null) =>
@@ -92,6 +95,12 @@ export default function OperatorAiSettings({
             onSaved={onSaved}
             onChanged={load}
           />
+          <NoteDraftingPanel
+            setup={setup}
+            agencyId={agencyId}
+            onSaved={onSaved}
+            onChanged={load}
+          />
           <UsesPanel />
         </>
       )}
@@ -155,8 +164,8 @@ function ConnectionPanel({
       </dl>
       <p className="muted">
         The service account, project and region are server secrets
-        (<code>VERTEX_SERVICE_ACCOUNT_JSON</code>, <code>VERTEX_PROJECT_ID</code>,{" "}
-        <code>VERTEX_LOCATION</code>). They are never typed or shown here. Check connection
+        (<code>{softBreaks("VERTEX_SERVICE_ACCOUNT_JSON")}</code>, <code>{softBreaks("VERTEX_PROJECT_ID")}</code>,{" "}
+        <code>{softBreaks("VERTEX_LOCATION")}</code>). They are never typed or shown here. Check connection
         sends a one-word test to the default model and records the result.
         {!hosted && " This is the local demo, so the check cannot reach Google."}
       </p>
@@ -371,6 +380,147 @@ function AgencyPanel({
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+/**
+ * AI Phase 2: shift-note drafting per agency — its own switch (on top of the
+ * agency's AI switch), a hard monthly cap, and this month's metered spend.
+ */
+function NoteDraftingPanel({
+  setup,
+  agencyId,
+  onSaved,
+  onChanged,
+}: {
+  setup: OperatorAiSetup;
+  agencyId: string;
+  onSaved: (message: string) => void;
+  onChanged: () => Promise<void>;
+}) {
+  const { api } = useData();
+  const agency = useMemo(
+    () => setup.agencies.find((a) => a.agencyId === agencyId) ?? null,
+    [setup.agencies, agencyId],
+  );
+  const [enabled, setEnabled] = useState(false);
+  const [cap, setCap] = useState("");
+  const [model, setModel] = useState(setup.platform.draftingModel);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setEnabled(agency?.noteDraftingEnabled ?? false);
+    setCap(agency ? String(agency.monthlyAiCapCents / 100) : "");
+    setError("");
+  }, [agency]);
+
+  async function save() {
+    if (!agency) return;
+    setBusy(true);
+    setError("");
+    try {
+      const monthlyCapCents = capCentsFromDollars(cap);
+      await api.operatorSetAgencyNoteDrafting({ agencyId: agency.agencyId, enabled, monthlyCapCents });
+      onSaved(`Shift-note drafting is ${enabled ? "on" : "off"} for ${agency.name} (cap $${(monthlyCapCents / 100).toFixed(2)} a month).`);
+      await onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveModel() {
+    setBusy(true);
+    setError("");
+    try {
+      const valid = validateAiModel(model);
+      if (!valid) throw new Error("Enter the drafting model.");
+      await api.operatorSetDraftingModel(valid);
+      onSaved(`Drafting model saved: ${valid}.`);
+      await onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const spent = agency?.monthSpendMicroUsd ?? 0;
+  const capMicro = (agency?.monthlyAiCapCents ?? 0) * 10_000;
+
+  return (
+    <section className="panel" aria-label="Shift-note drafting">
+      <h2>Shift-note drafting</h2>
+      <p className="muted">
+        DSPs say or type what happened; the AI drafts the progress note and ISP scores, a word check matches every sentence
+        and score to those words (same words, numbers, negation, who and when — not a full meaning check), and the DSP
+        reads, edits and signs. Needs the agency&apos;s AI switch above. Every request is logged; each call&apos;s worst-case cost
+        is reserved against the monthly cap before it runs, so drafting stops at the cap with a plain message.
+      </p>
+      <div className="op-inline-form">
+        <label className="form-label">
+          Drafting model
+          <input value={model} list="ai-drafting-suggestions" maxLength={120} onChange={(e) => setModel(e.target.value)} disabled={busy} />
+        </label>
+        <button className="button" type="button" onClick={() => void saveModel()} disabled={busy}>
+          Save drafting model
+        </button>
+      </div>
+      <datalist id="ai-drafting-suggestions">
+        <option value="gemini-3.5-flash-lite" />
+        <option value="gemini-2.5-flash-lite" />
+      </datalist>
+      {agency && (
+        <>
+          <ul className="op-list">
+            <li className="op-row">
+              <span className="op-row-main">
+                <strong>{agency.name}</strong>
+                <small>
+                  This month: {formatUsdFromMicro(spent)} of ${(agency.monthlyAiCapCents / 100).toFixed(2)} metered ·{" "}
+                  {agency.monthDrafts} draft{agency.monthDrafts === 1 ? "" : "s"} · {agency.monthDraftsSigned} signed as notes
+                  {capMicro > 0 && spent >= capMicro ? " · Cap reached" : ""}
+                </small>
+              </span>
+              <Badge status={agency.enabled && agency.noteDraftingEnabled ? "On" : "Off"} />
+            </li>
+          </ul>
+          {!agency.enabled && (
+            <p className="muted">Turn AI on for {agency.name} above before turning on shift-note drafting.</p>
+          )}
+          <label className="form-check">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+              disabled={busy || (!agency.enabled && !agency.noteDraftingEnabled)}
+            />
+            <span>Turn on shift-note drafting for this agency</span>
+          </label>
+          <label className="form-label">
+            Monthly cap (US dollars)
+            <input
+              inputMode="decimal"
+              value={cap}
+              onChange={(e) => setCap(e.target.value)}
+              disabled={busy}
+              aria-describedby="ai-cap-help"
+            />
+          </label>
+          <p id="ai-cap-help" className="muted">
+            Metered at list price, rounded up, so the meter errs high. $0 stops drafting.
+          </p>
+          <div className="op-filters">
+            <button className="button primary" type="button" onClick={() => void save()} disabled={busy}>
+              Save drafting settings
+            </button>
+          </div>
+        </>
+      )}
+      {error && <p className="inline-error" role="alert">{error}</p>}
     </section>
   );
 }

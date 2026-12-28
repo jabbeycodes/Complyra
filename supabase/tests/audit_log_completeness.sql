@@ -1,5 +1,5 @@
 -- AUDIT-1: the Activity log is an audit trail. Proves, reading every row
--- back: a self-recorded clock-in / clock-out / break writes an audit event
+-- back: a self-recorded clock-in / clock-out writes an audit event
 -- naming the staff member, the punch, and the punch time; a manager-added
 -- punch is NOT double-audited by the clock trigger (its RPC writes its own
 -- entry); a missed-punch report and its approval / denial are audited,
@@ -78,17 +78,19 @@ select ok((select detail from audit_events
 
 -- 2. A kiosk punch is audited; a manager-source punch is not double-audited
 --    (add_punch_for_staff writes its own timeclock.punch_added entry).
+--    D59: the kiosk punch here is a clock-in; new break punches are refused
+--    at the data layer (hr_punches_0_no_new_break).
 insert into hr_punches(id,agency_id,site_id,staff_id,kind,source,verification_method,punched_at,created_by)
 values ('fa110000-0000-0000-0000-000000000033','fa110000-0000-0000-0000-000000000001',
-        'fa110000-0000-0000-0000-000000000003','fa110000-0000-0000-0000-000000000011','break_in','kiosk','kiosk_pin',
-        '2026-09-15T17:00:00Z','fa110000-0000-0000-0000-000000000011'),
+        'fa110000-0000-0000-0000-000000000003','fa110000-0000-0000-0000-000000000011','in','kiosk','kiosk_pin',
+        '2026-09-17T13:00:00Z','fa110000-0000-0000-0000-000000000011'),
        ('fa110000-0000-0000-0000-000000000034','fa110000-0000-0000-0000-000000000001',
         'fa110000-0000-0000-0000-000000000003','fa110000-0000-0000-0000-000000000011','in','manager','web',
         '2026-09-14T13:00:00Z','fa110000-0000-0000-0000-000000000012');
 select is((select count(*)::int from audit_events
-           where agency_id='fa110000-0000-0000-0000-000000000001' and action='timeclock.break_in'
+           where agency_id='fa110000-0000-0000-0000-000000000001' and action='timeclock.clock_in'
              and target_id='fa110000-0000-0000-0000-000000000033'),
-  1, 'A kiosk break punch wrote an audit entry');
+  1, 'A kiosk punch wrote an audit entry');
 select is((select count(*)::int from audit_events
            where agency_id='fa110000-0000-0000-0000-000000000001'
              and action in ('timeclock.clock_in','timeclock.clock_out','timeclock.break_in','timeclock.break_out')

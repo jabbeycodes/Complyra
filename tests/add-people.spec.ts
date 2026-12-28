@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
 
 async function signIn(page: Page, username = "sarah.mitchell") {
   await page.goto("/");
@@ -35,7 +36,9 @@ test("admin adds a site, then a person by hand and from a PCSP", async ({
   await personDialog.getByLabel("Goes by").fill("Nora");
   await personDialog.getByLabel("Date of birth").fill("1991-04-12");
   await personDialog.getByLabel("Program site").selectOption({ label: "Poplar House" });
+  await fillAdmissionEssentials(personDialog);
   await personDialog.getByRole("button", { name: "Add Individual", exact: true }).click();
+  await confirmAdmit(page);
   // The chart title is the h1; the Rights packet and Consents register
   // sections repeat the person's name in their own headings.
   await expect(page.getByRole("heading", { name: "Nora Fields", exact: true, level: 1 })).toBeVisible();
@@ -58,9 +61,11 @@ test("admin adds a site, then a person by hand and from a PCSP", async ({
     mimeType: "application/pdf",
     buffer: Buffer.from("%PDF-1.4 fictional-data-for-test"),
   });
+  await fillAdmissionEssentials(uploadDialog);
   await uploadDialog
     .getByRole("button", { name: "Add Individual and send plan for review" })
     .click();
+  await confirmAdmit(page);
   // The confirmation is the toast; the app also carries transient
   // role="status" loading lines ("Loading care records…" etc.), so a
   // bare getByRole("status") is ambiguous while they are on screen.

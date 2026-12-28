@@ -1,16 +1,19 @@
 /**
  * LIFEPATH-P2 pure logic: the in-ratio gate and requirement status resolution.
  *
- * The form rule: "Staff must have a minimum of 20 hours of training, with a
- * minimum of 8 hours with the House Manager, before being allowed to work
- * in-ratio." Plus: every required (non-N/A) line complete and the checklist
- * countersigned by staff and the House Manager.
+ * The gate: every required (non-N/A) line complete, none overdue, and the
+ * checklist countersigned by staff and the House Manager.
+ *
+ * D55 (founder decision 2026-12-14): training HOURS are tracked, never
+ * enforced. Hours are summed and returned for display as a recorded figure,
+ * but no hours figure ever adds a reason or holds the verdict back.
  */
 import { canOverseeTraining } from "../../data/chart";
 import { centralTodayIso } from "../../data/menuRecords";
 import type {
   RequirementLineSignoffInput,
   TrainingHourRules,
+  TrainingHoursWaiver,
   TrainingRequirementStatus,
 } from "../../data/types";
 import type { EffectiveRule } from "../../data/rules";
@@ -48,6 +51,11 @@ export function rosterPanelState(
   return rows.every((row) => row.clearedForInRatio) ? "all-clear" : "attention";
 }
 
+/*
+ * D55: the agency hours figures below are a REFERENCE only. No verdict, lock
+ * or requirement reads them; they survive for the D41 waiver record (which
+ * snapshots them) and the rule-settings history.
+ */
 export const IN_RATIO_MIN_HOURS = 20;
 export const IN_RATIO_MIN_HM_HOURS = 8;
 
@@ -161,13 +169,66 @@ export interface GateInputs {
   hmCountersigned: boolean;
   /** Hours from logged training sessions (added to line hours). */
   sessionHours?: { hoursTotal: number; hoursWithHm: number };
+  /**
+   * T269: hours from standing catalog course completions (added to line and
+   * session hours — the same sum private.training_hours_of() makes).
+   */
+  courseHours?: { hoursTotal: number; hoursWithHm: number };
 }
 
 export interface GateResult {
   cleared: boolean;
   reasons: string[];
+  /** Recorded hours (information only — D55: never part of the verdict). */
   hoursTotal: number;
   hoursWithHm: number;
+}
+
+/**
+ * D41 (record only since D55 — nothing requires a waiver): the waiver in force on `today` — not revoked, and today inside its
+ * period (inclusive). The most recently recorded wins if several cover it.
+ */
+export function activeHoursWaiver(
+  waivers: readonly TrainingHoursWaiver[] | null | undefined,
+  today = centralTodayIso(),
+): TrainingHoursWaiver | null {
+  return (
+    (waivers ?? [])
+      .filter((row) => !row.revokedAt && row.periodStart <= today && today <= row.periodEnd)
+      .sort((a, b) => b.waivedAt.localeCompare(a.waivedAt))[0] ?? null
+  );
+}
+
+/** "— waived by Pat Lee through 2026-12-31: reason" */
+export function hoursWaiverSuffix(
+  waiver: Pick<TrainingHoursWaiver, "reason" | "waivedByName" | "periodEnd">,
+): string {
+  return `waived by ${waiver.waivedByName || "a House Manager"} through ${waiver.periodEnd}: ${waiver.reason}`;
+}
+
+/** Shared validator for a waiver request (local + hosted APIs; the RPC mirrors it). */
+export const TRAINING_WAIVER_MAX_DAYS = 366;
+export function validateHoursWaiverInput(input: {
+  periodStart: string;
+  periodEnd: string;
+  reason: string;
+}): { periodStart: string; periodEnd: string; reason: string } {
+  const reason = (input.reason ?? "").trim();
+  if (!reason) throw new Error("Give a reason for waiving the training-hours shortfall.");
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if (!iso.test(input.periodStart ?? "") || !iso.test(input.periodEnd ?? "")) {
+    throw new Error("Choose the first and last day the waiver covers.");
+  }
+  if (input.periodEnd < input.periodStart) {
+    throw new Error("The waiver cannot end before it starts.");
+  }
+  const days =
+    (Date.parse(`${input.periodEnd}T00:00:00Z`) - Date.parse(`${input.periodStart}T00:00:00Z`)) /
+    86_400_000;
+  if (days >= TRAINING_WAIVER_MAX_DAYS) {
+    throw new Error(`A waiver covers at most ${TRAINING_WAIVER_MAX_DAYS} days.`);
+  }
+  return { periodStart: input.periodStart, periodEnd: input.periodEnd, reason: reason.slice(0, 500) };
 }
 
 /** N/A lines satisfy "no blanks" but do not count as training hours. */
@@ -182,24 +243,18 @@ export function sumHours(signoffs: GateSignoff[]): { hoursTotal: number; hoursWi
   return { hoursTotal, hoursWithHm };
 }
 
-export function evaluateInRatioGate(
-  input: GateInputs,
-  rules: TrainingHourRules = DEFAULT_TRAINING_HOUR_RULES,
-): GateResult {
+export function evaluateInRatioGate(input: GateInputs): GateResult {
   const lineHours = sumHours(input.signoffs);
-  const hoursTotal = lineHours.hoursTotal + Math.max(0, input.sessionHours?.hoursTotal ?? 0);
-  const hoursWithHm = lineHours.hoursWithHm + Math.max(0, input.sessionHours?.hoursWithHm ?? 0);
+  const hoursTotal =
+    lineHours.hoursTotal +
+    Math.max(0, input.sessionHours?.hoursTotal ?? 0) +
+    Math.max(0, input.courseHours?.hoursTotal ?? 0);
+  const hoursWithHm =
+    lineHours.hoursWithHm +
+    Math.max(0, input.sessionHours?.hoursWithHm ?? 0) +
+    Math.max(0, input.courseHours?.hoursWithHm ?? 0);
+  // D55: hours are recorded and returned, never a reason.
   const reasons: string[] = [];
-  if (hoursTotal < rules.minHours) {
-    reasons.push(
-      `Training hours: ${hoursTotal.toFixed(1)} of ${rules.minHours} required`,
-    );
-  }
-  if (hoursWithHm < rules.minHmHours) {
-    reasons.push(
-      `Hours with the house manager: ${hoursWithHm.toFixed(1)} of ${rules.minHmHours} required`,
-    );
-  }
   if (input.overdueCount > 0) {
     reasons.push(`${input.overdueCount} training line${input.overdueCount === 1 ? " is" : "s are"} overdue`);
   }
@@ -210,7 +265,12 @@ export function evaluateInRatioGate(
   }
   if (!input.staffCountersigned) reasons.push("Staff signature missing on the training checklist");
   if (!input.hmCountersigned) reasons.push("House manager countersignature missing");
-  return { cleared: reasons.length === 0, reasons, hoursTotal, hoursWithHm };
+  return {
+    cleared: reasons.length === 0,
+    reasons,
+    hoursTotal,
+    hoursWithHm,
+  };
 }
 
 /**

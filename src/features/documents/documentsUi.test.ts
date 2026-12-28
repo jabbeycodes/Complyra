@@ -167,6 +167,10 @@ function extractionFixture(overrides: Partial<PcspExtraction> = {}): PcspExtract
       annualReviewDate: { value: "2027-08-01", confidence: 0.62 },
       outcomes: [{ title: "Maintain community employment", confidence: 0.88 }],
       protocols: [{ title: "Seizure protocol", detail: "Call nurse after any seizure", confidence: 0.91 }],
+      diagnoses: [],
+      allergies: [],
+      medications: [],
+      providers: [],
       dietary: [],
       behavioralSupports: [],
       trainingRequirements: [{ title: "Seizure response refresher", confidence: 0.55 }],
@@ -677,6 +681,73 @@ test("adapter: the v1 PCSP schema maps into review sections with confidence", as
   assert.equal(ex.structured.physicianOrders[0].title, "Multivitamin daily");
   assert.equal(ex.structured.signatures.length, 1);
   assert.equal(ex.structured.signatures[0].signed, false);
+});
+
+test("adapter: diagnoses, allergies, medications, providers and behavior supports map into sections and kinds", async () => {
+  const clinicalData = {
+    ...ADAPTER_EXTRACTION_DATA,
+    diagnoses: [
+      { name: "Hypertension", icd_code: "I10", confidence: 0.9 },
+      { name: "Type 2 Diabetes Mellitus", confidence: 0.9 },
+      { name: "Generalized Anxiety Disorder", confidence: 0.9 },
+    ],
+    allergies: [{ allergen: "Penicillin", allergy_type: "medication", reaction: "rash", confidence: 0.9 }],
+    medications: [
+      { name: "Lisinopril", dose: "10 mg", frequency: "daily", confidence: 0.9 },
+      { name: "Metformin", dose: "500 mg", frequency: "twice daily", confidence: 0.9 },
+    ],
+    providers: [{ name: "Clinic A", role: "Primary care physician", phone: "(555) 010-0100", confidence: 0.9 }],
+    behavioral_supports: [
+      { behavior: "Anxiety", description: null, strategies: ["Quiet space"], confidence: 0.8 },
+      { behavior: "Transitions", description: null, strategies: ["5-minute warning"], confidence: 0.8 },
+    ],
+  };
+  const { api } = fakeApi({
+    getDocumentExtraction: async () => ({
+      extraction: {
+        id: "ext-1", agencyId: "agency-1", uploadId: "upload-1", schemaVersion: 1,
+        extractedData: clinicalData, confidence: {}, model: "m", createdAt: "2026-09-14T10:01:00.000Z",
+      },
+      items: ["diagnosis", "allergy", "medication", "provider", "behavior_support"].map((itemType, n) =>
+        adapterItem({ id: `c${n}`, itemType, title: itemType })),
+    }),
+  });
+  const ex = (await getDocumentsApi(api).getExtraction("upload-1"))!;
+  assert.deepEqual(ex.structured.diagnoses.map((d) => d.title), [
+    "Hypertension", "Type 2 Diabetes Mellitus", "Generalized Anxiety Disorder",
+  ]);
+  assert.equal(ex.structured.diagnoses[0].detail, "I10");
+  assert.equal(ex.structured.allergies.length, 1);
+  assert.equal(ex.structured.allergies[0].title, "Penicillin");
+  assert.equal(ex.structured.allergies[0].detail, "rash");
+  assert.deepEqual(ex.structured.medications.map((m) => m.title), ["Lisinopril", "Metformin"]);
+  assert.equal(ex.structured.medications[1].detail, "500 mg · twice daily");
+  assert.equal(ex.structured.providers[0].detail, "Primary care physician · (555) 010-0100");
+  assert.deepEqual(ex.structured.behavioralSupports.map((b) => b.title), ["Anxiety", "Transitions"]);
+  // Kinds survive the adapter (not collapsed into review tasks).
+  assert.deepEqual(ex.items.map((i) => i.kind), ["diagnosis", "allergy", "medication", "provider", "behavior_support"]);
+  assert.equal(trackableItemKindLabel("allergy"), "Allergy");
+  // The PCSP review page renders the four clinical sections; an annual order does not.
+  const pcspKeys = extractionListSections("pcsp").map((s) => s.key);
+  for (const key of ["diagnoses", "allergies", "medications", "providers"] as const) {
+    assert.ok(pcspKeys.includes(key), `PCSP shows ${key}`);
+  }
+  assert.deepEqual(extractionListSections("annual_physician_order").map((s) => s.key), ["physicianOrders"]);
+});
+
+test("adapter: an older single-object behavioral_supports still renders", async () => {
+  const { api } = fakeApi({
+    getDocumentExtraction: async () => ({
+      extraction: {
+        id: "ext-1", agencyId: "agency-1", uploadId: "upload-1", schemaVersion: 1,
+        extractedData: { ...ADAPTER_EXTRACTION_DATA, behavioral_supports: { description: "Redirect calmly", confidence: 0.7 } },
+        confidence: {}, model: "m", createdAt: "2026-09-14T10:01:00.000Z",
+      },
+      items: [],
+    }),
+  });
+  const ex = (await getDocumentsApi(api).getExtraction("upload-1"))!;
+  assert.deepEqual(ex.structured.behavioralSupports.map((b) => b.title), ["Redirect calmly"]);
 });
 
 test("adapter: annual physician order maps orders + physician signature", async () => {

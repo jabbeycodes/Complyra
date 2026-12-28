@@ -57,10 +57,6 @@ function paintRow(
   }
   let cursor = x;
   cells.forEach((cell, index) => {
-    if (cell.header) {
-      doc.setFillColor(236, 236, 236);
-      doc.rect(cursor, top, cell.width, measured.height, "F");
-    }
     doc.setDrawColor(60, 60, 60);
     doc.setLineWidth(0.4);
     doc.rect(cursor, top, cell.width, measured.height);

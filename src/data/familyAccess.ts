@@ -12,13 +12,14 @@
  */
 import type { SessionUser } from "./types";
 
-export const RELATIONSHIP_KINDS = ["self", "legal_guardian", "parent", "family_member"] as const;
+export const RELATIONSHIP_KINDS = ["self", "legal_guardian", "parent", "sibling", "family_member"] as const;
 export type RelationshipKind = (typeof RELATIONSHIP_KINDS)[number];
 
 export const RELATIONSHIP_LABELS: Record<RelationshipKind, string> = {
   self: "The person themself",
   legal_guardian: "Legal guardian",
   parent: "Parent",
+  sibling: "Sibling",
   family_member: "Family member",
 };
 
@@ -146,6 +147,8 @@ export interface ViewerHome {
     asNeeded: boolean;
     dose: string;
     schedule: string;
+    /** Dose times from the order ("08:00", "21:00"); empty for as-needed medicines. */
+    times: string[];
     purpose: string;
   }[];
 }
@@ -208,6 +211,7 @@ export function mapViewerHome(raw: unknown): ViewerHome | null {
       asNeeded: m.asNeeded === true,
       dose: text(m.dose),
       schedule: text(m.schedule),
+      times: Array.isArray(m.times) ? m.times.map(text).filter((t) => /^\d{1,2}:\d{2}/.test(t)) : [],
       purpose: text(m.purpose),
     })),
   };
@@ -232,8 +236,33 @@ export function mapFamilyAccessGrant(row: Record<string, unknown>): FamilyAccess
 
 // ── Activation links ──────────────────────────────────────────────────────
 
+/** Every activation token is 32 random bytes, written as 64 hex characters. */
+export const FAMILY_TOKEN_LENGTH = 64;
+const FAMILY_TOKEN = /^[0-9a-f]{64}$/;
+const FAMILY_ROUTE = /^#\/family-activate(?:\/(.*))?$/;
+
 export function familyActivationToken(hash: string): string | undefined {
-  return /^#\/family-activate\/([0-9a-f]{64})$/.exec(hash)?.[1];
+  const token = familyActivationRoute(hash)?.token;
+  return token && FAMILY_TOKEN.test(token) ? token : undefined;
+}
+
+/**
+ * Any `#/family-activate…` address, whole or not. A link that lost part of
+ * its token (cut off when it was copied) still belongs to the family
+ * activation page, which explains what went wrong — it must never fall
+ * through to the staff sign-in page with no word of explanation.
+ */
+export function familyActivationRoute(hash: string): { token: string; complete: boolean } | undefined {
+  const match = FAMILY_ROUTE.exec(hash);
+  if (!match) return undefined;
+  let token = match[1] ?? "";
+  try {
+    token = decodeURIComponent(token);
+  } catch {
+    // Keep the raw text; it fails the token check below.
+  }
+  token = token.trim().toLowerCase();
+  return { token, complete: FAMILY_TOKEN.test(token) };
 }
 
 export function familyActivationUrl(token: string, origin?: string, pathname?: string): string {
@@ -250,4 +279,17 @@ export function clockLabel(hhmm: string): string {
   const suffix = hour >= 12 ? "PM" : "AM";
   const twelve = hour % 12 === 0 ? 12 : hour % 12;
   return `${twelve}:${match[2]} ${suffix}`;
+}
+
+/**
+ * "at 8:00 AM and 9:00 PM" from ["08:00", "21:00"] — the dose times shown
+ * beside a medicine's frequency (F8-2). Same clock style as appointments.
+ */
+export function medicineTimesLabel(times: readonly string[]): string {
+  const labels = [...new Set(times)].sort().map(clockLabel);
+  if (labels.length === 0) return "";
+  const list = labels.length === 1
+    ? labels[0]
+    : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+  return `at ${list}`;
 }

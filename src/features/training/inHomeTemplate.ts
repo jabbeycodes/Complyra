@@ -14,7 +14,6 @@
  * an append-only record (TrainingSheetRecord).
  */
 import type {
-  TrainingHourRules,
   TrainingSectionNumber,
   TrainingTemplateSettings,
   TrainingTopic,
@@ -48,10 +47,6 @@ export const POLICY_KEYS: { key: string; label: string }[] = [
  */
 export const DEFAULT_ACKNOWLEDGMENT_TEXT =
   "By signing, I confirm I was trained on every item above, I understand it, and I was given the chance to ask questions and get answers.";
-
-export function hourRuleText(rules: TrainingHourRules): string {
-  return `At least ${formatHours(rules.minHours)} hours of training, including ${formatHours(rules.minHmHours)} hours with the House Manager, before working in-ratio.`;
-}
 
 export const INSTRUCTION_TEXT =
   "Every item is acknowledged with your initials or marked N/A with a reason. Nothing may be left blank.";

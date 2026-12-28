@@ -17,6 +17,9 @@ export default function OperatorBottomNav({
 }) {
   const active = operatorTab(page);
   return (
+    <>
+    {/* As on the agency bar (T747): paper behind it, so the page ends above it. */}
+    <div className="msh-bottomnav-dock" aria-hidden="true" />
     <nav className="msh-bottomnav op-bottomnav" aria-label="Mobile">
       {OPERATOR_TABS.map((tab) => {
         const Icon = ICONS[tab];
@@ -34,5 +37,6 @@ export default function OperatorBottomNav({
         );
       })}
     </nav>
+    </>
   );
 }

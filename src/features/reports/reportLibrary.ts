@@ -1,4 +1,5 @@
 import type { RoleKey } from "../../data/permissions";
+import { startsAWord } from "../../data/search";
 
 /**
  * Report Library registry (Therap gap: "Report library").
@@ -8,8 +9,7 @@ import type { RoleKey } from "../../data/permissions";
  * builder or API runner that produces it (see reportRunners.ts, keyed by
  * the same ids; reportLibrary.test.ts proves the two never drift apart).
  *
- * Reports whose modules are still on open PR branches (event reports,
- * health trackers, care plans/screening, medication orders, consents,
+ * Reports whose modules are still on open PR branches (health trackers, care plans/screening, medication orders, consents,
  * life events) are NOT listed here — a catalog entry that cannot run is a
  * dead entry. They slot in through REPORT_LIBRARY_EXTENSION_POINTS below
  * when those PRs merge.
@@ -78,6 +78,14 @@ export function canRunReport(def: ReportDefinition, roleKey: string): boolean {
 export function reportsForRole(roleKey: string): ReportDefinition[] {
   if (!canAccessReportLibrary(roleKey)) return [];
   return REPORT_LIBRARY.filter((def) => def.roles.includes(roleKey as RoleKey));
+}
+
+/** The catalog search: the typed words, from the start of a word (T663). */
+export function reportMatches(def: ReportDefinition, query: string): boolean {
+  return (
+    !query.trim() ||
+    [def.title, def.description, def.module].some((text) => startsAWord(text, query))
+  );
 }
 
 export const REPORT_LIBRARY: ReportDefinition[] = [
@@ -193,12 +201,39 @@ export const REPORT_LIBRARY: ReportDefinition[] = [
     roles: ALL_LIBRARY_ROLES,
   },
   {
+    id: "emergency-sheet",
+    title: "Emergency sheet",
+    description:
+      "One or two pages for 911 or the hospital: allergies, code status, who to call, medicines, risks and doctors.",
+    module: "Individual records",
+    scopes: ["site", "individual"],
+    roles: ALL_LIBRARY_ROLES,
+  },
+  {
+    id: "clinician-packet",
+    title: "Clinician monthly packet",
+    description:
+      "One Individual's month for their doctor or nurse to read and sign: medicines, health records, visits, events, goals and notes.",
+    module: "Individual records",
+    scopes: ["site", "individual", "month"],
+    roles: ALL_LIBRARY_ROLES,
+  },
+  {
     id: "shift-notes-report",
     title: "Shift notes report",
     description:
       "An Individual's shift notes for a date range, in the clinician report format with program and scoring detail.",
     module: "Individual records",
     scopes: ["site", "individual", "dateRange"],
+    roles: ALL_LIBRARY_ROLES,
+  },
+  {
+    id: "event-reports",
+    title: "Event reports (GER)",
+    description:
+      "Every submitted event report at a home for a date range: falls, injuries, incidents and other events, with the review and follow-up.",
+    module: "Individual records",
+    scopes: ["site", "dateRange"],
     roles: ALL_LIBRARY_ROLES,
   },
   {
@@ -244,6 +279,15 @@ export const REPORT_LIBRARY: ReportDefinition[] = [
     description: "The current care plan document version on an Individual's chart.",
     module: "Individual records",
     scopes: ["site", "individual"],
+    roles: ALL_LIBRARY_ROLES,
+  },
+
+  {
+    id: "expiring-orders",
+    title: "Expiring medication orders",
+    description: "Active medicine orders that are past review or due for one soon, soonest first.",
+    module: "Individual records",
+    scopes: ["agency"],
     roles: ALL_LIBRARY_ROLES,
   },
 
@@ -309,11 +353,6 @@ export const REPORT_LIBRARY_EXTENSION_POINTS: {
   blockedOn: string;
 }[] = [
   {
-    module: "Event reports (GER)",
-    plannedReports: ["Event report summaries by home and date range"],
-    blockedOn: "PR #117 (feature/therap-core-gaps-1)",
-  },
-  {
     module: "Health tracking",
     plannedReports: ["Health tracker summaries by Individual and date range"],
     blockedOn: "PRs #117/#118 (feature/therap-core-gaps-1/-2)",
@@ -325,7 +364,7 @@ export const REPORT_LIBRARY_EXTENSION_POINTS: {
   },
   {
     module: "Medication orders & reconciliation",
-    plannedReports: ["Expiring medication orders report", "Reconciliation history"],
+    plannedReports: ["Reconciliation history"],
     blockedOn: "PR #120 (feature/medication-orders)",
   },
   {

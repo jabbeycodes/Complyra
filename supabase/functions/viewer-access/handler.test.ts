@@ -16,6 +16,8 @@ const CLAIMED = {
 };
 
 interface Stub {
+  checkResult?: unknown;
+  checkError?: boolean;
   claimed?: unknown;
   claimError?: boolean;
   createError?: { status: number; message: string } | null;
@@ -30,6 +32,9 @@ function harness(stub: Stub = {}) {
   const client = {
     rpc: async (name: string, args: Record<string, unknown>) => {
       rpcCalls.push({ name, args });
+      if (name === "viewer_activation_check") {
+        return stub.checkError ? { data: null, error: { message: "db" } } : { data: stub.checkResult ?? null, error: null };
+      }
       if (name === "viewer_activation_claim") {
         return stub.claimError ? { data: null, error: { message: "db" } } : { data: stub.claimed ?? null, error: null };
       }
@@ -127,4 +132,36 @@ test("viewer-access has no other actions (no grant, no read, no write path here)
   assert.equal(h.rpcCalls.length, 0);
   const get = await handleViewerAccess(new Request("https://example.test/viewer-access"), h.deps);
   assert.equal(get.status, 405);
+});
+
+// F8-3: the link is checked when it is OPENED, without being used up.
+test("viewer-access check: a live link answers ready and is not claimed or used", async () => {
+  const h = harness({ checkResult: true });
+  const response = await handleViewerAccess(post({ action: "check", token: TOKEN }), h.deps);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ready: true });
+  assert.deepEqual(h.rpcCalls.map((c) => c.name), ["viewer_activation_check"]);
+  assert.equal(h.created.length, 0);
+});
+
+test("viewer-access check: a used, expired or turned-off link dead-ends with 410", async () => {
+  const h = harness({ checkResult: false });
+  const response = await handleViewerAccess(post({ action: "check", token: TOKEN }), h.deps);
+  assert.equal(response.status, 410);
+  assert.deepEqual(await response.json(), { error: LINK_UNAVAILABLE });
+  assert.equal(h.created.length, 0);
+});
+
+test("viewer-access check: a cut-short token never reaches the database", async () => {
+  const h = harness({ checkResult: true });
+  const response = await handleViewerAccess(post({ action: "check", token: TOKEN.slice(0, 53) }), h.deps);
+  assert.equal(response.status, 410);
+  assert.equal(h.rpcCalls.length, 0);
+});
+
+test("viewer-access check: a database failure is a 503, never a false 'ready'", async () => {
+  const h = harness({ checkError: true });
+  const response = await handleViewerAccess(post({ action: "check", token: TOKEN }), h.deps);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: NOT_CONFIRMED });
 });

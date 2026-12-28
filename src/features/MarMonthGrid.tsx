@@ -24,6 +24,7 @@ import {
   MAR_CELL_LABEL,
   MAR_LEGEND,
   MAR_CELL_CODE,
+  MAR_CELL_DEFINITION,
   buildMarMonth,
   monthDays,
   monthLabel,
@@ -261,8 +262,24 @@ export default function MarMonthGrid({
             <dd>{grid.totals.refused}</dd>
           </div>
           <div>
+            <dt>Held</dt>
+            <dd>{grid.totals.held}</dd>
+          </div>
+          <div>
+            <dt>Wasted</dt>
+            <dd>{grid.totals.wasted}</dd>
+          </div>
+          <div>
             <dt>Missed</dt>
             <dd>{grid.totals.missed}</dd>
+          </div>
+          <div>
+            <dt>On hold</dt>
+            <dd>{grid.totals.onHold}</dd>
+          </div>
+          <div>
+            <dt>LOA</dt>
+            <dd>{grid.totals.loa}</dd>
           </div>
           <div>
             <dt>PRN given</dt>
@@ -403,6 +420,16 @@ export default function MarMonthGrid({
               Recorded late
             </li>
           </ul>
+          <dl className="mar-month-definitions" aria-label="What each code means">
+            {MAR_LEGEND.filter((status) => MAR_CELL_DEFINITION[status]).map((status) => (
+              <div key={status} style={{ display: "contents" }}>
+                <dt>
+                  {MAR_CELL_CODE[status]} · {MAR_CELL_LABEL[status]}
+                </dt>
+                <dd>{MAR_CELL_DEFINITION[status]}</dd>
+              </div>
+            ))}
+          </dl>
           {grid.staff.length > 0 && (
             <ul className="mar-month-staff" aria-label="Staff initials">
               {grid.staff.map((member) => (
@@ -471,6 +498,7 @@ const ATTENTION: MarCell["status"][] = [
   "missed",
   "refused",
   "held",
+  "wasted",
   "loa",
   "on_hold",
 ];

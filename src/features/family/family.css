@@ -313,9 +313,15 @@
   font-weight: 600;
 }
 
-.family-link-panel input {
+/* The whole link, wrapped — never cut off at the field's edge (F8-5). */
+.family-link-panel .family-link-url {
   width: 100%;
   min-width: 0;
+  resize: none;
   font-family: var(--font-mono);
   font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }

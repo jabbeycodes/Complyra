@@ -54,9 +54,12 @@ export function isCandidateIntakeHash(hash: string) {
   return /^#\/candidate-intake(\/|$)/.test(hash);
 }
 
-/** The one dead-end message every candidate link shows when it cannot open. */
+/** What a whole link says when the server no longer opens it (it never says which of the three). */
 export const DEAD_LINK_MESSAGE = "This link has expired, was revoked, or has already been used.";
+/** What a cut-short link says; same words as the family activation page. */
+export const INCOMPLETE_LINK_MESSAGE = "This link is not complete. Part of it is missing, so it may have been cut off when it was copied.";
 export const DEAD_LINK_HELP = "Ask the agency that sent it for a new link.";
+export const INCOMPLETE_LINK_HELP = "Open the link from the original message again, or ask the agency that sent it for a new link.";
 
 export interface PublicIntake {
   agency: string;
@@ -67,15 +70,6 @@ export interface PublicIntake {
   invitedName?: string;
   invitedEmail?: string;
   invitedPosition?: string;
-  /** Present on a document-request link: who the documents are for (display only). */
-  candidateName?: string;
-}
-
-/** The page heading, so both link types name their candidate the same way. */
-export function intakeHeading(intake: PublicIntake | null) {
-  if (!intake) return "Candidate application";
-  if (intake.followUp) return intake.candidateName ? `Documents for ${intake.candidateName}` : `Send documents to ${intake.agency}`;
-  return intake.invitedName ? `Application packet for ${intake.invitedName}` : `Apply to ${intake.agency}`;
 }
 
 /** Identity fields an invited candidate cannot change, with the value HR recorded. */

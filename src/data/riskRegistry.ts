@@ -14,6 +14,7 @@
  * tables. Until then, the built-in delegation source yields nothing — the
  * registry never invents risks.
  */
+import { agencyDay } from "./agencyDay";
 
 export type RiskSeverity = "critical" | "warning" | "info";
 
@@ -83,7 +84,8 @@ export interface RiskContext {
     siteName: string;
     siteId: string;
     daysRemaining: number | null;
-    status: "low" | "critical" | "out";
+    /** "unknown" = no count to rely on; it is not a stock claim. */
+    status: "low" | "critical" | "out" | "unknown";
   }>;
   requirements: Array<{
     id: string;
@@ -170,7 +172,7 @@ const checklistsSource: RiskSource = {
         sourceLabel: "Weekly checklists",
         severity: "critical" as RiskSeverity,
         title: `Weekly checklist ${row.late ? "late" : "open"} — ${row.siteName}`,
-        detail: `Week of ${row.weekOf}${row.dueAt ? ` was due ${row.dueAt.slice(0, 10)}` : " has no due date set"}. Submit it to close the gap.`,
+        detail: `Week of ${row.weekOf}${row.dueAt ? ` was due ${agencyDay(row.dueAt)}` : " has no due date set"}. Submit it to close the gap.`,
         dueOn: row.dueAt,
         siteId: row.siteId,
         siteName: row.siteName,
@@ -210,10 +212,10 @@ const medicationsSource: RiskSource = {
       source: "medications",
       sourceLabel: "Medication supply",
       severity: (row.status === "out" ? "critical" : "warning") as RiskSeverity,
-      title: `${row.medName} — ${row.status === "out" ? "out of stock" : "low stock"} (${row.personName ? `${row.personName} · ` : ""}${row.siteName})`,
+      title: `${row.medName} — ${row.status === "unknown" ? "needs a count" : row.status === "out" ? "out of stock" : "low stock"} (${row.personName ? `${row.personName} · ` : ""}${row.siteName})`,
       detail:
         row.daysRemaining == null
-          ? "No supply projection available. Count the stock to get a forecast."
+          ? "How much is left is not known. Count it and record the count."
           : `About ${row.daysRemaining}d of supply left. Reorder now.`,
       daysRemaining: row.daysRemaining,
       personName: row.personName,

@@ -2,9 +2,11 @@ import React, { useSyncExternalStore } from "react";
 import ReactDOM from "react-dom/client";
 import { startNativeShell } from "./mobile/nativeShell";
 import App from "./App";
+import { installScrollPlace } from "./navigation/scrollPlace";
 import PublicEmployeeActivation from "./features/candidates/PublicEmployeeActivation";
 import PublicCandidateIntake from "./features/candidates/PublicCandidateIntake";
 import PublicFamilyActivation from "./features/family/PublicFamilyActivation";
+import PublicCoverSheet from "./features/coverSheet/PublicCoverSheet";
 import { publicRoute } from "./publicRoutes";
 import { DataProvider } from "./data/DataProvider";
 import ErrorBoundary from "./ErrorBoundary";
@@ -16,6 +18,7 @@ import "./chrome.css";
 import "./features/signatures/signatures.css";
 
 startNativeShell();
+installScrollPlace();
 function subscribePublicRoutes(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
   window.addEventListener("popstate", onChange);
@@ -33,9 +36,10 @@ function publicRouteSnapshot() {
 function ApplicationRoot() {
   const hash = useSyncExternalStore(subscribePublicRoutes, publicRouteSnapshot);
   const route = publicRoute(hash);
-  if (route?.kind === "family") return <PublicFamilyActivation key={route.token} token={route.token} />;
+  if (route?.kind === "family") return <PublicFamilyActivation key={hash} token={route.token} />;
   if (route?.kind === "activation") return <PublicEmployeeActivation key={route.token} token={route.token} />;
-  if (route?.kind === "candidate") return <PublicCandidateIntake key={route.token || hash} token={route.token} />;
+  if (route?.kind === "candidate") return <PublicCandidateIntake key={route.token} token={route.token} />;
+  if (route?.kind === "cover") return <PublicCoverSheet key={route.token} token={route.token} />;
   return <DataProvider><App /></DataProvider>;
 }
 

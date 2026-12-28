@@ -2,14 +2,18 @@
  * viewer-access (Phase 8, family / guardian access). Kept free of Deno and
  * jsr imports so it runs under the unit suite; index.ts wires the runtime.
  *
- * One action: "activate". A family member opens the secure link staff gave
- * them and chooses their own password. The link is the same discipline as
+ * Two actions. "check" runs when the family member OPENS the link: it says
+ * whether the link can still be used, without using it up, so a used,
+ * expired or turned-off link stops at an explanation instead of showing a
+ * password form that can only fail (F8-3). "activate" is the submit: the
+ * family member chooses their own password. The link is the same discipline as
  * employee activation (invite-member): a 64-hex single-use token, stored only
  * as a hash, expiring, claimed and finished by the service role. The auth
  * account is created only here, at activation — never with a staff-chosen or
  * plaintext password.
  *
- *   200 { activated: true, agencyCode, username }
+ *   check:    200 { ready: true }  ·  410 { error }  ·  503 { error }
+ *   activate: 200 { activated: true, agencyCode, username }
  *   400 { error }   password rules
  *   410 { error }   link expired, revoked, used, or made up
  *   503 { error }   could not confirm
@@ -60,6 +64,18 @@ export async function handleViewerAccess(request: Request, deps: ViewerAccessDep
       input = JSON.parse(raw);
     } catch {
       return json({ error: "Request is not valid." }, 400);
+    }
+    if (input?.action === "check") {
+      if (typeof input.token !== "string" || !/^[0-9a-f]{64}$/.test(input.token)) {
+        return json({ error: LINK_UNAVAILABLE }, 410);
+      }
+      const url = deps.env("SUPABASE_URL");
+      const service = deps.env("SUPABASE_SERVICE_ROLE_KEY");
+      if (!url || !service) return json({ error: NOT_CONFIRMED }, 503);
+      const db = deps.createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
+      const { data, error } = await db.rpc("viewer_activation_check", { p_token: input.token });
+      if (error) return json({ error: NOT_CONFIRMED }, 503);
+      return data === true ? json({ ready: true }) : json({ error: LINK_UNAVAILABLE }, 410);
     }
     if (input?.action !== "activate") return json({ error: "Unknown action." }, 400);
     const password = input.password;

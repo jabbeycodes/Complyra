@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, homePickerShown } from "./fixtures";
 
 // Wave 7L probe: the Quick log's House Card screen must state the
 // same balance the chooser tile states once loaded — never a
@@ -23,12 +23,8 @@ async function signInAsDsp(page: Page) {
   await page.getByRole("button", { name: "Sign in" }).click();
   // Multi-home users get the home picker first; Alex Morgan is a
   // single-home (Cedar) DSP and lands in the shell home directly.
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 5_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Single-home landing: already in the shell home.
   }
   await expect(page.getByRole("heading", { name: /Today at/ })).toBeVisible({
     timeout: 30_000,

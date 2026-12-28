@@ -151,8 +151,8 @@ test("searching Ellis does not list five identical current PCSP rows", async ({
 test("search empty state copy is unchanged", async ({ page }) => {
   await signIn(page);
   await page.getByLabel("Search people, homes, and requirements").fill("zzzz-no-such-record");
-  // Since UI SDK slice 10b the empty state is the Command empty
-  // element (a role="status" div), not a <p>; pin the exact copy.
+  // The empty state is a plain div in the Command empty slot (T665: the
+  // search's own status line does the announcing); pin the exact copy.
   await expect(
     page
       .locator(".search-results")

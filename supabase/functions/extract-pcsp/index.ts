@@ -3,20 +3,33 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   parseServiceAccount,
   callVertexGenerate,
-  VertexAuthError,
-  VertexGenerateError,
   resolveModelLocation,
   type ServiceAccount,
 } from "./vertex.ts";
 import { checkResultRow, chooseModel } from "./aiSettings.ts";
 import {
+  failureDescription,
+  failureEmpty,
+  failureFromException,
+  failureFromHttp,
+  failureLogLine,
+  failureParse,
+  isRetryable,
+  type ExtractionFailure,
+} from "./failure.ts";
+import {
   addAttentionItems,
   buildDocumentParts,
-  IMAGE_PAGES_INSTRUCTION,
   MAX_DOC_CHARS,
   parseDocumentPages,
   type DocumentParts,
 } from "./pages.ts";
+import {
+  extractionPrompt,
+  looksValidExtraction,
+  responseSchemaFor,
+  toTrackableItems,
+} from "./extraction.ts";
 
 /**
  * extract-pcsp — AI document-ingestion for PCSPs and annual physician
@@ -66,253 +79,40 @@ function json(body: unknown, status = 200) {
   });
 }
 
-// MAX_DOC_CHARS (pages.ts): characters of text sent to the model. ~120k
-// chars ≈ 30k tokens: small enough to avoid shipping an entire plan to a
-// third party when the caller passes more, large enough for a full PCSP.
-
-// Pages the model reports it could not read (scanned page images only).
-const UNREADABLE_PAGES_SCHEMA = {
-  type: "array",
-  items: { type: "integer" },
-  nullable: true,
-};
-
-// ---------------------------------------------------------------------------
-// PCSP JSON schema (v1) — every field nullable; per-field `confidence` 0..1
-// where the model can provide it. Sent to Vertex AI as responseSchema and
-// re-checked below after generation.
-// ---------------------------------------------------------------------------
-const PCSP_RESPONSE_SCHEMA = {
-  type: "object",
-  properties: {
-    individual: {
-      type: "object",
-      properties: {
-        full_name: { type: "string", nullable: true },
-        date_of_birth: { type: "string", nullable: true },
-        medicaid_id: { type: "string", nullable: true },
-        confidence: { type: "number", nullable: true },
-      },
-    },
-    plan: {
-      type: "object",
-      properties: {
-        effective_date: { type: "string", nullable: true },
-        expiry_date: { type: "string", nullable: true },
-        annual_review_due_date: { type: "string", nullable: true },
-        confidence: { type: "number", nullable: true },
-      },
-    },
-    outcomes: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          title: { type: "string", nullable: true },
-          description: { type: "string", nullable: true },
-          support_strategies: {
-            type: "array",
-            items: { type: "string" },
-            nullable: true,
-          },
-          tracking_frequency: { type: "string", nullable: true },
-          measurement: { type: "string", nullable: true },
-          confidence: { type: "number", nullable: true },
-        },
-      },
-      nullable: true,
-    },
-    protocols_referenced: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          name: { type: "string", nullable: true },
-          category: { type: "string", nullable: true },
-          confidence: { type: "number", nullable: true },
-        },
-      },
-      nullable: true,
-    },
-    dietary: {
-      type: "object",
-      properties: {
-        description: { type: "string", nullable: true },
-        confidence: { type: "number", nullable: true },
-      },
-      nullable: true,
-    },
-    behavioral_supports: {
-      type: "object",
-      properties: {
-        description: { type: "string", nullable: true },
-        confidence: { type: "number", nullable: true },
-      },
-      nullable: true,
-    },
-    staff_training_requirements: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          topic: { type: "string", nullable: true },
-          due_date: { type: "string", nullable: true },
-          confidence: { type: "number", nullable: true },
-        },
-      },
-      nullable: true,
-    },
-    physician_orders: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          description: { type: "string", nullable: true },
-          category: {
-            type: "string",
-            nullable: true,
-            format: "enum",
-            enum: ["supply", "equipment", "diet", "clinical", "other"],
-          },
-          quantity: { type: "string", nullable: true },
-          frequency: { type: "string", nullable: true },
-          date: { type: "string", nullable: true },
-          confidence: { type: "number", nullable: true },
-        },
-      },
-      nullable: true,
-    },
-    signatures: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          role: { type: "string", nullable: true },
-          name: { type: "string", nullable: true },
-          signed: { type: "boolean", nullable: true },
-          date: { type: "string", nullable: true },
-        },
-      },
-      nullable: true,
-    },
-    unreadable_pages: UNREADABLE_PAGES_SCHEMA,
-  },
-};
-
-const APO_RESPONSE_SCHEMA = {
-  type: "object",
-  properties: {
-    individual: {
-      type: "object",
-      properties: {
-        full_name: { type: "string", nullable: true },
-        date_of_birth: { type: "string", nullable: true },
-        medicaid_id: { type: "string", nullable: true },
-        confidence: { type: "number", nullable: true },
-      },
-      nullable: true,
-    },
-    order_date: { type: "string", nullable: true },
-    expiry_date: { type: "string", nullable: true },
-    orders: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          description: { type: "string", nullable: true },
-          category: {
-            type: "string",
-            nullable: true,
-            format: "enum",
-            enum: ["supply", "equipment", "diet", "clinical", "other"],
-          },
-          quantity: { type: "string", nullable: true },
-          frequency: { type: "string", nullable: true },
-          confidence: { type: "number", nullable: true },
-        },
-      },
-      nullable: true,
-    },
-    physician: {
-      type: "object",
-      properties: {
-        name: { type: "string", nullable: true },
-        signature_present: { type: "boolean", nullable: true },
-        confidence: { type: "number", nullable: true },
-      },
-      nullable: true,
-    },
-    unreadable_pages: UNREADABLE_PAGES_SCHEMA,
-  },
-};
-
-function extractionPrompt(documentType: string, hasImagePages: boolean): string {
-  const base = baseExtractionPrompt(documentType);
-  return hasImagePages ? `${base} ${IMAGE_PAGES_INSTRUCTION}` : base;
-}
-
-function baseExtractionPrompt(documentType: string): string {
-  if (documentType === "annual_physician_order") {
-    return [
-      "You are a document extraction assistant for a disability-services compliance platform.",
-      "Extract the annual physician order details from the document below.",
-      "List every ordered item separately (supplies, durable equipment, diet or",
-      "texture orders, clinical orders). Set category to supply, equipment, diet,",
-      "clinical or other.",
-      "Return ONLY the JSON matching the response schema. Every field is nullable:",
-      "use null when the document does not state it. Include per-field confidence",
-      "scores between 0 and 1 where you can estimate them. Do not invent values.",
-      "Never include any text outside the JSON object.",
-    ].join(" ");
-  }
-  return [
-    "You are a document extraction assistant for a disability-services compliance platform.",
-    "Extract the Person-Centered Support Plan (PCSP) details from the document below.",
-    "For each outcome, give how often staff must track or document it",
-    "(tracking_frequency, e.g. 'each shift', 'daily', 'weekly') and how progress",
-    "is measured (measurement), when the plan states them. List physician-ordered",
-    "supplies, equipment, diet textures and clinical orders as physician_orders,",
-    "each with a category of supply, equipment, diet, clinical or other.",
-    "Return ONLY the JSON matching the response schema. Every field is nullable:",
-    "use null when the document does not state it. Include per-field confidence",
-    "scores between 0 and 1 where you can estimate them. Do not invent values.",
-    "Never include any text outside the JSON object.",
-  ].join(" ");
-}
-
-function looksValidExtraction(documentType: string, data: unknown): boolean {
-  if (typeof data !== "object" || data === null) return false;
-  const d = data as Record<string, unknown>;
-  if (documentType === "annual_physician_order") {
-    return (
-      "orders" in d &&
-      (Array.isArray(d.orders) || d.orders === null || d.orders === undefined)
-    );
-  }
-  return (
-    ("outcomes" in d || "signatures" in d || "individual" in d) &&
-    (Array.isArray(d.outcomes) || d.outcomes === null || d.outcomes === undefined)
-  );
-}
+// MAX_DOC_CHARS (pages.ts): characters of text sent to the model. The
+// response schema, prompt and item mapping live in extraction.ts (pure, so
+// they are unit-tested).
 
 /**
- * Deterministic fallback when the model returns malformed JSON (after one
- * retry): record an extraction whose every item needs a human check, so the
- * pipeline never crashes and a reviewer still gets a usable draft.
+ * Deterministic fallback when the model call fails or returns malformed
+ * output (after a retry where retrying can help): record an extraction
+ * whose every item needs a human check, so the pipeline never crashes and a
+ * reviewer still gets a usable draft. The record names WHAT failed (error
+ * class + HTTP status + reason code — see failure.ts), never document
+ * content, so the next failure is diagnosable from the record itself.
  */
 function fallbackExtraction(
   documentType: string,
+  failure: ExtractionFailure,
+  model: string,
+  location: string,
 ): { extracted_data: unknown; confidence: unknown; items: unknown[] } {
   return {
-    extracted_data: { _unparsed: true, document_type: documentType },
+    extracted_data: {
+      _unparsed: true,
+      document_type: documentType,
+      _failure: { ...failure, model, location },
+    },
     confidence: { overall: 0 },
     items: [
       {
         item_type: "other",
         title: "Manual review required — extraction failed",
         detail: {
-          description:
-            "The AI extractor could not parse this document. A reviewer must read the document and enter the trackable items by hand.",
+          description: failureDescription(failure, model, location),
+          error_class: failure.error_class,
+          http_status: failure.http_status,
+          reason: failure.reason,
         },
         due_date: null,
         confidence: 0,
@@ -322,172 +122,6 @@ function fallbackExtraction(
   };
 }
 
-/** Diet/texture orders get their own item kind so activation can update
- * the profile diet field; everything else is a physician order line. */
-function orderItemType(o: Record<string, unknown> | null | undefined): string {
-  return String(o?.category ?? "").toLowerCase() === "diet" ? "diet_order" : "physician_order";
-}
-
-/**
- * Map the structured extraction onto the proposed trackable items the
- * reviewer sees: deadlines (annual review / plan expiry), staff training
- * requirements, protocols that need delegation, physician orders, and
- * missing signatures.
- */
-function toTrackableItems(
-  documentType: string,
-  data: Record<string, unknown>,
-): unknown[] {
-  const items: unknown[] = [];
-  const push = (
-    item_type: string,
-    title: string,
-    detail: Record<string, unknown>,
-    due_date: string | null,
-    confidence: unknown,
-  ) => {
-    const conf =
-      typeof confidence === "number" && confidence >= 0 && confidence <= 1
-        ? confidence
-        : null;
-    items.push({
-      item_type,
-      title,
-      detail,
-      due_date,
-      confidence: conf,
-      needs_human_check: conf === null || conf < 0.6,
-    });
-  };
-
-  if (documentType === "annual_physician_order") {
-    const orders = data.orders as Array<Record<string, unknown>> | null;
-    for (const o of orders ?? []) {
-      if (!o?.description) continue;
-      push(orderItemType(o), String(o.description).slice(0, 160), o, null, o.confidence);
-    }
-    const phys = data.physician as Record<string, unknown> | null;
-    if (phys && phys.signature_present === false) {
-      push(
-        "missing_signature",
-        `Missing physician signature${phys.name ? ` — ${phys.name}` : ""}`,
-        { role: "physician", name: phys.name ?? null, signed: false },
-        null,
-        phys.confidence,
-      );
-    }
-    if (data.expiry_date) {
-      push(
-        "deadline",
-        "Annual physician order expiry",
-        { description: "Physician order expires — schedule renewal." },
-        String(data.expiry_date).slice(0, 10),
-        null,
-      );
-    }
-    return items;
-  }
-
-  // PCSP
-  const plan = data.plan as Record<string, unknown> | null;
-  if (plan?.annual_review_due_date) {
-    push(
-      "deadline",
-      "PCSP annual review due",
-      { description: "Annual review date stated in the PCSP." },
-      String(plan.annual_review_due_date).slice(0, 10),
-      plan.confidence,
-    );
-  }
-  if (plan?.expiry_date) {
-    push(
-      "deadline",
-      "PCSP plan expiry",
-      { description: "Plan expiry date stated in the PCSP." },
-      String(plan.expiry_date).slice(0, 10),
-      plan.confidence,
-    );
-  }
-  const training = data.staff_training_requirements as
-    | Array<Record<string, unknown>>
-    | null;
-  for (const t of training ?? []) {
-    if (!t?.topic) continue;
-    push(
-      "training_requirement",
-      `Staff training: ${String(t.topic).slice(0, 120)}`,
-      { topic: t.topic },
-      t.due_date ? String(t.due_date).slice(0, 10) : null,
-      t.confidence,
-    );
-  }
-  const protocols = data.protocols_referenced as
-    | Array<Record<string, unknown>>
-    | null;
-  for (const p of protocols ?? []) {
-    if (!p?.name) continue;
-    push(
-      "protocol_needs_delegation",
-      `Protocol needs delegation: ${String(p.name).slice(0, 120)}`,
-      {
-        protocol_name: p.name,
-        category: p.category ?? null,
-        description: `Protocol referenced in the PCSP: ${p.name}.`,
-      },
-      null,
-      p.confidence,
-    );
-  }
-  const orders = data.physician_orders as Array<Record<string, unknown>> | null;
-  for (const o of orders ?? []) {
-    if (!o?.description) continue;
-    push(orderItemType(o), String(o.description).slice(0, 160), o, null, o.confidence);
-  }
-  // A diet stated in the plan (not as a physician order) is still a diet
-  // order the reviewer confirms before it reaches the profile.
-  const dietary = data.dietary as Record<string, unknown> | null;
-  const hasDietOrder = (orders ?? []).some((o) => orderItemType(o) === "diet_order");
-  if (dietary?.description && !hasDietOrder) {
-    push(
-      "diet_order",
-      `Diet: ${String(dietary.description).slice(0, 150)}`,
-      { description: dietary.description, category: "diet" },
-      null,
-      dietary.confidence,
-    );
-  }
-  // Each outcome becomes a proposed ISP goal (a DRAFT program on activation).
-  const outcomes = data.outcomes as Array<Record<string, unknown>> | null;
-  for (const o of outcomes ?? []) {
-    const title = String(o?.title ?? "").trim();
-    if (!title) continue;
-    push(
-      "isp_goal",
-      title.slice(0, 160),
-      {
-        description: o.description ?? null,
-        support_strategies: o.support_strategies ?? null,
-        tracking_frequency: o.tracking_frequency ?? null,
-        measurement: o.measurement ?? null,
-      },
-      null,
-      o.confidence,
-    );
-  }
-  const sigs = data.signatures as Array<Record<string, unknown>> | null;
-  for (const s of sigs ?? []) {
-    if (s?.signed === false) {
-      push(
-        "missing_signature",
-        `Missing signature — ${s.role ?? "unknown role"}`,
-        { role: s.role ?? null, name: s.name ?? null, signed: false },
-        null,
-        null,
-      );
-    }
-  }
-  return items;
-}
 
 /**
  * Read the Vertex AI configuration from the function secrets. Missing
@@ -616,7 +250,9 @@ Deno.serve(async (req) => {
         },
       });
       if (!result.ok) {
-        const error = `Vertex AI returned HTTP ${result.status} for model ${model} at ${checkLocation}. Check the service account, project, region and model.`;
+        const f = failureFromHttp(result.status, result.reason);
+        const error = `Vertex AI returned HTTP ${result.status}${f.reason ? ` ${f.reason}` : ""} (${f.error_class}) for model ${model} at ${checkLocation}. Check the service account, project, region and model.`;
+        console.error(JSON.stringify({ event: "extract_pcsp_check_failure", model, location: checkLocation, ...f }));
         await record(false, error);
         return json({ ok: false, error }, 502);
       }
@@ -629,7 +265,9 @@ Deno.serve(async (req) => {
       });
     } catch (e) {
       // VertexAuthError / VertexGenerateError carry status-only messages.
-      const error = `Check failed: ${(e as Error).message}`;
+      const f = failureFromException(e);
+      const error = `Check failed (${f.error_class}): ${(e as Error).message}`;
+      console.error(JSON.stringify({ event: "extract_pcsp_check_failure", model, location: checkLocation, ...f }));
       await record(false, error);
       return json({ ok: false, error }, 502);
     }
@@ -652,6 +290,8 @@ Deno.serve(async (req) => {
   if (documentType !== "pcsp" && documentType !== "annual_physician_order") {
     return json({ error: "Unknown document_type." }, 400);
   }
+  // Narrowed copy for the closures below (TS drops the narrowing there).
+  const docType: "pcsp" | "annual_physician_order" = documentType;
   // Page-by-page input (text pages + scanned page images), validated and
   // size-limited before anything else happens. Legacy text-only callers
   // become a single text page.
@@ -751,11 +391,10 @@ Deno.serve(async (req) => {
 
   // The location this model is served from (e.g. 3.x GA → `us`).
   const modelLocation = resolveModelLocation(model, vertex.location);
-  const schema =
-    documentType === "pcsp" ? PCSP_RESPONSE_SCHEMA : APO_RESPONSE_SCHEMA;
+  const schema = responseSchemaFor(docType);
 
   async function callModel(): Promise<
-    { ok: true; data: unknown } | { ok: false; status: number; error: string }
+    { ok: true; data: unknown } | { ok: false; failure: ExtractionFailure }
   > {
     let result: Awaited<ReturnType<typeof callVertexGenerate>>;
     try {
@@ -771,7 +410,7 @@ Deno.serve(async (req) => {
               // Prompt, then the document's pages in order: text parts and
               // scanned page images interleaved exactly as in the file.
               parts: [
-                { text: extractionPrompt(documentType, doc.imagePages.length > 0) },
+                { text: extractionPrompt(docType, doc.imagePages.length > 0) },
                 ...doc.parts,
               ],
             },
@@ -784,37 +423,37 @@ Deno.serve(async (req) => {
         },
       });
     } catch (e) {
-      if (e instanceof VertexAuthError) {
-        return { ok: false, status: 502, error: "Vertex AI credentials were rejected." };
-      }
-      if (e instanceof VertexGenerateError) {
-        return { ok: false, status: 502, error: "Vertex AI request failed." };
-      }
-      return { ok: false, status: 502, error: "Vertex AI request failed." };
+      // VertexAuthError → credential; VertexGenerateError → endpoint.
+      return { ok: false, failure: failureFromException(e) };
     }
     if (!result.ok) {
-      // HTTP status only — never the response body (could carry PHI or
-      // credential hints).
-      return {
-        ok: false,
-        status: 502,
-        error: `Vertex AI returned HTTP ${result.status}.`,
-      };
+      // HTTP status + Google's canonical status code only — never the
+      // response body (could carry PHI or credential hints).
+      return { ok: false, failure: failureFromHttp(result.status, result.reason) };
     }
     const payload = result.json as {
       candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        finishReason?: string;
       }>;
     };
-    const text = payload.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text ?? "")
+    const candidate = payload.candidates?.[0];
+    // Thought-summary parts (if a model ever returns them) are not the answer.
+    const text = candidate?.content?.parts
+      ?.filter((p) => p.thought !== true)
+      .map((p) => p.text ?? "")
       .join("");
-    if (!text) return { ok: false, status: 502, error: "Vertex AI returned no content." };
+    if (!text) return { ok: false, failure: failureEmpty(candidate?.finishReason) };
+    let data: unknown;
     try {
-      return { ok: true, data: JSON.parse(text) };
+      data = JSON.parse(text);
     } catch {
-      return { ok: false, status: 502, error: "Vertex AI returned unparseable content." };
+      return { ok: false, failure: failureParse("invalid_json") };
     }
+    if (!looksValidExtraction(docType, data)) {
+      return { ok: false, failure: failureParse("schema_mismatch") };
+    }
+    return { ok: true, data };
   }
 
   // Mark the upload as extracting before the call (best-effort; service
@@ -824,35 +463,33 @@ Deno.serve(async (req) => {
     .update({ status: "extracting" })
     .eq("id", uploadId);
 
-  // One retry on malformed output, then the deterministic fallback so the
-  // pipeline never crashes — every item gets needs_human_check.
+  // One retry when retrying can help (network, 429, 5xx, empty/malformed
+  // output), then the deterministic fallback so the pipeline never crashes —
+  // every item gets needs_human_check and the record names the failure.
   let parsed: unknown = null;
-  let fallbackUsed = false;
-  let lastError = "extraction failed";
-  const first = await callModel();
-  if (first.ok && looksValidExtraction(documentType, first.data)) {
-    parsed = first.data;
-  } else {
-    if (!first.ok) lastError = first.error;
-    const second = await callModel();
-    if (second.ok && looksValidExtraction(documentType, second.data)) {
-      parsed = second.data;
-    } else {
-      if (!second.ok) lastError = second.error;
-      const fb = fallbackExtraction(documentType);
-      parsed = fb.extracted_data;
-      fallbackUsed = true;
+  let failure: ExtractionFailure | null = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const r = await callModel();
+    if (r.ok) {
+      parsed = r.data;
+      failure = null;
+      break;
     }
+    failure = r.failure;
+    console.error(
+      failureLogLine({ uploadId, model, location: modelLocation, attempt, failure }),
+    );
+    if (!isRetryable(failure)) break;
   }
-  if (!fallbackUsed && parsed === null) {
-    // Should be unreachable (callModel either parses or we fall back), but
-    // fail closed rather than proceeding with an empty extraction.
-    return json({ error: lastError }, 502);
-  }
+  const fallbackUsed = failure !== null;
+  const fallback = failure
+    ? fallbackExtraction(documentType, failure, model, modelLocation)
+    : null;
+  if (fallback) parsed = fallback.extracted_data;
 
   const data = (parsed ?? {}) as Record<string, unknown>;
-  const mapped = fallbackUsed
-    ? (fallbackExtraction(documentType).items as unknown[])
+  const mapped = fallback
+    ? (fallback.items as unknown[])
     : toTrackableItems(documentType, data);
   // Scanned pages never produce an empty success: unreadable pages, or a
   // scan the model read nothing from, become needs-human-check items in
@@ -867,8 +504,8 @@ Deno.serve(async (req) => {
       items: mapped,
     });
   const items = attention.items;
-  const confidence = fallbackUsed
-    ? { overall: 0, fallback: true }
+  const confidence = failure
+    ? { overall: 0, fallback: true, error_class: failure.error_class, http_status: failure.http_status }
     : attention.needsAttention
     ? { overall: 0, needs_attention: true, unreadable_pages: attention.unreadablePages }
     : { overall: 0.8 };
@@ -899,6 +536,8 @@ Deno.serve(async (req) => {
   return json({
     ok: true,
     fallback_used: fallbackUsed,
+    // Error class + status only (no content) so the client can say what failed.
+    failure,
     needs_attention: attention.needsAttention,
     image_pages: doc.imagePages.length,
     extraction: rpcResult,

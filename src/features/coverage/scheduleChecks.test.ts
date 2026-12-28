@@ -113,6 +113,7 @@ test("bulk fills never create overtime, double-booking, leave or not-cleared shi
   const jordanRow = { staffId: "jordan", ...chicagoShiftInstants("2026-11-24", "14:00", "22:00") };
   const busy = shift("jordan", "2026-11-24", "12:00", "20:00", "Willow House");
   const { keep, skipped } = planBulkRows({
+    now: new Date("2026-11-21T18:00:00.000Z"),
     rows: [...rows, taylorRow, caseyRow, jordanRow],
     agencyShifts: [busy],
     approvedLeave: [{ staffId: "casey", dates: ["2026-11-23"] }],
@@ -179,4 +180,45 @@ test("overtime reasons carry no approval claim, including legacy generated notes
     shiftNotesForDisplay(`Overtime approved · Working approved time off: ${reason}`),
     `Overtime reason · Working approved time off: ${reason}`,
   );
+});
+
+test("covering from outside the house needs a reason", () => {
+  const result = check({
+    ...chicagoShiftInstants("2026-11-24", "07:00", "15:00"),
+    outsideNote: "Works at Oak House, not assigned here. Needs a written reason.",
+  });
+  assert.deepEqual(result.needsReason, [
+    { kind: "outside", text: "Alex Morgan: Works at Oak House, not assigned here. Needs a written reason." },
+  ]);
+  assert.equal(overrideNote(["outside"], "Relief"), "Covering from outside this house: Relief");
+});
+
+test("correcting a past shift asks for one reason, about the correction; a double booking still blocks", () => {
+  const times = chicagoShiftInstants("2026-11-24", "07:00", "15:00");
+  const result = check({
+    ...times,
+    correction: true,
+    uncleared: true,
+    notReady: ["CPR"],
+    outsideNote: "Not direct care staff. Needs a written reason.",
+    agencyShifts: [shift("alex", "2026-11-24", "14:00", "22:00")],
+  });
+  assert.deepEqual(result.needsReason.map((row) => row.kind), ["correction"]);
+  assert.equal(result.blockers.length, 1);
+});
+
+test("a bulk fill leaves out past shifts and people from outside the house", () => {
+  const row = (staffId: string, date: string) => ({ staffId, ...chicagoShiftInstants(date, "07:00", "15:00") });
+  const plan = planBulkRows({
+    rows: [row("alex", "2026-11-23"), row("alex", "2026-11-25"), row("casey", "2026-11-26")],
+    agencyShifts: [],
+    approvedLeave: [],
+    unclearedIds: new Set(),
+    lines: LINES,
+    nameOf: (id) => id,
+    outsideNoteOf: (id) => (id === "casey" ? "Not assigned here." : null),
+    now: new Date("2026-11-24T18:00:00.000Z"),
+  });
+  assert.deepEqual(plan.keep, [row("alex", "2026-11-25")]);
+  assert.deepEqual(plan.skipped.map((item) => item.why), ["the shift has already ended", "casey is not assigned to this house"]);
 });

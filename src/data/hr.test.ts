@@ -751,6 +751,7 @@ test("rollupCompliance picks the latest evidence when several rows match", () =>
 function payrollRow(overrides: Partial<PayrollRow> = {}): PayrollRow {
   return {
     employeeId: "emp-test-1",
+    employeeNumber: 101,
     employeeEmail: "test.staff@example.com",
     employeeName: "Test Staff",
     periodStart: "2026-09-01",
@@ -770,7 +771,9 @@ test("buildPayrollCsvExport writes the exact header row", () => {
   const csv = buildPayrollCsvExport([]);
   assert.equal(
     csv,
-    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,vacation_hours,bereavement_hours,total_hours",
+    // D53: site_id / site_name / pay_rate are APPENDED after the original
+    // twelve columns, so positional import templates keep working.
+    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,vacation_hours,bereavement_hours,total_hours,site_id,site_name,pay_rate",
   );
 });
 
@@ -780,7 +783,7 @@ test("buildPayrollCsvExport serializes hour buckets with totals math intact", ()
   assert.equal(lines.length, 2);
   assert.equal(
     lines[1],
-    "emp-test-1,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61",
+    "101,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61,,,",
   );
 });
 
@@ -816,7 +819,7 @@ test("buildPayrollCsvExport carries summarizeTimecard hours end to end", () => {
     }),
   ]);
   const line = csv.split("\n")[1];
-  assert.ok(line.endsWith(",40,5,0,0,0,0,45"), line);
+  assert.ok(line.endsWith(",40,5,0,0,0,0,45,,,"), line);
 });
 
 // ---------------------------------------------------------------------------
@@ -854,7 +857,8 @@ test("HR-HUB: all hub keys are declared with labels", () => {
   assert.equal(PERMISSION_LABELS["hub.view_team"], "View team schedules and attendance");
   assert.equal(
     PERMISSION_LABELS["hub.approve_payroll"],
-    "Lock pay periods and prepare payroll",
+    // D64: locking / exporting moved to the payroll.* keys.
+    "Open the Payroll tab (pay periods and who approved each timecard)",
   );
   assert.equal(PERMISSION_LABELS["hub.manage_documents"], "Manage HR documents");
 });
@@ -1642,11 +1646,14 @@ test("PHASE2: validateShiftSwap ignores the offered shift itself in the requeste
 // hub.manage_pay_settings permission
 // ---------------------------------------------------------------------------
 
-test("PHASE2: hub.manage_pay_settings defaults for admin/PM/HR only", () => {
-  for (const role of ["administrator", "program_manager", "hr"]) {
+test("PHASE2 + D64: hub.manage_pay_settings defaults for admin/HR only", () => {
+  for (const role of ["administrator", "hr"]) {
     assert.equal(defaultPermissions(role)["hub.manage_pay_settings"], true, role);
   }
   for (const role of [
+    // D64 (2026-12-17): pay settings are HR / administrator by default; a PM
+    // gets them only by a per-person grant or a role change.
+    "program_manager",
     "house_manager",
     "dsp",
     "nurse",
@@ -1660,7 +1667,7 @@ test("PHASE2: hub.manage_pay_settings defaults for admin/PM/HR only", () => {
   }
   assert.equal(
     PERMISSION_LABELS["hub.manage_pay_settings"],
-    "Configure accrual policies and overtime rules",
+    "Edit pay settings and pay rates (overtime rules, leave accrual, per-site pay rates, employee numbers)",
   );
 });
 
