@@ -13,11 +13,14 @@
 -- acknowledged); a mock location is flagged, not blocked; the kiosk and a
 -- manager's punch for staff are exempt; the per-house lock can be turned off;
 -- clock_location_required() answers the Time Clock screen; raw coordinates are
--- kept out of every row the app can read, for the person and the manager alike.
+-- kept out of every row the app can read, for the person and the manager alike;
+-- a location that did not decide the punch (worse than 500 m, not a place on the
+-- map, or any of the person's houses not locked) is not kept at all, and a
+-- malformed one never blocks a punch.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(58);
+select plan(84);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -97,7 +100,8 @@ reset role;
 select is(has_table_privilege('anon', 'private.hr_punch_locations', 'select, insert, update, delete')
   or has_table_privilege('authenticated', 'private.hr_punch_locations', 'select, insert, update, delete'), false, 'No app role holds any right on the coordinates table');
 select is((select format('%s %s', l.latitude, l.longitude) from private.hr_punch_locations l join hr_punches p on p.id = l.punch_id where p.accuracy_m = 20), '38.6275 -90.1994', 'The evidence is kept for that punch');
-select is((select count(*)::int from private.hr_punch_locations), 5, 'One location per saved punch that shared one; the refused clock-in left none');
+select is((select count(*)::int from private.hr_punch_locations), 4, 'One location per saved punch it decided; the refused and the rough clock-in left none');
+select ok((select l.punch_id is null and p.accuracy_m is null from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id where p.note = 'rough'), 'A location worse than 500 m is not kept: the manager is told none was shared');
 select lives_ok('set constraints all immediate', 'Every kept location belongs to a saved punch');
 set constraints all deferred;
 select ok((select distance_m between 50 and 60 and geofence_site_id='c7100000-0000-0000-0000-000000000001' and exception_flags = '{}'
@@ -179,6 +183,72 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-
 set local role authenticated;
 select is(clock_location_required(), false, 'Lock off: the Time Clock does not ask for location');
 reset role;
+
+-- A location that did not decide the punch is not kept: no coordinates, no
+-- distance, no checked house, no accuracy and no location flag.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','lock-off',38.6271,-90.1994,10,true)$$, 'Lock off: a clock-in that sends a location anyway is accepted');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','out','hub','d7100000-0000-0000-0000-000000000001','web','lock-off-out',38.7,-90.1994,10,true)$$, 'Lock off: so is a clock-out far from the house');
+reset role;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000002"}',true);
+set local role authenticated;
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000002','in','hub','d7100000-0000-0000-0000-000000000002','web','no-pin',38.7,-90.1994,10,true)$$, 'No pin: a clock-in that sends a location anyway is accepted');
+reset role;
+select is((select count(*)::int from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id
+  where p.note in ('lock-off','lock-off-out','no-pin') and l.punch_id is null and p.exception_flags = '{}' and p.distance_m is null
+    and p.geofence_site_id is null and p.accuracy_m is null and not p.location_mock), 3, 'Lock off or no pin: nothing about the location is kept or flagged');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000004"}',true);
+set local role authenticated;
+select set_site_gps_pin('c7100000-0000-0000-0000-000000000001', 38.627, -90.1994, 150, true, 'geocoded');
+reset role;
+-- Home A locked, Home B with no pin: they may be at Home B, so it cannot be judged.
+insert into staff_assignments(agency_id,user_id,site_id,starts_on) values
+ ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','c7100000-0000-0000-0000-000000000002','2026-01-01');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','mixed-inside',38.6271,-90.1994,10,true)$$, 'One locked house and one not: a clock-in at the locked house is accepted');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','mixed-away',38.7,-90.1994,10,false)$$, 'One locked house and one not: a clock-in away from it is accepted');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','mixed-none',null,null,null,false)$$, 'One locked house and one not: a clock-in with no location is accepted');
+reset role;
+select is((select count(*)::int from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id
+  where p.note in ('mixed-inside','mixed-away','mixed-none') and l.punch_id is null and p.exception_flags = '{}' and p.distance_m is null
+    and p.geofence_site_id is null and p.accuracy_m is null and not p.location_mock), 3, 'One locked house and one not: nothing about the location is kept or flagged');
+delete from staff_assignments where user_id='d7100000-0000-0000-0000-000000000001' and agency_id='a7100000-0000-0000-0000-000000000001';
+
+-- A location that is not a place on the map is no location: never an error.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-lat',91,-90.1994,10,false)$$, 'All locked, a latitude past the pole: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-lng',38.627,-181,10,false)$$, 'All locked, a longitude off the map: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-nan','NaN',-90.1994,10,false)$$, 'All locked, a latitude that is not a number: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-inf',38.627,'Infinity',10,false)$$, 'All locked, an infinite longitude: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-neg',38.627,-90.1994,-1,false)$$, 'All locked, a negative accuracy: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-acc-nan',38.627,-90.1994,'NaN',false)$$, 'All locked, an accuracy that is not a number: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-acc-none',38.627,-90.1994,null,false)$$, 'All locked, no accuracy: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','bad-half',38.627,null,10,false)$$, 'All locked, half a position: the clock-in is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','out','hub','d7100000-0000-0000-0000-000000000001','web','bad-out',-91,-90.1994,-5,false)$$, 'All locked, a bad position: the clock-out is saved');
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','poor-mock',38.627,-90.1994,501,true)$$, 'All locked, a rough simulated position: the clock-in is saved');
+reset role;
+select is((select count(*)::int from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id
+  where p.note like 'bad-%' and l.punch_id is null and p.exception_flags = '{no_location}' and p.distance_m is null
+    and p.accuracy_m is null and p.geofence_site_id='c7100000-0000-0000-0000-000000000001'), 9, 'Each is flagged as no location, and nothing it sent is kept');
+select ok((select l.punch_id is null and p.accuracy_m is null and p.exception_flags = '{mock_location,no_location}'
+  from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id where p.note = 'poor-mock'), 'A rough simulated position keeps both flags and no coordinates');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000001"}',true);
+set local role authenticated;
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web','edge-500',38.627,-90.1994,500,false)$$, 'Accuracy of exactly 500 m is a usable location');
+reset role;
+select ok((select l.punch_id is not null and p.exception_flags = '{}' and p.accuracy_m = 500 from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id where p.note = 'edge-500'), 'It decided the punch, so it is kept');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000003"}',true);
+set local role authenticated;
+select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method,note,punch_lat,punch_lng,accuracy_m,location_mock) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000003','web','staff-for-staff',91,-90.1994,-1,true)$$, 'A manager punch for staff with a bad position is saved');
+reset role;
+select is((select count(*)::int from hr_punches p left join private.hr_punch_locations l on l.punch_id = p.id
+  where p.note in ('staff-for-staff') and l.punch_id is null and p.exception_flags = '{}' and p.distance_m is null
+    and p.geofence_site_id is null and p.accuracy_m is null and not p.location_mock), 1, 'And keeps nothing about it');
+select lives_ok('set constraints all immediate', 'Every kept location still belongs to a saved punch');
+set constraints all deferred;
 
 -- Agency isolation. Olive is an HR user, and Otto a house manager, of
 -- another agency.

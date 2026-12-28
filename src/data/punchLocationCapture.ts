@@ -9,6 +9,7 @@
  */
 import {
   NO_FIX_ACCURACY_M,
+  isMapPosition,
   type ClockLocationRequirement,
   type PunchFix,
   type PunchLocationInput,
@@ -83,11 +84,12 @@ export async function capturePunchFix(
       }),
     ]);
     const { latitude, longitude, accuracy } = pos.coords;
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return { status: "unavailable" };
+    // iOS marks a position it does not trust with a negative accuracy.
+    if (!isMapPosition(latitude, longitude) || accuracy < 0) return { status: "unavailable" };
     const fix: PunchFix = {
       lat: latitude,
       lng: longitude,
-      accuracyM: Number.isFinite(accuracy) ? Math.max(0, accuracy) : NO_FIX_ACCURACY_M + 1,
+      accuracyM: Number.isFinite(accuracy) ? accuracy : NO_FIX_ACCURACY_M + 1,
       ...(reportedMock(pos) ? { mock: true } : {}),
     };
     return fix.accuracyM > NO_FIX_ACCURACY_M ? { status: "poor", fix } : { status: "ok", fix };
@@ -108,7 +110,8 @@ export interface PreparedPunchLocation {
 /**
  * Before a self phone / web punch: ask for location only when it matters.
  * This never stops a punch. Without a usable fix the punch goes ahead and
- * the database flags it for the manager.
+ * the database flags it for the manager. A poor fix stays on the phone: it
+ * counts as no location, so it is not sent.
  */
 export async function preparePunchLocation(input: {
   requirement?: () => Promise<ClockLocationRequirement>;
@@ -124,7 +127,7 @@ export async function preparePunchLocation(input: {
   }
   if (!need.required) return { location: undefined, status: null };
   const result = await capturePunchFix(input.read);
-  const fix = result.status === "ok" || result.status === "poor" ? result.fix : null;
+  const fix = result.status === "ok" ? result.fix : null;
   return { location: { fix, houses: need.houses }, status: result.status };
 }
 

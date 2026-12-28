@@ -33,6 +33,12 @@ describe("capturePunchFix", () => {
     assert.equal((await capturePunchFix(at(38.6, -90.2, 900))).status, "poor");
   });
 
+  test("a position that is not a place on the map, or that the phone marks invalid, is no position", async () => {
+    for (const [lat, lng, acc] of [[91, 0, 5], [0, -181, 5], [NaN, 0, 5], [0, Infinity, 5], [38.6, -90.2, -1]]) {
+      assert.deepEqual(await capturePunchFix(at(lat, lng, acc)), { status: "unavailable" }, `${lat}, ${lng}, ${acc}`);
+    }
+  });
+
   test("permission denied — browser code 1 or the native plugin's words", async () => {
     assert.equal((await capturePunchFix(failing({ code: 1, message: "User denied Geolocation" }))).status, "denied");
     assert.equal((await capturePunchFix(failing(new Error("Location permission request was denied.")))).status, "denied");
@@ -83,9 +89,11 @@ describe("preparePunchLocation", () => {
     assert.deepEqual(lost, { location: { fix: null, houses: [] }, status: "unavailable" });
   });
 
-  test("a rough fix is sent as it is; the database treats it as no location", async () => {
+  test("a rough fix never leaves the phone: it counts as no location", async () => {
     const poor = await preparePunchLocation({ requirement: required, read: at(1, 2, 800) });
-    assert.deepEqual(poor, { location: { fix: { lat: 1, lng: 2, accuracyM: 800 }, houses: [] }, status: "poor" });
+    assert.deepEqual(poor, { location: { fix: null, houses: [] }, status: "poor" });
+    const edge = await preparePunchLocation({ requirement: required, read: at(1, 2, 500) });
+    assert.equal(edge.location?.fix?.accuracyM, 500, "500 m is still usable");
   });
 
   test("the check itself failed: try for a fix, never block; the database decides", async () => {

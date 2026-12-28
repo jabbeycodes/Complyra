@@ -16,18 +16,20 @@
  *   - A phone / web punch is checked against the person's houses: the home
  *     house plus active house-level assignments — or, for a transfer, the
  *     destination house only.
- *   - No locked house → today's behaviour (accept).
+ *   - No locked house → today's behaviour (accept, nothing kept).
  *   - Inside: distance ≤ radius + min(accuracy, radius) for some locked house.
- *   - Not inside, but one of the person's houses is unlocked → accept (they
- *     may be at the house with no pin; it cannot be judged).
- *   - No usable fix (location denied / unavailable, or accuracy worse than
- *     500 m) → accepted and flagged no_location, clocking in or out. A phone
+ *   - One of the person's houses is unlocked → accept (they may be at the
+ *     house with no pin; it cannot be judged). No distance, house or flag.
+ *   - No usable fix (location denied / unavailable, malformed, or accuracy
+ *     worse than 500 m) → accepted and flagged no_location, clocking in or out. A phone
  *     that cannot or may not share its location never blocks care work.
  *   - Otherwise, outside: a CLOCK-IN (or transfer) is refused: "You look
  *     about X from {house}. Clock in when you arrive at the house."; a
  *     CLOCK-OUT is accepted and flagged outside_geofence.
  *   - The #495 exception queue shows both flags as location exceptions.
  *   - A mock (simulated) location is flagged mock_location, never blocked.
+ *   - Only a location that decided the punch is kept (usable, and every house
+ *     locked); an unusable one is not sent.
  *   - The kiosk and punches written for someone else (manager add / edit,
  *     an approved missed-punch report) are exempt.
  *
@@ -83,14 +85,15 @@ export function isHouseLocked(h: Pick<GeofenceHouse, "latitude" | "longitude" | 
   return h.latitude != null && h.longitude != null && h.gpsRequired;
 }
 
-/** Has a usable fix: both coordinates and accuracy no worse than 500 m. */
+/** A real place on the map (false for NaN and infinities). */
+export function isMapPosition(lat: number, lng: number): boolean {
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+}
+
+/** Has a usable fix: a place on the map, with accuracy from 0 to 500 m. */
 export function hasUsableFix(fix: PunchFix | null | undefined): fix is PunchFix {
   return (
-    fix != null &&
-    Number.isFinite(fix.lat) &&
-    Number.isFinite(fix.lng) &&
-    Number.isFinite(fix.accuracyM) &&
-    fix.accuracyM <= NO_FIX_ACCURACY_M
+    fix != null && isMapPosition(fix.lat, fix.lng) && fix.accuracyM >= 0 && fix.accuracyM <= NO_FIX_ACCURACY_M
   );
 }
 
@@ -216,8 +219,6 @@ export function evaluatePunchGeofence(input: {
   fix: PunchFix | null | undefined;
   houses: readonly GeofenceHouse[];
 }): GeofenceDecision {
-  const flags: LocationExceptionFlag[] = [];
-  if (input.fix?.mock) flags.push("mock_location");
   const isIn = input.kind === "in" || input.kind === "transfer";
   const fix = hasUsableFix(input.fix) ? input.fix : null;
 
@@ -245,13 +246,12 @@ export function evaluatePunchGeofence(input: {
     }
   }
 
-  if (!anyLocked || !best) return { outcome: "accept", flags, distanceM: null, geofenceSiteId: null };
+  if (anyUnlocked || !anyLocked || !best) {
+    return { outcome: "accept", flags: [], distanceM: null, geofenceSiteId: null };
+  }
   const distanceM = fix && best.d != null ? roundHalfAway(best.d) : null;
   const geofenceSiteId = best.house.siteId;
-  if ((fix && best.inside) || anyUnlocked) {
-    return { outcome: "accept", flags, distanceM, geofenceSiteId };
-  }
-  if (isIn && fix) {
+  if (isIn && fix && !best.inside) {
     return {
       outcome: "refuse",
       message: geofenceOutsideMessage(best.d, best.house.name),
@@ -259,7 +259,10 @@ export function evaluatePunchGeofence(input: {
       geofenceSiteId,
     };
   }
-  flags.push(fix ? "outside_geofence" : "no_location");
+  const flags: LocationExceptionFlag[] = [];
+  if (input.fix?.mock) flags.push("mock_location");
+  if (!fix) flags.push("no_location");
+  else if (!best.inside) flags.push("outside_geofence");
   return { outcome: "accept", flags, distanceM, geofenceSiteId };
 }
 

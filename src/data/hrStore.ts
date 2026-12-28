@@ -19,7 +19,7 @@
 import { plainHubReads } from "./plainReads";
 import { plainText } from "./plainText";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
-import { evaluatePunchGeofence, type PunchLocationInput } from "./geofence";
+import { evaluatePunchGeofence, hasUsableFix, type PunchLocationInput } from "./geofence";
 import { scheduledStartIso } from "./lateness";
 import { centralTodayIso } from "./menuRecords";
 import { zonedWallTimeMs } from "./dueItems";
@@ -1177,13 +1177,13 @@ function mapPunch(r: Record<string, unknown>): HrPunch {
 }
 
 /**
- * D71: the location columns of a self phone / web punch insert. Only the
- * fix the phone reported — distance_m, geofence_site_id and the location
+ * D71: the location columns of a self phone / web punch insert. Only a
+ * usable fix the phone reported — distance_m, geofence_site_id and the location
  * flags are the database's (the trigger overwrites anything sent).
  */
 export function punchLocationColumns(location?: PunchLocationInput): Record<string, unknown> {
-  const fix = location?.fix ?? null;
-  if (!fix) return {};
+  const fix = location?.fix;
+  if (!hasUsableFix(fix)) return {};
   return {
     punch_lat: fix.lat,
     punch_lng: fix.lng,
@@ -6202,13 +6202,12 @@ function describeLocalPunch(kind: HrPunch["kind"], iso: string): string {
  */
 function localGeofence(kind: "in" | "out", location?: PunchLocationInput): Partial<HrPunch> {
   const fix = location?.fix ?? null;
-  const base: Partial<HrPunch> = fix
-    ? { accuracyM: fix.accuracyM, locationMock: fix.mock === true }
-    : {};
   const decision = evaluatePunchGeofence({ kind, fix, houses: location?.houses ?? [] });
   if (decision.outcome === "refuse") throw new Error(decision.message);
   return {
-    ...base,
+    // Kept only when the location decided the punch, as in the database.
+    ...(decision.distanceM != null && fix ? { accuracyM: fix.accuracyM } : {}),
+    ...(decision.flags.includes("mock_location") ? { locationMock: true } : {}),
     distanceM: decision.distanceM,
     geofenceSiteId: decision.geofenceSiteId,
     exceptionFlags: decision.flags,

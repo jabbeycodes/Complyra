@@ -23,13 +23,16 @@
 --      them to private.hr_punch_locations and blanks them, so no read of a
 --      punch by anyone (table, function result, realtime) carries where a
 --      person stood. The app reads the distance and the house.
+--      Only a location that decided the punch is kept: usable (500 m or
+--      better, a real place on the map) and every house locked. Anything else
+--      is dropped, so "no location was shared" is true of the record too.
 --        - Inside a locked house's radius (+ an accuracy allowance capped at
 --          the radius): accepted.
 --        - Clock-in (and a transfer, judged against its destination house)
 --          outside: refused — "You look about X from {house}. Clock in when
 --          you arrive at the house."
---        - Any punch with no fix (location denied / unavailable, or accuracy
---          worse than 500 m): accepted and flagged no_location. A phone that
+--        - Any punch with no fix (location denied / unavailable, malformed, or
+--          accuracy worse than 500 m): accepted and flagged no_location. A phone that
 --          cannot or may not share its location never blocks care work; the
 --          manager sees it in the exception queue instead.
 --        - Clock-out outside: accepted and stored, flagged outside_geofence.
@@ -43,7 +46,8 @@
 --   4. NO PIN: a house with no pin, or with gps_required turned off, keeps
 --      today's behaviour. A person checks against their home house plus
 --      their active house-level assignments (the roster's rule); if any of
---      those houses is unlocked the punch cannot be judged and is accepted.
+--      those houses is unlocked the punch cannot be judged: it is accepted
+--      and nothing about its location is stored or flagged.
 --      public.clock_location_required() tells the Time Clock screen whether
 --      to ask for location at all.
 --   5. EXCEPTION QUEUE. Three non-critical kinds join the #495 derivation:
@@ -143,14 +147,14 @@ create table if not exists private.hr_punch_locations (
 alter table private.hr_punch_locations enable row level security;
 revoke all on table private.hr_punch_locations from public, anon, authenticated;
 comment on table private.hr_punch_locations is
-  'D71: the raw coordinates a phone sent with its own punch. Kept as evidence; no app role can read them and no function returns them.';
+  'D71: the raw coordinates that decided a phone punch (usable fix, every house locked). Kept as evidence; no app role can read them and no function returns them.';
 
 comment on column public.hr_punches.punch_lat is
-  'D71: write-only. The phone sends its latitude here; the insert trigger moves it to private.hr_punch_locations, so it always reads null.';
+  'D71: write-only. The phone sends its latitude here; the insert trigger moves it to private.hr_punch_locations when it decided the punch and drops it otherwise, so it always reads null.';
 comment on column public.hr_punches.punch_lng is
   'D71: write-only, like punch_lat.';
 comment on column public.hr_punches.accuracy_m is
-  'D71: the phone''s reported accuracy, metres. Worse than 500 m counts as no fix.';
+  'D71: the reported accuracy (metres) of the location that decided the punch. Worse than 500 m counts as no location and is not kept.';
 comment on column public.hr_punches.distance_m is
   'D71: server-computed haversine distance (metres) from the punch to geofence_site_id''s pin. Never client-written.';
 comment on column public.hr_punches.geofence_site_id is
@@ -268,6 +272,8 @@ as $$
 declare
   v_lat double precision := new.punch_lat;
   v_lng double precision := new.punch_lng;
+  v_accuracy double precision := new.accuracy_m;
+  v_mock boolean := coalesce(new.location_mock, false);
   v_is_in boolean;
   v_has_fix boolean;
   v_any_locked boolean := false;
@@ -288,10 +294,12 @@ begin
   );
   new.distance_m := null;
   new.geofence_site_id := null;
-  new.location_mock := coalesce(new.location_mock, false);
-  -- Coordinates never stay on the readable row, whoever wrote it.
+  -- Coordinates never stay on the readable row, whoever wrote it. The other
+  -- location facts are put back below only if they decide the punch.
   new.punch_lat := null;
   new.punch_lng := null;
+  new.accuracy_m := null;
+  new.location_mock := false;
 
   -- Exempt: the kiosk, a punch written for someone else (manager add /
   -- edit, an approved missed-punch report — each with its own audit trail),
@@ -306,18 +314,11 @@ begin
   end if;
 
   v_is_in := new.kind in ('in', 'transfer');
-  v_has_fix := v_lat is not null and v_lng is not null
-    and new.accuracy_m is not null and new.accuracy_m <= 500;
-
-  -- A punch refused below takes this row with it.
-  if v_lat is not null and v_lng is not null then
-    insert into private.hr_punch_locations (punch_id, latitude, longitude)
-    values (new.id, v_lat, v_lng);
-  end if;
-
-  if new.location_mock then
-    new.exception_flags := array_append(new.exception_flags, 'mock_location');
-  end if;
+  -- Missing, out of range, NaN or infinite: no fix, never an error. (NaN sorts
+  -- above every number, so "between" is false for it.)
+  -- Mirror: hasUsableFix in src/data/geofence.ts.
+  v_has_fix := coalesce(v_lat between -90 and 90 and v_lng between -180 and 180
+    and v_accuracy between 0 and 500, false);
 
   for h in
     select * from private.clock_geofence_houses(
@@ -332,7 +333,7 @@ begin
     v_any_locked := true;
     if v_has_fix then
       v_d := private.haversine_m(v_lat, v_lng, h.latitude, h.longitude);
-      v_inside := v_d <= h.radius_m + least(new.accuracy_m, h.radius_m::double precision);
+      v_inside := v_d <= h.radius_m + least(v_accuracy, h.radius_m::double precision);
       if v_best_site is null
          or (v_inside and not v_best_inside)
          or (v_inside = v_best_inside and v_d < v_best_d) then
@@ -347,35 +348,38 @@ begin
     end if;
   end loop;
 
-  -- No pin anywhere this person works: today's behaviour.
-  if not v_any_locked then
+  -- No pin anywhere this person works, or they may be at a house that has no
+  -- pin (or has the lock off): the punch cannot be judged. Today's behaviour,
+  -- and nothing about the location is kept.
+  if v_any_unlocked or not v_any_locked then
     return new;
   end if;
 
-  new.geofence_site_id := v_best_site;
-  if v_has_fix then
-    new.distance_m := round(v_best_d::numeric)::integer;
-  end if;
-
-  if v_has_fix and v_best_inside then
-    return new;
-  end if;
-  -- They may be at a house that has no pin (or has the lock off): it cannot
-  -- be judged, so the punch keeps today's behaviour.
-  if v_any_unlocked then
-    return new;
-  end if;
-
-  if v_is_in and v_has_fix then
+  if v_is_in and v_has_fix and not v_best_inside then
     raise exception '%', private.geofence_outside_message(v_best_d, v_best_name) using errcode = 'P0001';
   end if;
 
-  -- A clock-out away from the house, or any punch without a location: kept,
-  -- and flagged for the manager.
-  new.exception_flags := array_append(
-    new.exception_flags,
-    case when v_has_fix then 'outside_geofence' else 'no_location' end
-  );
+  -- From here the punch was judged and is being saved.
+  new.geofence_site_id := v_best_site;
+  if v_mock then
+    new.location_mock := true;
+    new.exception_flags := array_append(new.exception_flags, 'mock_location');
+  end if;
+
+  if not v_has_fix then
+    -- Saved without a location, and flagged for the manager.
+    new.exception_flags := array_append(new.exception_flags, 'no_location');
+    return new;
+  end if;
+
+  new.accuracy_m := v_accuracy;
+  new.distance_m := round(v_best_d::numeric)::integer;
+  insert into private.hr_punch_locations (punch_id, latitude, longitude)
+  values (new.id, v_lat, v_lng);
+  if not v_best_inside then
+    -- A clock-out away from the house.
+    new.exception_flags := array_append(new.exception_flags, 'outside_geofence');
+  end if;
   return new;
 end;
 $$;

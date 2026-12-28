@@ -14,6 +14,7 @@ import {
   describeDistance,
   evaluatePunchGeofence,
   geofenceOutsideMessage,
+  hasUsableFix,
   haversineMeters,
   locationRequiredFor,
   punchLocationWords,
@@ -154,6 +155,32 @@ describe("evaluatePunchGeofence", () => {
     assert.equal(locationRequiredFor([]), false);
   });
 
+  test("a house that is not locked: a location sent anyway decides nothing and leaves nothing", () => {
+    const unpinned = house({ siteId: "house-c", name: "Elm House", latitude: null, longitude: null });
+    const nothing = { outcome: "accept", flags: [], distanceM: null, geofenceSiteId: null };
+    for (const houses of [[], [unpinned], [house({ gpsRequired: false })], [house(), unpinned]]) {
+      for (const kind of ["in", "out", "transfer"] as const) {
+        for (const lat of [LAT, north(9000)]) {
+          assert.deepEqual(evaluatePunchGeofence({ kind, fix: { lat, lng: LNG, accuracyM: 5, mock: true }, houses }), nothing);
+        }
+        assert.deepEqual(evaluatePunchGeofence({ kind, fix: null, houses }), nothing);
+      }
+    }
+  });
+
+  test("a malformed fix is no fix: kept and flagged, never refused", () => {
+    for (const [lat, lng, accuracyM] of [[91, LNG, 5], [LAT, -181, 5], [NaN, LNG, 5], [LAT, Infinity, 5], [LAT, LNG, -1], [LAT, LNG, NaN]]) {
+      assert.equal(hasUsableFix({ lat, lng, accuracyM }), false);
+      assert.deepEqual(evaluatePunchGeofence({ kind: "in", fix: { lat, lng, accuracyM }, houses: [house()] }), {
+        outcome: "accept",
+        flags: ["no_location"],
+        distanceM: null,
+        geofenceSiteId: "house-a",
+      });
+    }
+    assert.equal(hasUsableFix({ lat: LAT, lng: LNG, accuracyM: NO_FIX_ACCURACY_M }), true);
+  });
+
   test("pin validation matches set_site_gps_pin", () => {
     assert.throws(() => validateHousePin({ latitude: 1, longitude: null, radiusM: 150 }), /both numbers/);
     assert.throws(() => validateHousePin({ latitude: 91, longitude: 0, radiusM: 150 }), /not a place on the map/);
@@ -181,12 +208,25 @@ describe("the database half says the same thing", () => {
   test("wording, thresholds and defaults", () => {
     assert.ok(SQL.includes("You look about %s from %s. Clock in when you arrive at the house."));
     assert.ok(!SQL.includes("geofence_no_fix_message"), "the database never refuses for a missing location");
-    assert.ok(SQL.includes("new.accuracy_m <= 500"), "500 m no-fix threshold");
+    assert.ok(SQL.includes("v_accuracy between 0 and 500"), "500 m no-fix threshold");
+    assert.ok(SQL.includes("v_lat between -90 and 90") && SQL.includes("v_lng between -180 and 180"), "a place on the map");
     assert.ok(SQL.includes(`geofence_radius_m integer not null default ${DEFAULT_GEOFENCE_RADIUS_M}`));
     assert.ok(SQL.includes("check (geofence_radius_m between 50 and 1000)"));
-    assert.ok(SQL.includes("h.radius_m + least(new.accuracy_m, h.radius_m::double precision)"), "allowance capped at the radius");
+    assert.ok(SQL.includes("h.radius_m + least(v_accuracy, h.radius_m::double precision)"), "allowance capped at the radius");
     assert.ok(SQL.includes("2 * 6371008.8 * asin"), "same Earth radius");
     for (const flag of ["outside_geofence", "no_location", "mock_location"]) assert.ok(SQL.includes(`'${flag}'`));
+  });
+
+  test("coordinates are kept only after every house is known to be locked and the clock-in was not refused", () => {
+    const body = SQL.slice(SQL.indexOf("function private.enforce_punch_geofence()"), SQL.indexOf("create trigger hr_punches_b_geofence before"));
+    const at = (s: string) => {
+      assert.equal(body.split(s).length, 2, `exactly one: ${s}`);
+      return body.indexOf(s);
+    };
+    const unlocked = at("if v_any_unlocked or not v_any_locked then");
+    assert.ok(unlocked < at("array_append(new.exception_flags, 'mock_location')"));
+    assert.ok(unlocked < at("raise exception"));
+    assert.ok(at("raise exception") < at("insert into private.hr_punch_locations"));
   });
 
   test("exemptions: kiosk, punches for someone else, system writes", () => {
@@ -202,6 +242,12 @@ describe("the hosted insert carries only the fix", () => {
     assert.deepEqual(punchLocationColumns({ fix: null }), {});
     const cols = punchLocationColumns({ fix: { lat: 1, lng: 2, accuracyM: 3, mock: true } });
     assert.deepEqual(cols, { punch_lat: 1, punch_lng: 2, accuracy_m: 3, location_mock: true });
+  });
+
+  test("an unusable fix is never sent", () => {
+    for (const fix of [{ lat: 1, lng: 2, accuracyM: 501 }, { lat: 91, lng: 2, accuracyM: 3 }, { lat: 1, lng: 2, accuracyM: -1 }]) {
+      assert.deepEqual(punchLocationColumns({ fix }), {});
+    }
   });
 
   test("before the migration lands, a missing location column is recognised (the punch retries without it)", () => {
@@ -272,6 +318,32 @@ describe("local store mirror", () => {
     const p = await s.clockIn(undefined, { fix: null, houses: [house()] });
     assert.deepEqual(p.exceptionFlags, ["no_location"]);
     assert.equal(p.geofenceSiteId, "house-a");
+  });
+
+  test("a rough or malformed location: saved and flagged, with nothing about it kept", async () => {
+    for (const [tag, fix] of [
+      ["rough", { lat: north(9000), lng: LNG, accuracyM: 501 }],
+      ["malformed", { lat: 91, lng: LNG, accuracyM: 5 }],
+    ] as const) {
+      const p = await (await store(tag)).clockIn(undefined, { fix, houses: [house()] });
+      assert.deepEqual(p.exceptionFlags, ["no_location"]);
+      assert.equal(p.distanceM, null);
+      assert.ok(!("accuracyM" in p) && !("locationMock" in p));
+    }
+  });
+
+  test("a house that is not locked: nothing about the location is kept", async () => {
+    const fix = { lat: north(9000), lng: LNG, accuracyM: 5, mock: true };
+    for (const [tag, houses] of [
+      ["lock-off", [house({ gpsRequired: false })]],
+      ["mixed", [house(), house({ siteId: "house-c", latitude: null, longitude: null })]],
+    ] as const) {
+      const p = await (await store(tag)).clockIn(undefined, { fix, houses: [...houses] });
+      assert.deepEqual(p.exceptionFlags, []);
+      assert.equal(p.distanceM, null);
+      assert.equal(p.geofenceSiteId, null);
+      assert.ok(!("accuracyM" in p) && !("locationMock" in p));
+    }
   });
 
   test("clock-out away from the house is kept and flagged", async () => {
