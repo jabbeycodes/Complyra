@@ -28,6 +28,12 @@
  *   T621 — a "Search match" highlight belongs to its search: changing or
  *     clearing the query drops it. Each conversation that matched by a
  *     person, the Individual or the title says why (threadMatchReason).
+ *
+ * Dec 24 sim:
+ *   T783 — a group is named at the start or renamed from its conversation;
+ *     a house group says its name follows the house (D67).
+ *   T784 — the list and the open conversation keep up with the badge
+ *     (useLiveInbox), so a new message shows its row as unread at once.
  */
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,16 +44,24 @@ import { plainErrorMessage } from "../../data/plainErrors";
 import {
   HOUSE_GROUP_MEMBERSHIP_NOTE,
   MESSAGE_SEARCH_MIN,
+  SITE_GROUP_NAME_MESSAGE,
+  THREAD_SUBJECT_MAX,
+  canRenameThread,
   filterThreads,
   houseGroupIntroText,
   normalizeSearchQuery,
   threadMatchReason,
+  threadNameField,
+  unreadTotal,
+  unreadTotalText,
   type MessageContact,
   type MessageSearchHit,
   type MessageThreadDetail,
   type MessageThreadView,
 } from "../../data/messaging";
-import { announceThreadRead } from "./messageEvents";
+import { announceThreadRead, announceUnreadTotal } from "./messageEvents";
+import RenameGroup from "./RenameGroup";
+import { useLiveInbox } from "./useLiveInbox";
 import { canSendText, composerLength, readDraft, writeDraft } from "./composer";
 import MessagePrivacyNote from "./MessagePrivacyNote";
 import "./messaging.css";
@@ -113,6 +127,7 @@ export default function MessagesPage({
   const [searching, setSearching] = useState(false);
   const [foundMessageId, setFoundMessageId] = useState<string | null>(null);
   const loadGeneration = useRef(0);
+  const listGeneration = useRef(0);
   // The app's callback may be a fresh function each render; a ref keeps the
   // thread loader (and the effect that runs it) stable.
   const threadChangeRef = useRef(onThreadChange);
@@ -120,9 +135,14 @@ export default function MessagesPage({
   const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   const reloadThreads = useCallback(async () => {
+    const request = ++listGeneration.current;
     try {
-      setThreads(await api.listMessageThreads());
+      const rows = await api.listMessageThreads();
+      // An older, slower answer never replaces a newer list.
+      if (request !== listGeneration.current) return;
+      setThreads(rows);
       setThreadsLoaded(true);
+      announceUnreadTotal("inbox", unreadTotal(rows));
     } catch (err) {
       setError(plainErrorMessage(err, "Couldn't load your conversations. Please try again."));
     }
@@ -164,6 +184,8 @@ export default function MessagesPage({
     },
     [api, reloadThreads],
   );
+
+  useLiveInbox({ api, threads, detail, setDetail, loadGeneration, reloadThreads });
 
   // T592: the address is the source of truth for the open conversation.
   useEffect(() => {
@@ -234,8 +256,10 @@ export default function MessagesPage({
     setError("");
     try {
       await action();
+      return true;
     } catch (err) {
       setError(plainErrorMessage(err, "That didn't go through. Please try again."));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -289,6 +313,13 @@ export default function MessagesPage({
     });
   }
 
+  async function renameGroup(id: string, name: string) {
+    return run(async () => {
+      await api.renameMessageThread(id, name);
+      await loadThread(id, { focus: false });
+    });
+  }
+
   async function hideThread() {
     if (!detail) return;
     const id = detail.id;
@@ -308,6 +339,8 @@ export default function MessagesPage({
       )
     : [];
   const visibleThreads = filterThreads(threads, query);
+  const unreadSummary = unreadTotalText(unreadTotal(threads));
+  const nameField = threadNameField(picked.length);
   const searchActive = searchText.length > 0;
   const pendingThread =
     threadId && detail?.id !== threadId ? threads.find((row) => row.id === threadId) ?? null : null;
@@ -327,6 +360,11 @@ export default function MessagesPage({
       {threadsLoaded && (
         <p className="stack-help" data-testid="house-group-intro">
           {houseGroupIntroText(threads)}
+        </p>
+      )}
+      {unreadSummary && (
+        <p className="message-unread-summary" role="status">
+          {unreadSummary}
         </p>
       )}
       {error && (
@@ -382,15 +420,21 @@ export default function MessagesPage({
             </div>
           </fieldset>
           <label>
-            Subject (optional)
+            {nameField.label}
             <input
               type="text"
               value={subject}
-              maxLength={120}
+              maxLength={THREAD_SUBJECT_MAX}
+              aria-describedby={nameField.help ? "message-name-help" : undefined}
               onChange={(event) => setSubject(event.target.value)}
-              placeholder="What is this conversation about?"
+              placeholder={nameField.placeholder}
             />
           </label>
+          {nameField.help && (
+            <p id="message-name-help" className="stack-help">
+              {nameField.help}
+            </p>
+          )}
           <label>
             About an Individual (optional)
             <select
@@ -488,7 +532,7 @@ export default function MessagesPage({
               <button
                 key={thread.id}
                 type="button"
-                className={`message-thread-row ${threadId === thread.id ? "active" : ""}`}
+                className={`message-thread-row ${threadId === thread.id ? "active" : ""}${thread.unreadCount > 0 ? " unread" : ""}`}
                 onClick={() => openThread(thread.id)}
                 aria-current={threadId === thread.id ? "true" : undefined}
               >
@@ -562,7 +606,9 @@ export default function MessagesPage({
                   Everyone who works at or oversees {detail.title}:{" "}
                   {detail.participants.map((row) => row.fullName).join(", ")}
                 </p>
-                <p className="stack-help">{HOUSE_GROUP_MEMBERSHIP_NOTE}</p>
+                <p className="stack-help">
+                  {HOUSE_GROUP_MEMBERSHIP_NOTE} {SITE_GROUP_NAME_MESSAGE}
+                </p>
               </>
             ) : (
               <p className="message-participants">
@@ -582,6 +628,17 @@ export default function MessagesPage({
                   <MessageSquare size={16} /> Open{" "}
                   {plainText(detail.individualName ?? "the Individual")}&rsquo;s chart
                 </button>
+              )}
+              {canRenameThread(detail) && (
+                <RenameGroup
+                  key={detail.id}
+                  name={detail.subject}
+                  busy={busy}
+                  onSave={(name) => renameGroup(detail.id, name)}
+                  buttonClass="button"
+                  primaryClass="button primary"
+                  noteClass="stack-help"
+                />
               )}
               <button
                 type="button"

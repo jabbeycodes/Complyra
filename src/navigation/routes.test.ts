@@ -11,10 +11,7 @@ import {
   parseRouteHash,
   routeHash,
 } from "./routes";
-import { coverSheetToken } from "../features/coverSheet/coverSheet";
-import { candidateIntakeToken } from "../features/candidates/intake";
-import { employeeActivationToken } from "../features/candidates/activation";
-import { familyActivationRoute } from "../data/familyAccess";
+import { publicRoute } from "../publicRoutes";
 
 test("every canonical page has a slug that round-trips", () => {
   for (const page of [...CANONICAL_PAGE_ORDER, "Consents", "Help"]) {
@@ -143,18 +140,20 @@ test("every account-free page main.tsx serves is exempt from the router", () => 
   const served = [
     `#/employee-activate/${token}`,
     `#/candidate-intake/${token}`,
+    "#/candidate-intake", // a cut-short candidate link still opens its page (T13)
+    `#/candidate-intake/${token.slice(0, 51)}`,
     `#/cover-sheet/${token}`,
     `#/family-activate/${token}`,
     "#/family-activate", // a cut-short family link still opens the family page
     `#/family-activate/${token.slice(0, 53)}`,
   ];
   for (const hash of served) {
-    const public_ = Boolean(employeeActivationToken(hash) || candidateIntakeToken(hash) || coverSheetToken(hash) || familyActivationRoute(hash));
-    assert.ok(public_, `${hash} is served by main.tsx`);
+    assert.ok(publicRoute(hash), `${hash} is served by main.tsx`);
     assert.ok(isStandaloneHash(hash), `${hash} must not be rewritten by the app router`);
   }
   // The exemption only stops the rewrite; it never makes an in-app page public.
-  for (const hash of ["#/overview", "#/hub", "#/hub/cover-sheets", "#/people", "#/family", "#/cover-sheet"]) {
+  for (const hash of ["#/overview", "#/hub", "#/hub/cover-sheets", "#/people", "#/family", "#/cover-sheet", "#/candidate-intakes"]) {
+    assert.equal(publicRoute(hash), null, `${hash} is not a public page`);
     assert.ok(!isStandaloneHash(hash), `${hash} stays behind sign-in`);
   }
 });
@@ -226,11 +225,24 @@ test("the Employee Hub tab rides in the address (T171)", () => {
   assert.equal(routeHash({ page: "Settings", hubTab: "payroll" }), "#/settings");
 });
 
+test("F-541-1: one PCSP review and one signature sheet each have an address", () => {
+  for (const route of [
+    { page: "Extraction review", uploadId: "u-1" },
+    { page: "Acknowledgments", packetId: "s-1" },
+  ]) {
+    assert.deepEqual(parseRouteHash(routeHash(route)), route);
+  }
+  assert.equal(routeHash({ page: "Acknowledgments" }), "#/acknowledgments");
+  assert.equal(parseRouteHash("#/documents/extractions")?.uploadId, undefined);
+  assert.equal(parseRouteHash("#/acknowledgments/%E0%A4%A"), null);
+});
+
 test("T663: an event report has its own address and sits under its home", () => {
   const route = { page: "Event report", reportId: "ger 1/a" };
   assert.equal(routeHash(route), "#/event-reports/ger%201%2Fa");
   assert.deepEqual(parseRouteHash(routeHash(route)), route);
-  assert.equal(parseRouteHash("#/event-reports"), null);
+  // T789: without an id it is the phone's Event Reports list, not a report.
+  assert.deepEqual(parseRouteHash("#/event-reports"), { page: "Overview", shellView: "eventreports" });
   const base = { page: "Event report", groupOf: () => "Workspace", isCategory: false, personName: null, chartFrom: { page: "Scheduling", siteId: null } };
   assert.deepEqual(breadcrumbTrail({ ...base, siteName: () => "Maple House", detailSiteId: "s1" }), [
     { label: "Sites & programs", page: "Sites & programs" },

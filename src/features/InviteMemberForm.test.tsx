@@ -15,4 +15,12 @@ describe("employee activation handover", () => {
     assert.ok(html.includes("Copy activation link"));
     assert.doesNotMatch(html, /temporary password/i);
   });
+
+  it("shows the whole link as text, never a one-line field or a clickable link", () => {
+    const link = "https://staff.example.invalid/#/employee-activate/" + "0123456789abcdef".repeat(4);
+    const html = renderToStaticMarkup(<InviteCreatedView link={link} emailSent={false}
+      emailRequested={false} username="test.employee" agencyCode="EXAMPLE-MO" />);
+    assert.ok(html.includes(`<code class="candidate-share-url">${link}</code>`));
+    assert.doesNotMatch(html, /<input|<a /);
+  });
 });

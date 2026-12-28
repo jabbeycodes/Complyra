@@ -99,9 +99,11 @@ test("T455: readiness counts only staff at the person's current house", () => {
       { userId: "direct", siteId: null },
     ],
     [
-      { userId: "floater", siteId: "new", individualId: null },
-      { userId: "direct", siteId: "old", individualId: "p1" },
-      { userId: "expired", siteId: "new", individualId: null },
+      { userId: "floater", siteId: "new", individualId: null, startsOn: "2026-12-19", endsOn: "2026-12-19" },
+      { userId: "direct", siteId: "old", individualId: "p1", startsOn: "2026-01-01", endsOn: null },
+      { userId: "expired", siteId: "new", individualId: null, startsOn: "2026-01-01", endsOn: null },
+      { userId: "old-home", siteId: "new", individualId: null, startsOn: "2026-01-01", endsOn: "2026-12-18" },
+      { userId: "old-home", siteId: null, individualId: "p1", startsOn: "2026-12-20", endsOn: null },
     ],
     "2026-12-19",
   );

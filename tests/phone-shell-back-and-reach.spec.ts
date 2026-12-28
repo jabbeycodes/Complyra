@@ -78,17 +78,82 @@ test("T727: Back from a task returns to My Tasks where it was, not to the deskto
   await expect(page.locator(".topbar")).toBeVisible();
 });
 
-// The fixtures' fixed clock also replaces performance, which is where the page
-// reads that it was reloaded, so this one runs on the real clock.
-realClock("T727: a reload keeps the place", async ({ page }) => {
+/** Longer than the 6 s the page used to wait before giving the place up. */
+const SLOW_MS = 7_000;
+/** The next Back shows nothing for a while, as when hosted rows load slowly. */
+const slowNextBack = (page: Page) =>
+  page.evaluate((ms) => {
+    const hide = () => {
+      const style = document.createElement("style");
+      style.textContent = ".msh-main > *, .main > * { display: none !important }";
+      document.head.append(style);
+      window.setTimeout(() => style.remove(), ms);
+    };
+    window.addEventListener("popstate", hide, { once: true });
+  }, SLOW_MS);
+const reaches = (page: Page, top: number) =>
+  expect.poll(() => scrollY(page), { timeout: SLOW_MS + 20_000 }).toBe(top);
+
+// On the real clock: the fixtures' fixed clock also replaces performance, which
+// is where the page reads that it was reloaded, and this waits out slow rows.
+for (const width of [320, 360, 390]) {
+  // Safari before 26.2 has no Navigation API; 360 stands in for it.
+  const navigationApi = width !== 360;
+  realClock.describe(`at ${width} wide`, () => {
+    realClock.use({ viewport: { width, height: 844 } });
+    realClock(`T727/T736: slow rows and a reload keep the place${navigationApi ? "" : ", without the Navigation API"}`, async ({ page }) => {
+      if (!navigationApi) {
+        await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined }));
+      }
+      await toShellHome(page);
+      const home = await leaveAt(page, 500);
+      await nav(page, "Tasks").click();
+      await expect(page.getByText("Your due and priority work")).toBeVisible();
+      await expect.poll(() => scrollY(page)).toBe(0);
+      const tasks = await leaveAt(page, 220);
+
+      await slowNextBack(page);
+      await page.goBack();
+      await reaches(page, home);
+      await page.goForward();
+      await reaches(page, tasks);
+
+      await page.locator(".msh-main .msh-row", { hasText: "Ellis Hart" }).last().click();
+      await expect(page.locator(".topbar")).toBeVisible();
+      await slowNextBack(page);
+      await page.goBack();
+      await reaches(page, tasks);
+      await expect(page.locator(".topbar")).toHaveCount(0);
+
+      await page.reload();
+      await expect(page.getByText("Your due and priority work")).toBeAttached({ timeout: 30_000 });
+      await reaches(page, tasks);
+    });
+  });
+}
+
+realClock("T727: scrolling while the page is still returning is the person's", async ({ page }) => {
   await toShellHome(page);
-  const home = await leaveAt(page, 500);
-  await page.reload();
-  await atHome(page);
-  await expect.poll(() => scrollY(page)).toBe(home);
+  await leaveAt(page, 500);
+  await nav(page, "Tasks").click();
+  await expect.poll(() => scrollY(page)).toBe(0);
+  await page.goBack();
+  await expect.poll(() => scrollY(page)).toBeGreaterThan(150);
+  // No touch, wheel or key: as a screen reader or a scrollbar moves the page.
+  await page.evaluate(() => window.scrollTo({ top: 60, behavior: "instant" }));
+  await page.waitForTimeout(100);
+  // The page growing afterwards does not pull it back.
+  await page.evaluate(() => {
+    const more = document.createElement("div");
+    more.style.height = "400px";
+    document.body.append(more);
+  });
+  await page.waitForTimeout(500);
+  expect(await scrollY(page)).toBe(60);
 });
 
-test("T728/T518: a name typed with tags reads as a plain name", async ({ page }) => {
+for (const width of [320, 360, 390]) test(`T728/T518: a name typed with tags reads as a plain name at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
   await toShellHome(page);
   const siteId = await page.evaluate(() => {
     for (const key of Object.keys(localStorage)) {
@@ -122,13 +187,21 @@ test("T728/T518: a name typed with tags reads as a plain name", async ({ page })
       return found;
     });
     expect(tagged).toEqual([]);
+    // One or two letters that fit the circle.
+    const garbled = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("#root [class*=avatar]")]
+        .filter((el) => el.children.length === 0 && el.textContent?.trim())
+        .filter((el) => !/^[\p{L}\p{N}]{1,2}$/u.test(el.textContent!.trim()) || el.scrollWidth > el.clientWidth + 1)
+        .map((el) => `${el.className}: ${el.textContent}`),
+    );
+    expect(garbled).toEqual([]);
   };
   await openMore(page, "Scheduling");
   await clean();
   await page.evaluate((id) => (location.hash = `#/sites/${id}`), siteId);
   await expect(page.locator(".site-hero-person").first()).toBeVisible();
   await clean();
-  await expect(page.locator(".site-hero-person", { hasText: "Ellis" }).locator(".avatar")).not.toContainText("<");
+  await expect(page.locator(".site-hero-person", { hasText: "Ellis" }).locator(".avatar")).toHaveText("EH");
   await page.evaluate(() => (location.hash = "#/dashboard"));
   await expect(page.getByRole("heading", { name: "Dashboard" }).first()).toBeVisible();
   await clean();

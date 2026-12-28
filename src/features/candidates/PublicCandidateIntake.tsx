@@ -6,7 +6,7 @@ import {
 import SignaturePad from "../signatures/SignaturePad";
 import { ComplyRerWordmark } from "../../brand/ComplyrerBrand";
 import {
-  collectUploads, I9_CHOICE_COPY, I9_MISSING_MESSAGE, I9_UPLOAD_KEYS, i9ChoiceLabels, intakeFields, INVITED_NOTE, invitedValues, uploadGroups,
+  collectUploads, DEAD_LINK_HELP, DEAD_LINK_MESSAGE, I9_CHOICE_COPY, INCOMPLETE_LINK_HELP, INCOMPLETE_LINK_MESSAGE, I9_MISSING_MESSAGE, I9_UPLOAD_KEYS, i9ChoiceLabels, intakeFields, INVITED_NOTE, invitedValues, uploadGroups,
   uploadMessages, UPLOAD_ACCEPT, UPLOAD_RULES, type Answers, type FieldKey, type I9Choice, type PublicIntake,
 } from "./intake";
 import "./candidateIntake.css";
@@ -70,13 +70,24 @@ async function requestIntake(token: string, answers?: Answers) {
     throw new Error(applicantMessages.has(message) ? message : "Check the required fields and try again.");
   }
   const data = await response.json();
-  if (!data) throw new Error("This link has expired, was revoked, or has already been used.");
+  if (!data) throw new Error(DEAD_LINK_MESSAGE);
   return data;
 }
 
+/** What to do next when the link itself is the problem. */
+const linkHelp: Record<string, string> = {
+  [DEAD_LINK_MESSAGE]: DEAD_LINK_HELP,
+  [INCOMPLETE_LINK_MESSAGE]: INCOMPLETE_LINK_HELP,
+};
+
+/**
+ * The public page behind every candidate link. `token` is empty when the
+ * address is a candidate link whose token is missing or cut short: the page
+ * says so and asks the server nothing (T13).
+ */
 export default function PublicCandidateIntake({ token }: { token: string }) {
   const [intake, setIntake] = useState<PublicIntake | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(token ? "" : INCOMPLETE_LINK_MESSAGE);
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [signature, setSignature] = useState<string | null>(null);
@@ -84,6 +95,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
   const [i9Choice, setI9Choice] = useState<I9Choice | null>(null);
 
   useEffect(() => {
+    if (!token) return;
     let mounted = true;
     requestIntake(token).then(
       (data) => { if (mounted) setIntake(data); },
@@ -237,6 +249,11 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
     </label>;
   }
 
+  const problem = <>
+    <StatusPanel tone="missing" role="alert">{error}</StatusPanel>
+    {linkHelp[error] && <p className="applicant-hint">{linkHelp[error]}</p>}
+  </>;
+
   return (
     <main className="applicant-page">
       <article className="applicant-sheet cr-open">
@@ -246,7 +263,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
           {intake?.invitedName && !intake.followUp && !submitted && <p className="applicant-band-agency">{intake.agency}</p>}
         </header>
         <div className="applicant-body">
-          {error && !(intake && !submitted) && <StatusPanel tone="missing" role="alert">{error}</StatusPanel>}
+          {error && !(intake && !submitted) && problem}
           {submitted ? <StatusPanel tone="good" role="status">
             {intake?.followUp ? "Your documents were submitted." : "Your application was submitted."} This link is now closed.
           </StatusPanel> : intake ? (
@@ -302,7 +319,7 @@ export default function PublicCandidateIntake({ token }: { token: string }) {
                 </section>;
               })}
               <div className="applicant-actions">
-                {error && <StatusPanel tone="missing" role="alert">{error}</StatusPanel>}
+                {error && problem}
                 <button type="submit" className="button primary full applicant-submit" disabled={busy}>
                   {busy ? "Submitting…" : intake.followUp ? "Submit documents" : "Submit application"}
                 </button>

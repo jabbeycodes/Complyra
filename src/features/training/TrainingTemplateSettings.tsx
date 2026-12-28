@@ -5,6 +5,7 @@
  * already assigned and sheets already signed keep the wording they were made
  * under, so editing never rewrites signed history.
  */
+import { agencyDay } from "../../data/agencyDay";
 import { useEffect, useState } from "react";
 import Disclosure from "../../components/Disclosure";
 import "./inHomeSheet.css";
@@ -64,7 +65,7 @@ export default function TrainingTemplateSettings({ onSaved }: { onSaved: (messag
       <strong>In-home training checklist</strong>
       <small style={{ display: "block" }}>
         Version {template.version}
-        {template.savedAt ? ` · saved ${template.savedAt.slice(0, 10)} by ${template.savedByName ?? "an admin"}` : " · Complyrer's built-in wording"}
+        {template.savedAt ? ` · saved ${agencyDay(template.savedAt)} by ${template.savedByName ?? "an admin"}` : " · Complyrer's built-in wording"}
         . Changes apply to newly assigned items; signed sheets keep their wording.
       </small>
       {error && <p className="form-error">{error}</p>}

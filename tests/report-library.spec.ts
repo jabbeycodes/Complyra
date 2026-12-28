@@ -75,7 +75,8 @@ test("report library search narrows the catalog", async ({ page }) => {
  * failed silently until a reload. Print ran the browser's print dialog
  * on the app's own tab through a hidden iframe (the dialog is modal to
  * that tab) and tore the iframe down on a 2-second timer under the
- * still-open dialog. Each test below runs print → download → download
+ * still-open dialog. When the new tab is refused, nothing prints and the
+ * card says so. Each test below runs print → download → download
  * again → navigate; the second download is the one that used to fail.
  */
 async function downloadTwiceThenNavigate(page: Page) {
@@ -110,19 +111,17 @@ test("T29: Print opens the PDF in its own tab and leaves the app working", async
   const popupPromise = page.waitForEvent("popup");
   await compliance.getByRole("button", { name: "Print" }).click();
   await popupPromise;
-  // (Headless Chromium has no PDF viewer, so the tab itself turns into a
-  // download there; the URL handed to the new tab is what is pinned.)
-  const tabs = await page.evaluate(() => (window as unknown as { printTabs: string[] }).printTabs);
-  expect(tabs).toHaveLength(1);
-  expect(tabs[0]).toMatch(/^blob:/);
   await expect(compliance.getByText("Opened for printing.")).toBeVisible();
+  // One tab, asked for in the click itself, before the report is made.
+  const tabs = await page.evaluate(() => (window as unknown as { printTabs: string[] }).printTabs);
+  expect(tabs).toEqual([""]);
   // Nothing is left on the app's tab for the print dialog to sit on.
   await expect(page.locator("iframe")).toHaveCount(0);
 
   await downloadTwiceThenNavigate(page);
 });
 
-test("T29: with pop-ups blocked, the print frame outlives the dialog and goes once the person is back", async ({ page }) => {
+test("with the print page blocked, Print says nothing was printed and the app keeps working", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "pdfViewerEnabled", { value: true, configurable: true });
     window.open = () => null;
@@ -132,15 +131,12 @@ test("T29: with pop-ups blocked, the print frame outlives the dialog and goes on
   const compliance = card(page, "Compliance report");
 
   await compliance.getByRole("button", { name: "Print" }).click();
-  await expect(compliance.getByText("Opened for printing.")).toBeVisible();
-  const frame = page.locator("iframe[aria-hidden='true']");
-  await expect(frame).toHaveCount(1);
-  // The old helper removed it 2s after load, under the open dialog.
-  await page.waitForTimeout(3_000);
-  await expect(frame).toHaveCount(1);
+  await expect(compliance.getByRole("alert")).toContainText("Nothing was printed. Your browser blocked the print page.");
+  await expect(compliance.getByText("Opened for printing.")).toHaveCount(0);
+  // The old fallback printed from a hidden frame here, which froze the app.
+  await expect(page.locator("iframe")).toHaveCount(0);
 
   await downloadTwiceThenNavigate(page);
-  await expect(frame).toHaveCount(0);
 });
 
 test("T29: a browser that only downloads PDFs gets a named download from Print, and the app keeps working", async ({ page }) => {

@@ -22,6 +22,7 @@
 import { computePatternWeeklyHours, STAFFING_DAY_LABELS, workWeekStart, type HrShift } from "./hr";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 import { centralTodayIso } from "./menuRecords";
+import { shiftHasEnded } from "./shiftSafeguards";
 
 export type OpenShiftKind = "temporary" | "permanent";
 export type OpenShiftAudience = "site" | "agency";
@@ -134,6 +135,68 @@ export function postedNotice(candidates: OpenShiftCandidate[] | null): string {
     : `Posted. ${able} ${able === 1 ? "person" : "people"} can take it or bid on it from Open Shifts.`;
 }
 
+/**
+ * What the empty "Available to you" list says. Scheduling can show uncovered
+ * hours, unfilled rows and this person's own postings; none of them are
+ * theirs to take, so the empty list says which it is.
+ */
+export function nothingAvailableText(input: {
+  /** Postings a rule keeps this person from taking, listed below with why. */
+  blocked: number;
+  /** This person's own postings still open, listed under "Your postings". */
+  ownOpen: number;
+  canPost: boolean;
+}): { title: string; text: string } {
+  const { blocked, ownOpen, canPost } = input;
+  const title = blocked + ownOpen > 0 ? "Nothing you can take right now" : "No open shifts right now";
+  const parts: string[] = [];
+  if (ownOpen > 0) {
+    parts.push(
+      `You posted ${ownOpen} ${ownOpen === 1 ? "shift that is" : "shifts that are"} still open. Staff who can take ${ownOpen === 1 ? "it see it" : "them see them"} here; you see who answered under Your postings.`,
+    );
+  }
+  if (blocked > 0) parts.push("The shifts below are open, with the reason you can't take each one.");
+  if (parts.length === 0) {
+    parts.push(
+      canPost
+        ? "Hours that read “Not covered” or “Open, not offered to staff” on Scheduling appear here only after someone offers them."
+        : "When a manager posts coverage you can take, it shows here and you get a notification.",
+    );
+  }
+  return { title, text: parts.join(" ") };
+}
+
+/**
+ * Whether dated hours can still be offered: until they start. Staff can claim
+ * a posting only until its start (`isOpenForResponses`, and the database's
+ * post_open_shift and respond_open_shift), so nothing later is worth offering.
+ */
+export function canStillOffer(startsAt: string, now = new Date()): boolean {
+  return Date.parse(startsAt) > now.getTime();
+}
+
+/** What a dated row with nobody on it is called, on the phone and the desktop board. */
+export function unfilledRowLabel(row: { startsAt: string; endsAt: string }, now = new Date()): string {
+  if (canStillOffer(row.startsAt, now)) return "Open, not offered to staff";
+  return shiftHasEnded(row.endsAt, now) ? "Ended with nobody assigned" : "Open, already started";
+}
+
+/** What offering hours to staff does, for the confirmation before it happens. */
+export function offerHoursQuestion(when: string, siteName: string): {
+  title: string; body: string; points: string[]; confirmLabel: string; cancelLabel: string;
+} {
+  return {
+    title: "Offer this shift to staff?",
+    body: `${siteName}, ${when}`,
+    points: [
+      "Staff with the signed in-home training for this house are notified and can take it from Open Shifts.",
+      "The first person to take it gets it. Anyone it would put into overtime sends a bid for a manager to approve.",
+    ],
+    confirmLabel: "Yes, offer it",
+    cancelLabel: "Not now",
+  };
+}
+
 /** The same blocker said about someone else, for the manager's list. */
 export function candidateReason(row: Pick<OpenShiftCandidate, "blocker" | "wouldBeOvertime">): string {
   if (!row.blocker) return row.wouldBeOvertime ? "Can bid: would be overtime, so you approve it" : "Can take it";
@@ -178,7 +241,7 @@ export function validateOpenShiftInput(input: OpenShiftInput, now = new Date()):
     if (!Number.isFinite(start) || !Number.isFinite(end)) {
       problems.push("Set the shift's start and end.");
     } else {
-      if (start <= now.getTime()) problems.push("Temporary shifts must start in the future.");
+      if (!canStillOffer(input.startsAt!, now)) problems.push("Temporary shifts must start in the future.");
       if (end <= start) problems.push("The shift must end after it starts.");
       if (end - start > 24 * 60 * 60 * 1000) problems.push("A shift can't be longer than 24 hours.");
     }
@@ -206,7 +269,7 @@ export function shiftHours(startsAt: string, endsAt: string): number {
 /** Open for responses right now (not filled, cancelled, or already started). */
 export function isOpenForResponses(shift: HrOpenShift, now = new Date()): boolean {
   if (shift.status !== "open") return false;
-  if (shift.kind === "temporary" && shift.startsAt) return Date.parse(shift.startsAt) > now.getTime();
+  if (shift.kind === "temporary" && shift.startsAt) return canStillOffer(shift.startsAt, now);
   return true;
 }
 

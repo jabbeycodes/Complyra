@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ComplyRerWordmark } from "../brand/ComplyrerBrand";
 import { CircleAlert, Clock, House, Mail, ShieldCheck } from "lucide-react";
+import { rememberedProviderCode, rememberProviderCode } from "./rememberedProvider";
 import PasswordField from "../components/PasswordField";
 import { useData } from "../data/DataProvider";
 import { DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "../data/seed";
@@ -12,6 +13,7 @@ import loginPanelWide from "../assets/login-panel-wide.webp";
 import { handleExternalLinkClick } from "../mobile/externalLink";
 import { loginFooterLinks } from "./loginLinks";
 import LoginSetupEntry from "./LoginSetupEntry";
+import { SESSION_ENDED_NOTICE, takeSessionEnded } from "./sessionEndedNotice";
 
 export default function LoginScreen({
   prefill,
@@ -19,13 +21,15 @@ export default function LoginScreen({
   prefill?: CreateAgencyResult | null;
 }) {
   const { signIn, api } = useData();
-  const [agencyCode, setAgencyCode] = useState(prefill?.agencyCode ?? "");
+  const [agencyCode, setAgencyCode] = useState(() => prefill?.agencyCode ?? rememberedProviderCode());
   const [username, setUsername] = useState(prefill?.username ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [requested, setRequested] = useState(false);
+  // Read once: the session ended on its own (not a deliberate sign-out).
+  const [sessionEnded] = useState(() => takeSessionEnded());
 
   return (
     <div className="login-shell login-signin">
@@ -68,6 +72,12 @@ export default function LoginScreen({
         </div>
         <div className="login-main">
           <h1>{recovering ? "Forgot password" : "Sign in"}</h1>
+          {sessionEnded && !recovering && (
+            <p className="inline-error login-error login-session-ended" role="status" data-testid="login-session-ended">
+              <Clock size={20} strokeWidth={2} aria-hidden="true" />
+              <span>{SESSION_ENDED_NOTICE}</span>
+            </p>
+          )}
           <form
             className="login-form"
             onSubmit={async (e) => {
@@ -80,6 +90,7 @@ export default function LoginScreen({
                   setRequested(true);
                 } else {
                   await signIn({ agencyCode, username, password });
+                  rememberProviderCode(agencyCode);
                 }
               } catch (err) {
                 setError((err as Error).message);
@@ -95,7 +106,7 @@ export default function LoginScreen({
                 autoComplete="organization"
                 value={agencyCode}
                 onChange={(e) => setAgencyCode(normalizeAgencyCode(e.target.value))}
-                placeholder="EVERGREEN-MO"
+                placeholder="Your agency’s code"
                 required
               />
             </label>

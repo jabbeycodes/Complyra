@@ -88,6 +88,16 @@ export default function SchedulingPage({ onNavigate, onOpenHubTab }: Props) {
           </span>
         </div>
       </div>
+      {onOpenHubTab && (
+        <div className="coverage-pick-list" role="group" aria-label="More scheduling">
+          <button type="button" className="button" onClick={() => onOpenHubTab("team-schedule")}>
+            Publish drafts and decide swaps
+          </button>
+          <button type="button" className="button" onClick={() => onOpenHubTab("open-shifts")}>
+            Open Shifts
+          </button>
+        </div>
+      )}
       <RightNowStrip focusSite={focusSite} sites={sites} onNavigate={onNavigate} onOpenHubTab={onOpenHubTab} />
       {focusedSite ? (
         <SiteCoverageBoard siteId={focusedSite?.id ?? null} />

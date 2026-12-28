@@ -34,6 +34,7 @@
  *    in summarizeTimecard; the exporter only escapes and formats.
  */
 
+import { agencyDay } from "./agencyDay";
 import { evidenceNames, looselyNames } from "./evidenceMatch";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 
@@ -58,8 +59,10 @@ export interface HrShift {
    * the shift. Cleared whenever the time, house or person changes.
    */
   acknowledgedAt?: string | null;
-  /** T585: the scheduler's written reason for an overlapping assignment. */
-  overlapReason?: string | null;
+  /** Why this shift was corrected after it ended. */
+  correctionReason?: string | null;
+  /** Why this person works it during their approved time off. */
+  timeOffReason?: string | null;
 }
 
 /**
@@ -123,6 +126,18 @@ export interface HrPunch {
   /** True when the app auto-closed this punch after the auto-clockout buffer. */
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
+  /*
+   * D71 GPS clock-in: how far from the house a phone / web punch was taken.
+   * The phone sends the fix with the punch, and the coordinates never come
+   * back: the database keeps them private, computes distanceM (to
+   * geofenceSiteId's pin) and stamps the location exception flags
+   * (outside_geofence / no_location / mock_location). Null on kiosk and
+   * manager punches.
+   */
+  accuracyM?: number | null;
+  distanceM?: number | null;
+  geofenceSiteId?: string | null;
+  locationMock?: boolean;
   /** Who recorded the punch (hr_punches.created_by, NOT NULL in the database). */
   createdBy?: string;
   /** Who last changed the punch after it was recorded, and when. */
@@ -155,6 +170,24 @@ export interface HrPayPeriod {
   reopenReason?: string | null;
   reopenedBy?: string | null;
   reopenedAt?: string | null;
+  /** T639: the day staff are paid for this period (optional). */
+  payDate?: string | null;
+}
+
+/**
+ * T638: a pay period was locked or exported past unfinished items: the
+ * reason, who, when, and the items it covered. Kept apart from the period,
+ * which every staff member can read, because the items name other people
+ * (hr_pay_period_close_overrides; payroll readers only).
+ */
+export interface HrPayPeriodCloseOverride {
+  id: string;
+  payPeriodId: string;
+  stage: "lock" | "export";
+  reason: string;
+  blockers: string[];
+  decidedBy: string | null;
+  decidedAt: string;
 }
 
 export interface HrTimecardApproval {
@@ -404,6 +437,8 @@ export interface CertEvidence {
   key: string;
   name: string;
   expiresOn: string;
+  /** The requirement HR approved this certificate for, whatever its name. */
+  requirementId?: string | null;
 } // from staff_certificates (user_id, cert_name, expires_on)
 
 export interface TrainingEvidence {
@@ -1139,7 +1174,8 @@ interface CandidateEvidence {
  * Collects the evidence candidates for one requirement, routed by kind:
  *  - certificate  -> staff certificate records (expiry = expiresOn)
  *  - training     -> training completions AND delegation training completions
- *                    (a delegation course satisfies a training requirement)
+ *                    (a delegation course satisfies a training requirement),
+ *                    and certificates HR approved for that requirement
  *  - document / acknowledgment -> document acknowledgments
  * dueEveryDays backfills a missing next-due date from the completion date
  * (completedOn + dueEveryDays); for document acks the completion is ackedAt.
@@ -1154,7 +1190,7 @@ function candidatesForRequirement(
   const key = requirement.key;
   if (requirement.kind === "certificate") {
     for (const cert of evidence.certs) {
-      if (!evidenceNames(key, cert.key) && !evidenceNames(key, cert.name)) continue;
+      if (cert.requirementId !== requirement.id && !evidenceNames(key, cert.key) && !evidenceNames(key, cert.name)) continue;
       const dueOn = Number.isNaN(parseTime(cert.expiresOn)) ? null : cert.expiresOn;
       out.push({ label: cert.name, dueOn, note: cert.name });
     }
@@ -1168,6 +1204,14 @@ function candidatesForRequirement(
       }
       if (dueOn !== null && Number.isNaN(parseTime(dueOn))) dueOn = null;
       out.push({ label: training.label, dueOn, note: training.label });
+    }
+    // A course certificate counts only when HR approved it for this very
+    // requirement; its name alone never does. In-home checklist lines and
+    // their signatures are separate records and are not touched by it.
+    for (const cert of evidence.certs) {
+      if (cert.requirementId !== requirement.id) continue;
+      const dueOn = Number.isNaN(parseTime(cert.expiresOn)) ? null : cert.expiresOn;
+      out.push({ label: cert.name, dueOn, note: cert.name });
     }
   } else {
     // "document" and "acknowledgment": satisfied by a document acknowledgment.
@@ -2536,6 +2580,18 @@ export function timeOffBalanceView(
   };
 }
 
+/**
+ * What the request form says when the hours pass what is available. Submit
+ * stays open: the store holds the balance of record and refuses the request.
+ */
+export function overBalanceWarning(
+  view: Pick<TimeOffBalanceView, "projectedHours"> | null,
+  leaveLabel: string,
+): string | null {
+  if (!view || view.projectedHours >= 0) return null;
+  return `This is more than your available ${leaveLabel} — submitting will be blocked unless a manager adjusts your balance first.`;
+}
+
 /** Only a pending request can be decided; decisions are final. */
 export function assertCanDecideTimeOff(request: Pick<HrTimeOffRequest, "status">): void {
   if (request.status !== "pending") {
@@ -2959,7 +3015,7 @@ export function detectPunchExceptions(
             segment.in.id,
             dateKeyOf(segment.in.punchedAt),
             "auto_clockout",
-            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute auto clock-out buffer.`,
+            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute limit. Add the clock-out on the timecard.`,
           );
         }
       }
@@ -3085,13 +3141,13 @@ export function scheduledVsActual(
 
   for (const shift of shifts) {
     if (shift.status !== "published") continue;
-    cell(dateKeyOf(shift.startsAt)).scheduled += Math.max(
+    cell(agencyDay(shift.startsAt)).scheduled += Math.max(
       0,
       Math.round((parseTime(shift.endsAt) - parseTime(shift.startsAt)) / MS_PER_MINUTE),
     );
   }
   for (const segment of pairPunches(punches)) {
-    cell(dateKeyOf(segment.clockIn)).actual += segment.minutes;
+    cell(agencyDay(segment.clockIn)).actual += segment.minutes;
   }
 
   return [...byDate.entries()]
