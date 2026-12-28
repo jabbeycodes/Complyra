@@ -2259,3 +2259,17 @@ test("EARLY: a full shift clocked 2 minutes early scores the schedule it worked"
   // 482 worked against 480 scheduled: over schedule (-8), no 8-hour variance (-15).
   assert.equal(scoreTimecard(punches, [shift()], punchRules(), KIOSK_NOW), 92);
 });
+
+test("EARLY: crossing the agency work-date boundary keeps matched schedule and actual together", () => {
+  // Chicago is on daylight time: 04:58Z is 23:58 the previous work day.
+  const night = shift({
+    startsAt: "2026-09-15T05:02:00Z",
+    endsAt: "2026-09-15T13:02:00Z",
+  });
+  const punches = [
+    punch({ kind: "in", punchedAt: "2026-09-15T04:58:00Z" }),
+    punch({ kind: "out", punchedAt: "2026-09-15T12:58:00Z" }),
+  ];
+  assert.deepEqual(kioskFlags(punches, [night]).flatMap((f) => f.flags), []);
+  assert.equal(scoreTimecard(punches, [night], punchRules(), KIOSK_NOW), 100);
+});
