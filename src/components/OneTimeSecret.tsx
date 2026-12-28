@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { Check, Copy, Eye, EyeOff } from "lucide-react";
+import { useRef, useState } from "react";
+import { AlertCircle, Check, Copy, Eye, EyeOff } from "lucide-react";
 import { Toggle } from "@ui-sdk/react/toggle";
-import OneTimeLink from "./OneTimeLink";
+import { selectText } from "./selectText";
 
 /**
  * OneTimeSecret — the ONLY way a credential is ever shown after creation.
@@ -24,36 +24,35 @@ export default function OneTimeSecret({
   value,
   onDone,
   hiddenLabel = "Password hidden",
-  kind = "secret",
 }: {
   value: string;
   onDone?: () => void;
   hiddenLabel?: string;
-  /** "link": once revealed, render the full value as a wrapping, clickable link. */
-  kind?: "secret" | "link";
 }) {
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const valueRef = useRef<HTMLElement>(null);
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(value);
+      setCopyFailed(false);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard unavailable (permissions/insecure context): the Show
-      // action still lets the creator read and hand over the value.
+      // Clipboard unavailable (permissions/insecure context): say so. A
+      // hidden value stays hidden; Show is still the creator's own choice.
+      selectText(valueRef.current);
+      setCopied(false);
+      setCopyFailed(true);
     }
   }
 
   return (
     <span className="onetime-secret">
       {revealed ? (
-        kind === "link" ? (
-          <OneTimeLink href={value} />
-        ) : (
-          <strong className="onetime-secret-value">{value}</strong>
-        )
+        <strong className="onetime-secret-value" ref={valueRef}>{value}</strong>
       ) : (
         <>
           <span className="onetime-secret-mask" aria-hidden="true">
@@ -87,6 +86,15 @@ export default function OneTimeSecret({
           <button type="button" className="text-button" onClick={onDone}>
             Done
           </button>
+        )}
+      </span>
+      <span role="status" className={copyFailed ? "onetime-copy-status" : "sr-only"}>
+        {copied && "Copied."}
+        {copyFailed && (
+          <>
+            <AlertCircle size={18} aria-hidden="true" /> This browser did not allow copying.{" "}
+            {revealed ? "Select the text above and copy it yourself." : "Choose Show, then copy it yourself."}
+          </>
         )}
       </span>
     </span>

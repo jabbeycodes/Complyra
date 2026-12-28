@@ -1,4 +1,11 @@
-import { expect, type Page } from "./fixtures";
+import { expect, type Locator, type Page } from "./fixtures";
+
+/** The activation link exactly as shown: whole, its code 64 characters long. */
+export async function shownActivationLink(dialog: Locator) {
+  const link = (await dialog.locator(".candidate-share-url").textContent()) ?? "";
+  expect(link).toMatch(/#\/employee-activate\/[0-9a-f]{64}$/);
+  return link;
+}
 
 export async function activateEmployee(page: Page, link: string, password: string) {
   await page.goto(link);
