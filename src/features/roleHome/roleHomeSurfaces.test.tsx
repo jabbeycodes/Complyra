@@ -154,6 +154,7 @@ function apiFixture(): ComplyraApi {
       criticalCount: 0,
       outCount: 0,
       allClear: false,
+      needsCount: [],
       alerts: [],
       summary: "",
     }),

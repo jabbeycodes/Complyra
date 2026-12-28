@@ -35,9 +35,31 @@ export type FieldMode = "required" | "optional" | "hidden";
 export type FieldSettings = Partial<Record<FieldKey, FieldMode>>;
 export type Answers = Partial<Record<FieldKey, string>>;
 
+/**
+ * The token of a candidate link (application packet or document request).
+ * Tolerates what mail and chat apps do to a pasted link: upper-cased hex and
+ * trailing punctuation or tracking text after the 64 characters. Anything
+ * shorter (a truncated copy) is not a token.
+ */
 export function candidateIntakeToken(hash: string) {
-  return /^#\/candidate-intake\/([0-9a-f]{64})$/.exec(hash)?.[1];
+  return /^#\/candidate-intake\/([0-9a-fA-F]{64})(?![0-9a-fA-F])/.exec(hash)?.[1].toLowerCase();
 }
+
+/**
+ * True for every candidate-link address, valid or not. A truncated or
+ * mangled link still belongs to the public candidate page, which explains
+ * the dead link, instead of falling through to the staff sign-in page.
+ */
+export function isCandidateIntakeHash(hash: string) {
+  return /^#\/candidate-intake(\/|$)/.test(hash);
+}
+
+/** What a whole link says when the server no longer opens it (it never says which of the three). */
+export const DEAD_LINK_MESSAGE = "This link has expired, was revoked, or has already been used.";
+/** What a cut-short link says; same words as the family activation page. */
+export const INCOMPLETE_LINK_MESSAGE = "This link is not complete. Part of it is missing, so it may have been cut off when it was copied.";
+export const DEAD_LINK_HELP = "Ask the agency that sent it for a new link.";
+export const INCOMPLETE_LINK_HELP = "Open the link from the original message again, or ask the agency that sent it for a new link.";
 
 export interface PublicIntake {
   agency: string;

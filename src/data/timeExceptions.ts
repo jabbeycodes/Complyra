@@ -48,11 +48,19 @@
  *   between the shift start and 60 minutes after its end; the latest start
  *   wins.
  *
- * Missing punch location (GPS) and geofence/IP restricted punches have no
- * source yet — ComplyRer does not capture punch location (GPS/photo
- * attestation is a separate queue candidate). The kind list is the extension
- * point when that capture exists.
+ * D71 GPS clock-in (20261224200000) adds three NON-CRITICAL location kinds,
+ * derived from the flags the database stamps on a phone / web punch
+ * (private.enforce_punch_geofence; mirror: src/data/geofence.ts):
+ *   - away_from_house  a clock-out taken outside the house's radius
+ *                      (exception_flags outside_geofence).
+ *   - no_location      a clock-in or clock-out taken with no usable location
+ *                      (no_location).
+ *   - mock_location    a punch whose phone reported a simulated location
+ *                      (mock_location) — flagged, never blocked.
+ * Keys are "<kind>:<punch id>". A clock-in outside the radius never becomes
+ * an exception: the database refuses it.
  */
+import { describeDistance, houseWords } from "./geofence";
 import { MAX_HR_SHIFT_MINUTES, MISSED_PUNCH_GRACE_MINUTES } from "./hr";
 import type { HrMissedPunchReport, HrPunch, HrShift } from "./hr";
 
@@ -71,7 +79,10 @@ export type TimeExceptionKind =
   | "early_out"
   | "over_schedule"
   | "offline_punch"
-  | "auto_clockout";
+  | "auto_clockout"
+  | "away_from_house"
+  | "no_location"
+  | "mock_location";
 
 export type TimeExceptionSeverity = "critical" | "non_critical";
 export type TimeExceptionStatus = "pending" | "acknowledged" | "resolved";
@@ -140,6 +151,24 @@ export const TIME_EXCEPTION_KINDS: Record<TimeExceptionKind, TimeExceptionKindIn
     severity: "non_critical",
     help: "The clock-out was filled in automatically. Check the time, then acknowledge it.",
   },
+  away_from_house: {
+    reasonCode: "AWAY",
+    label: "Clocked out away from the house",
+    severity: "non_critical",
+    help: "The phone was outside the house's GPS area at clock-out. Ask what happened, then acknowledge it with a note.",
+  },
+  no_location: {
+    reasonCode: "NO-LOCATION",
+    label: "No location shared",
+    severity: "non_critical",
+    help: "The phone was not sharing its location, or could not find it. Check that they were at the house, then acknowledge it with a note.",
+  },
+  mock_location: {
+    reasonCode: "MOCK-LOCATION",
+    label: "Simulated location",
+    severity: "non_critical",
+    help: "The phone reported a simulated (fake) location for this punch. Check with the employee, then acknowledge it with a note.",
+  },
 };
 
 export const CRITICAL_KINDS: readonly TimeExceptionKind[] = (
@@ -174,6 +203,9 @@ export interface DerivedTimeException {
   shiftEndsAt: string | null;
   workedMinutes: number | null;
   scheduledMinutes: number | null;
+  /** Location kinds only (D71): which punch, and how far from the house. */
+  punchKind?: HrPunch["kind"] | null;
+  distanceM?: number | null;
 }
 
 /** A stored acknowledgment (mirrors public.hr_time_exception_acks). */
@@ -391,6 +423,19 @@ export function deriveTimeExceptions(input: DeriveTimeExceptionsInput): DerivedT
       }
       if (p.autoClockout === true) {
         emit({ ...blank("auto_clockout", `auto_clockout:${p.id}`, staffId, p.siteId, date, p.punchedAt), punchId: p.id, punchAt: p.punchedAt });
+      }
+      // D71: location flags the database stamped on a phone / web punch.
+      const flags = p.exceptionFlags ?? [];
+      const locSite = p.siteId ?? p.geofenceSiteId ?? null;
+      const where = { punchKind: p.kind, distanceM: p.distanceM ?? null };
+      if (flags.includes("outside_geofence")) {
+        emit({ ...blank("away_from_house", `away_from_house:${p.id}`, staffId, locSite, date, p.punchedAt), punchId: p.id, punchAt: p.punchedAt, ...where });
+      }
+      if (flags.includes("no_location")) {
+        emit({ ...blank("no_location", `no_location:${p.id}`, staffId, locSite, date, p.punchedAt), punchId: p.id, punchAt: p.punchedAt, ...where });
+      }
+      if (flags.includes("mock_location")) {
+        emit({ ...blank("mock_location", `mock_location:${p.id}`, staffId, locSite, date, p.punchedAt), punchId: p.id, punchAt: p.punchedAt, ...where });
       }
       if (p.kind === "in") {
         if (open) {
@@ -690,7 +735,7 @@ function hours(minutes: number): string {
 }
 
 /** One plain sentence for a row, built from the structured facts. */
-export function describeTimeException(ex: Pick<TimeException, "kind" | "punchAt" | "shiftStartsAt" | "shiftEndsAt" | "workedMinutes" | "scheduledMinutes" | "report">): string {
+export function describeTimeException(ex: Pick<TimeException, "kind" | "punchAt" | "shiftStartsAt" | "shiftEndsAt" | "workedMinutes" | "scheduledMinutes" | "report" | "punchKind" | "distanceM" | "siteName">): string {
   switch (ex.kind) {
     case "missed_out":
       return ex.shiftEndsAt
@@ -710,6 +755,14 @@ export function describeTimeException(ex: Pick<TimeException, "kind" | "punchAt"
       return `Punch at ${clock(ex.punchAt)} was recorded while the device was offline.`;
     case "auto_clockout":
       return `The clock-out at ${clock(ex.punchAt)} was filled in by the system.`;
+    case "away_from_house":
+      return ex.distanceM == null
+        ? `Clocked out at ${clock(ex.punchAt)} away from the house.`
+        : `Clocked out at ${clock(ex.punchAt)}, about ${describeDistance(ex.distanceM)} from ${houseWords(ex.siteName)}.`;
+    case "no_location":
+      return `${ex.punchKind === "in" ? "Clocked in" : ex.punchKind === "out" ? "Clocked out" : "Punched"} at ${clock(ex.punchAt)}. The phone did not share a location.`;
+    case "mock_location":
+      return `Punch at ${clock(ex.punchAt)} came from a simulated location.`;
     case "reported_missed_punch": {
       const r = ex.report;
       const which = r?.claimedInAt ? `clock-in at ${clock(r.claimedInAt)}` : `clock-out at ${clock(r?.claimedOutAt ?? null)}`;

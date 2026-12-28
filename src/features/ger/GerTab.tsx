@@ -10,6 +10,7 @@ import {
   GER_EVENT_TYPES,
   GER_SEVERITIES,
   canEditGerReportBody,
+  canReadAllGerReports,
   deriveGerResolutionDisplay,
   formatGerDue,
   gerEventTime,
@@ -26,7 +27,6 @@ import {
   type GerSeverity,
 } from "../../data/ger";
 import {
-  ADMISSION_OWNER_SECTION,
   gerNoticeLines,
   gerOwnerText,
   gerSomeoneElseText,
@@ -36,10 +36,10 @@ import {
   type GerHandoffView,
 } from "../../data/ownership";
 import { everyStaff } from "../../data/staffDeactivation";
-import { routeHash } from "../../navigation/routes";
 import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
 import GerRowNotes from "./GerRowNotes";
 import FallPromptList from "./FallPromptList";
+import ReportChartLink from "./ReportChartLink";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
 import "../ownership/ownership.css";
 
@@ -173,6 +173,9 @@ export default function GerTab({
   const canCreate = session?.permissions["ger.create"] === true;
   const canReview = session?.permissions["ger.review"] === true;
   const canResolve = session?.permissions["ger.resolve"] === true;
+  // Reporter-only readers (DSPs) see just their own filed reports here;
+  // the API list already arrives scoped that way.
+  const reporterOnly = !canReadAllGerReports(session);
 
   const load = useCallback(async () => {
     try {
@@ -186,13 +189,14 @@ export default function GerTab({
     void load();
   }, [load]);
 
-  const nameOf = useCallback(
+  const personOf = useCallback(
     (id: string) =>
       // A discharged person's report is still worked until it is closed.
       [...individuals, ...(workspace?.individuals ?? []), ...(workspace?.dischargedIndividuals ?? [])]
-        .find((p) => p.id === id)?.name ?? "An Individual",
+        .find((p) => p.id === id),
     [individuals, workspace],
   );
+  const nameOf = useCallback((id: string) => personOf(id)?.name ?? "An Individual", [personOf]);
 
   const selected = useMemo(
     () => reports?.find((r) => r.id === selectedId) ?? null,
@@ -329,8 +333,9 @@ export default function GerTab({
           )}
         </div>
         <p className="muted">
-          Significant events for the people at this home — what happened, who was
-          told, and the follow-up until it is resolved.
+          {reporterOnly
+            ? "Significant events you have reported at this home — what happened, who was told, and the follow-up until it is resolved. Reports filed by other staff are reviewed by managers."
+            : "Significant events for the people at this home — what happened, who was told, and the follow-up until it is resolved."}
         </p>
         {error && (
           <p className="form-error" role="alert">
@@ -687,12 +692,7 @@ export default function GerTab({
                 </>
               )}
             </p>
-            <a
-              className="button"
-              href={routeHash({ page: "Individual chart", individualId: selected.individualId, anchor: ADMISSION_OWNER_SECTION })}
-            >
-              {`Open chart: ${nameOf(selected.individualId)}`}
-            </a>
+            <ReportChartLink className="button" person={personOf(selected.individualId)} roleKey={session.roleKey} />
           </div>
           <dl className="ger-fields">
             <dt>Severity</dt>

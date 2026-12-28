@@ -8,10 +8,11 @@
  * the UI workstream, the API workstream, and tests all share one contract.
  *
  * Design choices (documented here so callers don't have to guess):
- *  - Timestamps are ISO-8601 strings. Date bucketing uses the calendar date
- *    written in the timestamp by default ("local date parts"), because the
- *    API layer stores punch/shift times as agency wall-clock time. Callers
- *    that store UTC stamps can pass an IANA timeZone to convert instead.
+ *  - Timestamps are ISO-8601 strings. Date bucketing is on the AGENCY
+ *    calendar (agencyDay.ts): zone-qualified instants ("…Z", what the
+ *    stores write) are converted into the agency zone; zone-less wall-clock
+ *    text is read as written. Callers may pass an IANA timeZone to force a
+ *    specific zone.
  *  - A work segment is attributed to the calendar date its CLOCK-IN falls
  *    on (night-shift rule): a 22:00–06:00 shift counts toward the day it
  *    started, so daily totals never split one shift across two days.
@@ -34,6 +35,7 @@
  *    in summarizeTimecard; the exporter only escapes and formats.
  */
 
+import { agencyClockHHMM } from "./agencyTime";
 import { agencyDay } from "./agencyDay";
 import { evidenceNames, looselyNames } from "./evidenceMatch";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
@@ -126,6 +128,18 @@ export interface HrPunch {
   /** True when the app auto-closed this punch after the auto-clockout buffer. */
   autoClockout?: boolean | null;
   exceptionFlags?: string[];
+  /*
+   * D71 GPS clock-in: how far from the house a phone / web punch was taken.
+   * The phone sends the fix with the punch, and the coordinates never come
+   * back: the database keeps them private, computes distanceM (to
+   * geofenceSiteId's pin) and stamps the location exception flags
+   * (outside_geofence / no_location / mock_location). Null on kiosk and
+   * manager punches.
+   */
+  accuracyM?: number | null;
+  distanceM?: number | null;
+  geofenceSiteId?: string | null;
+  locationMock?: boolean;
   /** Who recorded the punch (hr_punches.created_by, NOT NULL in the database). */
   createdBy?: string;
   /** Who last changed the punch after it was recorded, and when. */
@@ -158,6 +172,24 @@ export interface HrPayPeriod {
   reopenReason?: string | null;
   reopenedBy?: string | null;
   reopenedAt?: string | null;
+  /** T639: the day staff are paid for this period (optional). */
+  payDate?: string | null;
+}
+
+/**
+ * T638: a pay period was locked or exported past unfinished items: the
+ * reason, who, when, and the items it covered. Kept apart from the period,
+ * which every staff member can read, because the items name other people
+ * (hr_pay_period_close_overrides; payroll readers only).
+ */
+export interface HrPayPeriodCloseOverride {
+  id: string;
+  payPeriodId: string;
+  stage: "lock" | "export";
+  reason: string;
+  blockers: string[];
+  decidedBy: string | null;
+  decidedAt: string;
 }
 
 export interface HrTimecardApproval {
@@ -505,15 +537,18 @@ function addDaysIso(iso: string, days: number): string {
 }
 
 /**
- * Calendar-date key ("YYYY-MM-DD") for a timestamp.
- * Default (no timeZone): uses the date parts written in the ISO string —
- * the API stores punch/shift times as agency wall-clock time, so no
- * conversion is needed or wanted. With timeZone (IANA name): converts the
- * instant into that zone first — use this when timestamps are stored as UTC
- * ("Z") instants rather than wall-clock strings.
+ * Calendar-date key ("YYYY-MM-DD") for a timestamp, on the AGENCY calendar.
+ * Default (no timeZone): agencyDay — a zone-qualified instant ("…Z" /
+ * "…+00:00", which is what both stores actually write) is converted into the
+ * agency zone; zone-less wall-clock text is read as written. The old default
+ * sliced the UTC date off every instant, so an evening punch (after 6 PM
+ * Central the UTC date has rolled over) landed on the NEXT day in Hours by
+ * day / exceptions / missed-punch checks while the timecard (which passed
+ * the zone) put it on the right day (T1). With timeZone (IANA name): always
+ * converts the instant into that zone.
  */
 export function dateKeyOf(iso: string, timeZone?: string): string {
-  if (!timeZone) return iso.slice(0, 10);
+  if (!timeZone) return agencyDay(iso);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -1016,8 +1051,9 @@ function findPublishedShiftForPunch(
   return best;
 }
 
+/** "HH:MM" on the agency clock — never the UTC hour of a stored instant. */
 function fmtTime(iso: string): string {
-  return iso.slice(11, 16);
+  return agencyClockHHMM(iso);
 }
 
 /**
@@ -2985,7 +3021,7 @@ export function detectPunchExceptions(
             segment.in.id,
             dateKeyOf(segment.in.punchedAt),
             "auto_clockout",
-            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute auto clock-out buffer.`,
+            `Still clocked in past the ${fmtTime(shift.endsAt)} shift end plus the ${rules.autoClockoutBufferMinutes}-minute limit. Add the clock-out on the timecard.`,
           );
         }
       }

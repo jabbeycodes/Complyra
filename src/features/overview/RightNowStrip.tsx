@@ -37,6 +37,7 @@
  * guessed verdict. Clearance reads are best-effort: a DSP is flagged
  * not-cleared only on a positive read, never on a failed one.
  */
+import { agencyDaysRange } from "../../data/agencyTime";
 import { useEffect, useMemo, useState } from "react";
 import {
   CalendarOff,
@@ -167,8 +168,8 @@ export default function RightNowStrip({ focusSite, sites, onNavigate, onOpenHubT
         canPostAgencyWide: hasPermission(session, "hub.manage_staffing"),
       });
       const today = chicagoToday();
-      const dayStart = `${today}T00:00:00`;
-      const dayEnd = `${today}T23:59:59`;
+      const { from: dayStart, to: dayEnd } = agencyDaysRange(today);
+      const around = agencyDaysRange(addIsoDays(today, -1), addIsoDays(today, 1));
       const empty = <T,>(v: T) => () => v;
       const [openPunches, shiftsToday, timeOff, corrections, missedReports, openShifts] =
         await Promise.all([
@@ -208,11 +209,7 @@ export default function RightNowStrip({ focusSite, sites, onNavigate, onOpenHubT
       const tonightShifts = (
         await Promise.all(
           scopedSiteIds.map((id) =>
-            store.listShifts(
-              `${addIsoDays(today, -1)}T00:00:00`,
-              `${addIsoDays(today, 1)}T23:59:59`,
-              id,
-            ),
+            store.listShifts(around.from, around.to, id),
           ),
         )
       ).flat();

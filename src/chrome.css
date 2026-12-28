@@ -380,11 +380,10 @@
   outline: 3px solid var(--color-accent);
   outline-offset: -3px;
 }
-/* The mobile shell header: a frosted band once content scrolls under it. */
+/* The mobile shell header: solid Paper, nothing shows through as Home
+   scrolls under it (founder ruling, 2026-12-23). */
 .msh-header {
-  background: var(--glass-paper);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  background: var(--color-paper);
   box-shadow: 0 1px 0 var(--glass-hairline);
 }
 
@@ -398,12 +397,6 @@
   backdrop-filter: blur(6px) saturate(1.2);
 }
 .msh-sheet {
-  /* Keyboard focus and the drawer's initial focus scroll a row clear of
-   * the sticky title instead of tucking it underneath. */
-  scroll-padding-top: 76px;
-  /* A sticky title stops at the padding, and rows showed above it, so the
-   * sheet's top padding is the title's (as the foot does below). */
-  padding-top: 0;
   border-radius: 28px 28px 0 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.7),
@@ -411,39 +404,50 @@
     0 -18px 48px -12px rgba(36, 30, 24, 0.35);
 }
 .msh-sheet-title {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin: 0 -16px 12px;
+  flex: none;
+  /* Above the body, so its line shows where the rows go under. */
+  position: relative;
+  z-index: 1;
+  margin: 0;
   padding: 26px 16px 12px;
-  /* Solid: names read through the glass, behind the title's own words. The
-   * line is where the rows go under. */
-  background: var(--sand);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.7),
     0 1px 0 var(--color-line);
+  background: var(--sand);
   border-radius: 28px 28px 0 0;
   font-family: var(--font-display);
   font-size: 20px;
 }
-/* Sign out, pinned under the More list (T778). The sheet's bottom padding
- * moves in here: a sticky foot stops at the padding, and rows showed below
- * it. Keyboard focus stops above. */
+/* Sign out, under the More list (T778). Its own tone, line and shade: on the
+ * list's paper its card read as one more row lying over the others. */
 .msh-sheet-foot {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  margin: 12px -16px 0;
+  flex: none;
+  position: relative;
+  z-index: 1;
   padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
-  background: var(--color-paper);
-  border-top: 1px solid var(--color-line);
+  background: var(--color-paper-2);
+  border-top: 1px solid var(--color-rule);
+  box-shadow: 0 -10px 18px -12px rgba(36, 30, 24, 0.35);
 }
-.msh-sheet:has(.msh-sheet-foot) {
-  padding-bottom: 0;
-  scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+.msh-sheet:has(> .msh-sheet-foot) .msh-sheet-body {
+  padding-bottom: 14px;
 }
-/* Title with a visible Close (the More sheet). It sticks with the title, so
- * the way out stays on screen however long the list is. */
+/* A computer's scrollbar is a white strip that reads as outside the panel it
+ * belongs to. In the phone's panels the track is clear, so the panel's own
+ * paper shows behind the thumb. A phone draws its own over the content. */
+.msh-sheet-body,
+.sidebar.mobile-open {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-clay) transparent;
+}
+@media (prefers-contrast: more) {
+  .msh-sheet-body,
+  .sidebar.mobile-open {
+    scrollbar-color: var(--color-ink) transparent;
+  }
+}
+/* Title with a visible Close (the More sheet). It stays with the title, so
+ * the way out is on screen however long the list is. */
 .msh-sheet-head {
   display: flex;
   align-items: center;
@@ -766,16 +770,23 @@
  *     line at 390px, and every item stays a 48px+ target.
  * ---------------------------------------------------------------- */
 .msh-bottomnav[data-count="5"] {
-  padding-inline: 6px;
+  /* "Dashboard" is wider than an equal fifth of a small phone: the pill cut
+   * through its name, and through it when a tab beside it was open. Its tab,
+   * always the second, takes this much more than the others. */
+  --nav-second-extra: 20px;
+  padding-inline: 5px;
 }
 .msh-bottomnav[data-count="5"] .msh-nav-bead {
-  --slot: calc((100% - 12px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
-  left: calc(6px + var(--nav-index) * (var(--slot) + 2px));
-  right: calc(6px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
+  --slot: calc((100% - 10px - 2px * (var(--nav-count) - 1) - var(--nav-second-extra)) / var(--nav-count));
+  left: calc(5px + var(--nav-index) * (var(--slot) + 2px) + clamp(0, var(--nav-index) - 1, 1) * var(--nav-second-extra));
+  right: calc(5px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px) + clamp(0, 1 - var(--nav-index), 1) * var(--nav-second-extra));
 }
 .msh-bottomnav[data-count="5"] .msh-nav-item {
   min-width: 0;
   padding-inline: 0;
+}
+.msh-bottomnav[data-count="5"] .msh-nav-item:nth-of-type(2) {
+  flex-basis: var(--nav-second-extra);
 }
 .msh-bottomnav[data-count="5"] .msh-nav-label {
   font-size: 13px;

@@ -11,7 +11,10 @@ import "./chartRefresh.css";
 import { formatPillCount } from "./mobile/medcount";
 import {
   boardSupplyText,
+  countEntryExpected,
   countEntryPrefill,
+  countUnknownNote,
+  staleCountNote,
   lastRecordedCount,
   medOnHand,
   medSupplyClaim,
@@ -151,6 +154,7 @@ import IspConfigSection from "./isp/IspConfigSection";
 import ShiftNoteSection from "./isp/ShiftNoteSection";
 import IspDataEntry from "./isp/IspDataEntry";
 import { useIspData } from "./isp/useIspData";
+import { useRecordChartView } from "./useRecordChartView";
 import {
   canConfigureIspData,
   canConfigureIspTasks,
@@ -210,6 +214,8 @@ export default function IndividualChart({
     workspace?.planStacks.find((item) => item.individualId === individualId) ??
     workspace?.dischargedPlanStacks?.find((item) => item.individualId === individualId);
   const person = workspace?.individuals.find((item) => item.id === individualId) ?? dischargedPerson;
+  // HIPAA audit controls: the server keeps a record of who opened this chart.
+  useRecordChartView(api, individualId, Boolean(session && stack && person));
   const [error, setError] = useState("");
   const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).
@@ -1145,7 +1151,7 @@ export default function IndividualChart({
                   // Wave 4C: THE on-hand figure (medOnHand) — headline,
                   // days left and the count-entry prefill all read it.
                   const onHand =
-                    view && display.kind === "counted"
+                    view && display.kind !== "loading" && display.kind !== "unavailable"
                       ? medOnHand(
                           view,
                           medMarksLoad === "ready" ? medMarks : null,
@@ -1220,6 +1226,11 @@ export default function IndividualChart({
                     forecast and the MAR lead with); the last manual
                     count sits beneath it, always labeled — never a
                     bare number a reader could take for the headline. */}
+                {view?.countUnknown && display.kind === "unknown" && (
+                  <p className="supply-uncharted-note" role="note">
+                    {countUnknownNote(view.countUnknown)}
+                  </p>
+                )}
                 {recorded && (
                   <p className="stack-help" style={{ marginTop: 2 }}>
                     {recordedCountLabel(recorded)}
@@ -1228,13 +1239,14 @@ export default function IndividualChart({
                 {view && onHand?.kind === "counted" && (() => {
                   // T549: same note the forecast card shows when doses
                   // since the count were never charted.
-                  const note = unchartedDosesNote(
-                    unchartedDosesSinceCount(
-                      view,
-                      medMarksLoad === "ready" ? medMarks : null,
-                      todayIso(),
-                    ),
+                  const uncharted = unchartedDosesSinceCount(
+                    view,
+                    medMarksLoad === "ready" ? medMarks : null,
+                    todayIso(),
                   );
+                  const note = onHand.stale
+                    ? staleCountNote(uncharted)
+                    : unchartedDosesNote(uncharted);
                   return note ? (
                     <p className="supply-uncharted-note" role="note">
                       {note}
@@ -1257,7 +1269,13 @@ export default function IndividualChart({
                     defaultRemaining={prefill}
                     defaultPerDay={med.pillsPerDay}
                     scheduled={med.kind === "scheduled"}
-                    expectedPills={prefill}
+                    expectedPills={onHand ? countEntryExpected(onHand) : null}
+                    onMarkUnknown={
+                      view?.countUnknown
+                        ? undefined
+                        : (reason) =>
+                            run(() => api.markMedCountUnknown({ medicationId: med.id, reason }))
+                    }
                     onSave={(remainingPills, pillsPerDay, varianceReason) =>
                       run(() =>
                         api.recordMedDelivery({

@@ -104,7 +104,7 @@ export default function ConsentsWorkspace() {
               : 'Try another home or clear the search.'}</p>
             {filter === 'action' && inScope.length > 0 && <button className="button" onClick={() => setFilter('all')}>Show everyone</button>}
           </div>
-        : <div className="cw-table-wrap"><table className="cw-table">
+        : <div className="cw-table-wrap table-scroll"><table className="cw-table" data-stack="">
             <caption className="sr-only">Rights and consent coverage by Individual</caption>
             <thead><tr>
               <th scope="col">Individual</th>
@@ -175,7 +175,7 @@ function groupProblems(problems: CoverageRow['problems']) {
 function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow; site: string; seesPackets: boolean; onOpen: () => void }) {
     const problems = row.problems.filter(p => p.badge.status !== 'pending');
     return <tr className="cw-row" onClick={onOpen}>
-      <th scope="row" data-label="Individual">
+      <th scope="row">
         <button className="cw-name" onClick={e => { e.stopPropagation(); onOpen(); }}>{plainText(row.name)}</button>
         {site && <span className="cw-site">{site}</span>}
       </th>

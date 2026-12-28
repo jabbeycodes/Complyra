@@ -2683,6 +2683,10 @@ td > svg {
 .timeline-panel {
   padding: 10px 24px;
 }
+.activity-tabs > button {
+  min-height: 48px;
+  font-size: 15px;
+}
 /* Activity log search (#437 remainder / T136). */
 .activity-search {
   display: grid;
@@ -5426,6 +5430,11 @@ th {
   background: var(--color-status-missing-bg);
   border-radius: var(--radius-card);
 }
+/* The session ended on its own: information, not an error. */
+.login-split .login-session-ended {
+  color: var(--color-ink);
+  background: var(--color-status-due-bg);
+}
 .login-split .login-error > svg,
 .login-split .login-status > svg {
   flex-shrink: 0;
@@ -5893,10 +5902,13 @@ th {
   gap: 10px 14px;
   margin-bottom: 12px;
 }
+/* One column that may shrink (here, .monthly-form and the overview editors): an
+   automatic one grows to a select's longest option and runs off a phone. */
 .cover-grid label,
 .add-protocol label,
 .obligation-list > label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -6019,6 +6031,10 @@ th {
 .form-error {
   color: var(--color-h-8a5340);
   font-weight: 600;
+}
+/* "Count is unknown" sits apart from the count form's own save button. */
+.count-unknown {
+  margin-top: 16px;
 }
 .supply-uncharted-note {
   /* T549: an on-hand figure that has not moved because doses were never
@@ -6438,6 +6454,14 @@ th {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+/* A form opened from a medication order's row of buttons takes a row of its
+   own; beside a button it stretched the button to its height. The column sizes
+   to the fields, so they stay as wide as they were (compare .message-rename).
+   Only there: the other upload forms fill their card. */
+.med-card > .chart-actions > .renewal-upload {
+  flex: 1 1 100%;
+  grid-template-columns: fit-content(100%);
 }
 /* Issue #75 alone-time editor + #76 MAR check-off cards. */
 .alone-time-card,
@@ -6986,6 +7010,7 @@ th {
   border-radius: 10px;
   padding: 14px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   background: var(--sand);
   margin-top: 10px;
@@ -6997,6 +7022,7 @@ th {
 }
 .overview-form-grid label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   font-weight: 500;
@@ -7030,6 +7056,7 @@ th {
    the ISP plan editor's narrative textareas used to stop at ~2/3 width. */
 .overview-editor > label:not(.overview-diagnosis-label) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   font-weight: 500;
@@ -7188,6 +7215,7 @@ th {
 .monthly-form label,
 .safety-line label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -7393,6 +7421,13 @@ main,
 }
 body.nav-open {
   overflow: clip;
+}
+/* The page scrolls on html, so the rule above did not hold it still: it moved
+   behind the open drawer, with its own scrollbar beside the drawer's. No
+   scrollbar-gutter here: the strip it keeps is not the backdrop's, so a tap
+   there would not close the drawer. */
+html:has(> body.nav-open) {
+  overflow: hidden;
 }
 @media (max-width: 720px) {
   html {
@@ -8080,6 +8115,25 @@ body.nav-open {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  max-width: 100%;
+}
+/* A reset link ends in a 64-character code with nowhere to break, so it ran
+   past the dialog's edge and was cut off. Wrap it; what is seen is what works. */
+.onetime-secret-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+.onetime-copy-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+.onetime-copy-status svg {
+  flex: none;
+  margin-top: 2px;
 }
 .onetime-secret-mask {
   letter-spacing: 2px;
@@ -8094,6 +8148,8 @@ body.nav-open {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
 }
 
 /* ---------- Interactive demo ---------- */
@@ -8998,7 +9054,10 @@ button.qa-row:hover {
   border-radius: 10px;
   padding: 10px 12px 12px;
   margin: 0;
+  /* A fieldset is otherwise never narrower than its widest field. */
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .isp-score-field legend {
@@ -9041,6 +9100,7 @@ button.qa-row:hover {
 }
 .isp-comment-label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 /* Note cards. */
@@ -9217,7 +9277,8 @@ button.qa-row:hover {
   color: var(--color-h-5f5145);
   line-height: 1.3;
 }
-.badge > span {
+/* The status dot is an empty span; a mark or words in a span keep their size. */
+.badge > span:empty {
   width: 4px;
   height: 4px;
   border-radius: 100%;
@@ -10189,7 +10250,8 @@ html:has(.app-shell.mobile-context) {
 .intake-chip {
   font-size: 0.85rem;
   padding: 3px 10px;
-  border-radius: 999px;
+  /* Still a pill on one line; a wrapped line keeps clear of the corners. */
+  border-radius: 16px;
   border: 1px solid var(--color-line);
 }
 .intake-chip.action {

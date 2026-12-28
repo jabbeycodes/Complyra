@@ -81,6 +81,7 @@ import { canSeeMeds } from "../../data/chart";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
+import MobileTrackingHero from "./MobileTrackingHero";
 import MobileComplianceBand from "./MobileComplianceBand";
 import type { MobileNav } from "./types";
 import MobileMar from "./MobileMar";
@@ -105,6 +106,7 @@ import { createHrStore } from "../../data/hrStore";
 import MobileReports from "./MobileReports";
 import MobileQaReview from "./MobileQaReview";
 import MobileIsp from "./MobileIsp";
+import { keepOpenRecord } from "./openRecord";
 import MobilePeopleList from "./MobilePeopleList";
 import MobileDischargedList from "./MobileDischargedList";
 import FirstStepsCard from "../firstSteps/FirstStepsCard";
@@ -634,6 +636,8 @@ export default function MobileShell({
     [session.agencyId, session.userId],
   );
   const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
+  // D71: does the next punch need a location (every house pinned + locked)?
+  const clockLocationCheck = useCallback(() => api.clockLocationRequirement(), [api]);
 
   // Houses the Scheduling board may show this viewer — the desktop
   // page's own scoping (an HM's houses; PM/admin every house).
@@ -686,6 +690,9 @@ export default function MobileShell({
   const openTile = (id: MobileTileId) => {
     switch (id) {
       case "ispData":
+        // Tapped while already there, it starts over: not at the open note.
+        // From another screen, that screen's open note stays for Back.
+        if (view === "isp") keepOpenRecord("openShiftNote", null);
         setIspPersonId(null);
         setIspKey((value) => value + 1);
         setView("isp");
@@ -950,6 +957,12 @@ export default function MobileShell({
               </p>
             </section>
 
+            {/* The hero: the home's day leads, above every alert and card
+                (founder ruling, 2026-12-23). */}
+            {scopedSite && (
+              <MobileTrackingHero tracking={tracking} onOpenCategory={openCategory} />
+            )}
+
             {/* T645: a new agency's first steps, until each is done. */}
             <FirstStepsCard
               onOpen={(page) =>
@@ -1025,7 +1038,6 @@ export default function MobileShell({
                 tracking={tracking}
                 queueItems={homeQueueItems}
                 homeName={scopedSite.name}
-                onOpenCategory={openCategory}
                 onOpenTasks={() => setView("tasks")}
                 onOpenMedications={() => setView("health")}
                 onOpenQueueItem={openQueueItem}
@@ -1393,6 +1405,7 @@ export default function MobileShell({
             session={session}
             sites={workspace.sites}
             phoneClockAllowed={phoneClockCheck}
+            clockLocation={clockLocationCheck}
           />
         )}
 
@@ -1703,7 +1716,25 @@ export function MoreSheet({
     action();
   };
   return (
-    <MobileSheet title="More" backdropLabel="Close more menu" closeButton onClose={onClose}>
+    <MobileSheet
+      title="More"
+      backdropLabel="Close more menu"
+      closeButton
+      onClose={onClose}
+      /* T653: signing out was only behind the initials button.
+         T778: and then a full scroll below the fold; it stays on screen. */
+      foot={
+        <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
+          <span className="msh-tile-icon" aria-hidden="true">
+            <LogOut size={22} />
+          </span>
+          <span className="msh-row-main">
+            <strong>Sign out</strong>
+            <small>Signed in as {userName}</small>
+          </span>
+        </button>
+      }
+    >
       <div className="msh-list">
         {tiles.map((tile) => {
           const Icon = TILE_ICONS[tile.id];
@@ -1771,19 +1802,6 @@ export function MoreSheet({
           </span>
           <span className="msh-chevron" aria-hidden="true">
             ›
-          </span>
-        </button>
-      </div>
-      {/* T653: signing out was only behind the initials button.
-          T778: and then a full scroll below the fold; it stays on screen. */}
-      <div className="msh-sheet-foot">
-        <button type="button" className="msh-row" onClick={closeThen(onSignOut)}>
-          <span className="msh-tile-icon" aria-hidden="true">
-            <LogOut size={22} />
-          </span>
-          <span className="msh-row-main">
-            <strong>Sign out</strong>
-            <small>Signed in as {userName}</small>
           </span>
         </button>
       </div>

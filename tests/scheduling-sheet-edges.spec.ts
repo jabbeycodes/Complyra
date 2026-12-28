@@ -100,7 +100,8 @@ async function expectShadeAcrossHighlight(page: Page, list: Locator, edge: "top"
 /** The title is what is painted at every height from the sheet's top edge to the title's foot. */
 async function expectNothingAboveTitle(sheet: Locator) {
   const seen = await sheet.evaluate(async (el) => {
-    el.scrollTo({ top: (el.scrollHeight - el.clientHeight) / 2, behavior: "instant" });
+    const body = el.querySelector(".msh-sheet-body")!;
+    body.scrollTo({ top: (body.scrollHeight - body.clientHeight) / 2, behavior: "instant" });
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     const title = el.querySelector(".msh-sheet-title")!;
     const top = el.getBoundingClientRect().top;
@@ -109,7 +110,7 @@ async function expectNothingAboveTitle(sheet: Locator) {
       const hit = document.elementFromPoint(innerWidth / 2, y);
       if (!hit || !title.contains(hit)) strays.push(`${Math.round(y - top)}px: ${hit?.className ?? "nothing"}`);
     }
-    return { scrolled: el.scrollTop, strays, paint: getComputedStyle(title).backgroundColor };
+    return { scrolled: body.scrollTop, strays, paint: getComputedStyle(title).backgroundColor };
   });
   expect(seen.scrolled, "the sheet scrolls").toBeGreaterThan(20);
   expect(seen.strays).toEqual([]);
@@ -197,7 +198,8 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844]] as const) {
     await page.getByRole("button", { name: "Add shift" }).click();
     const form = page.locator(".hub-inline-form");
     const list = page.getByRole("listbox");
-    await form.getByLabel("Site").click();
+    // By role: the closed list, mounted once the mouse is over the field, is also named "All sites".
+    await form.getByRole("combobox", { name: "Site", exact: true }).click();
     await expect(list).toBeVisible();
     expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight), "all the homes fit").toBeLessThanOrEqual(0);
     for (const edge of ["top", "bottom"] as const) expect(await shadeAt(page, list, edge), edge).toBeGreaterThan(PLAIN);

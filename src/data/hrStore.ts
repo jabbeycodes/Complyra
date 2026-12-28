@@ -30,10 +30,12 @@ import {
   type LeaveCarryoverRun,
 } from "./leaveCarryover";
 import { plainHubReads } from "./plainReads";
+import { plainText } from "./plainText";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
+import { evaluatePunchGeofence, hasUsableFix, type PunchLocationInput } from "./geofence";
 import { scheduledStartIso } from "./lateness";
-import { centralTodayIso } from "./menuRecords";
-import { zonedWallTimeMs } from "./dueItems";
+import { addDaysIso, centralTodayIso } from "./menuRecords";
+import { agencyDaysRange } from "./agencyTime";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
 import {
   ShiftOverlapError,
@@ -96,6 +98,7 @@ import type {
   HrMissedPunchReport,
   HrOvertimeRules,
   HrPayPeriod,
+  HrPayPeriodCloseOverride,
   HrPunch,
   HrPunchCorrection,
   HrPunchRules,
@@ -195,6 +198,18 @@ import {
   TIMECARD_NOTHING_TO_SUBMIT,
   type HrTimecardDoubleApproval,
 } from "./payrollIntegrity";
+import {
+  PAY_PERIOD_CHANGED_WHILE_LOOKING,
+  PAY_PERIOD_NOT_STARTED_LOCK,
+  closeRefusalMessage,
+  payDateProblem,
+  payPeriodCloseBlockers,
+  type PayPeriodCloseInput,
+  type PayrollBlocker,
+  type PayrollBlockerCode,
+  type PayrollCloseStage,
+  type PayrollLabels,
+} from "./payrollCloseCheck";
 import { summarizePayPeriod } from "./payPeriod";
 import { notifyReadinessChanged } from "./readinessSignal";
 import {
@@ -223,11 +238,20 @@ import {
  * "today" in the product.
  */
 export function punchDayRange(d: Date = new Date()): { from: string; to: string } {
+  return agencyDaysRange(centralTodayIso(d));
+}
+
+/**
+ * The window "Who's here now" scans for open sessions: the start of
+ * YESTERDAY's agency day through the end of today's, as real UTC instants.
+ * An overnight shift that clocked in at 10 PM is still here at 2 AM; the
+ * old zone-less `${today}T00:00:00` text was read in UTC by the hosted store
+ * (and compared as text by the local one), so evening sessions were judged
+ * against the wrong day (T1).
+ */
+export function openPunchWindow(d: Date = new Date()): { from: string; to: string } {
   const today = centralTodayIso(d);
-  return {
-    from: new Date(zonedWallTimeMs(today, 0, "America/Chicago")).toISOString(),
-    to: new Date(zonedWallTimeMs(today, 24 * 60, "America/Chicago") - 1).toISOString(),
-  };
+  return agencyDaysRange(addDaysIso(today, -1), today);
 }
 
 /**
@@ -599,8 +623,13 @@ export interface HrStore {
   shiftSiteNames?(siteIds: string[]): Promise<Map<string, string>>;
   /* Time clock */
   listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]>;
-  clockIn(note?: string): Promise<HrPunch>;
-  clockOut(note?: string): Promise<HrPunch>;
+  /**
+   * D71: location is the fix read at the punch moment (preparePunchLocation).
+   * The hosted database decides with it (private.enforce_punch_geofence);
+   * the local store mirrors that decision against location.houses.
+   */
+  clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch>;
+  clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch>;
   /* Punch corrections */
   listPunchCorrections(scope: { staffId?: string }): Promise<HrPunchCorrection[]>;
   requestPunchCorrection(
@@ -630,9 +659,31 @@ export interface HrStore {
   ): Promise<HrPunchCorrection>;
   /* Pay periods + timecard approvals */
   listPayPeriods(): Promise<HrPayPeriod[]>;
-  createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod>;
-  lockPayPeriod(id: string): Promise<HrPayPeriod>;
-  markPayPeriodExported(id: string): Promise<HrPayPeriod>;
+  /** T639: an optional pay date (on or after the period's last day, within 31 days). */
+  createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod>;
+  /**
+   * T638: lock / export are refused while the period has unfinished items
+   * (checkPayPeriodClose) unless `close.overrideReason` says why; the reason
+   * and the items are stored and logged.
+   */
+  lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod>;
+  markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod>;
+  /**
+   * T638: what is still unfinished before a lock or export, in plain words
+   * (public.pay_period_close_check). `labels` names people and houses for
+   * the local store; the hosted store reads names server-side.
+   */
+  checkPayPeriodClose?(
+    periodId: string,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): Promise<PayrollBlocker[]>;
+  /**
+   * T638: the reasons behind each period's current lock or export, when it
+   * went ahead past unfinished items. Empty for someone who may not lock,
+   * export or approve payroll.
+   */
+  listPayPeriodCloseOverrides?(): Promise<HrPayPeriodCloseOverride[]>;
   /**
    * D64 / T443: reopen a locked or exported period. The reason is required
    * (the database refuses a reopen without one) and is written to the
@@ -1176,7 +1227,38 @@ function mapPunch(r: Record<string, unknown>): HrPunch {
     createdBy: r.created_by == null ? undefined : String(r.created_by),
     editedBy: r.edited_by == null ? undefined : String(r.edited_by),
     editedAt: r.edited_at == null ? undefined : String(r.edited_at),
+    /* D71 GPS clock-in (absent on older select lists). The coordinates are
+     * write-only in the database and are never read into the app. */
+    ...(Array.isArray(r.exception_flags) ? { exceptionFlags: (r.exception_flags as unknown[]).map(String) } : {}),
+    ...(r.accuracy_m != null ? { accuracyM: Number(r.accuracy_m) } : {}),
+    ...(r.distance_m != null ? { distanceM: Number(r.distance_m) } : {}),
+    ...(r.geofence_site_id != null ? { geofenceSiteId: String(r.geofence_site_id) } : {}),
+    ...(r.location_mock === true ? { locationMock: true } : {}),
   };
+}
+
+/**
+ * D71: the location columns of a self phone / web punch insert. Only a
+ * usable fix the phone reported — distance_m, geofence_site_id and the location
+ * flags are the database's (the trigger overwrites anything sent).
+ */
+export function punchLocationColumns(location?: PunchLocationInput): Record<string, unknown> {
+  const fix = location?.fix;
+  if (!hasUsableFix(fix)) return {};
+  return {
+    punch_lat: fix.lat,
+    punch_lng: fix.lng,
+    accuracy_m: fix.accuracyM,
+    location_mock: fix.mock === true,
+  };
+}
+
+/** D71: the error a write gets when the location columns are not deployed yet. */
+export function isMissingLocationColumn(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  const text = String(error.message ?? "");
+  const namesColumn = /punch_lat|punch_lng|accuracy_m|location_mock/.test(text);
+  return namesColumn && (error.code === "PGRST204" || error.code === "42703" || /column/i.test(text));
 }
 
 function mapCorrection(r: Record<string, unknown>): HrPunchCorrection {
@@ -1206,6 +1288,7 @@ function mapPeriod(r: Record<string, unknown>): HrPayPeriod {
     reopenReason: r.reopen_reason == null ? null : String(r.reopen_reason),
     reopenedBy: r.reopened_by == null ? null : String(r.reopened_by),
     reopenedAt: r.reopened_at == null ? null : String(r.reopened_at),
+    payDate: r.pay_date == null ? null : String(r.pay_date),
   };
 }
 
@@ -1281,6 +1364,8 @@ function mapDerivedTimeException(r: Record<string, unknown>): DerivedTimeExcepti
     shiftEndsAt: str(r.shift_ends_at),
     workedMinutes: num(r.worked_minutes),
     scheduledMinutes: num(r.scheduled_minutes),
+    // D71: on location rows only.
+    ...("distance_m" in r ? { distanceM: num(r.distance_m), punchKind: str(r.punch_kind) as HrPunch["kind"] | null } : {}),
   };
 }
 
@@ -1683,6 +1768,18 @@ function mapStaffingPattern(r: Record<string, unknown>): HrStaffingPattern {
 
 function throwIf(error: { message: string } | null, what: string): void {
   if (error) throw new Error(`${what}: ${error.message}`);
+}
+
+/**
+ * A self punch the database refused with words written for the person
+ * (P0001 — e.g. D71's "You look about 0.4 miles from Maple House. Clock in
+ * when you arrive at the house.") is shown as is, with no prefix. Only
+ * formatting tags in the house name are dropped (T728).
+ */
+export function throwPunchRefusal(error: { message: string; code?: string } | null, what: string): void {
+  if (!error) return;
+  if (error.code === "P0001" && error.message) throw new Error(plainText(error.message).replace(/ ([.,])/g, "$1"));
+  throwIf(error, what);
 }
 
 /**
@@ -2380,7 +2477,26 @@ export class SupabaseHrStore implements HrStore {
     );
   }
 
-  async clockIn(note?: string): Promise<HrPunch> {
+  /**
+   * D71: insert a self phone / web punch with the fix read at the punch
+   * moment; the database decides (hr_punches_b_geofence). Migrations are
+   * applied to the hosted database separately from the app deploy, so if the
+   * location columns do not exist yet (PostgREST PGRST204 / Postgres 42703)
+   * the punch is retried without them — clock-in keeps working exactly as
+   * before until the migration lands.
+   */
+  private async insertSelfPunch(
+    row: Record<string, unknown>,
+    location?: PunchLocationInput,
+  ): Promise<{ data: unknown; error: { message: string; code?: string } | null }> {
+    const located = punchLocationColumns(location);
+    const first = await this.client.from("hr_punches").insert({ ...row, ...located }).select().single();
+    if (!first.error || Object.keys(located).length === 0) return first;
+    if (!isMissingLocationColumn(first.error)) return first;
+    return this.client.from("hr_punches").insert(row).select().single();
+  }
+
+  async clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrant("in");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
@@ -2388,9 +2504,8 @@ export class SupabaseHrStore implements HrStore {
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when already clocked in.
     validateClockIn(todays, nowIso());
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2402,14 +2517,14 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-      })
-      .select()
-      .single();
-    throwIf(error, "Could not clock in");
+      },
+      location,
+    );
+    throwPunchRefusal(error, "Could not clock in");
     return mapPunch(data as Record<string, unknown>);
   }
 
-  async clockOut(note?: string): Promise<HrPunch> {
+  async clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrant("out");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
@@ -2417,9 +2532,8 @@ export class SupabaseHrStore implements HrStore {
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when nothing is open.
     validateClockOut(todays);
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2431,10 +2545,10 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-      })
-      .select()
-      .single();
-    throwIf(error, "Could not clock out");
+      },
+      location,
+    );
+    throwPunchRefusal(error, "Could not clock out");
     return mapPunch(data as Record<string, unknown>);
   }
 
@@ -2573,7 +2687,9 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapPeriod);
   }
 
-  async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
+  async createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod> {
+    const payProblem = payDateProblem(endsOn, payDate);
+    if (payProblem) throw new Error(payProblem);
     const { data, error } = await this.client
       .from("hr_pay_periods")
       .insert({
@@ -2581,6 +2697,7 @@ export class SupabaseHrStore implements HrStore {
         starts_on: startsOn,
         ends_on: endsOn,
         status: "open",
+        ...(payDate ? { pay_date: payDate } : {}),
       })
       .select()
       .single();
@@ -2598,10 +2715,23 @@ export class SupabaseHrStore implements HrStore {
     id: string,
     status: HrPayPeriod["status"],
     reopenReason?: string,
+    close?: PayPeriodCloseInput,
   ): Promise<HrPayPeriod> {
+    // T638: the close gate (private.guard_hr_pay_period_close) reads the
+    // override reason once and clears it; without one, a period with
+    // unfinished items is refused with the list.
+    const note = close?.overrideReason?.trim();
     const { data, error } = await this.client
       .from("hr_pay_periods")
-      .update(status === "open" ? { status, reopen_reason: reopenReason ?? null } : { status })
+      .update(
+        status === "open"
+          ? { status, reopen_reason: reopenReason ?? null }
+          : {
+              status,
+              ...(note ? { close_override_note: note } : {}),
+              ...(close?.reviewedBlockers ? { close_reviewed_blockers: close.reviewedBlockers } : {}),
+            },
+      )
       .eq("id", id)
       .eq("agency_id", this.agencyId)
       .select()
@@ -2610,12 +2740,44 @@ export class SupabaseHrStore implements HrStore {
     return mapPeriod(data as Record<string, unknown>);
   }
 
-  async lockPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "locked");
+  async lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "locked", undefined, close);
   }
 
-  async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "exported");
+  async markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "exported", undefined, close);
+  }
+
+  async checkPayPeriodClose(periodId: string, stage: PayrollCloseStage): Promise<PayrollBlocker[]> {
+    const { data, error } = await this.client.rpc("pay_period_close_check", {
+      p_period_id: periodId,
+      p_stage: stage,
+    });
+    throwIf(error, "Could not check this pay period");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      code: String(r.code) as PayrollBlockerCode,
+      staffId: r.staff_id == null ? null : String(r.staff_id),
+      message: String(r.message),
+    }));
+  }
+
+  async listPayPeriodCloseOverrides(): Promise<HrPayPeriodCloseOverride[]> {
+    const { data, error } = await this.client
+      .from("hr_pay_period_close_overrides")
+      .select("id, pay_period_id, stage, reason, blockers, decided_by, decided_at")
+      .eq("agency_id", this.agencyId)
+      .is("superseded_at", null)
+      .order("decided_at", { ascending: true });
+    throwIf(error, "Could not load why pay periods were closed early");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      id: String(r.id),
+      payPeriodId: String(r.pay_period_id),
+      stage: r.stage as HrPayPeriodCloseOverride["stage"],
+      reason: String(r.reason),
+      blockers: Array.isArray(r.blockers) ? r.blockers.map(String) : [],
+      decidedBy: r.decided_by == null ? null : String(r.decided_by),
+      decidedAt: String(r.decided_at),
+    }));
   }
 
   async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
@@ -4796,11 +4958,8 @@ export class SupabaseHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
+    const day = agencyDaysRange(stamp);
+    const shifts = await this.listShifts(day.from, day.to, siteId);
     const mine = shifts
       .filter((s) => s.staffId === staffId)
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
@@ -4814,7 +4973,8 @@ export class SupabaseHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -4949,13 +5109,14 @@ export class SupabaseHrStore implements HrStore {
   private async listSitePunchesToday(
     siteId: string,
   ): Promise<Record<string, unknown>[]> {
-    const stamp = todayStamp();
+    const { from, to } = openPunchWindow();
     const { data, error } = await this.client
       .from("hr_punches")
       .select("*")
       .eq("agency_id", this.agencyId)
       .eq("site_id", siteId)
-      .gte("punched_at", `${stamp}T00:00:00`)
+      .gte("punched_at", from)
+      .lte("punched_at", to)
       .order("punched_at", { ascending: true });
     throwIf(error, "Could not load site punches");
     return (data ?? []) as Record<string, unknown>[];
@@ -5163,6 +5324,8 @@ interface LocalBucket {
   overtimeRules: HrOvertimeRules | null;
   /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
   payRates: HrStaffSitePayRate[];
+  /** T638: current close decisions (absent in older buckets). */
+  closeOverrides?: HrPayPeriodCloseOverride[];
   /** T261: payroll employee numbers (mirrors hr_staff_employee_numbers). */
   employeeNumbers: HrStaffEmployeeNumber[];
   /** T261: every number ever issued and to whom (numbers are never reused). */
@@ -6165,6 +6328,26 @@ function describeLocalPunch(kind: HrPunch["kind"], iso: string): string {
   return `${label} at ${when}`;
 }
 
+/**
+ * D71: the local mirror of private.enforce_punch_geofence for a self phone
+ * punch — throws the same plain refusal, or returns the location fields the
+ * database would store. Without location.houses (the local API provides
+ * them) there is nothing to judge: today's behaviour.
+ */
+function localGeofence(kind: "in" | "out", location?: PunchLocationInput): Partial<HrPunch> {
+  const fix = location?.fix ?? null;
+  const decision = evaluatePunchGeofence({ kind, fix, houses: location?.houses ?? [] });
+  if (decision.outcome === "refuse") throw new Error(decision.message);
+  return {
+    // Kept only when the location decided the punch, as in the database.
+    ...(decision.distanceM != null && fix ? { accuracyM: fix.accuracyM } : {}),
+    ...(decision.flags.includes("mock_location") ? { locationMock: true } : {}),
+    distanceM: decision.distanceM,
+    geofenceSiteId: decision.geofenceSiteId,
+    exceptionFlags: decision.flags,
+  };
+}
+
 class LocalHrStore implements HrStore {
   private memory: LocalBucket | null = null;
 
@@ -6569,15 +6752,17 @@ class LocalHrStore implements HrStore {
     );
   }
 
-  async clockIn(note?: string): Promise<HrPunch> {
+  async clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("in");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
     const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockIn(todays, nowIso());
+    const located = localGeofence("in", location);
     return this.mutate((b) => {
       const punch: HrPunch = {
+        ...located,
         id: newId(),
         agencyId: this.agencyId,
         siteId: null,
@@ -6597,15 +6782,17 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  async clockOut(note?: string): Promise<HrPunch> {
+  async clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("out");
     // T544: the open clock-in may predate today (an evening or overnight
     // shift) — read the same lookback the kiosk does, never just today.
     const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockOut(todays);
+    const located = localGeofence("out", location);
     return this.mutate((b) => {
       const punch: HrPunch = {
+        ...located,
         id: newId(),
         agencyId: this.agencyId,
         siteId: null,
@@ -6867,9 +7054,11 @@ class LocalHrStore implements HrStore {
     return [...this.load().periods].sort((a, b) => (a.startsOn < b.startsOn ? 1 : -1));
   }
 
-  async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
+  async createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod> {
     return this.mutate((b) => {
       if (endsOn < startsOn) throw new Error("The end date can't be before the start date.");
+      const payProblem = payDateProblem(endsOn, payDate);
+      if (payProblem) throw new Error(payProblem);
       // T457: mirrors private.guard_hr_pay_period_overlap.
       const other = overlappingPayPeriod(b.periods, startsOn, endsOn);
       if (other) throw new Error(payPeriodOverlapMessage(other));
@@ -6881,14 +7070,23 @@ class LocalHrStore implements HrStore {
         status: "open",
         lockedBy: null,
         lockedAt: null,
+        payDate: payDate || null,
       };
       b.periods.push(period);
       return period;
     });
   }
 
-  /** Mirrors private.guard_hr_pay_period's transition rules (D64). */
-  private setPeriodStatus(id: string, status: HrPayPeriod["status"], reopenReason?: string): HrPayPeriod {
+  /**
+   * Mirrors private.guard_hr_pay_period's transition rules (D64) and the
+   * T638 close gate (private.guard_hr_pay_period_close).
+   */
+  private setPeriodStatus(
+    id: string,
+    status: HrPayPeriod["status"],
+    reopenReason?: string,
+    close?: PayPeriodCloseInput,
+  ): HrPayPeriod {
     return this.mutate((b) => {
       const p = b.periods.find((x) => x.id === id);
       if (!p) throw new Error("Pay period not found.");
@@ -6898,9 +7096,37 @@ class LocalHrStore implements HrStore {
       if (status === "locked" && p.status === "exported") {
         throw new Error("An exported pay period can only be reopened.");
       }
+      const stage: PayrollCloseStage | null =
+        status === "locked" && p.status === "open" ? "lock" : status === "exported" ? "export" : null;
+      if (stage) {
+        if (stage === "lock" && p.startsOn > agencyToday()) throw new Error(PAY_PERIOD_NOT_STARTED_LOCK);
+        const blockers = this.closeBlockers(b, p, stage, close?.labels);
+        const note = close?.overrideReason?.trim() ?? "";
+        if (blockers.length > 0) {
+          if (!note) throw new Error(closeRefusalMessage(stage, blockers));
+          if (note.length > 1000) throw new Error("Keep the reason under 1,000 characters.");
+          const reviewed = close?.reviewedBlockers;
+          if (reviewed && JSON.stringify(reviewed) !== JSON.stringify(blockers.map((x) => x.message))) {
+            throw new Error(PAY_PERIOD_CHANGED_WHILE_LOOKING);
+          }
+        }
+        b.closeOverrides = (b.closeOverrides ?? []).filter((o) => o.payPeriodId !== p.id || o.stage !== stage);
+        if (blockers.length > 0) {
+          b.closeOverrides.push({
+            id: newId(),
+            payPeriodId: p.id,
+            stage,
+            reason: note,
+            blockers: blockers.map((x) => x.message),
+            decidedBy: this.userId,
+            decidedAt: nowIso(),
+          });
+        }
+      }
       if (status === "open" && p.status !== "open") {
         const why = (reopenReason ?? "").trim();
         if (!why) throw new Error("Say why this pay period is being reopened.");
+        b.closeOverrides = (b.closeOverrides ?? []).filter((o) => o.payPeriodId !== p.id);
         p.reopenReason = why;
         p.reopenedBy = this.userId;
         p.reopenedAt = nowIso();
@@ -6918,12 +7144,49 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  async lockPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "locked");
+  async lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "locked", undefined, close);
   }
 
-  async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "exported");
+  async markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "exported", undefined, close);
+  }
+
+  async checkPayPeriodClose(
+    periodId: string,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): Promise<PayrollBlocker[]> {
+    const b = this.load();
+    const p = b.periods.find((x) => x.id === periodId);
+    if (!p) throw new Error("Pay period not found.");
+    return this.closeBlockers(b, p, stage, labels);
+  }
+
+  async listPayPeriodCloseOverrides(): Promise<HrPayPeriodCloseOverride[]> {
+    return [...(this.load().closeOverrides ?? [])];
+  }
+
+  /** T638: mirrors private.pay_period_close_blockers. */
+  private closeBlockers(
+    b: LocalBucket,
+    period: HrPayPeriod,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): PayrollBlocker[] {
+    return payPeriodCloseBlockers({
+      period,
+      stage,
+      periods: b.periods,
+      approvals: b.approvals,
+      punches: b.punches,
+      rates: b.payRates ?? [],
+      labels: labels ?? {
+        staffName: (id) => b.kioskDisplayNames?.[id] || "A staff member",
+        siteName: () => "a house",
+      },
+      today: agencyToday(),
+    });
   }
 
   async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
@@ -9157,11 +9420,8 @@ class LocalHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
+    const day = agencyDaysRange(stamp);
+    const shifts = await this.listShifts(day.from, day.to, siteId);
     const mine = shifts
       .filter((s) => s.staffId === staffId)
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
@@ -9175,7 +9435,8 @@ class LocalHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -9340,16 +9601,16 @@ class LocalHrStore implements HrStore {
   }
 
   async listOpenPunches(siteId: string): Promise<HrPunch[]> {
-    const stamp = todayStamp();
-    const from = `${stamp}T00:00:00`;
-    const to = `${stamp}T23:59:59.999`;
+    const { from, to } = openPunchWindow();
+    const fromMs = Date.parse(from);
+    const toMs = Date.parse(to);
     const bucket = this.load();
     const siteRows = bucket.punches.filter(
       (p) =>
         p.agencyId === this.agencyId &&
         p.siteId === siteId &&
-        p.punchedAt >= from &&
-        p.punchedAt <= to,
+        Date.parse(p.punchedAt) >= fromMs &&
+        Date.parse(p.punchedAt) <= toMs,
     );
     const byStaff = new Map<string, HrPunch[]>();
     for (const r of siteRows) {

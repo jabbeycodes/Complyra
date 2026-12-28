@@ -300,12 +300,23 @@
 }
 /* A narrow card: the label column is only as wide as "Directions". */
 .msh-tl-med .med-fact {
-  grid-template-columns: 5.4em minmax(0, 1fr);
+  --med-fact-label: 5.4em;
 }
 /* On the green cards the facts take the card's own ink. */
 .msh-tl-item.is-due .msh-tl-med :is(.med-fact-label, .med-fact-value),
 .msh-tl-med.is-recorded :is(.med-fact-label, .med-fact-value) {
   color: inherit;
+}
+/* A PRN medication: "Log dose" goes under the facts until there is room for
+   both, instead of squeezing the dose. 60px is the picture and its gap. */
+.msh-med-line {
+  flex-wrap: wrap;
+}
+.msh-med-line > .msh-row-main {
+  flex: 1 1 min(100% - 60px, 18em);
+}
+.msh-med-line > .msh-chip-button {
+  margin-left: auto;
 }
 .msh-mar .msh-med-row .med-facts {
   margin-block: 4px;

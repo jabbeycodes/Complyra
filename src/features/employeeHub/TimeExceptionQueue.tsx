@@ -17,6 +17,7 @@
  * Design: warm Paper cards, Manrope/DM Sans from tokens, 48px tap targets
  * (hub-btn / hub-chip), status as icon + text, hours never truncated.
  */
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertOctagon,
@@ -70,10 +71,7 @@ function fmtDate(stamp: string): string {
 
 function fmtWhen(iso: string | null): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `${formatAgencyDate(iso)} · ${formatAgencyTime(iso)}`;
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -562,7 +560,7 @@ export function TimeExceptionQueue({
                   <span className="hub-item-sub">
                     {fmtDate(row.workDate)} · {siteNameOf(row.siteId, row.siteName)} · Reason code {info.reasonCode}
                   </span>
-                  <span className="hub-exc-detail">{describeTimeException(row)}</span>
+                  <span className="hub-exc-detail">{describeTimeException({ ...row, siteName: row.siteId ? siteNameOf(row.siteId, row.siteName) : null })}</span>
                   {row.status === "pending" && <span className="hub-item-sub">{info.help}</span>}
                   {isOpen && mode === "history" && <HistoryList entries={row.history} />}
                   {isOpen && (mode === "ack" || mode === "deny" || mode === "approve") && (

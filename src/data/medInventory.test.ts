@@ -386,7 +386,9 @@ test("never-counted meds are not tallied as out of stock (batch 31: forecast cou
   assert.equal(summary.totalMeds, 2);
   assert.equal(summary.outCount, 0);
   assert.equal(summary.alerts.length, 0);
-  assert.equal(summary.allClear, true);
+  // Not out, and not all clear either: nobody knows how much is left.
+  assert.equal(summary.allClear, false);
+  assert.deepEqual(summary.needsCount.map((row) => row.medicationId), ["med-never"]);
   assert.match(summary.summary, /1 medication not counted yet/);
 });
 
@@ -941,7 +943,7 @@ function claimView(opts: {
   return { ...view, doseTimes: opts.doseTimes };
 }
 
-test("forecast claim: stocked meds never read out of stock when the projection runs dry (batch 318)", () => {
+test("forecast claim: a count that ran past its supply uncharted is never out of stock (batch 318) and never stocked", () => {
   // Bailey Expirocin: 10 recorded Oct 31 at 1/day, no Given marks since.
   const bailey = claimView({
     recorded: 10,
@@ -960,8 +962,9 @@ test("forecast claim: stocked meds never read out of stock when the projection r
       : null,
     [10, 10],
   );
+  // 16 doses due and none charted against 10 pills: it needs a count.
   assert.deepEqual(medSupplyClaim(bailey, baileyOnHand, CLAIM_TODAY), {
-    status: "ok",
+    status: "unknown",
     alertActive: false,
   });
 
@@ -981,7 +984,7 @@ test("forecast claim: stocked meds never read out of stock when the projection r
     [28, 14],
   );
   assert.deepEqual(medSupplyClaim(dana, danaOnHand, CLAIM_TODAY), {
-    status: "ok",
+    status: "unknown",
     alertActive: false,
   });
 });
@@ -1068,5 +1071,8 @@ test("forecast claim: acknowledging silences the alert until the next day; no fi
 
   assert.equal(medSupplyClaim(low, { kind: "loading" }, CLAIM_TODAY), null);
   assert.equal(medSupplyClaim(low, { kind: "unavailable" }, CLAIM_TODAY), null);
-  assert.equal(medSupplyClaim(low, { kind: "never-counted" }, CLAIM_TODAY), null);
+  assert.deepEqual(medSupplyClaim(low, { kind: "never-counted" }, CLAIM_TODAY), {
+    status: "unknown",
+    alertActive: false,
+  });
 });

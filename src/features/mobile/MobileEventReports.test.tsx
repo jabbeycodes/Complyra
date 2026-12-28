@@ -24,12 +24,12 @@ const REPORT = {
   notificationsMade: [],
 } as unknown as GerReport;
 
-const session = (canCreate: boolean) =>
+const session = (canCreate: boolean, roleKey = "dsp") =>
   ({
     userId: "u",
     agencyId: "a",
     fullName: "Fixture Staff",
-    roleKey: "dsp",
+    roleKey,
     permissions: { "individuals.view": true, "ger.create": canCreate },
   }) as unknown as SessionUser;
 
@@ -46,7 +46,7 @@ describe("MobileEventReports", () => {
   });
   after(() => dom.window.close());
 
-  async function show(listGerReports: (filter: { siteId: string }) => Promise<GerReport[]>, canCreate = true, prompts: FallPrompt[] = []) {
+  async function show(listGerReports: (filter: { siteId: string }) => Promise<GerReport[]>, canCreate = true, prompts: FallPrompt[] = [], roleKey = "dsp") {
     const { act, createElement } = await import("react");
     const { createRoot } = await import("react-dom/client");
     const { default: MobileEventReports } = await import("./MobileEventReports");
@@ -57,7 +57,7 @@ describe("MobileEventReports", () => {
       root.render(
         createElement(MobileEventReports, {
           api: { listGerReports, listFallPrompts: async () => prompts } as never,
-          session: session(canCreate),
+          session: session(canCreate, roleKey),
           siteId: "s1",
           siteName: "Fixture Home",
           people: [PERSON],
@@ -114,6 +114,36 @@ describe("MobileEventReports", () => {
     await screen.close();
   });
 
+  describe("an open report's link to the chart", () => {
+    const linksIn = (host: HTMLElement) =>
+      [...host.querySelectorAll(".msh-ger-detail a")].map((row) => [row.textContent, row.getAttribute("href")]);
+
+    it("opens the person's chart at the ISP admission owner, for a role whose chart shows it", async () => {
+      const screen = await show(async () => [REPORT], true, [], "house_manager");
+      await screen.press("Fall — Fixture Person");
+      assert.deepEqual(linksIn(screen.host), [["Open chart: Fixture Person", "#/plans/ind-1#chart-admission-owner"]]);
+      await screen.press("Fall — Fixture Person");
+      await screen.close();
+    });
+
+    it("opens the chart itself for a direct care seat, which has no such card", async () => {
+      const screen = await show(async () => [REPORT]);
+      await screen.press("Fall — Fixture Person");
+      assert.deepEqual(linksIn(screen.host), [["Open chart: Fixture Person", "#/plans/ind-1"]]);
+      await screen.press("Fall — Fixture Person");
+      await screen.close();
+    });
+
+    it("is absent, and names no one, when the person is outside the viewer's access", async () => {
+      const screen = await show(async () => [{ ...REPORT, individualId: "ind-elsewhere" }], true, [], "house_manager");
+      await screen.press("Fall — An Individual");
+      assert.match(screen.host.querySelector(".msh-ger-detail")!.textContent!, /Fall — An Individual/);
+      assert.deepEqual(linksIn(screen.host), []);
+      await screen.press("Fall — An Individual");
+      await screen.close();
+    });
+  });
+
   it("offers no filing without ger.create", async () => {
     const screen = await show(async () => [REPORT], false);
     assert.doesNotMatch(screen.text(), /File an incident report/);
@@ -139,7 +169,17 @@ describe("MobileEventReports", () => {
     fail = false;
     await screen.press("Try again");
     assert.equal(screen.host.querySelector('[role="alert"]'), null);
-    assert.match(screen.text(), /No reports filed at this home yet/);
+    assert.match(screen.text(), /You have not filed a report at this home yet/);
     await screen.close();
+  });
+
+  it("an empty list says whose: a DSP's own, or the home's for someone who reads them all", async () => {
+    const dsp = await show(async () => []);
+    assert.match(dsp.text(), /You have not filed a report at this home yet\. Managers review the reports other staff file\./);
+    assert.doesNotMatch(dsp.text(), /No reports filed at this home/);
+    await dsp.close();
+    const manager = await show(async () => [], true, [], "house_manager");
+    assert.match(manager.text(), /No reports filed at this home yet/);
+    await manager.close();
   });
 });
