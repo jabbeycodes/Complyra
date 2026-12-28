@@ -15,6 +15,7 @@
  *
  * `initialTokens` / `initialSignIn` seed the first render (tests / SSR).
  */
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
 import { publicAppOrigin } from "../../mobile/native";
 import { useEffect, useMemo, useState } from "react";
 import { Ban, Check, Copy, KeyRound, Plus, RefreshCw } from "lucide-react";
@@ -39,10 +40,7 @@ function errMessage(err: unknown, fallback: string): string {
 
 function fmtDateTime(iso: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `${formatAgencyDate(iso)} · ${formatAgencyTime(iso)}`;
 }
 
 function kioskUrlFor(rawToken: string): string {

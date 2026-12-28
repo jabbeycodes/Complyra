@@ -19,6 +19,8 @@
  * Wording: "Individual/Individuals" only — never client/patient.
  */
 
+import { agencyDay } from "./agencyDay";
+import { agencyClockHHMM } from "./agencyTime";
 import { computePatternWeeklyHours, STAFFING_DAY_LABELS, workWeekStart, type HrShift } from "./hr";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
 import { centralTodayIso } from "./menuRecords";
@@ -280,10 +282,9 @@ export function slotsLeft(shift: HrOpenShift): number {
 /** "Mon Oct 6, 2:30 p.m.–10:30 p.m." or "Mon–Fri · 2:30 p.m.–10:30 p.m. · from Oct 6". */
 export function describeOpenShiftWhen(shift: Pick<HrOpenShift, "kind" | "startsAt" | "endsAt" | "days" | "windowStart" | "windowEnd" | "effectiveFrom">): string {
   if (shift.kind === "temporary" && shift.startsAt && shift.endsAt) {
-    const start = new Date(shift.startsAt);
-    const end = new Date(shift.endsAt);
-    const day = start.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-    return `${day}, ${clock(start)}–${clock(end)}`;
+    const day = new Date(`${agencyDay(shift.startsAt)}T12:00:00Z`)
+      .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+    return `${day}, ${hhmmLabel(agencyClockHHMM(shift.startsAt))}–${hhmmLabel(agencyClockHHMM(shift.endsAt))}`;
   }
   const days = describeDays(shift.days);
   const from = shift.effectiveFrom
@@ -374,13 +375,6 @@ export function pickupActionLabel(
 }
 
 /* ------------------------------- helpers ------------------------------- */
-
-function clock(d: Date): string {
-  const h = d.getHours();
-  const m = String(d.getMinutes()).padStart(2, "0");
-  const mer = h < 12 ? "a.m." : "p.m.";
-  return `${h % 12 === 0 ? 12 : h % 12}:${m} ${mer}`;
-}
 
 function hhmmLabel(value: string | null): string {
   if (!value || !HHMM.test(value)) return "?";

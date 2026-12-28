@@ -77,7 +77,8 @@ test("all notification types are known contract types", () => {
   // Individual's ISP admission owner is named.
   // 89: med.count_discrepancy, written by the controlled count function.
   // 90: T779 adds document.requested, written by request_binder_document.
-  assert.equal(NOTIFICATION_TYPES.length, 90);
+  // 92: the two leave carryover notices (your hours carried; HR, a run is due).
+  assert.equal(NOTIFICATION_TYPES.length, 92);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }

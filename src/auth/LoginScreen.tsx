@@ -13,13 +13,14 @@ import loginPanelWide from "../assets/login-panel-wide.webp";
 import { handleExternalLinkClick } from "../mobile/externalLink";
 import { loginFooterLinks } from "./loginLinks";
 import LoginSetupEntry from "./LoginSetupEntry";
+import { SESSION_ENDED_NOTICE, takeSessionEnded } from "./sessionEndedNotice";
 
 export default function LoginScreen({
   prefill,
 }: {
   prefill?: CreateAgencyResult | null;
 }) {
-  const { signIn, api } = useData();
+  const { signIn, api, error: sessionError } = useData();
   const [agencyCode, setAgencyCode] = useState(() => prefill?.agencyCode ?? rememberedProviderCode());
   const [username, setUsername] = useState(prefill?.username ?? "");
   const [password, setPassword] = useState("");
@@ -27,6 +28,8 @@ export default function LoginScreen({
   const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [requested, setRequested] = useState(false);
+  // Read once: the session ended on its own (not a deliberate sign-out).
+  const [sessionEnded] = useState(() => takeSessionEnded());
 
   return (
     <div className="login-shell login-signin">
@@ -69,6 +72,12 @@ export default function LoginScreen({
         </div>
         <div className="login-main">
           <h1>{recovering ? "Forgot password" : "Sign in"}</h1>
+          {sessionEnded && !recovering && (
+            <p className="inline-error login-error login-session-ended" role="status" data-testid="login-session-ended">
+              <Clock size={20} strokeWidth={2} aria-hidden="true" />
+              <span>{SESSION_ENDED_NOTICE}</span>
+            </p>
+          )}
           <form
             className="login-form"
             onSubmit={async (e) => {
@@ -121,10 +130,10 @@ export default function LoginScreen({
                 required
               />
             )}
-            {error && (
+            {(error || sessionError) && (
               <p className="inline-error login-error" role="alert">
                 <CircleAlert size={20} strokeWidth={2} aria-hidden="true" />
-                <span>{error}</span>
+                <span>{error || sessionError}</span>
               </p>
             )}
             <button className="button primary full login-submit" type="submit" disabled={busy}>

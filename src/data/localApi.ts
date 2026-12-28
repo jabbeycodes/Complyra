@@ -1,5 +1,17 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind } from "./documentFiling";
 import { agencyDay } from "./agencyDay";
+import {
+  DEFAULT_GEOFENCE_RADIUS_M,
+  GEOFENCE_PIN_REFUSED_MESSAGE,
+  locationRequiredFor,
+  validateHousePin,
+  type ClockLocationRequirement,
+  type GeofenceHouse,
+  type HouseGpsPin,
+  type HouseGpsPinInput,
+} from "./geofence";
+import type { GeocodeMatch } from "./geocode";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -400,6 +412,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -788,6 +801,7 @@ import {
   gerDeadlines,
   gerDeadlineStamps,
   canEditGerReportBody,
+  canReadGerReport,
   canViewGerReports,
   gerNeedsFollowUp,
   gerSubmitNotificationTargets,
@@ -932,7 +946,7 @@ import {
   type SiteReview,
   type SiteReviewLineStatus,
 } from "./siteReview";
-import { agencyStateCode, siteLocationFrom } from "./siteAddress";
+import { agencyStateCode, formatSiteAddressLine, siteLocationFrom } from "./siteAddress";
 import {
   buildPreSurveyPdf,
   buildSiteReviewPdf,
@@ -1104,6 +1118,8 @@ export interface ComplyraApi {
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
+  getIdleTimeout(agencyId: string): Promise<number | null>;
+  setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   /**
@@ -1133,6 +1149,7 @@ export interface ComplyraApi {
     frequency: string;
   }): Promise<void>;
   approveRequirement(id: string): Promise<void>;
+  getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null>;
   completeRequirement(id: string, evidence: string): Promise<void>;
   reassignRequirement(id: string, ownerUserId: string): Promise<void>;
   updateRequirement(
@@ -1668,6 +1685,16 @@ export interface ComplyraApi {
   /** House phone clock switches, for Settings → Homes. */
   listHousePhoneClock(): Promise<HousePhoneClock[]>;
   setHousePhoneClock(siteId: string, enabled: boolean): Promise<void>;
+  /**
+   * D71 GPS clock-in: does the signed-in person's next phone punch need a
+   * location (every house they work at is pinned and locked)?
+   */
+  clockLocationRequirement(): Promise<ClockLocationRequirement>;
+  /** D71: house pins for Settings → Homes (timeclock.manage_remote_punch). */
+  listHouseGpsPins(): Promise<HouseGpsPin[]>;
+  setHouseGpsPin(siteId: string, input: HouseGpsPinInput): Promise<void>;
+  /** D71: look an address up (free US Census geocoder); null when no match. */
+  geocodeHouseAddress(addressLine: string): Promise<GeocodeMatch | null>;
   saveSiteReview(input: {
     id: string;
     reviewerName: string;
@@ -7361,6 +7388,25 @@ export class LocalApi implements ComplyraApi {
       }));
   }
 
+  async getIdleTimeout(agencyId: string) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId) throw new Error("Agency not found.");
+    const minutes = this.store.db.agencies.find((row) => row.id === agencyId)?.idleTimeoutMinutes;
+    return minutes === undefined || !validIdleTimeout(minutes) ? DEFAULT_IDLE_TIMEOUT_MINUTES : minutes;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId || session.roleKey !== "administrator") {
+      throw new Error("Only an agency administrator can change the idle timeout.");
+    }
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const agency = this.store.db.agencies.find((row) => row.id === agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    agency.idleTimeoutMinutes = minutes;
+    await persistMeta(this.store);
+  }
+
   async updateAgencyIdentity(identity: AgencyIdentity) {
     const session = assertSession(this.store);
     if (session.role !== "administrator" && session.roleKey !== "compliance_admin") {
@@ -7560,6 +7606,34 @@ export class LocalApi implements ComplyraApi {
       item.id,
     );
     await persistMeta(this.store);
+  }
+
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    if (!hasPermission(session, "documents.upload") && !hasPermission(session, "documents.review")) {
+      return null;
+    }
+
+    const { documents, versions, requirements, audit, profiles } = this.store.db;
+    const pcspDocuments = new Set(documents.filter((document) =>
+      document.individualId === individualId && document.kind === "pcsp"
+    ).map((document) => document.id));
+    const pcspVersions = new Set(versions.filter((version) =>
+      pcspDocuments.has(version.documentId) && version.status !== "archived"
+    ).map((version) => version.id));
+    const acknowledged = new Set(requirements.filter((item) =>
+      item.individualId === individualId && item.category === "PCSP acknowledgments" &&
+      item.status !== "Pending review" && item.documentVersionId && pcspVersions.has(item.documentVersionId)
+    ).map((item) => item.id));
+    const approval = audit.find((event) =>
+      event.agencyId === session.agencyId && event.action === "requirement.approved" &&
+      event.targetType === "requirement" && event.targetId && acknowledged.has(event.targetId)
+    );
+    return approval ? {
+      approvedBy: profiles.find((profile) => profile.id === approval.actorId)?.fullName ?? null,
+      approvedAt: approval.createdAt,
+    } : null;
   }
 
   async completeRequirement(id: string, evidence: string) {
@@ -11589,6 +11663,82 @@ export class LocalApi implements ComplyraApi {
       site.id,
     );
     await persistMeta(this.store);
+  }
+
+  async clockLocationRequirement(): Promise<ClockLocationRequirement> {
+    const session = assertSession(this.store);
+    // Local mirror of private.clock_geofence_houses: the demo store keeps a
+    // home house only (no house-level assignment table).
+    const houses: GeofenceHouse[] = this.store.db.sites
+      .filter((row) => row.id === session.siteId && row.agencyId === session.agencyId)
+      .map((row) => ({
+        siteId: row.id,
+        name: row.name,
+        latitude: row.latitude ?? null,
+        longitude: row.longitude ?? null,
+        radiusM: row.geofenceRadiusM ?? DEFAULT_GEOFENCE_RADIUS_M,
+        gpsRequired: row.gpsRequired !== false,
+      }));
+    return { required: locationRequiredFor(houses), houses };
+  }
+
+  async listHouseGpsPins(): Promise<HouseGpsPin[]> {
+    const session = assertSession(this.store);
+    if (!seesHousePhoneClock(session)) return [];
+    const state = agencyState(this.store, session.agencyId);
+    return this.store.db.sites
+      .filter((row) => row.agencyId === session.agencyId)
+      .map((row) => ({
+        siteId: row.id,
+        name: row.name,
+        addressLine: formatSiteAddressLine({ address: row.address, city: row.city, zip: row.zip, stateCode: state }),
+        latitude: row.latitude ?? null,
+        longitude: row.longitude ?? null,
+        radiusM: row.geofenceRadiusM ?? DEFAULT_GEOFENCE_RADIUS_M,
+        gpsRequired: row.gpsRequired !== false,
+        pinSource: row.pinSource ?? null,
+        pinSetAt: row.pinSetAt ?? null,
+        canChange: canChangeHousePhoneClock(session, row.id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async setHouseGpsPin(siteId: string, input: HouseGpsPinInput) {
+    const session = assertSession(this.store);
+    const site = this.store.db.sites.find(
+      (row) => row.id === siteId && row.agencyId === session.agencyId,
+    );
+    if (!site) throw new Error("Home not found.");
+    if (!canChangeHousePhoneClock(session, site.id)) throw new Error(GEOFENCE_PIN_REFUSED_MESSAGE);
+    validateHousePin(input);
+    const hadPin = site.latitude != null;
+    site.latitude = input.latitude;
+    site.longitude = input.longitude;
+    site.geofenceRadiusM = input.radiusM;
+    site.gpsRequired = input.gpsRequired;
+    site.pinSource = input.latitude == null ? null : input.source;
+    site.pinSetAt = new Date().toISOString();
+    const detail =
+      input.latitude == null
+        ? hadPin
+          ? `House pin cleared for ${site.name}`
+          : `GPS clock-in settings changed for ${site.name}`
+        : `${hadPin ? "House pin changed" : "House pin set"} for ${site.name} (${input.radiusM} m)`;
+    log(
+      this.store,
+      session,
+      "site.gps_pin_changed",
+      detail + (input.gpsRequired ? "" : " — GPS lock is off"),
+      "site",
+      site.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async geocodeHouseAddress(_addressLine: string): Promise<GeocodeMatch | null> {
+    // The address lookup runs on the server (geocode-address). The local
+    // demo has no server: use "Use my current location" or type the numbers.
+    return null;
   }
 
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {
@@ -15903,6 +16053,11 @@ export class LocalApi implements ComplyraApi {
     if (!this.canAccessGerSite(session, report.siteId)) {
       throw new Error("Event report not found.");
     }
+    // Reporter-only read for DSPs: a report they did not author is
+    // indistinguishable from one that does not exist.
+    if (!canReadGerReport(report, session)) {
+      throw new Error("Event report not found.");
+    }
     return report;
   }
 
@@ -16167,7 +16322,7 @@ export class LocalApi implements ComplyraApi {
     if (!this.canAccessGerSite(session, input.siteId)) return [];
     const rows = this.gerReportsOf().filter(
       (row) =>
-        row.agencyId === session.agencyId && row.siteId === input.siteId &&
+        row.agencyId === session.agencyId && row.siteId === input.siteId && canReadGerReport(row, session) &&
         (!input.individualId || row.individualId === input.individualId || row.linkedIndividualIds.includes(input.individualId)) &&
         (!input.from || row.eventDate >= input.from) && (!input.to || row.eventDate <= input.to),
     );
@@ -16193,7 +16348,8 @@ export class LocalApi implements ComplyraApi {
       (row) =>
         row.agencyId === session.agencyId &&
         (row.status === "submitted" || row.status === "approved") &&
-        this.canAccessGerSite(session, row.siteId),
+        this.canAccessGerSite(session, row.siteId) &&
+        canReadGerReport(row, session),
     );
     for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);

@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { SHIFT_MATCH_LEAD_MINUTES, SHIFT_MATCH_TAIL_MINUTES } from "./hr";
 import type { HrMissedPunchReport, HrPunch, HrShift } from "./hr";
 import {
   CRITICAL_KINDS,
@@ -123,6 +124,68 @@ describe("deriveTimeExceptions — the shared fixture", () => {
     const over = rows.find((r) => r.kind === "over_schedule")!;
     assert.equal(over.workedMinutes, 540);
     assert.equal(over.scheduledMinutes, 480);
+  });
+
+  it("early clock-ins match the person's nearest published shift (the database suite's section H)", () => {
+    const s = (id: string, startsAt: string, endsAt: string, extra: Partial<HrShift> = {}): HrShift => ({ ...shift, id, startsAt, endsAt, ...extra });
+    const day = (date: string, times: [HrPunch["kind"], string][], shifts: HrShift[], nowIso = NOW) =>
+      deriveTimeExceptions({
+        punches: times.map(([kind, at], i) => punch(`e${i}`, "dsp-b", HOME_B, kind, `${date}T${at}Z`)),
+        shifts, reports: [], nowIso, from: date, to: date,
+      });
+    const own = (date: string) => s("own", `${date}T14:00:00Z`, `${date}T22:00:00Z`);
+
+    // Two minutes early, never closed: due 15 minutes after the shift, not 16 hours after the clock-in.
+    const open = (now: string) => day("2026-11-17", [["in", "13:58:00"]], [own("2026-11-17")], `2026-11-17T${now}Z`);
+    assert.equal(open("22:14:00").length, 0);
+    assert.deepEqual(open("22:16:00").map((r) => [r.kind, r.shiftEndsAt]), [["missed_out", "2026-11-17T22:00:00Z"]]);
+
+    // Early for the second of two back-to-back shifts: not late for the first.
+    const first = s("first", "2026-11-20T06:00:00Z", "2026-11-20T14:00:00Z");
+    assert.deepEqual(day("2026-11-20", [["in", "13:58:00"], ["out", "22:00:00"]], [first, own("2026-11-20")]), []);
+
+    // Closed before the shift began: not an early clock-out from it.
+    assert.deepEqual(day("2026-11-23", [["in", "12:00:00"], ["out", "13:00:00"]], [own("2026-11-23")]), []);
+
+    // An unassigned shift is never matched before it starts.
+    const unassigned = { ...own("2026-11-26"), staffId: null };
+    assert.deepEqual(day("2026-11-26", [["in", "13:00:00"], ["out", "15:00:00"]], [unassigned]), []);
+
+    // Four hours before the start matches; a minute more does not.
+    const long = (at: string) => day("2026-11-29", [["in", at], ["out", "22:00:00"]], [own("2026-11-29")]).map((r) => r.kind);
+    assert.deepEqual(long("10:00:00"), ["over_schedule"]);
+    assert.deepEqual(long("09:59:00"), []);
+  });
+
+  it("D71: location flags become non-critical location exceptions, never blocking approval", () => {
+    const day = [
+      punch("g1", "dsp-a", HOME_A, "in", "2026-11-10T14:00:00Z", { exceptionFlags: ["mock_location"] }),
+      punch("g2", "dsp-a", null as unknown as string, "out", "2026-11-10T22:00:00Z", {
+        exceptionFlags: ["outside_geofence"],
+        geofenceSiteId: HOME_A,
+        distanceM: 900,
+      }),
+      punch("g3", "dsp-b", HOME_B, "in", "2026-11-10T14:00:00Z", { exceptionFlags: ["no_location"] }),
+      punch("g4", "dsp-b", HOME_B, "out", "2026-11-10T22:00:00Z"),
+    ];
+    const rows = deriveTimeExceptions({ punches: day, shifts: [], reports: [], nowIso: NOW, from: "2026-11-10", to: "2026-11-10" });
+    assert.deepEqual(rows.map((r) => r.key).sort(), ["away_from_house:g2", "mock_location:g1", "no_location:g3"]);
+    assert.ok(rows.every((r) => r.severity === "non_critical"));
+    assert.equal(rows.find((r) => r.kind === "away_from_house")!.siteId, HOME_A, "a hub punch is scoped to the house it was checked against");
+    assert.ok(!CRITICAL_KINDS.includes("away_from_house"));
+    assert.equal(
+      describeTimeException({ ...rows.find((r) => r.kind === "away_from_house")!, report: null, siteName: "Maple House" }),
+      "Clocked out at 4:00 PM, about 0.6 miles from Maple House.",
+    );
+    assert.equal(
+      describeTimeException({ ...rows.find((r) => r.kind === "no_location")!, report: null }),
+      "Clocked in at 8:00 AM. The phone did not share a location.",
+    );
+    // An acknowledged row whose punch is gone has no distance to give.
+    assert.equal(
+      describeTimeException({ ...rows.find((r) => r.kind === "away_from_house")!, report: null, distanceM: null }),
+      "Clocked out at 4:00 PM away from the house.",
+    );
   });
 
   it("never flags worked-past-schedule on a day with no published shift", () => {
@@ -265,12 +328,18 @@ describe("rules both stores and the database share", () => {
   });
 
   it("the database half carries the same kinds, keys and windows", () => {
-    const sql = readFileSync(new URL("../../supabase/migrations/20261218213000_time_exception_system.sql", import.meta.url), "utf8");
+    // D71 (20261224200000) adds the location kinds on top of the #495 derivation.
+    const sql =
+      readFileSync(new URL("../../supabase/migrations/20261218213000_time_exception_system.sql", import.meta.url), "utf8") +
+      readFileSync(new URL("../../supabase/migrations/20261224200000_d71_gps_clock_lock.sql", import.meta.url), "utf8");
     for (const kind of Object.keys(TIME_EXCEPTION_KINDS)) assert.ok(sql.includes(`'${kind}'::text`), `${kind} derived in SQL`);
     for (const prefix of ["missed_out:", "missed_in:", "extra_in:", "late_in:", "early_out:", "offline:", "auto_clockout:", "over_schedule:", "report:"]) {
       assert.ok(sql.includes(`'${prefix}'`), `${prefix} key in SQL`);
     }
     assert.ok(sql.includes("interval '15 minutes'") && sql.includes("interval '16 hours'") && sql.includes("interval '60 minutes'"));
+    const match = readFileSync(new URL("../../supabase/migrations/20261228180000_early_clock_in_shift_match.sql", import.meta.url), "utf8");
+    assert.ok(match.includes(`hs.starts_at - interval '${SHIFT_MATCH_LEAD_MINUTES / 60} hours'`), "early reach");
+    assert.ok(match.includes(`hs.ends_at + interval '${SHIFT_MATCH_TAIL_MINUTES} minutes'`), "reach after the end");
     assert.ok(sql.includes("'timecard.exception_override'") && sql.includes("'timeclock.exception_acknowledged'"));
     assert.ok(sql.includes("'timeclock.manage_exceptions'])"), "the grant path carries the key");
   });

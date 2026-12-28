@@ -9,12 +9,19 @@
  *   or edits one. Each change is stamped with who made it and when, and the
  *   original time stays in the correction ledger.
  */
+import { punchLocationWords } from "../../data/geofence";
 import { useEffect, useState } from "react";
 import { Check, Clock, Pencil, Plus, Send, X } from "lucide-react";
 import { AppSelect } from "../../components/AppSelect";
 import type { HrMissedPunchReport, HrPunch, HrPunchCorrection } from "../../data/hr";
 import type { HrStore, ManagerPunchKind } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
+import {
+  agencyInputToIso,
+  formatAgencyDate,
+  formatAgencyTime,
+  isoToAgencyInput,
+} from "../../data/agencyTime";
 
 /** D59: there are no breaks — a manager adds or sets clock in / clock out only. */
 const KIND_OPTIONS: Array<{ value: ManagerPunchKind; label: string }> = [
@@ -54,24 +61,16 @@ function errMessage(err: unknown, fallback: string): string {
 }
 
 function fmtDateTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `${formatAgencyDate(iso, { year: false })} · ${formatAgencyTime(iso)}`;
 }
 
-/** "2026-12-04T08:05" (datetime-local, the device's zone) → ISO instant. */
+/** "2026-12-04T08:05" (datetime-local, AGENCY wall clock) → ISO instant. */
 function localInputToIso(value: string): string | null {
-  if (!value) return null;
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  return value ? agencyInputToIso(value) : null;
 }
 
 function isoToLocalInput(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isoToAgencyInput(iso);
 }
 
 /* --------------------------- staff: missed punch -------------------------- */
@@ -301,6 +300,7 @@ export function ManagerPunchPanel({
   store,
   staffId,
   staffLabel,
+  siteNameOf,
   punches,
   corrections,
   nameOf,
@@ -310,6 +310,8 @@ export function ManagerPunchPanel({
   store: HrStore;
   staffId: string;
   staffLabel: string;
+  /** Names the house a phone punch was checked against. */
+  siteNameOf?: (siteId: string | null) => string | null;
   punches: HrPunch[];
   /** Correction-ledger rows for this staff member (attribution + reasons). */
   corrections?: HrPunchCorrection[];
@@ -333,6 +335,8 @@ export function ManagerPunchPanel({
     setEditingId(null);
     setError("");
   }, [staffId]);
+
+  const locationWords = (p: HrPunch) => punchLocationWords(p, siteNameOf?.(p.geofenceSiteId ?? null));
 
   const startAdd = () => {
     setEditingId("new");
@@ -424,6 +428,7 @@ export function ManagerPunchPanel({
                 {provenance(p) ? (
                   <span className="hub-item-sub">{provenance(p)}</span>
                 ) : null}
+                {locationWords(p) && <span className="hub-item-sub">{locationWords(p)}</span>}
               </div>
               {!readOnlyReason && p.kind !== "transfer" && (
                 <button className="hub-btn" disabled={busy} onClick={() => startEdit(p)}>
