@@ -23,3 +23,6 @@ create policy idle_timeout_update on public.agency_idle_timeout
   for update to authenticated
   using ((select private.has_agency(agency_id)) and (select private.role_key_in(agency_id, array['administrator'])))
   with check ((select private.has_agency(agency_id)) and (select private.role_key_in(agency_id, array['administrator'])));
+
+-- New table: keep read-only family accounts out, like every other table.
+select private.apply_viewer_guard_all();
