@@ -1,3 +1,4 @@
+import { plainText } from "../data/plainText";
 import { Check, Download, Printer } from "lucide-react";
 import { Badge, formatDate } from "../components";
 import { useData } from "../data/DataProvider";
@@ -78,7 +79,7 @@ export default function TrainingSignCard({
         House manager countersigns after you.
       </p>
       <p>
-        {row.checklist.staffName} · {done}/{total} items checked
+        {plainText(row.checklist.staffName)} · {done}/{total} items checked
         {row.checklist.staffSignedAt
           ? ` · Staff signed ${formatDate(row.checklist.staffSignedAt)}`
           : ""}
@@ -119,7 +120,7 @@ export default function TrainingSignCard({
         documentId={documentId}
         fieldName="staff_sign"
         label="Staff signature"
-        documentTitle={`Training checklist — ${row.checklist.staffName}`}
+        documentTitle={`Training checklist — ${plainText(row.checklist.staffName)}`}
         getDocumentPayload={buildPayload}
         formatSignError={formatTrainingSignError}
         canAct={canSignStaff && readyToSign}

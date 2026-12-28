@@ -22,6 +22,7 @@ import type {
   RequirementRecord,
   SiteRecord,
   StaffAssignment,
+  StaffAssignmentHistoryRecord,
   StaffCertificate,
   MedDoseException,
 } from "./types";
@@ -69,7 +70,7 @@ import {
 } from "../delegation/delegation";
 import type { CorrectiveAction } from "./correctiveActions";
 import type { GerReport } from "./ger";
-import type { BehaviorEntry, BehaviorEntryHistory, BehaviorPlan } from "./behavior";
+import type { BehaviorPlan } from "./behavior";
 import type { HealthTrackEntry, HealthTrackEntryHistory } from "./healthTrack";
 import type { ScoreSnapshot } from "./complianceScore";
 import { applyAgencyDemo } from "./demoShowcase";
@@ -90,7 +91,34 @@ export function emailFor(name: string) {
   return `${name.toLowerCase().replaceAll(" ", ".")}@evergreen.example`;
 }
 
+/** T456: one discharge or re-admission (local mirror of public.individual_discharges). */
+export interface LocalDischargeRow {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  kind: "discharged" | "readmitted";
+  reasonKey: string | null;
+  reasonLabel: string;
+  note: string;
+  siteId: string | null;
+  siteName: string;
+  actedBy: string;
+  actedByName: string;
+  createdAt: string;
+}
+
 export interface LocalDatabase {
+  // T456: discharge / re-admission history (mirror of public.individual_discharges).
+  individualDischarges?: LocalDischargeRow[];
+  // QA AUDITOR GRANT (2026-12-07): per-person qa.audit grants an
+  // administrator gives (mirror of hr_staff_permission_grants 'qa.audit').
+  qaAuditorGrants?: import("./qaAuditorGrant").QaAuditorGrant[];
+  // PHASE 8 FAMILY ACCESS (demo store): relationship records with read-only
+  // access, pending activation links (token hashes only), and the signed-in
+  // viewer, kept apart from staff sessions.
+  familyAccess?: import("./familyAccess").LocalFamilyAccessRow[];
+  demoViewerInvitations?: Record<string, { grantId: string; expiresAt: number }>;
+  viewerSessionUserId?: string | null;
   demoEmployeeInvitations?: Record<string, {
     id: string;
     inviterId: string;
@@ -108,6 +136,8 @@ export interface LocalDatabase {
   rightsPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
   careScreening?: import("./careScreening").CareScreeningData;
   individualPhotos?: import("./individualPhotos").IndividualPhoto[];
+  /** D62: Intake drafts — a work queue, never live Individuals. */
+  intakeDrafts?: import("./intakeDrafts").LocalIntakeDraftRow[];
   agencies: Agency[];
   programs: Program[];
   sites: SiteRecord[];
@@ -119,15 +149,21 @@ export interface LocalDatabase {
     email: string;
     password: string;
     reset?: { hash: string; expiresAt: number; requestedBy: string };
+    /** T495: failed sign-in times (ms), pruned to the lockout window. */
+    signInFailures?: number[];
   }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];
+  /** D68: removed (turned-off) assignments; created on first removal. */
+  staffAssignmentHistory?: StaffAssignmentHistoryRecord[];
   documents: DocumentRecord[];
   versions: DocumentVersion[];
   requirements: RequirementRecord[];
   packets: AcknowledgmentPacket[];
   rows: AcknowledgmentRow[];
   audit: AuditEvent[];
+  /** Who opened which chart; created on the first view. */
+  chartViews?: import("./chartViews").ChartViewRecord[];
   obligations: ObligationItem[];
   obligationSignatures: ObligationSignature[];
   packetSubmissions: PacketSubmission[];
@@ -138,6 +174,8 @@ export interface LocalDatabase {
   chartFiles: ChartFile[];
   medications: Medication[];
   medicationDeliveries: MedicationDelivery[];
+  /** Controlled counts at shift change, lines included; lazily initialized. */
+  controlledMedCounts?: import("./controlledCounts").StoredControlledCount[];
   /** Per-dose PRN administration records (logPrnDose); lazily initialized. */
   prnDoseLogs?: import("./types").PrnDoseLog[];
   medDoseExceptions: MedDoseException[];
@@ -151,14 +189,19 @@ export interface LocalDatabase {
   siteReviews: SiteReview[];
   // LIFEPATH-P4 (certificates): per-staff certificate records for HR tracking.
   certificates: StaffCertificate[];
+  /** Certificates staff sent for HR to review; absent on older saved demos. */
+  certificateSubmissions?: import("./certificateSubmissions").CertificateSubmission[];
   // AUDIT-READINESS: corrective actions are created by managers after go-live.
   correctiveActions: CorrectiveAction[];
   // THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers —
   // all created through use after go-live.
   gerReports: GerReport[];
+  // T777: named ISP admission owners and event follow-up owners, append-only
+  // (mirror of public.ownership_assignments). Optional so older saves load.
+  ownershipAssignments?: import("./ownership").OwnershipAssignment[];
+  // T791: mirror of public.fall_report_prompts. Optional so older saves load.
+  fallPrompts?: import("./fallPrompts").FallPrompt[];
   behaviorPlans: BehaviorPlan[];
-  behaviorEntries: BehaviorEntry[];
-  behaviorEntryHistory: BehaviorEntryHistory[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];
   // AUDIT-READINESS: compliance score snapshots for the trend chart.
@@ -191,6 +234,8 @@ export interface LocalDatabase {
   platformAiSettings?: LocalPlatformAiSettings;
   /** Operator AI changes (mirrors ai_settings_changes). */
   aiSettingsChanges?: LocalAiSettingsChange[];
+  /** AI Phase 2: shift-note drafts (mirrors ai_note_drafts). */
+  aiNoteDrafts?: LocalAiNoteDraft[];
   // INTAKE PHASE 1: standing physician order lines activated from documents
   // or added by a manager. Optional so older saved workspaces still load.
   physicianOrders?: import("./documents").PhysicianOrderLine[];
@@ -208,6 +253,18 @@ export interface LocalDatabase {
   ispProgramTasks: import("./shiftNotes").IspProgramTask[];
   shiftNotes: import("./shiftNotes").ShiftNote[];
   shiftNoteScores: import("./shiftNotes").ShiftNoteTaskScore[];
+  // ISP WORKFLOW P1: staff acknowledgements of a published ISP Data
+  // configuration, and per-person grants of the pipeline permissions
+  // (mirrors hr_staff_permission_grants). Optional so older saves load.
+  ispAcknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
+  /** T664: deactivation history (private.staff_deactivations on hosted). */
+  staffDeactivations?: (import("./staffDeactivation").StaffAccountEpisode & {
+    agencyId: string;
+    userId: string;
+    priorExpiresOn: string | null;
+    endedOn: string;
+  })[];
+  staffPermissionGrants?: import("./ispConfiguration").StaffPermissionGrant[];
   // MENU RECORDS: per-Individual food entries. Optional so workspaces saved
   // before menu records existed still load (the API defaults it to []).
   menuEntries?: import("./menuRecords").MenuEntry[];
@@ -283,10 +340,30 @@ export interface LocalAgencyAiSettings {
   authorizationConfirmedBy?: string | null;
   updatedAt?: string | null;
   updatedBy?: string | null;
+  /** AI Phase 2: shift-note drafting switch (absent = demo default on). */
+  noteDraftingEnabled?: boolean;
+  monthlyAiCapCents?: number;
 }
 
 export interface LocalPlatformAiSettings {
   defaultModel: string;
+  draftingModel?: string;
+}
+
+/** AI Phase 2: a local demo draft (mirrors ai_note_drafts). */
+export interface LocalAiNoteDraft {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  programId: string;
+  staffUserId: string;
+  status: "drafted";
+  inputMode: "voice" | "typed";
+  result: import("./aiShiftNoteDraft").VerifiedDraft;
+  createdAt: string;
+  noteId: string | null;
+  usedAt: string | null;
+  finalSummary: string | null;
 }
 
 export interface LocalAiSettingsChange {
@@ -459,6 +536,14 @@ export function createEvergreenSeed(): LocalDatabase {
       expiresOn: null,
     });
   });
+  // Demo supervision: the program manager supervises the house managers,
+  // so the PM Dashboard shows "the house managers under them".
+  const programManagerId = padId(208);
+  for (const profile of profiles) {
+    if (demoStaff.some((m) => m.name === profile.fullName && m.role === "House Manager" && m.name !== "Sarah Mitchell")) {
+      profile.supervisorId = programManagerId;
+    }
+  }
   const agencyRoles: AgencyRole[] = ROLE_TEMPLATES.map((template) => ({
     ...template,
     agencyId: AGENCY_ID,
@@ -865,8 +950,6 @@ export function createEvergreenSeed(): LocalDatabase {
     // THERAP-CORE-GAPS-1: filed and recorded through use after go-live.
     gerReports: [],
     behaviorPlans: [],
-    behaviorEntries: [],
-    behaviorEntryHistory: [],
     healthTrackEntries: [],
     healthTrackEntryHistory: [],
     // AUDIT-READINESS: score snapshots accumulate as the command center runs.

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
 
 // A 1200×800 JPEG, so the square crop is exercised.
 async function picture(page: Page) {
@@ -49,7 +50,9 @@ test("intake saves a photo; the chart can change and remove it", async ({ page }
   await page.getByLabel("Legal name").fill("Casey Nguyen");
   await page.getByLabel("Date of birth").fill("1993-06-04");
   await page.getByLabel("Program site").selectOption({ label: "Poplar House" });
+  await fillAdmissionEssentials(page);
   await page.getByRole("button", { name: "Add Individual", exact: true }).click();
+  await confirmAdmit(page);
 
   const photo = page.getByRole("img", { name: "Photo of Casey Nguyen" });
   await expect(photo).toBeVisible();

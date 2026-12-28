@@ -11,6 +11,8 @@ import {
 export interface ConfirmDialogOptions {
   title: string;
   body?: string;
+  /** Optional plain-words list under the body (e.g. what an action will do). */
+  points?: string[];
   confirmLabel?: string;
   cancelLabel?: string;
 }
@@ -46,6 +48,13 @@ export function ConfirmDialogHost() {
                   <AlertDialogDescription className="confirm-body">
                     {request.body}
                   </AlertDialogDescription>
+                ) : null}
+                {request.points?.length ? (
+                  <ul className="confirm-points">
+                    {request.points.map((point) => (
+                      <li key={point}>{point}</li>
+                    ))}
+                  </ul>
                 ) : null}
                 <div className="confirm-actions">
                   <AlertDialogClose className="button">

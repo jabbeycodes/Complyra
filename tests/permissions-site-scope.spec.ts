@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
 import { activateEmployee } from "./employee-activation";
 
 async function signIn(
@@ -141,7 +142,9 @@ test("a person added on a new site keeps that site on a requirement", async ({
   expect(selectedSite).not.toContain("Cedar House");
   await personDialog.getByLabel("Legal name").fill("Nia Brooks");
   await personDialog.getByLabel("Date of birth").fill("1990-01-15");
+  await fillAdmissionEssentials(personDialog);
   await personDialog.getByRole("button", { name: "Add Individual", exact: true }).click();
+  await confirmAdmit(page);
   // The chart title is the h1; the Rights packet section heading also
   // carries the person's name ("… — Rights packet: …").
   await expect(page.getByRole("heading", { name: "Nia Brooks", exact: true, level: 1 })).toBeVisible();

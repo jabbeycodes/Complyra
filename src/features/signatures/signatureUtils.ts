@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * E-signature primitives shared by the data layer (LocalApi + HostedApi) and
  * the signature UI. The hash/canonicalization contract below MUST be mirrored
@@ -133,7 +134,7 @@ export async function signatureDocumentHash(
 
 /** "Mary Jane" -> "MJ"; "Madonna" -> "MA"; "" -> "". */
 export function suggestInitials(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const parts = plainText(fullName).trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();

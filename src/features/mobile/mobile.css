@@ -35,6 +35,21 @@
   min-width: 0;
 }
 
+.msh-brand-platform {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.msh-brand-agency {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--color-h-241e18);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
 .msh-brand-home {
   font-size: 16px;
   font-weight: 600;
@@ -45,8 +60,9 @@
 }
 
 /* On a phone the home name already sits in the chip and heading directly
-   below the header; the header suffix would only truncate to an ellipsis. */
-@media (max-width: 430px) {
+   below the header; the header suffix would only truncate to an ellipsis
+   (480px covers the largest phones, which now also carry the agency name). */
+@media (max-width: 480px) {
   .msh-brand-home {
     display: none;
   }
@@ -84,7 +100,7 @@
   border-radius: 999px;
   background: var(--red);
   color: var(--white);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -202,6 +218,37 @@
   font-size: 19px;
 }
 
+/* T752: the Report Library is one long page, and its Home button and name slid
+   under the bar above, cut in half on the way. They stay below it instead.
+   --msh-pinned-end is where they end, for whatever has to stop beneath them. */
+:root {
+  --msh-header-height: calc(var(--tap-min) + 16px + env(safe-area-inset-top, 0px));
+  --msh-pinned-end: calc(var(--msh-header-height) + var(--tap-min) + 12px);
+}
+.msh-subheader.pinned {
+  position: sticky;
+  top: var(--msh-header-height);
+  z-index: 19;
+  padding-block: 4px 8px;
+  background: var(--sand);
+}
+/* A short screen (an iPhone's browser, or any phone on its side) has room for
+   one bar, or an open report's fields end up behind its buttons (T733). The
+   Home row is the one that stays; the bar above it scrolls away with the page. */
+@media (max-height: 700px) {
+  :root {
+    --msh-pinned-end: calc(var(--tap-min) + 12px + env(safe-area-inset-top, 0px));
+  }
+  .msh-header:has(+ .msh-subheader.pinned) {
+    position: relative;
+  }
+  .msh-subheader.pinned {
+    top: env(safe-area-inset-top, 0px);
+    /* Fills the strip beside the camera, so the page never shows above it. */
+    box-shadow: 0 calc(-1 * env(safe-area-inset-top, 0px)) 0 var(--sand);
+  }
+}
+
 .msh-main {
   flex: 1;
   width: 100%;
@@ -214,7 +261,13 @@
 }
 
 .msh-main.with-nav {
-  padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 34px);
+}
+/* A control reached by keyboard stops clear of the sticky header and the
+   floating navigation, never behind them (WCAG 2.2, Focus Not Obscured).
+   The message box is itself pinned above the navigation. */
+.msh-main.with-nav :where(a, button, input, select, textarea, summary):where(:not(.msh-msg-composer *)) {
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(var(--nav-room) + 10px);
 }
 
 /* Greeting block — a deep-moss header band (refresh slice 2): the day's
@@ -279,6 +332,11 @@
   font-size: 19px;
   font-weight: var(--display-weight-strong);
   letter-spacing: -0.02em;
+}
+
+/* My New Hire Binder: air between the ring's legend and the line under it. */
+.binder-donut + .msh-status-text {
+  margin-top: 16px;
 }
 
 /* Personal compliance card (below Today's tracking — a separate clock) */
@@ -406,7 +464,8 @@
   height: 10px;
   border-radius: 999px;
   overflow: hidden;
-  background: #e8dcc8;
+  gap: 2px;
+  background: var(--meter-track);
   margin-top: 12px;
 }
 .msh-band-bar-seg {
@@ -418,7 +477,7 @@
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-top: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
 }
 .msh-band-bar-item {
@@ -440,25 +499,35 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* T649: every house is on screen. The row used to scroll sideways with its
+   scrollbar hidden, so a third house was cut off with nothing saying so. */
 .msh-band-houses {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
   gap: 10px;
-  overflow-x: auto;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid rgba(36, 30, 24, 0.08);
-  scrollbar-width: none;
 }
-.msh-band-houses::-webkit-scrollbar {
-  display: none;
+.msh-band-more {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
 }
 .msh-band-house {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  flex: none;
-  width: 148px;
+  min-width: 0;
   text-align: center;
   background: none;
   border: 0;
@@ -485,13 +554,13 @@
   font-variant-numeric: tabular-nums;
 }
 .msh-band-house small {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
 }
 .msh-band-house-empty {
   display: block;
   padding: 18px 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
 }
@@ -541,7 +610,7 @@
 
 .msh-donut-center span {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.3;
   color: var(--muted);
   max-width: 82px;
@@ -619,7 +688,7 @@
 }
 
 .msh-chip {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 18px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
@@ -905,6 +974,8 @@ button.msh-site-chip:active,
 }
 
 .msh-text-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
   background: none;
   border: 0;
   padding: 6px 0;
@@ -916,7 +987,7 @@ button.msh-site-chip:active,
 }
 
 .msh-chip-button {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 16px;
   border-radius: 999px;
   border: 1px solid var(--purple);
@@ -1133,7 +1204,7 @@ button.msh-site-chip:active,
 }
 
 .msh-count-sub {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -1374,7 +1445,7 @@ button.msh-site-chip:active,
 
 .msh-field-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1395,6 +1466,19 @@ button.msh-site-chip:active,
   margin: 0 0 12px;
 }
 
+/* T545: the quiet confirmation after a dose save, same shape as the
+ * alert in the house sage family, so a saved record never goes silent. */
+.msh-notice {
+  background: #e6ead9;
+  border: 1px solid var(--sage);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+
 .msh-form-actions {
   display: flex;
   gap: 10px;
@@ -1402,6 +1486,64 @@ button.msh-site-chip:active,
 
 .msh-form-actions .msh-button {
   flex: 1;
+}
+
+/* T733: Preview, Download and Print in one row, with Close at the top of the
+   card. Two rows held above the navigation covered the Month field on a short
+   phone. Larger text still wraps. */
+.report-run-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-run-actions .msh-button {
+  flex: 1 1 5.5rem;
+  min-height: var(--tap-min);
+  padding-inline: 6px;
+}
+
+.report-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.report-scope-head .msh-button {
+  flex: none;
+  width: auto;
+  min-height: var(--tap-min);
+  padding-inline: 18px;
+}
+
+/* T732: what the reports below are set to, and the way to let go of it. */
+.msh-print-for {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 16px;
+  background: var(--color-h-faf6ef);
+}
+
+.msh-print-for p {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.msh-print-for .msh-button {
+  flex: none;
+  width: auto;
+  min-height: var(--tap-min);
+  padding-inline: 18px;
 }
 
 /* The MAR's own tab bar — a pill segmented control. Batches 28–30:
@@ -1444,7 +1586,7 @@ button.msh-site-chip:active,
 }
 
 .msh-shell.with-mar-tabs .msh-tabbar {
-  bottom: calc(102px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--nav-clear) + 12px);
 }
 
 .msh-tabbar button {
@@ -1578,18 +1720,94 @@ button.msh-site-chip:active,
   margin: 0;
 }
 
-/* Batch 59 (544px): the floating bottom navigation pill is position:fixed
-   at z-index 35 and paints after the app shell's sidebar drawer (also
-   z-index 35, earlier in the tree), so it covered the open drawer's
-   footer — the Settings and Help links — and the foot of the drawer
-   list. While the drawer is open it is modal (backdrop + close button):
-   it now paints above the pill, and its scroll content gets enough
-   bottom room for the last links to clear the pill entirely. The
-   desktop-layout main column already carries its own bottom padding
-   (.app-shell.mobile-context .main-shell in styles.css). */
+/* T562: a failed read says so (with a retry) instead of an empty list,
+   and unread rows carry a left rule as well as the word "Unread". */
+.msh-notif-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-status-missing);
+  border-radius: 14px;
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-size: 15px;
+}
+.msh-notif-error p {
+  margin: 0;
+}
+/* T660: the exact count, search, unread filter and day headings. */
+.msh-notif-count {
+  display: block;
+  color: var(--text);
+  font-size: 17px;
+}
+.msh-notif-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.msh-notif-tools .msh-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.msh-notif-tools .msh-search input {
+  min-width: 0;
+}
+.msh-notif-unread {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+}
+.msh-notif-unread[aria-pressed="true"] {
+  background: var(--moss);
+  border-color: var(--moss);
+  color: var(--white);
+}
+.msh-notif-day h2 {
+  margin: 18px 0 8px;
+  font-size: 16px;
+  color: var(--text);
+}
+
+/* T659: the time now, with its zone, above the clock button. */
+.msh-clock-now {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: var(--muted);
+}
+.msh-clock-now strong {
+  color: var(--text);
+  font-size: 22px;
+}
+
+.msh-row.msh-row-unread {
+  box-shadow: inset 4px 0 0 var(--color-status-due);
+}
+
+/* The open drawer is modal: it paints above everything pinned to the page. The
+   bottom navigation is not drawn while it is open (WhileDrawerClosed), so the
+   drawer keeps no room for it. */
 .app-shell.mobile-context .sidebar.mobile-open {
   z-index: 45;
-  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
+
+/* T747: the pill floats, so shift buttons and day headings showed around and
+   under it, and a tap beside it reached a half-hidden button. This opaque band
+   is the page's bottom edge, 8px above the pill, as the header is its top. */
+.msh-bottomnav-dock {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 33;
+  height: var(--nav-clear);
+  border-top: 1px solid var(--color-rule);
+  background: var(--color-paper);
 }
 
 /* Floating bottom navigation */
@@ -1640,7 +1858,7 @@ button.msh-site-chip:active,
 }
 
 .msh-nav-label {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
@@ -1655,7 +1873,7 @@ button.msh-site-chip:active,
   border-radius: 999px;
   background: var(--red);
   color: var(--white);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -1663,29 +1881,110 @@ button.msh-site-chip:active,
 }
 
 /* The pill's collapsed remnant on the platform pages: scrolling down
-   shrinks the pill to this slim bar — never fully gone — and tapping it
-   (or scrolling back up) restores the full pill. */
+   shrinks the pill to this slim bar, never fully gone, and tapping it
+   (or scrolling back up) restores the full pill. T724: it is docked to the
+   bottom edge as an opaque bar. As a floating chip it sat in the middle of
+   whatever card was behind it. */
 .msh-bottomnav-remnant {
   position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  inset-inline: 0;
+  bottom: 0;
+  /* T738: as wide as the page above it, not the window. */
+  max-width: var(--mobile-column);
+  margin-inline: auto;
   z-index: 35;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 6px 16px;
+  min-height: calc(48px + env(safe-area-inset-bottom, 0px));
+  padding: 0 16px env(safe-area-inset-bottom, 0px);
   border: 0;
-  border-radius: 999px;
-  background: var(--white);
-  color: var(--muted);
+  border-top: 1px solid var(--color-rule);
+  border-radius: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.01em;
-  box-shadow: 0 10px 24px rgba(36, 30, 24, 0.22);
   cursor: pointer;
+}
+
+/* The one rule for actions pinned to the bottom of the phone (T582, T669,
+   T726): a form's Save, a card's Print and Download. The row is sticky inside
+   its own card and sits on --nav-clear (tokens.css), so it follows the bar
+   down when that collapses. No scroll listener. It keeps its place while
+   someone types and the bar steps aside: a row that moved as the field lost
+   focus would slip out from under the tap on Save. */
+html:has(.msh-bottomnav-remnant) {
+  --nav-clear: calc(48px + env(safe-area-inset-bottom, 0px));
+}
+:is(.msh-main, .app-shell.mobile-context) .clear-of-nav {
+  position: sticky;
+  bottom: var(--nav-clear);
+  z-index: 5;
+  padding-block: 10px;
+  background: inherit;
+}
+:is(.msh-main, .app-shell.mobile-context) .clear-of-nav > button {
+  min-height: 48px;
+}
+/* A sticky row cannot leave its card, so while the card is only just coming in
+   the row rode its top edge: over the card's heading, half behind the bar. It
+   shows once the card is far enough in to hold it (a short card: nearly all
+   in), all at once: a fade left it see-through over the text behind it. Until
+   it shows it takes no taps either: they reach the heading or field in sight. It is not display or visibility, so a screen reader or the keyboard
+   still finds it, and focus scrolls it into sight. Without view timelines the
+   row simply always shows and works. !important: nothing moves here,
+   so the reduced-motion reset must not bring the cut-off row back. */
+@supports (animation-timeline: view()) and (animation-range: 0% 100%) {
+  :is(.msh-main, .app-shell.mobile-context) :has(> .clear-of-nav) {
+    view-timeline: --pinned-card block;
+    view-timeline-inset: auto var(--nav-clear);
+  }
+  :is(.msh-main, .app-shell.mobile-context) .clear-of-nav {
+    animation: pinned-row-in step-end both !important;
+    animation-timeline: --pinned-card !important;
+    animation-range: entry-crossing min(165px, 80%) entry-crossing min(190px, 95%) !important;
+  }
+}
+@keyframes pinned-row-in {
+  from { opacity: 0; pointer-events: none; }
+}
+.app-shell.mobile-context :is(.emergency-sheet, .monthly-packet) {
+  background: var(--color-h-faf6ef);
+}
+/* A panel hides its overflow, which would make it the row's scroller;
+   clipping looks the same without that. */
+.app-shell.mobile-context .panel:has(.clear-of-nav) {
+  overflow: clip;
+}
+/* A field reached by keyboard stops above the row, not behind it. */
+html:has(.app-shell.mobile-context .clear-of-nav) {
+  scroll-padding-bottom: calc(var(--nav-room) + 82px);
+}
+/* An opened report, or a control reached by keyboard, stops right under the
+   pinned Home row (T752). Up to 720px the page's own scroll padding already
+   clears the header, so only the rest is added there (T733). */
+.report-scope-card,
+.msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+  scroll-margin-top: calc(var(--msh-pinned-end) + 8px);
+}
+@media (max-width: 720px) {
+  .report-scope-card,
+  .msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+    scroll-margin-top: 44px;
+  }
+}
+@media (max-width: 720px) and (max-height: 700px) {
+  .report-scope-card,
+  .msh-subheader.pinned + .msh-main.with-nav :is(a, button, input, select) {
+    scroll-margin-top: 0;
+  }
+}
+/* A field reached by keyboard stops above that row, not behind it. */
+.msh-main.with-nav :is(.report-scope-card, .msh-time-off-form) :is(input, select, button) {
+  scroll-margin-bottom: calc(var(--nav-room) + 82px);
 }
 
 /* More sheet */
@@ -1707,16 +2006,20 @@ button.msh-site-chip:active,
   max-width: 760px;
   margin: 0 auto;
   max-height: 80dvh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  /* The corners cut the parts inside; .msh-sheet-body is what scrolls. */
+  overflow: hidden;
   background: var(--sand);
-  border-radius: 24px 24px 0 0;
-  box-shadow: 0 -12px 34px rgba(36, 30, 24, 0.25);
-  padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
 }
-
-.msh-sheet-title {
-  margin: 0 0 12px;
-  font-size: 19px;
+.msh-sheet-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  /* A row reached by keyboard is clear of both edges. */
+  scroll-padding-block: 12px;
 }
 
 /* Mobile Health: the seizure quick action sits above the tracker list,
@@ -1757,6 +2060,11 @@ button.msh-site-chip:active,
 .mobile-return-bar:hover {
   background: var(--sand);
 }
+/* T738: the tap is answered at once, before a long page has gone. */
+.mobile-return-bar[aria-busy="true"] {
+  background: var(--color-moss-deep);
+  color: var(--color-h-ffffff);
+}
 
 /* Mobile Messages — the staff inbox. Bubbles follow the desktop message
  * stream's shape (white card for others, the deeper paper tone for your
@@ -1767,13 +2075,13 @@ button.msh-site-chip:active,
 .msh-msg-unread {
   align-self: flex-start;
   display: inline-block;
-  border: 1px solid var(--text);
+  border: 1px solid var(--color-accent);
   border-radius: 999px;
   padding: 1px 9px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
-  color: var(--text);
-  background: var(--sand);
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
 }
 
 .msh-msg-actions {
@@ -1783,11 +2091,11 @@ button.msh-site-chip:active,
   margin-bottom: 8px;
 }
 
-.msh-msg-actions .msh-chip-button {
+.msh-msg-actions .msh-chip-button,
+.msh-row-actions .msh-chip-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
 }
 
 .msh-msg-stream {
@@ -1815,13 +2123,34 @@ button.msh-site-chip:active,
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
   margin-bottom: 4px;
 }
 
 .msh-msg-bubble header strong {
   color: var(--text);
+}
+
+/* T619 (PR #520 retest): the message a search match landed on, as on the
+   desktop (a heavier ink border plus a worded label, never colour alone). */
+.msh-msg-bubble.found {
+  border: 2px solid var(--text);
+  scroll-margin: 96px 0 140px;
+}
+
+.msh-msg-found-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* T621: why a conversation matched when the row does not show it. */
+.msh-msg-match-reason {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .msh-msg-bubble p {
@@ -1846,12 +2175,70 @@ button.msh-site-chip:active,
 .msh-msg-composer {
   position: sticky;
   bottom: 0;
+  z-index: 2;
   display: flex;
   gap: 10px;
   align-items: flex-end;
   background: var(--sand);
   padding: 12px 0 calc(10px + env(safe-area-inset-bottom, 0px));
   margin-top: 12px;
+}
+
+/* T593: the floating pill now shows on every shell screen (batches
+ * 28–30), including an open conversation, and it sat on top of the
+ * sticky composer. With the pill up, the composer's sand band still
+ * reaches the bottom edge but its own content rises above the pill (the same
+ * 102px clearance the MAR pass tab bar uses), so the box and Send stay
+ * visible and tappable and the stream never shows through underneath. */
+.msh-main.with-nav .msh-msg-composer {
+  padding-bottom: calc(var(--nav-room) + 12px);
+}
+
+/* T596: the counter / over-limit line under a message box. */
+.msh-msg-length {
+  display: block;
+  min-height: 1.2em;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.msh-msg-length:empty {
+  min-height: 0;
+}
+
+.msh-msg-length.over {
+  color: var(--color-status-missing);
+}
+
+.msh-msg-length.over::before {
+  content: "⚠ ";
+}
+
+/* T596: privacy note under the "About an Individual" picker. */
+.msh-msg-privacy {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-status-due);
+  border-radius: 14px;
+  background: var(--color-status-due-bg);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.msh-msg-privacy svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-status-due);
+}
+
+.msh-msg-hits-title {
+  margin: 16px 0 4px;
+  font-size: 16px;
 }
 
 .msh-msg-composer-field {
@@ -1912,11 +2299,25 @@ button.msh-site-chip:active,
   border: 2px solid var(--moss);
 }
 
+/* Back, this week, on: one line at any width. */
 .msh-weeknav {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
+}
+@media (max-width: 380px) {
+  .msh-weeknav .msh-chip-button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+/* "‹ Prev", "Next ›": still "week" to a screen reader. */
+@media (max-width: 350px) {
+  .msh-week-word {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 .msh-sched-card {
@@ -1949,11 +2350,105 @@ button.msh-site-chip:active,
   color: var(--purple-dark);
 }
 
+/* The card's own words open its details; the actions sit below, apart. */
+.msh-sched-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 32px);
+  min-height: var(--tap-min);
+  margin: -14px -16px 0;
+  padding: 14px 16px 6px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msh-sched-open:last-child {
+  margin-bottom: -14px;
+  padding-bottom: 14px;
+}
+.msh-sched-none {
+  margin: 0 0 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--white);
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+/* Hours nobody covers: a line and its one action, not a shift card. */
+.msh-sched-gap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 4px 16px;
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.4;
+}
+.msh-sched-gap .msh-chip-button {
+  flex: none;
+}
+.msh-list + .msh-sched-none {
+  margin-top: 10px;
+}
+.msh-sched-facts {
+  margin: 0 0 14px;
+}
+.msh-sched-facts > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.msh-sched-facts dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.msh-sched-facts dd {
+  margin: 2px 0 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.msh-sched-actions + .msh-day-heading {
+  margin-top: 18px;
+}
+.msh-sched-todo {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+
 .msh-sched-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
+}
+.msh-sched-actions .msh-chip-button {
+  min-height: var(--tap-min);
+}
+
+/* Finger-sized choices in these two forms, with long names on two lines. */
+:is(.msh-add-shift, .msh-time-off-form) .app-select-option {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  font-size: 16px;
+  white-space: normal;
+}
+.msh-shift-presets {
+  margin: 0 0 12px;
+}
+
+.msh-list + .msh-form-actions {
+  margin-top: 12px;
 }
 
 .msh-sched-pick.selected {
@@ -1969,6 +2464,16 @@ button.msh-site-chip:active,
   box-shadow: 0 6px 22px rgba(36, 30, 24, 0.07);
   padding: 16px;
   margin-top: 12px;
+}
+
+.msh-chart-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
 .msh-ger-detail .msh-facts {
@@ -1992,7 +2497,8 @@ button.msh-site-chip:active,
  * timeline scrolls, so the current balance is one glance away. */
 .mq-pin {
   position: sticky;
-  top: calc(46px + env(safe-area-inset-top, 0px));
+  /* The shell header is one 48px row plus 16px of padding (chrome.css). */
+  top: calc(var(--tap-min) + 24px + env(safe-area-inset-top, 0px));
   z-index: 15;
   background: var(--white);
   border-radius: 18px;
@@ -2015,7 +2521,7 @@ button.msh-site-chip:active,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -2039,7 +2545,7 @@ button.msh-site-chip:active,
   border: 1px solid var(--text);
   border-radius: 999px;
   padding: 1px 9px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text);
   background: var(--sand);
@@ -2092,7 +2598,7 @@ button.msh-site-chip:active,
 
 .mq-row-side small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .mq-voided {
@@ -2109,7 +2615,6 @@ button.msh-site-chip:active,
 
 .mq-repeat {
   margin-top: 4px;
-  min-height: 32px;
   font-size: 13.5px;
 }
 
@@ -2393,7 +2898,6 @@ button.msh-site-chip:active,
 
 .msh-packet-sheet {
   max-height: 88vh;
-  overflow-y: auto;
 }
 /* Phase 4b — Employee Hub + manager reads. The hub sections, report   */
 /* scope forms, and QA detail reuse the Phase 4a record-card and the   */
@@ -2422,7 +2926,7 @@ button.msh-site-chip:active,
 
 .ql-tile-tag {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2454,10 +2958,202 @@ button.msh-site-chip:active,
   gap: 2px;
 }
 
-/* Narrow phones: Complyrer shows its mark without the word so the agency logo stays
-   clear of the bell and account buttons. */
-@media (max-width: 380px) {
-  .msh-brand:has(.agency-mark) .complyrer-word {
-    display: none;
-  }
+
+
+/* ISP workflow P1 — acknowledge the plan before data entry (phone). */
+.msh-ack {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--white);
+  padding: 14px 16px;
+  margin: 0 0 14px;
+}
+.msh-ack-status {
+  margin: 0 0 8px;
+  font-weight: 600;
+  color: var(--clay);
+}
+.msh-task .isp-goal-line {
+  margin: 0 0 6px;
+}
+.msh-row-main small.isp-today-line {
+  margin-top: 4px;
+}
+.msh-error {
+  color: var(--red);
+  font-size: 14px;
+  margin: 0 0 10px;
+}
+
+/* Role dashboard entry on the phone home (2026-12-07). */
+.msh-dashboard-entry {
+  margin: 12px 0;
+}
+
+/* T561: the unpublished-week alert on the phone Home — the same alert the
+   desktop Overview shows, shaped like the shell's other cards. The shell's
+   column gap spaces it; the button spans the card so it is easy to hit. */
+.msh-main .unpublished-week-alert {
+  margin: 0;
+  border-radius: var(--radius-card-lg);
+}
+.msh-main .unpublished-week-body h2 {
+  font-size: 18px;
+}
+.msh-main .unpublished-week-body .button {
+  width: 100%;
+  min-height: 48px;
+  font-size: 16px;
+}
+
+/* Open priorities on the phone Home (mobile remainders, 2026-12-21): the
+   desktop bell dialog's list, as one card. Status is said in words beside
+   an icon; every row and the See all button clear 48px. */
+.msh-priorities {
+  padding: 16px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+}
+.msh-priorities-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 800 1.125rem/1.25 var(--font-display);
+  color: var(--color-ink);
+}
+.msh-priorities-count {
+  min-width: 28px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-size: 15px;
+  text-align: center;
+}
+.msh-priorities-note {
+  margin: 4px 0 10px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--color-ink);
+}
+.msh-priorities-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.msh-priorities-list li + li {
+  border-top: 1px solid var(--color-line);
+}
+.msh-priority-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 2px;
+  border: 0;
+  background: none;
+  color: var(--color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msh-priority-row:focus-visible,
+.msh-priorities-all:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+.msh-priority-row .msh-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.msh-priority-row strong {
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+.msh-priority-row small {
+  font-size: 14px;
+  color: var(--color-ink);
+  opacity: 0.8;
+}
+.msh-priority-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.msh-priority-status.is-late {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+.msh-priority-status.is-waiting {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+.msh-priority-row .msh-chevron {
+  flex: none;
+  color: var(--color-clay);
+}
+.msh-priorities-all {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  font: 700 16px var(--font-display);
+  cursor: pointer;
+}
+
+/* A long form's own actions (T669): .clear-of-nav pins them; here they share
+   the row's width and wear the form's own colors. */
+.app-shell.mobile-context .phone-form-actions {
+  border-top: 1px solid var(--color-line);
+}
+.app-shell.mobile-context .phone-form-actions > button {
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+}
+.app-shell.mobile-context .panel .phone-form-actions {
+  background: var(--color-h-faf6ef);
+}
+.app-shell.mobile-context .overview-editor-actions {
+  background: var(--sand);
+}
+.msh-bell[aria-current="page"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+/* T724: where this week's shifts are, above the days. */
+.msh-week-houses {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+  background: var(--white);
+}
+.msh-week-houses p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.msh-week-houses .msh-chip-button {
+  min-height: 48px;
+  white-space: normal;
 }

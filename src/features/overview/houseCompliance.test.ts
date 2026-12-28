@@ -51,13 +51,13 @@ test("one row per visible site, items sliced to that house only", () => {
   );
 });
 
-test("scores reuse the product metrics (pending review excluded from the base)", () => {
+test("scores reuse the product metrics (one pool: pending review in the base, Phase 7)", () => {
   const rows = houseComplianceRows(SITES, ITEMS, "All sites");
   const willow = rows.find((r) => r.siteName === "Willow House")!;
-  // 3 active (review excluded), 2 compliant → 67%; 1 overdue.
-  assert.equal(willow.total, 3);
+  // 4 items (pending review counts as not yet complete), 2 compliant → 50%; 1 overdue.
+  assert.equal(willow.total, 4);
   assert.equal(willow.done, 2);
-  assert.equal(willow.score, 67);
+  assert.equal(willow.score, 50);
   assert.equal(willow.overdue, 1);
   assert.equal(willow.review, 1);
   const cedar = rows.find((r) => r.siteName === "Cedar House")!;

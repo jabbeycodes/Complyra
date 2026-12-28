@@ -1,17 +1,19 @@
 /**
- * Kiosk admin — pairing tokens and clock credentials for the kiosk
- * time clock. Rendered on the manager "Kiosk" tab; sections are gated
- * individually:
- *  - Pairing tokens (per site): hub.manage_staffing
- *  - Employee clock credentials (employee ID + PIN): hub.manage_pay_settings
+ * Kiosk admin — pairing tokens and clock sign-in for the kiosk time clock.
+ * Rendered on the manager "Kiosk" tab; sections are gated individually:
+ *  - Pairing tokens (per site): timeclock.manage_kiosk_credentials (D64
+ *    ripple: HR + administrator by default, grantable per person; the
+ *    database refuses every other seat, private.guard_hr_kiosk_token)
+ *  - Kiosk clock sign-in (T262: employee number + SSN last 4, derived from
+ *    the staff record — no PINs): the HR seat (ClockSignInCard)
+ *  - Remote punching grants: hub.manage_pay_settings
  *
- * Types are Worker 1's HrKioskToken / HrClockCredential, which match the
- * kiosk migration; Worker 3's exact method names are consumed through
- * adaptKioskStore (see kioskContracts.ts for the known hrStore.ts
- * mismatch). Raw tokens and PINs are shown exactly ONCE in a copy box and
+ * Types are Worker 1's HrKioskToken, which matches the kiosk migration;
+ * Worker 3's exact method names are consumed through adaptKioskStore (see
+ * kioskContracts.ts). Raw tokens are shown exactly ONCE in a copy box and
  * never stored client-side — the UI warns that they can't be recovered.
  *
- * `initialTokens` / `initialCredentials` seed the first render (tests / SSR).
+ * `initialTokens` / `initialSignIn` seed the first render (tests / SSR).
  */
 import { publicAppOrigin } from "../../mobile/native";
 import { useEffect, useMemo, useState } from "react";
@@ -19,14 +21,15 @@ import { Ban, Check, Copy, KeyRound, Plus, RefreshCw } from "lucide-react";
 import { Empty } from "../../components";
 import { AppSelect } from "../../components/AppSelect";
 import { hasPermission } from "../../data/permissions";
+import type { ClockSignInStatus } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 import {
   adaptKioskStore,
   isKioskStoreAvailable,
-  type ClockCredential,
   type KioskToken,
 } from "./kioskContracts";
+import { ClockSignInCard, canManageClockSignIn } from "./ClockSignInCard";
 import { RemotePunchAdmin } from "./RemotePunchAdmin";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
 
@@ -40,10 +43,6 @@ function fmtDateTime(iso: string | null): string {
   return Number.isNaN(d.getTime())
     ? iso
     : `${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-}
-
-function randomPin(): string {
-  return String(Math.floor(100_000 + Math.random() * 900_000));
 }
 
 function kioskUrlFor(rawToken: string): string {
@@ -64,7 +63,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 /**
- * Show-once reveal box for a raw token or PIN: the secret, the full kiosk
+ * Show-once reveal box for a raw kiosk token: the secret, the full kiosk
  * URL when it's a token, copy buttons, and the "write it down now"
  * warning. Exported for tests.
  */
@@ -135,23 +134,24 @@ export function KioskAdmin({
   sites,
   staffList,
   initialTokens,
-  initialCredentials,
+  initialSignIn,
 }: {
   session: SessionUser;
   store: HrStore;
   sites: HubSite[];
   staffList: HubStaffEntry[];
   initialTokens?: KioskToken[];
-  initialCredentials?: ClockCredential[];
+  /** Seeds the clock sign-in card's first render (tests / SSR). */
+  initialSignIn?: ClockSignInStatus[];
 }) {
-  const canTokens = hasPermission(session, "hub.manage_staffing");
-  const canCreds = hasPermission(session, "hub.manage_pay_settings");
+  const canTokens = hasPermission(session, "timeclock.manage_kiosk_credentials");
+  const canRemote = hasPermission(session, "hub.manage_pay_settings");
+  const canSignIn = canManageClockSignIn(session);
   const kiosk = useMemo(() => adaptKioskStore(store), [store]);
   const available = isKioskStoreAvailable(store);
 
   const [tokens, setTokens] = useState<KioskToken[]>(initialTokens ?? []);
-  const [credentials, setCredentials] = useState<ClockCredential[]>(initialCredentials ?? []);
-  const [loading, setLoading] = useState(!initialTokens && !initialCredentials && available);
+  const [loading, setLoading] = useState(!initialTokens && available);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -159,15 +159,6 @@ export function KioskAdmin({
   const [tokenLabel, setTokenLabel] = useState("");
   const [revealedToken, setRevealedToken] = useState<{ label: string; rawToken: string } | null>(null);
 
-  const [credStaffId, setCredStaffId] = useState("");
-  const [employeeIdNumber, setEmployeeIdNumber] = useState("");
-  const [pin, setPin] = useState("");
-  const [revealedPin, setRevealedPin] = useState<{ staffName: string; employeeIdNumber: string; pin: string } | null>(null);
-  const [resettingId, setResettingId] = useState<string | null>(null);
-  const [newPin, setNewPin] = useState("");
-
-  const staffName = (userId: string): string =>
-    staffList.find((s) => s.userId === userId)?.fullName ?? "Unknown staff";
   const siteName = (siteId: string): string =>
     sites.find((s) => s.id === siteId)?.name ?? "Unknown site";
 
@@ -175,13 +166,9 @@ export function KioskAdmin({
     if (!available) return;
     setLoading(true);
     setError("");
-    Promise.all([
-      canTokens ? kiosk.listKioskTokens().catch(() => [] as KioskToken[]) : Promise.resolve([] as KioskToken[]),
-      canCreds ? kiosk.listClockCredentials().catch(() => [] as ClockCredential[]) : Promise.resolve([] as ClockCredential[]),
-    ])
-      .then(([t, c]) => {
+    (canTokens ? kiosk.listKioskTokens().catch(() => [] as KioskToken[]) : Promise.resolve([] as KioskToken[]))
+      .then((t) => {
         setTokens(t);
-        setCredentials(c);
         setLoading(false);
       })
       .catch((err) => {
@@ -190,7 +177,7 @@ export function KioskAdmin({
       });
   };
 
-  useEffect(load, [kiosk, available, canTokens, canCreds]);
+  useEffect(load, [kiosk, available, canTokens]);
 
   const generateToken = async () => {
     if (!tokenSiteId) {
@@ -238,83 +225,13 @@ export function KioskAdmin({
     }
   };
 
-  const issueCredential = async () => {
-    if (!credStaffId) {
-      setError("Pick the staff member.");
-      return;
-    }
-    if (!employeeIdNumber.trim()) {
-      setError("Enter the employee ID number.");
-      return;
-    }
-    if (!/^\d{4,8}$/.test(pin)) {
-      setError("The PIN must be 4–8 digits.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await kiosk.issueClockCredential(credStaffId, employeeIdNumber.trim(), pin);
-      setRevealedPin({
-        staffName: staffName(credStaffId),
-        employeeIdNumber: employeeIdNumber.trim(),
-        pin,
-      });
-      setCredStaffId("");
-      setEmployeeIdNumber("");
-      setPin("");
-      load();
-    } catch (err) {
-      setError(errMessage(err, "Could not issue the credential."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitPinReset = async (cred: ClockCredential) => {
-    if (!/^\d{4,8}$/.test(newPin)) {
-      setError("The new PIN must be 4–8 digits.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await kiosk.resetClockPin(cred.staffId, newPin);
-      setRevealedPin({
-        staffName: staffName(cred.staffId),
-        employeeIdNumber: cred.employeeIdNumber,
-        pin: newPin,
-      });
-      setResettingId(null);
-      setNewPin("");
-      load();
-    } catch (err) {
-      setError(errMessage(err, "Could not reset the PIN."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const unlock = async (cred: ClockCredential) => {
-    setBusy(true);
-    setError("");
-    try {
-      await kiosk.unlockCredential(cred.staffId);
-      load();
-    } catch (err) {
-      setError(errMessage(err, "Could not unlock the credential."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!available && !initialTokens && !initialCredentials) {
+  if (!available && !initialTokens) {
     return (
       <section className="hub-card" aria-label="Kiosk admin">
         <h2>Kiosk</h2>
         <p className="hub-sub">
           The kiosk time clock is still being set up — pairing tokens and
-          clock credentials will be managed here once it's live.
+          clock sign-in will be managed here once it's live.
         </p>
       </section>
     );
@@ -324,7 +241,9 @@ export function KioskAdmin({
     <section className="hub-card" aria-label="Kiosk admin">
       <h2>Kiosk</h2>
       <p className="hub-sub">
-        Pair the house time-clock kiosks and manage staff clock credentials.
+        Pair the house time-clock kiosks. Staff sign in with their employee
+        number and the last 4 of their Social Security number — there are no
+        PINs to hand out.
       </p>
       {error && <div className="hub-error" role="alert">{error}</div>}
       {loading ? (
@@ -412,136 +331,12 @@ export function KioskAdmin({
               )}
             </div>
           )}
-          {canCreds && (
-            <div>
-              <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <KeyRound size={18} aria-hidden="true" /> Clock credentials
-              </h3>
-              <p className="hub-sub">
-                Employee ID + PIN pairs for kiosk sign-in. PINs are shown once
-                when issued or reset and are never recoverable — write them
-                down immediately.
-              </p>
-              {revealedPin && (
-                <KioskTokenReveal
-                  title={`PIN for ${revealedPin.staffName} (${revealedPin.employeeIdNumber})`}
-                  secret={revealedPin.pin}
-                  secretLabel="PIN — shown once"
-                  warning="This PIN will never be shown again. Write it down now — if it's lost, reset it below."
-                  onDismiss={() => setRevealedPin(null)}
-                />
-              )}
-              <div className="hub-inline-form" style={{ marginBottom: 16 }}>
-                <h3>Issue a credential</h3>
-                <div className="hub-form">
-                  <label>
-                    Staff member
-                    <AppSelect
-                      value={credStaffId}
-                      onChange={setCredStaffId}
-                      options={[
-                        { value: "", label: "Pick…" },
-                        ...staffList.map((s) => ({ value: s.userId, label: s.fullName })),
-                      ]}
-                    />
-                  </label>
-                  <label>
-                    Employee ID number
-                    <input
-                      value={employeeIdNumber}
-                      onChange={(e) => setEmployeeIdNumber(e.target.value)}
-                      placeholder="1042"
-                      inputMode="numeric"
-                    />
-                  </label>
-                  <label>
-                    PIN (4–8 digits)
-                    <input
-                      value={pin}
-                      onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
-                      placeholder="••••••"
-                      inputMode="numeric"
-                    />
-                  </label>
-                </div>
-                <div className="hub-form-actions">
-                  <button className="hub-btn" disabled={busy} onClick={() => setPin(randomPin())}>
-                    Generate PIN
-                  </button>
-                  <button className="hub-btn primary" disabled={busy} onClick={issueCredential}>
-                    <Plus size={16} /> Issue credential
-                  </button>
-                </div>
-              </div>
-              {credentials.length === 0 ? (
-                <Empty title="No credentials issued" text="Issue the first clock credential above." mark="quiet" />
-              ) : (
-                <ul className="hub-list">
-                  {credentials.map((c) => {
-                    const locked = c.lockedUntil != null && Date.parse(c.lockedUntil) > Date.now();
-                    return (
-                      <li className="hub-list-item" key={c.staffId}>
-                        <div className="hub-item-main">
-                          <span className="hub-item-title">
-                            {staffName(c.staffId)} · ID {c.employeeIdNumber}
-                          </span>
-                          <span className="hub-item-sub">
-                            PIN set {fmtDateTime(c.pinUpdatedAt)}
-                            {c.failedAttempts > 0 ? ` · ${c.failedAttempts} failed attempt${c.failedAttempts === 1 ? "" : "s"}` : ""}
-                          </span>
-                          {resettingId === c.staffId && (
-                            <div className="hub-inline-form" style={{ marginTop: 8 }}>
-                              <label>
-                                New PIN (4–8 digits)
-                                <input
-                                  value={newPin}
-                                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
-                                  inputMode="numeric"
-                                  placeholder="••••••"
-                                />
-                              </label>
-                              <div className="hub-form-actions">
-                                <button className="hub-btn" disabled={busy} onClick={() => setNewPin(randomPin())}>
-                                  Generate
-                                </button>
-                                <button className="hub-btn primary" disabled={busy} onClick={() => submitPinReset(c)}>
-                                  <Check size={16} /> Set new PIN
-                                </button>
-                                <button className="hub-btn" onClick={() => setResettingId(null)}>Cancel</button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        <div className="hub-row">
-                          {locked ? (
-                            <>
-                              <span className="hub-status denied">Locked</span>
-                              <button className="hub-btn primary" disabled={busy} onClick={() => unlock(c)}>
-                                Unlock
-                              </button>
-                            </>
-                          ) : (
-                            <span className="hub-status approved">Active</span>
-                          )}
-                          <button
-                            className="hub-btn"
-                            disabled={busy}
-                            onClick={() => {
-                              setResettingId(c.staffId);
-                              setNewPin(randomPin());
-                            }}
-                          >
-                            Reset PIN
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+          {canSignIn && (
+            <div style={{ marginBottom: 28 }}>
+              <ClockSignInCard store={store} staffList={staffList} initialStatuses={initialSignIn} />
             </div>
           )}
-          {canCreds && (
+          {canRemote && (
             <div style={{ marginTop: 28 }}>
               <RemotePunchAdmin
                 session={session}

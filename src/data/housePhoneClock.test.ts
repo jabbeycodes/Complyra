@@ -1,7 +1,8 @@
 /**
  * House phone clock (2026-12-04): a per-house switch, on by default, that
- * lets staff clock in and out from their phone. Admins and PMs change any
- * house; a house manager only their own. The kiosk is never affected.
+ * lets staff clock in and out from their phone. The kiosk is never affected.
+ * D64 ripple (2026-12-18): who may flip it is timeclock.manage_remote_punch —
+ * HR + administrator by default, grantable per person.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -44,17 +45,13 @@ test("every house starts with phone clock-in on", async () => {
   assert.equal(await api.phoneClockAllowed(), true);
 });
 
-test("a house manager turns off their own house and its staff lose phone clock-in", async () => {
-  const { seed, api, manager, homeA, dspA, dspB, signIn } = demo();
-  await signIn(manager.userId);
+test("HR turns off a house and its staff lose phone clock-in", async () => {
+  const { seed, api, homeA, dspA, dspB, signIn, signInAs } = demo();
+  await signInAs("tanya.brooks");
   const houses = await api.listHousePhoneClock();
   const own = houses.find((h) => h.siteId === homeA)!;
   assert.equal(own.enabled, true);
-  assert.equal(own.canChange, true);
-  assert.ok(
-    houses.filter((h) => h.siteId !== homeA).every((h) => !h.canChange),
-    "a house manager can only change their own house",
-  );
+  assert.ok(houses.length > 1 && houses.every((h) => h.canChange), "HR changes any house");
   await api.setHousePhoneClock(homeA, false);
   const audit = seed.audit.find((a) => a.action === "site.phone_clock_changed");
   assert.ok(audit, "the change is audited");
@@ -70,27 +67,41 @@ test("a house manager turns off their own house and its staff lose phone clock-i
   assert.equal(await api.phoneClockAllowed(), true, "other houses are unaffected");
 });
 
-test("a house manager cannot change another house; a DSP cannot change any", async () => {
-  const { api, manager, homeA, dspA, dspB, signIn } = demo();
-  await signIn(manager.userId);
-  await assert.rejects(() => api.setHousePhoneClock(dspB.siteId!, false), /own home/);
-  await api.signOut();
-  await signIn(dspA.userId);
-  await assert.rejects(() => api.setHousePhoneClock(homeA, false), /manager/i);
-});
-
-test("a program manager can turn any house back on", async () => {
+test("D64 ripple: a house manager (own house included), a program manager and a DSP are not offered the switch and are refused", async () => {
   const { api, manager, homeA, dspA, signIn, signInAs } = demo();
   await signIn(manager.userId);
-  await api.setHousePhoneClock(homeA, false);
+  assert.deepEqual(await api.listHousePhoneClock(), [], "the house manager is not offered the switches");
+  await assert.rejects(() => api.setHousePhoneClock(homeA, false), /permission/);
   await api.signOut();
   await signInAs("melissa.grant");
-  const houses = await api.listHousePhoneClock();
-  assert.ok(houses.length > 1 && houses.every((h) => h.canChange));
-  await api.setHousePhoneClock(homeA, true);
+  assert.deepEqual(await api.listHousePhoneClock(), [], "the program manager is not offered them");
+  await assert.rejects(() => api.setHousePhoneClock(homeA, false), /permission/);
   await api.signOut();
   await signIn(dspA.userId);
-  assert.equal(await api.phoneClockAllowed(), true);
+  await assert.rejects(() => api.setHousePhoneClock(homeA, false), /permission/);
+});
+
+test("D64 ripple: an administrator grants a program manager the switch, and revoking takes it away", async () => {
+  const { seed, api, homeA, signInAs } = demo();
+  const pm = seed.profiles.find((p) => p.username === "melissa.grant")!;
+  await signInAs("omar.haddad");
+  await api.setPipelinePermissionGrant(pm.id, "timeclock.manage_remote_punch", true);
+  assert.ok(seed.audit.some((a) => a.action === "access.permission_granted" && a.targetId === pm.id));
+  await api.signOut();
+
+  await signInAs("melissa.grant");
+  const houses = await api.listHousePhoneClock();
+  assert.ok(houses.length > 1 && houses.every((h) => h.canChange), "the granted PM changes any house");
+  await api.setHousePhoneClock(homeA, false);
+  await api.signOut();
+
+  await signInAs("omar.haddad");
+  await api.setPipelinePermissionGrant(pm.id, "timeclock.manage_remote_punch", false);
+  assert.ok(seed.audit.some((a) => a.action === "access.permission_revoked" && a.targetId === pm.id));
+  await api.signOut();
+
+  await signInAs("melissa.grant");
+  await assert.rejects(() => api.setHousePhoneClock(homeA, true), /permission/);
 });
 
 test("staff with no home house keep phone clock-in", async () => {
@@ -99,16 +110,24 @@ test("staff with no home house keep phone clock-in", async () => {
   assert.equal(await api.phoneClockAllowed(), true);
 });
 
-test("who may change a house's phone clock", () => {
-  const s = (roleKey: string, siteId: string | null = null) =>
-    ({ roleKey, siteId }) as Parameters<typeof canChangeHousePhoneClock>[0];
+test("who may change a house's phone clock: the permission, not the role", () => {
+  const s = (role: string, extra: Record<string, boolean> = {}) =>
+    ({ role, permissions: extra }) as Parameters<typeof canChangeHousePhoneClock>[0];
   assert.equal(canChangeHousePhoneClock(s("administrator"), "h1"), true);
-  assert.equal(canChangeHousePhoneClock(s("compliance_admin"), "h1"), true);
-  assert.equal(canChangeHousePhoneClock(s("program_manager"), "h1"), true);
-  assert.equal(canChangeHousePhoneClock(s("house_manager", "h1"), "h1"), true);
-  assert.equal(canChangeHousePhoneClock(s("house_manager", "h2"), "h1"), false);
-  assert.equal(canChangeHousePhoneClock(s("house_manager", null), "h1"), false);
-  assert.equal(canChangeHousePhoneClock(s("dsp", "h1"), "h1"), false);
+  assert.equal(canChangeHousePhoneClock(s("hr"), "h1"), true);
+  assert.equal(canChangeHousePhoneClock(s("program_manager"), "h1"), false);
+  assert.equal(canChangeHousePhoneClock(s("house_manager"), "h1"), false);
+  assert.equal(canChangeHousePhoneClock(s("dsp"), "h1"), false);
+  assert.equal(
+    canChangeHousePhoneClock(s("program_manager", { "timeclock.manage_remote_punch": true }), "h1"),
+    true,
+    "a granted PM may",
+  );
+  assert.equal(
+    canChangeHousePhoneClock(s("hr", { "timeclock.manage_remote_punch": false }), "h1"),
+    false,
+    "an agency that switched it off for HR is honoured",
+  );
 });
 
 test("hosted clock-in stops with the kiosk message when the house has it off", async () => {

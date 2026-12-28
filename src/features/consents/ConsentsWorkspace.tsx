@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useState } from 'react';
 import { ChevronRight, Search, Settings2 } from 'lucide-react';
 import { useData } from '../../data/DataProvider';
@@ -120,7 +121,7 @@ export default function ConsentsWorkspace() {
     {openRow && <Modal side title={openRow.name} onClose={() => { setOpenId(null); void load(); }}>
       <p className="cw-panel-sub">{siteName(openRow.siteId)}</p>
       <NextStep row={openRow} manage={canManageConsents(role)} />
-      <Consents individualId={openRow.id} embedded />
+      <Consents individualId={openRow.id} embedded onChanged={load} />
     </Modal>}
 
     {config && <Modal title="Agency consent types" onClose={() => setConfig(null)}>
@@ -175,7 +176,7 @@ function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow
     const problems = row.problems.filter(p => p.badge.status !== 'pending');
     return <tr className="cw-row" onClick={onOpen}>
       <th scope="row" data-label="Individual">
-        <button className="cw-name" onClick={e => { e.stopPropagation(); onOpen(); }}>{row.name}</button>
+        <button className="cw-name" onClick={e => { e.stopPropagation(); onOpen(); }}>{plainText(row.name)}</button>
         {site && <span className="cw-site">{site}</span>}
       </th>
       {seesPackets && <td data-label="Rights packet">{row.rightsBadge ? <StatusBadge size="sm" status={row.rightsBadge.status} label={row.rightsBadge.label} /> : '—'}</td>}

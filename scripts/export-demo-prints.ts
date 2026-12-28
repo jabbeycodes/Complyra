@@ -10,6 +10,7 @@ import { addDaysIso } from "../src/data/hmChecklist";
 import { LocalApi, MemoryStore } from "../src/data/localApi";
 import { monthKeyFrom } from "../src/data/monthlyChecks";
 import { buildConsultationPacketPdf, consultationPacketFileName } from "../src/pdf/consultationPacketPdf";
+import { loadEmergencySheet } from "../src/features/emergencySheet/loadEmergencySheet";
 import { buildIndividualProfilePdf, individualProfileFileName } from "../src/pdf/individualProfilePdf";
 import { buildMileageMonthPdf, mileageMonthFileName } from "../src/pdf/mileagePdf";
 import { buildQaAuditPdf } from "../src/pdf/qaAuditPdf";
@@ -220,6 +221,11 @@ async function main() {
         return saveDoc(dir, individualProfileFileName(person.name, generatedAt), doc);
       }, written, skipped);
     }
+
+    await trySave(`emergency sheet ${person.name}`, async () => {
+      const file = await loadEmergencySheet({ api, session, workspace, individualId: person.id });
+      return saveBlob(dir, file.name, file.blob);
+    }, written, skipped);
 
     await trySave(`isp notes ${person.name}`, async () => {
       const isp = await api.getIspData(person.id);

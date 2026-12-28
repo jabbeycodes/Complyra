@@ -26,6 +26,20 @@ Deno.serve(async (req) => {
     auth: { persistSession: false },
   });
 
+  // T495: the set-password page asks on OPEN whether its link can still be
+  // used, without using it up. 410 = definitely not (expired, used,
+  // replaced); anything else lets the page show the form, whose submit is
+  // checked again in full.
+  if (body?.action === "check") {
+    const token = body.token;
+    if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) {
+      return json({ error: "This link is invalid, expired, or already used." }, 410);
+    }
+    const { data, error } = await admin.rpc("password_recovery_link_usable", { p_token: token });
+    if (error) return json({ error: "Could not check the link." }, 500);
+    return data === true ? json({ usable: true }) : json({ error: "This link is invalid, expired, or already used." }, 410);
+  }
+
   if (body?.action === "redeem") {
     const { token, password } = body;
     if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token) ||

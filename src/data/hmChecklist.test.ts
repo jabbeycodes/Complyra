@@ -381,3 +381,16 @@ test("resolveChecklistSiteId honors pick, stored shell pick, then membership hom
     null,
   );
 });
+
+test("D55: item 21 never fails or cites anyone on training hours", () => {
+  // The feed carries sign-off state only — there is no hours input to fail on.
+  const feed = [
+    { staffId: "a", staffName: "Amy", fullySignedOff: true },
+    { staffId: "b", staffName: "Bob", fullySignedOff: false },
+  ];
+  for (const rows of [[], feed.slice(0, 1), feed]) {
+    const { note } = computeItem21(rows);
+    assert.doesNotMatch(note, /hour/i, note);
+  }
+  assert.equal(computeItem21(feed.slice(0, 1)).answer, "Y");
+});

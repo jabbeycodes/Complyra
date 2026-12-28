@@ -118,14 +118,16 @@ test("the PM template has no member administration keys", () => {
   assert.equal(pm.permissions["members.reset_password"], false);
 });
 
-test("Activity log visibility (the condition App uses to render the Overview activity controls): HR and DSP are excluded", () => {
+test("Activity log visibility (the condition App uses to render the Overview activity controls): DSP is excluded; HR reads it through activity.read", () => {
   const expected: Record<string, boolean> = {
     administrator: true,
     house_manager: true,
     program_manager: true,
     dsp: false, // DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31; PR #218)
     nurse: true,
-    hr: false, // neither audit.read nor individuals.view — the dead-link role
+    // PAYROLL-INTEGRITY (T110): the approving role reads the workforce slice
+    // of the log through activity.read (no audit.read / individuals.view).
+    hr: true,
     auditor: true,
   };
   for (const [roleKey, want] of Object.entries(expected)) {
@@ -135,4 +137,10 @@ test("Activity log visibility (the condition App uses to render the Overview act
       `${roleKey} Activity log visibility should be ${want}`,
     );
   }
+  // The capability, not the role name, opens it: HR without activity.read
+  // is back to no entry point.
+  assert.equal(
+    pageVisible(sessionFor("hr", { ...defaultPermissions("hr"), "activity.read": false }), "Activity log"),
+    false,
+  );
 });

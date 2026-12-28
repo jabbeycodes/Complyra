@@ -8,6 +8,7 @@
  * expandStaffingPattern, STAFFING_DAY_LABELS, computePatternWeeklyHours,
  * validateStaffingPattern) are imported from ../../data/hr.
  */
+import { initials } from "../../data/plainText";
 import { useMemo, useState } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -29,15 +30,6 @@ const SERVICE_TAG_SUGGESTIONS = ["In-Home Respite", "Community Networking", "Res
 
 /** Mon-first ordering of the 0=Sun..6=Sat day indexes. */
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
-    .join("");
-}
 
 function staffDisplayName(
   pattern: HrStaffingPattern,
