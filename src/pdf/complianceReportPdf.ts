@@ -2,6 +2,7 @@ import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { Requirement } from "../domain";
 import { categories, metrics, statusMix } from "../domain";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 
 export interface ComplianceReportData {
   agencyName: string;
@@ -77,10 +78,14 @@ function stampDemoWatermark(doc: ReturnType<typeof startBrandedDoc>["doc"]) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(42);
     doc.setTextColor(214, 204, 190);
+    // See-through, so the report under it can still be read.
+    doc.saveGraphicsState();
+    doc.setGState(doc.GState({ opacity: 0.45 }));
     doc.text("ILLUSTRATIVE DEMO", 306, 430, {
       align: "center",
       angle: 32,
     });
+    doc.restoreGraphicsState();
     doc.setTextColor(36, 30, 24);
   }
 }
@@ -100,7 +105,7 @@ export function buildComplianceReportPdf(data: ComplianceReportData) {
   doc.text(`Report date: ${data.reportDate}`, MARGIN, y);
   y += 14;
   doc.text(
-    `Scope: ${data.siteFilter || "All sites"} · As of ${data.asOfDate}`,
+    `Scope: ${data.siteFilter || "All sites"} · As of ${plainDates(data.asOfDate)}`,
     MARGIN,
     y,
   );
@@ -187,7 +192,7 @@ export function buildComplianceReportPdf(data: ComplianceReportData) {
     `Compliant summary (${compliant.length} of ${scopedMetrics.total} current)`,
   );
   if (compliant.length) {
-    y = renderRequirementTable(doc, y, compliant);
+    y = renderRequirementTable(doc, y, compliant) + 10;
   } else {
     y = kvLine(doc, y, "Compliant items", "None in this filter");
   }
@@ -245,20 +250,21 @@ function renderRequirementTable(
   y = drawHeader(y);
 
   for (const r of requirements) {
-    if (y + 26 > PAGE_BOTTOM) {
+    const cells = withStatus
+      ? [r.title, r.person, r.site, r.owner, r.status, r.due]
+      : [r.title, r.person, r.site, r.owner, r.due];
+    const wrapped = cells.map((cell, i) => doc.splitTextToSize(plainDates(cell) || "—", cols[i]!.w - 8) as string[]);
+    const height = Math.max(...wrapped.map((lines) => lines.length)) * 9.2 + 8;
+    if (y + height > PAGE_BOTTOM) {
       doc.addPage();
       y = drawHeader(64);
     }
     let x = MARGIN;
-    const cells = withStatus
-      ? [r.title, r.person, r.site, r.owner, r.status, r.due]
-      : [r.title, r.person, r.site, r.owner, r.due];
-    cells.forEach((cell, i) => {
-      const lines = doc.splitTextToSize(cell || "—", cols[i]!.w - 6);
-      doc.text(lines.slice(0, 2), x, y);
+    wrapped.forEach((lines, i) => {
+      doc.text(lines, x, y);
       x += cols[i]!.w;
     });
-    y += 22;
+    y += height;
   }
   return y;
 }

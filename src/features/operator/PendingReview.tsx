@@ -19,6 +19,10 @@ export default function PendingReview({
             <small>
               <span>{agency.agencyCode}</span> · {agency.stateCode}
             </small>
+            {/* T646: the applicant's own contact details, for the reviewer. */}
+            <small>
+              {[agency.email, agency.phone].filter(Boolean).join(" · ") || "No email or phone given"}
+            </small>
           </span>
           <span className="op-row-actions">
             <button className="button primary" type="button" disabled={busyId !== null} onClick={() => onReview(agency, "active")}>

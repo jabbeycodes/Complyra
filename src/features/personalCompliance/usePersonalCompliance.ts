@@ -7,14 +7,17 @@
  * same per-requirement roll-up as Employee Hub → My Compliance, Team
  * Compliance and the Staff list — instead of assembling its own roll-up.
  * `readiness` carries the READY / NOT READY verdict with its reasons;
- * `items` stays the per-requirement roll-up the donuts count.
+ * `items` is the verdict's assigned-requirements population
+ * (readiness.items: requirements + required binder items) — the ONE list
+ * every donut, count, list and empty state counts (T172/T185/T189/T193).
  */
 import { useMemo } from "react";
-import type { ReadinessResult } from "../../data/hr";
-import type {
-  ReadinessApi,
-  ReadinessStore,
-  StaffReadiness,
+import {
+  readinessItems,
+  type ReadinessApi,
+  type ReadinessItem,
+  type ReadinessStore,
+  type StaffReadiness,
 } from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
 import { useOwnReadiness } from "../readiness/useStaffReadiness";
@@ -26,21 +29,24 @@ import {
 export interface PersonalComplianceState {
   loading: boolean;
   error: string;
-  items: ReadinessResult[];
-  summary: PersonalComplianceSummary;
+  items: ReadinessItem[];
+  summary: PersonalComplianceSummary<ReadinessItem>;
   /** The one readiness verdict (null/absent while loading or on error). */
   readiness?: StaffReadiness | null;
 }
 
-const EMPTY_SUMMARY = summarizePersonalCompliance([]);
-const NO_ITEMS: ReadinessResult[] = [];
+const EMPTY_SUMMARY = summarizePersonalCompliance<ReadinessItem>([]);
+const NO_ITEMS: ReadinessItem[] = [];
 
 export function usePersonalCompliance(
   session: SessionUser | null,
   deps?: { store?: ReadinessStore; api?: ReadinessApi | null },
 ): PersonalComplianceState {
   const own = useOwnReadiness(session, deps);
-  const items = own.readiness?.requirements ?? NO_ITEMS;
+  const items = useMemo(
+    () => (own.readiness ? readinessItems(own.readiness) : NO_ITEMS),
+    [own.readiness],
+  );
   const summary = useMemo(
     () => (items.length ? summarizePersonalCompliance(items) : EMPTY_SUMMARY),
     [items],

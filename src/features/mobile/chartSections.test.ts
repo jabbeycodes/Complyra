@@ -3,6 +3,7 @@ import test from "node:test";
 import type { CareScreeningData } from "../../data/careScreening";
 import type { ConsentRegister } from "../../data/consents";
 import type { LifeEventView } from "../../data/lifeEvents";
+import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
 import { rightsPacketStatusFor } from "../../data/rightsPackets";
 import {
   chartPlans,
@@ -72,6 +73,11 @@ const register = (patch: Partial<ConsentRegister>): ConsentRegister => ({
   ...patch,
 });
 
+/** A Central calendar day relative to today. The consent status is judged
+ *  on the real Central day, so a hard-coded reviewOn rots into "Expiring
+ *  soon" once the wall clock reaches its 30-day window. */
+const daysFromNow = (days: number): string => addDaysIso(centralTodayIso(), days);
+
 const record = (patch: Record<string, unknown>) =>
   ({
     id: "r1",
@@ -82,9 +88,9 @@ const record = (patch: Record<string, unknown>) =>
     giver: "representative",
     giverName: "Dana Hart",
     relationship: "Sibling",
-    signedOn: "2026-01-12",
-    effectiveOn: "2026-01-12",
-    reviewOn: "2027-01-12",
+    signedOn: daysFromNow(-30),
+    effectiveOn: daysFromNow(-30),
+    reviewOn: daysFromNow(365),
     supersedesId: null,
     createdBy: "u1",
     createdAt: "2026-01-12T15:00:00.000Z",

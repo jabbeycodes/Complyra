@@ -45,7 +45,10 @@ test("Overview due items show missing Shift notes + unmarked meds with craft cop
   await expect(panel).toContainText("Missing Shift note");
   await expect(panel).toContainText("Morgan · Day · 6:00 a.m.–2:00 p.m.");
   await expect(panel).toContainText("Needed from Alex Morgan");
-  await expect(panel).toContainText("Based on assigned house staff.");
+  // T558 (mobile remainders): Cedar runs on a schedule (its coverage board
+  // below has the week's shifts), so the never-scheduled line must NOT show
+  // here — the owed note follows the shift, not the assignment list.
+  await expect(panel).not.toContainText("No one is on the schedule at this home yet");
   // #76 — unmarked medication row. This row only renders in this form
   // when the sample clock is read on the agency's Central clock: the
   // fixtures pin now carries an explicit -05:00 offset, because a
@@ -94,7 +97,14 @@ test("Individual chart carries the alone-time editor and MAR check-off", async (
   await expect(mar).toContainText("Levetiracetam", { timeout: 8_000 });
   await expect(mar.getByRole("button", { name: "Given" }).first()).toBeVisible();
   await expect(mar.getByRole("button", { name: "On hold" }).first()).toBeVisible();
-  await expect(mar).not.toContainText("Lorazepam"); // PRN never appears
+  // T617: PRN meds are never scheduled dose rows; they live only in the
+  // MAR Day's PRN section, with "Log PRN dose".
+  const prnSection = mar.locator(".mar-prn");
+  await expect(prnSection).toContainText("Lorazepam");
+  await expect(prnSection.getByRole("button", { name: "Log PRN dose" })).toBeVisible();
+  await expect(
+    mar.locator(".mar-row:not(.mar-prn-row)", { hasText: "Lorazepam" }),
+  ).toHaveCount(0);
   await mar.screenshot({ path: shotPath("ellis-chart-mar.png") });
 });
 
@@ -107,7 +117,9 @@ test("Site Overview shows the latest in-progress QA review with its decided coun
   await newReview.getByLabel("Year").fill("2027");
   await page.getByRole("button", { name: "Start review", exact: true }).click();
   await page.getByRole("button", { name: /Home environment/ }).click();
-  const yes = page.locator(".qa-item:not(.qa-item--locked)").first().getByRole("button", { name: "Yes", exact: true });
+  // #434: the QA answers read Available / Not available / Not applicable
+  // (stored yes / no / na); exact keeps "Available" off "Not available".
+  const yes = page.locator(".qa-item:not(.qa-item--locked)").first().getByRole("button", { name: "Available", exact: true });
   await yes.click();
   await expect(yes).toHaveAttribute("aria-pressed", "true");
 

@@ -179,8 +179,9 @@ export function centralHour(now: Date = new Date()): number {
 
 /** "Morning" / "Afternoon" / "Evening" for a Central hour of day. */
 export function greetingForHour(hour: number): string {
-  if (hour >= 5 && hour < 12) return "Morning";
-  if (hour >= 12 && hour < 17) return "Afternoon";
+  // T659: the small hours are morning ("Evening" at 1:24 AM read as wrong).
+  if (hour < 12) return "Morning";
+  if (hour < 17) return "Afternoon";
   return "Evening";
 }
 

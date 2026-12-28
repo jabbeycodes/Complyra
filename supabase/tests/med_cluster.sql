@@ -139,8 +139,9 @@ select is((select remaining_pills::int from medications where id='f2200000-0000-
   'the dose decrements the recorded stock');
 
 -- ---------------- Server-computed expected count (reviewer HOLD) ----------------
--- The RPC derives the expectation itself (Sched Two: 27, Prn Three: 13 —
--- see the fixtures). Caller-supplied figures are advisory only.
+-- The RPC derives the expectation itself (Sched Two: 27, Prn Three: 15 —
+-- see the fixtures; T615: Prn Three's 2 refused pills stay on hand, only
+-- the 1 wasted pill deducts). Caller-supplied figures are advisory only.
 select throws_ok($$select public.record_medication_delivery('f2200000-0000-0000-0000-000000000004', 25, 2, current_date, null, null)$$,
   'P0001','The count differs from the expected 27 pills on hand. Add a note explaining the variance.',
   'a direct RPC call omitting p_expected cannot skip the variance note');
@@ -167,11 +168,11 @@ select is((select remaining_pills::int from medications where id='f2200000-0000-
 select lives_ok($$select public.record_medication_delivery('f2200000-0000-0000-0000-000000000004', 25, 2, current_date, null, null)$$,
   'a count equal to the fresh server expectation needs no note');
 select throws_ok($$select public.record_medication_delivery('f2200000-0000-0000-0000-000000000005', 12, 0, current_date, null, null)$$,
-  'P0001','The count differs from the expected 13 pills on hand. Add a note explaining the variance.',
+  'P0001','The count differs from the expected 15 pills on hand. Add a note explaining the variance.',
   'a PRN count is checked against the server-projected figure');
-select lives_ok($$select public.record_medication_delivery('f2200000-0000-0000-0000-000000000005', 12, 0, current_date, 13, 'One tablet crumbled')$$,
+select lives_ok($$select public.record_medication_delivery('f2200000-0000-0000-0000-000000000005', 12, 0, current_date, 15, 'One tablet crumbled')$$,
   'a PRN count with a note is recorded');
-select is((select expected_pills::int from medication_deliveries where medication_id='f2200000-0000-0000-0000-000000000005' order by created_at desc limit 1), 13,
+select is((select expected_pills::int from medication_deliveries where medication_id='f2200000-0000-0000-0000-000000000005' order by created_at desc limit 1), 15,
   'the PRN delivery row persists the server-computed figure');
 
 -- ---------------- DSP: role-worded stock errors ----------------

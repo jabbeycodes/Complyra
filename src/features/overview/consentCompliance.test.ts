@@ -301,7 +301,14 @@ test("unknown register marks rows unknown and keeps consents out of the figures"
     assert.ok(row.items.every((i) => i.category !== "Consents"));
   }
   const willow = rows.find((r) => r.siteName === "Willow House")!;
-  assert.equal(willow.score, 100); // requirements-only — flagged, not final
+  // T43: an unknown row carries NO figures — never a requirements-only
+  // score that a surface could show as the house's score.
+  assert.equal(willow.total, 0);
+  assert.equal(willow.score, 0);
+  assert.equal(willow.population.final, false);
+  assert.equal(willow.population.scoreText, "Loading…");
+  const failed = houseComplianceRows(SITES, HOUSE_REQS, "All sites", { kind: "unknown", reason: "error" });
+  assert.equal(failed[0].population.scoreText, "Unavailable");
 });
 
 test("excluded (default) leaves the composition exactly as before", () => {

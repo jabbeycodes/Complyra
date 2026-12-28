@@ -1,13 +1,17 @@
 import EventReportSource from "./EventReportSource";
 import { useEffect, useState } from "react";
-import { Badge, Empty } from "../../components";
+import { Badge, Empty, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { canSeeGerDashboardRows } from "../../data/dashboard";
 import {
   deriveGerResolutionDisplay,
   gerNeedsFollowUp,
+  gerOverdueKinds,
   type GerReport,
 } from "../../data/ger";
+import { gerOwnerText } from "../../data/ownership";
+import GerRowNotes from "./GerRowNotes";
+import { useGerOverdueNotices } from "./useGerOverdueNotices";
 
 /**
  * Overview dashboard sections for event reports: what is waiting for a
@@ -17,9 +21,11 @@ import {
  */
 export default function GerDashboardSections({
   onOpenPerson,
+  onOpenReport,
   siteId = null,
 }: {
   onOpenPerson: (name: string) => void;
+  onOpenReport?: (reportId: string) => void;
   siteId?: string | null;
 }) {
   const { api, session, workspace } = useData();
@@ -27,6 +33,7 @@ export default function GerDashboardSections({
   const [reports, setReports] = useState<GerReport[] | null>(null);
 
   const visible = canSeeGerDashboardRows(session);
+  const toldAbout = useGerOverdueNotices(reports);
 
   useEffect(() => {
     if (!visible) return;
@@ -58,6 +65,13 @@ export default function GerDashboardSections({
 
   const awaitingReview = scopedReports.filter((r) => r.status === "submitted");
   const followUp = scopedReports.filter((r) => gerNeedsFollowUp(r));
+  const unassigned = followUp.filter((r) => !gerOwnerText(r, workspace).assigned).length;
+
+  const lateText = (rows: GerReport[]) => {
+    const late = rows.filter((r) => gerOverdueKinds(r).length > 0);
+    const untold = late.filter((r) => !toldAbout(r).complete).length;
+    return `${late.length ? ` · ${late.length} overdue` : ""}${untold ? ` · ${untold} not notified` : ""}`;
+  };
 
   if (awaitingReview.length === 0 && followUp.length === 0) return null;
 
@@ -66,20 +80,21 @@ export default function GerDashboardSections({
       {awaitingReview.length > 0 && (
         <section className="panel ger-dashboard-panel">
           <div className="panel-heading">
-            <h2>Event reports awaiting review</h2>
-            <span className="muted">{awaitingReview.length} waiting</span>
+            <h2>Event reports (GER) awaiting review</h2>
+            <span className="muted">{`${awaitingReview.length} waiting${lateText(awaitingReview)}`}</span>
           </div>
           <ul className="record-list">
             {awaitingReview.map((report) => (
               <li key={report.id} className="record-row">
-                <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))}>
+                <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
                   <strong>
                     {report.eventType} — {nameOf(report.individualId)}
                   </strong>
                   <span className="muted">
                     {" "}
-                    · {siteNameOf(report.siteId)} · {report.eventDate}
+                    · {siteNameOf(report.siteId)} · <span className="ger-when">{formatDate(report.eventDate)}</span>
                   </span>
+                  <GerRowNotes report={report} told={toldAbout(report).text} />
                 </EventReportSource>
                 <Badge status={`Severity: ${report.severity}`} />
               </li>
@@ -90,30 +105,33 @@ export default function GerDashboardSections({
       {followUp.length > 0 && (
         <section className="panel ger-dashboard-panel">
           <div className="panel-heading">
-            <h2>Event follow-up</h2>
-            <span className="muted">{followUp.length} open</span>
+            <h2>Event report (GER) follow-up</h2>
+            <span className="muted">{`${followUp.length} open${lateText(followUp)}${unassigned ? ` · ${unassigned} not assigned` : ""}`}</span>
           </div>
           <ul className="record-list">
             {followUp.map((report) => {
               const display = deriveGerResolutionDisplay(report);
               return (
                 <li key={report.id} className="record-row">
-                  <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))}>
+                  <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
                     <strong>
                       {report.eventType} — {nameOf(report.individualId)}
                     </strong>
                     <span className="muted">
                       {" "}
-                      · {siteNameOf(report.siteId)} · {report.eventDate}
-                      {report.resolutionDueOn
-                        ? ` · due ${report.resolutionDueOn}`
-                        : ""}
+                      · {siteNameOf(report.siteId)} · <span className="ger-when">{formatDate(report.eventDate)}</span>
+                      {report.resolutionDueOn && (
+                        <> · <span className="ger-when">due {formatDate(report.resolutionDueOn)}</span></>
+                      )}
+                      {` · ${gerOwnerText(report, workspace).text}`}
                     </span>
+                    {/* A submitted report already says this in the list above. */}
+                    {report.status !== "submitted" && <GerRowNotes report={report} told={toldAbout(report).text} />}
                   </EventReportSource>
                   <Badge
                     status={
                       display === "overdue"
-                        ? "Follow-up overdue"
+                        ? "Overdue"
                         : display === "unaddressed"
                           ? "Unaddressed"
                           : "In progress"

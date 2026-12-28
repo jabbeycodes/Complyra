@@ -11,13 +11,23 @@ const STATUS_RANK: Record<Status, number> = {
   Compliant: 5,
 };
 
-/** Same haystack the topbar already searched — keep empty-state matching identical. */
-export function requirementMatchesQuery(item: Requirement, query: string) {
+/**
+ * T663: whether the typed words appear in the text from the start of a word.
+ * A plain "contains" made "GER" match every "manaGER".
+ */
+export function startsAWord(text: string, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return false;
-  return `${item.person} ${item.title} ${item.site} ${item.owner}`
-    .toLowerCase()
-    .includes(q);
+  const haystack = text.toLowerCase();
+  for (let at = haystack.indexOf(q); at !== -1; at = haystack.indexOf(q, at + 1)) {
+    if (at === 0 || !/[\p{L}\p{N}]/u.test(haystack[at - 1])) return true;
+  }
+  return false;
+}
+
+/** Same haystack the topbar already searched — keep empty-state matching identical. */
+export function requirementMatchesQuery(item: Requirement, query: string) {
+  return startsAWord(`${item.person} ${item.title} ${item.site} ${item.owner}`, query);
 }
 
 /* ------------------------------------------------------------------ */

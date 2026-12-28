@@ -368,14 +368,17 @@ test("overnight coverage agrees across the week and schedule views", async ({ pa
   await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · .*note due/)).toBeVisible();
   await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · Not covered/)).toHaveCount(0);
   await expect(board.getByText(/Overtime approved/i)).toHaveCount(0);
-  await expect(saturday.getByText("Overtime reason: Coverage gap")).toBeVisible();
+  // D72/T586: the demo DSP has unmet readiness requirements, so the board
+  // records every override the manager's one reason covered. An administrator
+  // is not one of the house's staff, so that is recorded too.
+  await expect(saturday.getByText("Overtime reason · Covering from outside this house · Published while NOT READY: Coverage gap")).toBeVisible();
   await expect(board.getByText(/48 h · Overtime/)).toBeVisible();
 
   await saturday.getByRole("button", { name: "Change" }).click();
   await expect(dialog.getByText(/48 h this week with this shift/)).toBeVisible();
   await dialog.getByLabel("Shift ends").fill("05:00");
   await expect(dialog.getByText(/47 h this week with this shift/)).toBeVisible();
-  await dialog.getByLabel("Reason").fill("Coverage gap");
+  await expect(dialog.getByLabel("Reason")).toHaveValue("Coverage gap");
   await save.click();
   await expect(dialog).toBeHidden();
   const editedContinuation = "00:00 to 05:00 · continued";
@@ -407,7 +410,9 @@ test("overnight coverage agrees across the week and schedule views", async ({ pa
   const mobileCards = page.locator(".msh-sched-card");
   const carriedCard = mobileCards.filter({ hasText: editedContinuation });
   await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(1);
-  await carriedCard.getByRole("button", { name: "Take off" }).click();
+  await carriedCard.getByRole("button", { name: "Cancel shift" }).click();
+  // T588: taking a published shift off asks first.
+  await page.getByRole("dialog", { name: "Cancel this shift?" }).getByRole("button", { name: "Yes, cancel the shift" }).click();
   await expect(mobileCards.filter({ hasText: "22:00 to 24:00 · continues next day" })).toHaveCount(0);
   await expect(carriedCard).toHaveCount(0);
   await page.getByRole("button", { name: "‹ Home", exact: true }).click();
@@ -422,4 +427,63 @@ test("overnight coverage agrees across the week and schedule views", async ({ pa
   await expect(saturday.getByText(/Overnight 12:00–6:00 a\.m\. · Not covered/)).toBeVisible();
   await expect(board.getByText("40 h").first()).toBeVisible();
   await checkHub(false);
+});
+
+test("Scheduling Change preserves and updates a saved reason shared with Hub Edit", async ({ page }) => {
+  const title = "Coverage regression shift";
+  const originalReason = "Covering a staffing gap";
+  const updatedReason = "Covering a vacant shift";
+  const prefix = "Overtime reason: ";
+  const bucket = hrBucket();
+  bucket.shifts = [{
+    ...bucket.shifts[1],
+    id: "shift-with-reason",
+    title,
+    staffId: SARAH,
+    startsAt: `${DAY}T08:00:00-05:00`,
+    endsAt: `${DAY}T16:00:00-05:00`,
+    status: "scheduled",
+    notes: prefix + originalReason,
+  }];
+  await seedStores(page, bucket);
+  await signIn(page);
+
+  await openScheduling(page);
+  await page.getByLabel("Filter by program site").selectOption("Cedar House");
+  const board = page.getByRole("region", { name: "This week's coverage" });
+  const change = board.getByRole("button", { name: "Change", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Change this shift" });
+  const reason = dialog.getByRole("textbox", { name: "Reason" });
+  const save = dialog.getByRole("button", { name: "Save coverage" });
+  const storedShift = () => page.evaluate(({ agency, owner }) =>
+    JSON.parse(localStorage.getItem("complyrer.hr.v1")!)[agency][owner].shifts
+      .find((shift: { id: string }) => shift.id === "shift-with-reason"),
+  { agency: AGENCY, owner: SARAH });
+
+  await change.click();
+  await expect(reason).toHaveValue(originalReason);
+  await expect(dialog.getByLabel("Who is working")).toHaveValue(SARAH);
+  await expect(dialog.getByLabel("Shift starts")).toHaveValue("08:00");
+  await expect(dialog.getByLabel("Shift ends")).toHaveValue("16:00");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(await storedShift()).toMatchObject({ title, status: "scheduled", notes: prefix + originalReason });
+
+  await change.click();
+  await reason.fill(updatedReason);
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect(board.getByText(prefix + updatedReason)).toBeVisible();
+  expect(await storedShift()).toMatchObject({ title, notes: prefix + updatedReason });
+
+  await page.locator(".sidebar").getByRole("button", { name: "Employee Hub", exact: true }).click();
+  await page.getByRole("tab", { name: "Team Schedule", exact: true }).click();
+  const schedule = page.getByRole("tabpanel", { name: "Team Schedule", exact: true });
+  await schedule.getByRole("button", { name: `Edit shift ${title}`, exact: true }).click();
+  const notes = schedule.getByRole("textbox", { name: "Notes" });
+  await expect(notes).toHaveValue(prefix + updatedReason);
+  await notes.fill("Updated in Hub");
+  await schedule.getByRole("button", { name: "Save shift" }).click();
+  await expect(notes).toBeHidden();
+  expect(await storedShift()).toMatchObject({ title, notes: "Updated in Hub" });
 });
