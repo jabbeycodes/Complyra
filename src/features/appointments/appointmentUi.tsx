@@ -4,7 +4,8 @@ import ConsultationFormPanel from "./ConsultationFormPanel";
 import { AppointmentReminderLine } from "./AppointmentReminders";
 import type { ConsultationForm } from "../../data/consultationForms";
 import { confirmDialog } from "../../components/ConfirmDialog";
-import { showToast } from "../../components/AppToast";
+import { printableDoneMessage, type PrintOutcome } from "../../data/openFile";
+import "../../components/printDownload.css";
 import {
   appointmentStatus,
   appointmentStatusLabel,
@@ -82,7 +83,7 @@ export function AppointmentActions({
   individualName?: string;
   /** When given, the packet can be filled in the app (fillable packet). */
   buildPacketFile?: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
-  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
+  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<PrintOutcome>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenFile: (fileId: string) => Promise<void>;
   onEdit?: () => void;
@@ -94,22 +95,23 @@ export function AppointmentActions({
   const [filling, setFilling] = useState(false);
   const [generating, setGenerating] = useState<"download" | "print" | null>(null);
 
-  // X10: generating used to give no sign of life — success was silent and
-  // a failure landed in a banner at the top of the page, out of view. Say
-  // what happened right here, through the app's shared toast.
+  const [generated, setGenerated] = useState("");
+  const [generateError, setGenerateError] = useState("");
+
+  // X10: generating used to give no sign of life: success was silent and a
+  // failure landed in a banner at the top of the page, out of view. Say what
+  // happened beside the buttons, in the words every printable uses.
   async function generate(mode: "download" | "print") {
     if (generating) return;
     setGenerating(mode);
+    setGenerated("");
+    setGenerateError("");
     try {
-      await onGenerate(appointment, mode);
-      showToast(
-        mode === "print"
-          ? "Consultation packet generated and sent to print."
-          : "Consultation packet generated. Check your downloads.",
-      );
+      setGenerated(printableDoneMessage(mode, await onGenerate(appointment, mode)));
     } catch (err) {
-      const message = err instanceof Error && err.message ? err.message : "Please try again.";
-      showToast(`Could not generate the consultation packet. ${message}`, { variant: "error" });
+      setGenerateError(
+        err instanceof Error && err.message ? err.message : "The consultation packet could not be made. Try again.",
+      );
     } finally {
       setGenerating(null);
     }
@@ -160,6 +162,8 @@ export function AppointmentActions({
               >
                 <Printer size={16} /> {generating === "print" ? "Generating packet…" : "Print packet"}
               </button>
+              {generated && <span className="print-download-note" role="status">{generated}</span>}
+              {generateError && <span className="print-download-note" role="alert">{generateError}</span>}
             </>
           )}
           {!removed && buildPacketFile && (

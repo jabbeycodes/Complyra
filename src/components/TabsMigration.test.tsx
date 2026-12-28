@@ -425,7 +425,7 @@ describe("Tabs migration (slice 7)", () => {
         onUpdate={async () => true}
         overlapsFor={() => ({ samePerson: [], sameHome: [] })}
         onDelete={async () => {}}
-        onGenerate={async () => {}}
+        onGenerate={async () => "download"}
         onComplete={async () => {}}
         onOpenConsultation={async () => {}}
         onSaveAllergies={async () => {}}

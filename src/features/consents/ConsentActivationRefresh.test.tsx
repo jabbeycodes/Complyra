@@ -17,9 +17,10 @@ import type { WorkspaceView } from "../../data/localApi";
  *
  * This renders the real Rights & consents page over the real LocalApi,
  * with a DataProvider-shaped harness whose refresh() reloads the session
- * and workspace exactly as DataProvider.refresh does, plus a sibling
- * reader on the shared useConsentRegister hook. Activating a draft must
- * update all of them without a reload.
+ * and workspace exactly as DataProvider.refresh does (an unchanged session
+ * keeps the SAME object, T527), plus a sibling reader on the shared
+ * useConsentRegister hook. Activating a draft must update all of them
+ * without a reload, and without the sibling falling back to "loading".
  */
 describe("consent activation reflects immediately (X10)", () => {
   let dom: JSDOM;
@@ -99,8 +100,9 @@ describe("consent activation reflects immediately (X10)", () => {
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
-  it("activating a draft updates the panel row, the coverage row and the shared register without a reload", async () => {
-    const { DataContext } = await import("../../data/DataProvider");
+  /** The Rights & consents page with one signed media draft waiting, and a sibling register reader. */
+  async function openDraft({ refreshFails = false } = {}) {
+    const { DataContext, stableSession } = await import("../../data/DataProvider");
     const ConsentsWorkspace = (await import("./ConsentsWorkspace")).default;
     const { useConsentRegister } = await import("./useConsentRegister");
     const { consentStatusFor } = await import("../../data/consents");
@@ -133,10 +135,12 @@ describe("consent activation reflects immediately (X10)", () => {
       supersedesId: null,
     });
 
+    const seen: string[] = [];
     // A sibling reader on the shared hook (as the Overview scores, the
     // chart's medication banner and the profile photo gate are).
     function SharedRegisterReader() {
       const state = useConsentRegister();
+      seen.push(state.kind);
       const text =
         state.kind === "ready" ? consentStatusFor(state.register, person.id, "media").text : state.kind;
       return <p data-testid="shared-register">{text}</p>;
@@ -148,8 +152,9 @@ describe("consent activation reflects immediately (X10)", () => {
       const [session, setSession] = React.useState<SessionUser | null>(firstSession);
       const [workspace, setWorkspace] = React.useState<WorkspaceView | null>(firstWorkspace);
       const refresh = async () => {
+        if (refreshFails) throw new Error("Connection dropped.");
         const active = await api.getSession();
-        setSession(active);
+        setSession((previous) => stableSession(previous, active));
         if (active) setWorkspace(await api.loadWorkspace(active));
       };
       return (
@@ -180,6 +185,15 @@ describe("consent activation reflects immediately (X10)", () => {
         .find((tr) => tr.textContent?.includes("Photo/media release"))
         ?.querySelector('td[data-label="Status"]')?.textContent;
 
+    const close = async () => {
+      await React.act(async () => root.unmount());
+      container.remove();
+    };
+    return { person, buttons, shared, coverageCount, mediaRowStatus, seen, close };
+  }
+
+  it("activating a draft updates the panel row, the coverage row and the shared register without a reload", async () => {
+    const { person, buttons, shared, coverageCount, mediaRowStatus, seen, close } = await openDraft();
     assert.equal(shared(), "Draft", "the shared register starts on the draft");
 
     // "All" so the row stays listed once it no longer needs action.
@@ -199,6 +213,7 @@ describe("consent activation reflects immediately (X10)", () => {
     const activate = buttons("Activate signed consent");
     assert.equal(activate.length, 1, "the draft offers activation");
 
+    seen.length = 0;
     await React.act(async () => {
       activate[0].click();
       await settle();
@@ -208,6 +223,7 @@ describe("consent activation reflects immediately (X10)", () => {
     assert.doesNotMatch(mediaRowStatus() ?? "", /Draft/, "the panel row no longer reads Draft");
     assert.match(mediaRowStatus() ?? "", /Active|Current/, "the panel row reads current");
     assert.equal(shared(), "Active", "the shared register reflects the activation without a reload");
+    assert.ok(!seen.includes("loading"), "the shared register re-reads in place, never blanking what is on screen");
     const after = coverageCount();
     assert.equal(
       Number(after!.match(/^(\d+)/)![1]),
@@ -215,7 +231,26 @@ describe("consent activation reflects immediately (X10)", () => {
       "the coverage row behind the panel counts the newly active consent",
     );
 
-    await React.act(async () => root.unmount());
-    container.remove();
+    await close();
+  });
+
+  it("a saved change is not reported as failed when the app refresh fails", async () => {
+    const { person, buttons, mediaRowStatus, close } = await openDraft({ refreshFails: true });
+    await React.act(async () => {
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("All"))!.click();
+      await settle();
+    });
+    await React.act(async () => {
+      buttons(person.fullName)[0].click();
+      await settle();
+    });
+    await React.act(async () => {
+      buttons("Activate signed consent")[0].click();
+      await settle();
+      await settle();
+    });
+    assert.match(mediaRowStatus() ?? "", /Active|Current/, "the panel row reads current");
+    assert.equal(document.querySelector('#chart-consents [role="alert"]'), null, "no failure is shown");
+    await close();
   });
 });

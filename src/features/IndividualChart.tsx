@@ -620,7 +620,7 @@ export default function IndividualChart({
     // (X10 — this used to return silently, or set the chart-top banner
     // far out of view of the Health card).
     if (!workspace) throw new Error("The chart is still loading.");
-    await generateConsultationPacket({
+    return generateConsultationPacket({
       recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
       session: chartSession,
       workspace,

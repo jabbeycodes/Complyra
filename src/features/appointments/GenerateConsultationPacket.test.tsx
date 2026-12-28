@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import type { Appointment } from "../../data/appointments";
 import type { SessionUser } from "../../data/types";
 import type { WorkspaceView } from "../../data/localApi";
+import type { PrintOutcome } from "../../data/openFile";
 
 /**
  * X10 (live test of the hosted app): "Generate consultation packet" was a
@@ -12,9 +13,10 @@ import type { WorkspaceView } from "../../data/localApi";
  * - clicking it runs the real packet builder and hands the PDF to the
  *   download path, on an anchor that is attached to the document (a
  *   detached anchor's click is ignored by some browsers);
- * - the person sees a confirmation once the packet is generated;
- * - a failure surfaces as a visible error beside the action instead of a
- *   banner far up the page (or nothing at all).
+ * - a line beside the buttons says what happened, in the words every other
+ *   printable uses (printableDoneMessage);
+ * - a failure, or a print page the browser blocked, is said there once,
+ *   never as a success and never in a banner far up the page.
  */
 
 const appointment: Appointment = {
@@ -50,8 +52,6 @@ describe("Generate consultation packet (X10)", () => {
   let React: typeof import("react");
   let createRoot: typeof import("react-dom/client").createRoot;
   let AppointmentActions: typeof import("./appointmentUi").AppointmentActions;
-  let ToastHost: typeof import("../../components/AppToast").ToastHost;
-  let dismissToast: typeof import("../../components/AppToast").dismissToast;
   let generateConsultationPacket: typeof import("./generateConsultationPacket").generateConsultationPacket;
   let emptyProfile: typeof import("../../data/planStack").emptyProfile;
   const clicks: { download: string; connected: boolean; href: string }[] = [];
@@ -117,7 +117,6 @@ describe("Generate consultation packet (X10)", () => {
     React = await import("react");
     ({ createRoot } = await import("react-dom/client"));
     ({ AppointmentActions } = await import("./appointmentUi"));
-    ({ ToastHost, dismissToast } = await import("../../components/AppToast"));
     ({ generateConsultationPacket } = await import("./generateConsultationPacket"));
     ({ emptyProfile } = await import("../../data/planStack"));
   });
@@ -129,49 +128,42 @@ describe("Generate consultation packet (X10)", () => {
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
 
-  async function mount(onGenerate: (a: Appointment, mode: "download" | "print") => Promise<void>) {
+  async function mount(onGenerate: (a: Appointment, mode: "download" | "print") => Promise<PrintOutcome>) {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
     await React.act(async () => {
       root.render(
-        <>
-          <AppointmentActions
-            appointment={appointment}
-            canManage={false}
-            canComplete={false}
-            onGenerate={onGenerate}
-            onComplete={async () => {}}
-            onOpenFile={async () => {}}
-          />
-          <ToastHost />
-        </>,
+        <AppointmentActions
+          appointment={appointment}
+          canManage={false}
+          canComplete={false}
+          onGenerate={onGenerate}
+          onComplete={async () => {}}
+          onOpenFile={async () => {}}
+        />,
       );
       await settle();
     });
-    const button = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Generate consultation packet"),
-    ) as HTMLButtonElement;
-    return { container, root, button };
+    const named = (text: string) =>
+      [...container.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement;
+    /** The result lines beside the buttons, as "role: words". */
+    const lines = () =>
+      [...container.querySelectorAll(".chart-actions .print-download-note")].map(
+        (line) => `${line.getAttribute("role")}: ${line.textContent}`,
+      );
+    return { container, root, lines, button: named("Generate consultation packet"), print: named("Print packet") };
   }
 
   async function unmount(root: { unmount: () => void }, container: Element) {
     await React.act(async () => {
-      dismissToast();
-      await settle();
       root.unmount();
     });
     container.remove();
   }
 
-  const toastTexts = () =>
-    [...document.querySelectorAll('[data-slot="toast"]')].map((t) => ({
-      text: t.textContent ?? "",
-      type: t.getAttribute("data-type"),
-    }));
-
-  it("builds the real packet and hands it to the download path on an attached link", async () => {
-    const recorded: string[] = [];
+  /** The real packet path, over a small fixture. */
+  function realGenerate(recorded: string[]) {
     const session = {
       userId: "u1",
       agencyId: "a1",
@@ -190,7 +182,7 @@ describe("Generate consultation packet (X10)", () => {
       fullName: "Individual A",
       dateOfBirth: "1984-03-12",
     });
-    const onGenerate = (a: Appointment, mode: "download" | "print") =>
+    return (a: Appointment, mode: "download" | "print") =>
       generateConsultationPacket({
         recordGenerated: async (id) => {
           recorded.push(id);
@@ -202,8 +194,12 @@ describe("Generate consultation packet (X10)", () => {
         appointment: a,
         medications: [],
         mode,
-      }).then(() => undefined);
-    const { container, root, button } = await mount(onGenerate);
+      });
+  }
+
+  it("builds the real packet and hands it to the download path on an attached link", async () => {
+    const recorded: string[] = [];
+    const { container, root, button, lines } = await mount(realGenerate(recorded));
     assert.ok(button, "the Generate button renders");
     await React.act(async () => {
       button.click();
@@ -214,17 +210,14 @@ describe("Generate consultation packet (X10)", () => {
     assert.equal(clicks.length, 1, "exactly one file is handed to the browser");
     assert.match(clicks[0].download, /\.pdf$/, "the download is the packet PDF");
     assert.equal(clicks[0].connected, true, "the download link is attached to the page when clicked");
-    const toasts = toastTexts();
-    assert.equal(toasts.length, 1, "a confirmation shows");
-    assert.equal(toasts[0].type, "success");
-    assert.match(toasts[0].text, /consultation packet/i);
+    assert.deepEqual(lines(), ["status: Downloaded."], "a confirmation shows beside the button");
     await unmount(root, container);
   });
 
   it("shows that it is working while the packet is built", async () => {
     let release!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
+    const pending = new Promise<PrintOutcome>((resolve) => {
+      release = () => resolve("download");
     });
     const { container, root, button } = await mount(() => pending);
     await React.act(async () => {
@@ -242,18 +235,30 @@ describe("Generate consultation packet (X10)", () => {
     await unmount(root, container);
   });
 
+  it("says nothing was printed when the browser blocks the print page", async () => {
+    const recorded: string[] = [];
+    Object.defineProperty(navigator, "pdfViewerEnabled", { value: true, configurable: true });
+    dom.window.open = () => null;
+    const { container, root, print, lines } = await mount(realGenerate(recorded));
+    await React.act(async () => {
+      print.click();
+      await settle();
+    });
+    assert.equal(lines().length, 1, "it is said once");
+    assert.match(lines()[0], /^alert: Nothing was printed\. Your browser blocked the print page\./);
+    assert.deepEqual(recorded, [], "a packet that was never made is not recorded as generated");
+    await unmount(root, container);
+  });
+
   it("surfaces a failure as a visible error", async () => {
-    const { container, root, button } = await mount(async () => {
+    const { container, root, button, lines } = await mount(async () => {
       throw new Error("Individual not found.");
     });
     await React.act(async () => {
       button.click();
       await settle();
     });
-    const toasts = toastTexts();
-    assert.equal(toasts.length, 1, "an error notice shows");
-    assert.equal(toasts[0].type, "error");
-    assert.match(toasts[0].text, /Individual not found\./);
+    assert.deepEqual(lines(), ["alert: Individual not found."], "the reason shows beside the button");
     assert.equal(clicks.length, 0, "no file on failure");
     await unmount(root, container);
   });

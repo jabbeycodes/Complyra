@@ -9,6 +9,7 @@ import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { PageHeading } from "../../components";
 import Disclosure from "../../components/Disclosure";
 import { SuggestionInput } from "../../components/SuggestionInput";
+import type { PrintOutcome } from "../../data/openFile";
 import { useData } from "../../data/DataProvider";
 import {
   APPOINTMENT_TIMEZONES,
@@ -210,7 +211,7 @@ export default function AppointmentsPage({
     const stack = activeWorkspace.planStacks.find((row) => row.individualId === appointment.individualId);
     const profile = stack?.profile ?? person?.profile;
     if (!person || !profile) throw new Error("Individual not found.");
-    await generateConsultationPacket({
+    return generateConsultationPacket({
       recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
       session: activeSession,
       workspace: activeWorkspace,
@@ -573,7 +574,7 @@ function DayAppointmentCard({
   onEdit?: () => void;
   onDelete?: () => void;
   onOpenPerson: (name: string) => void;
-  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
+  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<PrintOutcome>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenFile: (fileId: string) => Promise<void>;
 }) {
