@@ -16,6 +16,8 @@ import { shiftFormFromSpan, shiftSpanFromForm } from "./shiftForm";
 import { describeOpenShiftWhen } from "./openShifts";
 import { dailyTotals, dateKeyOf, scheduledVsActual as hrScheduledVsActual, validateClockIn, type HrPunch, type HrShift } from "./hr";
 import { summarizePayPeriod } from "./payPeriod";
+import { payPeriodCloseBlockers } from "./payrollCloseCheck";
+import { describeTimeException } from "./timeExceptions";
 import { openPunchWindow, punchDayRange } from "./hrStore";
 import { scheduledVsActual } from "../features/employeeHub/punchInsights";
 import { formatSignatureDate } from "../features/signatures/signatureUtils";
@@ -142,6 +144,33 @@ test("T1 surface 3: Hours by day and the timecard agree on the evening day", () 
   assert.equal(timecardDec7.totalMinutes, 0);
   const hoursByDay = hrScheduledVsActual([], punches);
   assert.deepEqual(hoursByDay.map((d) => [d.date, d.actualMinutes]), [["2026-12-06", timecardDec6.totalMinutes]]);
+});
+
+test("the pay period close check puts last-evening time in the same period as Hours by day", () => {
+  // Dec 6 is the period's last day; in UTC both punches are already Dec 7.
+  const punches = [punch("in", EVENING_IN), punch("out", EVENING_OUT)];
+  const period = (id: string, startsOn: string, endsOn: string) =>
+    ({ id, agencyId: "agency-1", startsOn, endsOn, status: "open" as const, lockedBy: null, lockedAt: null });
+  const ending = period("ending", "2026-11-23", "2026-12-06");
+  const next = period("next", "2026-12-07", "2026-12-20");
+  const unsubmitted = (p: typeof ending) =>
+    payPeriodCloseBlockers({
+      period: p, stage: "export", periods: [ending, next], approvals: [], punches, rates: [],
+      labels: { staffName: () => "Test Staff", siteName: () => "Home A" }, today: "2026-12-07",
+    }).map((b) => b.code);
+  for (const p of [ending, next]) {
+    const worked = Object.keys(dailyTotals(punches)).some((day) => day >= p.startsOn && day <= p.endsOn);
+    assert.equal(worked, p === ending);
+    assert.deepEqual(unsubmitted(p), worked ? ["not_submitted"] : []);
+  }
+});
+
+test("the GPS exception line names the same time as the punch it is about", () => {
+  const line = describeTimeException({
+    kind: "away_from_house", punchAt: EVENING_OUT, shiftStartsAt: null, shiftEndsAt: null,
+    workedMinutes: null, scheduledMinutes: null, report: null, punchKind: "out", distanceM: 640, siteName: "Home A",
+  });
+  assert.ok(line.startsWith(`Clocked out at ${formatAgencyTime(EVENING_OUT)}, about `), line);
 });
 
 test("T1 surface 3: an evening scheduled shift lands on the same day as its worked minutes", () => {
