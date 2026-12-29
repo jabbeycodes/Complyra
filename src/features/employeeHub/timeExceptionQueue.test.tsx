@@ -29,6 +29,7 @@ import {
   type TimeException,
 } from "../../data/timeExceptions";
 import type { SessionUser } from "../../data/types";
+import { centralTodayIso } from "../../data/menuRecords";
 
 const MANAGER = "user-exc-manager";
 const STAFF_ONE = "user-exc-staff-one";
@@ -333,6 +334,66 @@ describe("time exception queue (rendered)", () => {
       assert.equal(btn.getAttribute("aria-expanded"), "true");
       assert.ok(view.container.textContent?.includes("100 − 15 × 1 critical − 5 × 1 non-critical = 80"));
     } finally {
+      await view.unmount();
+    }
+  });
+});
+
+describe("the counts and the queue they open look at the same days", () => {
+  before(installDom);
+  after(removeDom);
+
+  /** A pay period began today, after a four-day one; three critical exceptions are older than both. */
+  const today = centralTodayIso();
+  const day = (back: number) => new Date(Date.parse(`${today}T00:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10);
+  const older = [
+    row({ key: "missed_out:a", workDate: day(12) }),
+    row({ key: "report:b", kind: "reported_missed_punch", reportId: "b", workDate: day(11) }),
+    row({ key: "extra_in:c", kind: "extra_in", workDate: day(9) }),
+  ];
+  const periods = [
+    { id: "now", startsOn: today, endsOn: day(-13), status: "open" },
+    { id: "short", startsOn: day(4), endsOn: day(1), status: "open" },
+  ];
+  const hub = () => {
+    const store = createHrStore({ agencyId: "agency-exc-window", userId: MANAGER, roleKey: "house_manager" });
+    return Object.assign(store, {
+      listPayPeriods: async () => periods,
+      listTimeExceptions: async (r: { from: string; to: string }) => older.filter((x) => r.from <= x.workDate && x.workDate <= r.to),
+    }) as HrStore;
+  };
+  const tiles = (root: ParentNode) => [...root.querySelectorAll(".hub-exc-tile-value")].slice(0, 3).map((n) => n.textContent);
+  const tab = (root: ParentNode, name: string) =>
+    [...root.querySelectorAll('[role="tab"]')].find((t) => (t.textContent ?? "").startsWith(name));
+
+  it("exceptions from before the current pay period, counted on Attendance, are listed when the queue opens", async () => {
+    const view = await mount(<EmployeeHubShell session={managerSession} store={hub()} staffList={staffList} sites={[]} />);
+    try {
+      await click(tab(view.container, "Attendance"));
+      assert.deepEqual(tiles(view.container), ["3", "0", "1"], "what Attendance counts");
+      await click(tab(view.container, "Exceptions"));
+      assert.deepEqual(tiles(view.container), ["3", "0", "1"], "what the queue counts");
+      assert.equal(view.container.querySelectorAll("li.hub-exc-row").length, 3, "and lists");
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it("a count tapped while a pay period is showing goes back to the days it counted", async () => {
+    const view = await mount(<TimeExceptionQueue session={managerSession} store={hub()} staffList={staffList} sites={[]} />);
+    try {
+      await click(view.container.querySelector('button[role="combobox"], .hub-exc-filters button')!);
+      const option = [...document.querySelectorAll('[role="option"]')].find((o) => !(o.textContent ?? "").includes("Last 14 days"));
+      await click(option);
+      assert.equal(view.container.querySelectorAll("li.hub-exc-row").length, 0, "the current period has none");
+      await React.act(async () => {
+        window.location.hash = "#/hub/exceptions#exceptions-critical";
+        await settle();
+      });
+      await React.act(settle as () => Promise<void>);
+      assert.equal(view.container.querySelectorAll("li.hub-exc-row").length, 3);
+    } finally {
+      window.location.hash = "";
       await view.unmount();
     }
   });

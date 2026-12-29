@@ -318,6 +318,7 @@ import {
 } from "./TimeExceptionQueue";
 import {
   timeExceptionOverrideProblem,
+  recentExceptionRange,
   timeExceptionTileCounts,
   TIMECARD_OVERRIDE_NOTE_REQUIRED,
   type TimeException,
@@ -985,11 +986,8 @@ export function EmployeeHubShell({
           }
         }
         if (can("timeclock.manage_exceptions") && store.listTimeExceptions) {
-          const today = centralTodayIso();
-          const from = new Date(`${today}T00:00:00Z`);
-          from.setUTCDate(from.getUTCDate() - 13);
           const rows = await store
-            .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+            .listTimeExceptions(recentExceptionRange(centralTodayIso()))
             .catch(() => [] as TimeException[]);
           counts.exceptions = timeExceptionTileCounts(rows).critical;
         }
@@ -5012,11 +5010,8 @@ function AttendanceTab({
   useEffect(() => {
     if (!canSeeExceptions || !store.listTimeExceptions) return;
     let cancelled = false;
-    const today = centralTodayIso();
-    const from = new Date(`${today}T00:00:00Z`);
-    from.setUTCDate(from.getUTCDate() - 13);
     store
-      .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+      .listTimeExceptions(recentExceptionRange(centralTodayIso()))
       .then((rows) => {
         if (!cancelled) setTileCounts(timeExceptionTileCounts(rows));
       })

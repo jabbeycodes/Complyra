@@ -4,6 +4,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createClient } from "@supabase/supabase-js";
+import { HostedApi } from "../../../src/data/hostedApi.ts";
 import {
   GEOCODE_LOOKUP_LIMIT,
   GEOCODE_NOT_ALLOWED,
@@ -231,4 +233,22 @@ test("address parsing and response parsing", () => {
   assert.equal(parseCensusResponse({ result: { addressMatches: [{ coordinates: { x: "bad", y: 1 } }] } }), null);
   assert.equal(parseCensusResponse(null), null);
   assert.match(censusGeocodeUrl("1 A St, B, MO"), /address=1\+A\+St%2C\+B%2C\+MO/);
+});
+
+test("the app shows each refusal in this function's own words", async () => {
+  // The app's real call and the real supabase-js client, answered by the real handler.
+  const ask = (d: ReturnType<typeof deps>) =>
+    HostedApi.prototype.geocodeHouseAddress.call(
+      {
+        requireSession: async () => ({}),
+        client: createClient("https://example.invalid", "anon", {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: { fetch: (input, init) => handleGeocodeAddress(new Request(input, init), d.deps) },
+        }),
+      } as unknown as HostedApi,
+      ADDRESS,
+    );
+  assert.equal((await ask(deps({})))?.lat, 38.627005);
+  await assert.rejects(ask(deps({ agencies: { a1: 0 } })), { message: GEOCODE_NOT_ALLOWED });
+  await assert.rejects(ask(deps({ used: GEOCODE_LOOKUP_LIMIT })), { message: GEOCODE_THROTTLED });
 });

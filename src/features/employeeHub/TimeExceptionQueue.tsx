@@ -48,6 +48,7 @@ import {
   exceptionQueueHref,
   filterForAnchor,
   filterTimeExceptions,
+  recentExceptionRange,
   timeExceptionTileCounts,
   timecardScore,
   type TimeException,
@@ -253,21 +254,9 @@ function HistoryList({ entries }: { entries: TimeExceptionHistoryEntry[] }) {
 
 const LAST_14 = "last-14";
 
-function addDays(stamp: string, days: number): string {
-  const d = new Date(`${stamp}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-/** The period containing today, else the newest; "last-14" when there are none. */
-export function defaultExceptionPeriodId(periods: readonly HrPayPeriod[], today: string): string {
-  const current = periods.find((p) => p.startsOn <= today && today <= p.endsOn);
-  return current?.id ?? periods[0]?.id ?? LAST_14;
-}
-
 function rangeFor(periodId: string, periods: readonly HrPayPeriod[], today: string): { from: string; to: string } {
   const p = periods.find((x) => x.id === periodId);
-  return p ? { from: p.startsOn, to: p.endsOn } : { from: addDays(today, -13), to: today };
+  return p ? { from: p.startsOn, to: p.endsOn } : recentExceptionRange(today);
 }
 
 /* ------------------------------------------------------------------ */
@@ -304,6 +293,7 @@ export function TimeExceptionQueue({
   const canDecide = hasHubTeamPermission(session, "hub.review_timecards");
   const available = typeof store.listTimeExceptions === "function";
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
+  // Opens on the days the tiles and the tab badge count; a pay period is a choice.
   const [periodId, setPeriodId] = useState(LAST_14);
   const [rows, setRows] = useState<TimeException[]>(initialRows ?? []);
   const [loading, setLoading] = useState(!initialRows && available);
@@ -321,7 +311,9 @@ export function TimeExceptionQueue({
   useEffect(() => {
     const onHash = () => {
       const next = filterForAnchor(anchorFromLocation());
-      if (next) setFilter(next);
+      if (!next) return;
+      setFilter(next);
+      setPeriodId(LAST_14);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -334,7 +326,6 @@ export function TimeExceptionQueue({
       .then((p) => {
         if (cancelled) return;
         setPeriods(p);
-        setPeriodId((cur) => (cur === LAST_14 ? defaultExceptionPeriodId(p, today) : cur));
       })
       .catch(() => {
         if (!cancelled) setPeriods([]);
@@ -342,7 +333,7 @@ export function TimeExceptionQueue({
     return () => {
       cancelled = true;
     };
-  }, [store, today]);
+  }, [store]);
 
   const range = useMemo(() => rangeFor(periodId, periods, today), [periodId, periods, today]);
 
@@ -468,7 +459,7 @@ export function TimeExceptionQueue({
         <AlertOctagon size={20} aria-hidden="true" /> Time exceptions
       </h2>
       <p className="hub-sub">
-        Problems with this period’s time, for the houses you work in. Critical ones — a missing clock-in or
+        Problems with the time worked in the days shown, for the houses you work in. Critical ones — a missing clock-in or
         clock-out, or a missed punch an employee reported — should be fixed or acknowledged before the
         timecard is approved. Fixing the punch on the timecard clears its exception by itself.
       </p>
@@ -639,7 +630,7 @@ export function TimeExceptionQueue({
       )}
       {scoreRows.length > 0 && (
         <section aria-label="Timecard scores" style={{ marginTop: 20 }}>
-          <h3>Timecard scores this period</h3>
+          <h3>{periodId === LAST_14 ? "Timecard scores, last 14 days" : "Timecard scores this period"}</h3>
           <p className="hub-sub">
             {TIMECARD_SCORE_FORMULA} Everyone else in your houses scores 100%.
           </p>

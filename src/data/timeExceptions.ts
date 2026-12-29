@@ -641,6 +641,18 @@ export function timeExceptionTileCounts(rows: readonly TimeException[]): TimeExc
   };
 }
 
+/**
+ * The days the tiles and the Exceptions tab badge count, and the days the
+ * queue opens on: the last 14, today included. One window for all three, so a
+ * count always opens the exceptions it counted (a pay period that began today
+ * holds none of last week's).
+ */
+export function recentExceptionRange(today: string): { from: string; to: string } {
+  const from = new Date(`${today}T00:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - 13);
+  return { from: from.toISOString().slice(0, 10), to: today };
+}
+
 /** Deep-link anchors for the tiles (#/hub/exceptions#<anchor>). */
 export const EXCEPTION_QUEUE_ANCHORS = {
   critical: "exceptions-critical",
