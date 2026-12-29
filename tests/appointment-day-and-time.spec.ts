@@ -41,13 +41,17 @@ async function expectErrorFits(page: Page, form: Locator) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 }
 
-async function typeTimes(page: Page, form: Locator, name: string) {
+async function typeTimes(page: Page, form: Locator, widths: readonly number[], name: string) {
   const start = form.getByLabel("Start");
+  const centre = () => start.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await start.fill("2:4");
   await start.blur();
-  await start.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  await expectErrorFits(page, form);
-  await shot(page, `${name}-error`);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await centre();
+    await expectErrorFits(page, form);
+    await shot(page, `${width}-${name}-error`);
+  }
   await start.fill("2:45 pm");
   await start.blur();
   await expect(start).toHaveValue("2:45 PM");
@@ -57,29 +61,35 @@ async function typeTimes(page: Page, form: Locator, name: string) {
   await expect(form.getByLabel("End")).toHaveValue("3:31 PM");
   await form.getByRole("button", { name: "One minute earlier" }).last().click();
   await expect(form.getByLabel("End")).toHaveValue("3:30 PM");
-  await start.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  await shot(page, `${name}-times`);
 }
 
-for (const [width, mode] of [[320, "mobile"], [360, "mobile"], [390, "mobile"], [1280, "desktop"]] as const) {
-  test.describe(`${width}px`, () => {
-    test.use({ viewport: { width, height: 844 } });
+// One sign-in per form and layout; the widths are resized through.
+for (const [name, mode, widths] of [
+  ["phone", "mobile", [390, 360, 320]],
+  ["computer", "desktop", [1280]],
+] as const) {
+  test.describe(name, () => {
+    test.use({ viewport: { width: widths[0], height: 844 } });
 
-    test("a clicked day and typed times reach the saved visit", async ({ page }) => {
+    test("clicked days and typed times reach the saved visit", async ({ page }) => {
       await signIn(page, mode, "/#/appointments");
       await page.getByRole("button", { name: "Add appointment" }).click();
       const form = page.locator("form.appointment-form");
       await form.getByLabel("Consultant").fill("Dr. Example");
-
-      const day = page.getByRole("gridcell", { name: /^September 24, 2026,/ });
-      await day.click();
-      await expect(day).toHaveAttribute("aria-pressed", "true");
-      await shot(page, `${width}-calendar`);
-      await expect(form.getByLabel("Date")).toHaveValue("2026-09-24");
-      await expect(form.getByLabel("Consultant")).toHaveValue("Dr. Example");
-
       await form.getByLabel("Individual").selectOption({ label: "Ellis Hart" });
-      await typeTimes(page, form, `${width}-page`);
+
+      // A different day at each width, so every click has to apply.
+      for (const [i, width] of widths.entries()) {
+        await page.setViewportSize({ width, height: 844 });
+        const day = page.getByRole("gridcell", { name: new RegExp(`^September ${24 + i}, 2026,`) });
+        await day.click();
+        await expect(day).toHaveAttribute("aria-pressed", "true");
+        await expect(form.getByLabel("Date")).toHaveValue(`2026-09-${24 + i}`);
+        await expect(form.getByLabel("Consultant")).toHaveValue("Dr. Example");
+        await shot(page, `${width}-calendar`);
+      }
+
+      await typeTimes(page, form, widths, "page");
       await form.getByRole("button", { name: "Save appointment" }).click();
       await expect(page.getByText(/^\s*Saved: Dr\. Example with Ellis Hart, .*2:45 PM–3:30 PM/)).toBeVisible();
     });
@@ -90,7 +100,7 @@ for (const [width, mode] of [[320, "mobile"], [360, "mobile"], [390, "mobile"], 
       await health.getByRole("tab", { name: "Appointments" }).click();
       await expect(health.locator("#health-panel-overview")).toHaveCount(0);
       await health.getByRole("button", { name: "New appointment", exact: true }).click();
-      await typeTimes(page, health.locator("form.appointment-form"), `${width}-chart`);
+      await typeTimes(page, health.locator("form.appointment-form"), widths, "chart");
     });
   });
 }
