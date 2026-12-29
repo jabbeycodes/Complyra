@@ -356,6 +356,27 @@ export function defaultPayPeriodId(
   return future?.id ?? "";
 }
 
+/**
+ * Days between the first and last period that no period covers, keyed by the
+ * id of the period that follows them. Time worked on those days is on no
+ * timecard, so it never reaches payroll. A warning only: nothing is blocked.
+ */
+export function payPeriodGaps(
+  periods: readonly Pick<HrPayPeriod, "id" | "startsOn" | "endsOn">[],
+): Map<string, { startsOn: string; endsOn: string }> {
+  const gaps = new Map<string, { startsOn: string; endsOn: string }>();
+  const sorted = [...periods].sort((a, b) => (a.startsOn < b.startsOn ? -1 : a.startsOn > b.startsOn ? 1 : 0));
+  let coveredTo = "";
+  for (const p of sorted) {
+    if (coveredTo) {
+      const startsOn = addDays(coveredTo, 1);
+      if (startsOn < p.startsOn) gaps.set(p.id, { startsOn, endsOn: addDays(p.startsOn, -1) });
+    }
+    if (p.endsOn > coveredTo) coveredTo = p.endsOn;
+  }
+  return gaps;
+}
+
 /** Pairs of periods that already overlap (made before overlaps were refused). */
 export function overlappingPeriodPairs<P extends Pick<HrPayPeriod, "id" | "startsOn" | "endsOn">>(
   periods: readonly P[],

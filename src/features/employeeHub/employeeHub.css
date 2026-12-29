@@ -1018,6 +1018,10 @@
 .hub-pay-card > h3 {
   margin: 0 0 8px;
 }
+/* On phones the button wraps under the heading and sat right on this text. */
+.hub-carryover > .hub-row + .hub-sub {
+  margin-top: 12px;
+}
 
 .hub-summary-box {
   background: var(--color-h-f6f1e6);

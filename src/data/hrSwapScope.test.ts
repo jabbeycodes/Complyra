@@ -86,6 +86,8 @@ test("createShiftSwap allows a coworker at the same home and an open posting", a
   const offeredShiftId = await shiftIdOf(store, JUNIPER_DSP);
   const targeted = await store.createShiftSwap({ offeredShiftId, targetStaffId: JUNIPER_HM });
   assert.equal(targeted.targetStaffId, JUNIPER_HM);
+  await assert.rejects(() => store.createShiftSwap({ offeredShiftId }), /already offered/);
+  await store.cancelShiftSwap(targeted.id);
   const open = await store.createShiftSwap({ offeredShiftId });
   assert.equal(open.targetStaffId, null);
 });

@@ -76,6 +76,19 @@ test("a deactivated person cannot sign in, reset their way back in, or stay on t
     "the same answer as an unknown account");
 });
 
+test("the demo's leave carryover leaves a leaver out, as hosted does", async () => {
+  const { api, admin, dsp } = await setup();
+  const listed = async () => {
+    const hub = createHrStore({ agencyId: admin.agencyId, userId: admin.userId, staffAccess: everyStaff(await api.loadWorkspace(admin)) });
+    const year = Number(centralTodayIso().slice(0, 4));
+    await hub.postLedgerEntry({ staffId: dsp.id, leaveType: "pto", periodStart: `${year - 1}-06-01`, accrued: 100 });
+    return (await hub.previewLeaveCarryover("calendar_year", year)).lines.some((line) => line.staffId === dsp.id);
+  };
+  assert.equal(await listed(), true);
+  await api.deactivateStaff(dsp.id, "Resigned", true);
+  assert.equal(await listed(), false);
+});
+
 test("a session already open ends", async () => {
   const { store, api, dsp } = await setup();
   await api.deactivateStaff(dsp.id, "Resigned", true);

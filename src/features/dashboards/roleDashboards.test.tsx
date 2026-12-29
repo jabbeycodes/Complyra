@@ -5,6 +5,7 @@ import type { WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { Requirement } from "../../domain";
 import { pageVisible } from "../../data/status";
+import { todayIso } from "../../data/chart";
 import { personalQueue, roleDashboardKind, sitesVisibleTo } from "../../data/dashboard";
 import {
   EMPTY_FILTERS,
@@ -28,7 +29,7 @@ import { apiWith, click, installDom, renderWithData, settle } from "./dashboardT
  *    row drills into the real record.
  */
 
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = todayIso(); // the agency's day, as the page reads it
 const addDays = (n: number) => {
   const d = new Date(`${TODAY}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);

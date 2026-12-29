@@ -16,6 +16,20 @@
  * Entity types and pure logic (validateClockIn/validateClockOut, the punch
  * guards) come from ./hr, owned by the domain workstream.
  */
+import {
+  CARRYOVER_CHANGED_ERROR,
+  CARRYOVER_EMPTY_ERROR,
+  CARRYOVER_KEY,
+  carryoverDoneError,
+  carryoverEarlyError,
+  leaveCarryoverFingerprint,
+  leaveCarryoverLines,
+  leaveCarryoverTotals,
+  type CarryoverBasis,
+  type LeaveCarryoverPreview,
+  type LeaveCarryoverRun,
+  type StaffAccessRef,
+} from "./leaveCarryover";
 import { plainHubReads } from "./plainReads";
 import { plainText } from "./plainText";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
@@ -778,6 +792,10 @@ export interface HrStore {
    * entry is itself a reversal, is already reversed, or no reason is given.
    */
   reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry>;
+  /** Who carries what into the new leave year. Reads only. */
+  previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview>;
+  /** Posts it: once per year, and only what the fingerprinted preview showed. */
+  runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun>;
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
@@ -1631,6 +1649,7 @@ function mapShiftSwap(r: Record<string, unknown>): HrShiftSwap {
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
     postedBy: r.posted_by == null ? null : String(r.posted_by),
+    acceptedAt: r.accepted_at == null ? null : String(r.accepted_at),
   };
 }
 
@@ -4252,6 +4271,27 @@ export class SupabaseHrStore implements HrStore {
     return this.postLedgerEntry(buildLedgerReversal(original, reason));
   }
 
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    const { data, error } = await this.client.rpc("preview_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+    });
+    throwIf(error, "Could not load the carryover list");
+    return data as LeaveCarryoverPreview;
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const { data, error } = await this.client.rpc("run_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+      p_fingerprint: fingerprint,
+    });
+    throwIf(error, "Could not run the carryover");
+    return data as LeaveCarryoverRun;
+  }
+
   /* ----------------------------- Overtime rules --------------------------- */
 
   async getOvertimeRules(): Promise<HrOvertimeRules> {
@@ -4534,6 +4574,7 @@ export class SupabaseHrStore implements HrStore {
     if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
       throw new Error("This shift was offered to someone else.");
     }
+    if (swap.acceptedAt) throw new Error("You already accepted this swap.");
     const offered = await this.getShiftById(swap.offeredShiftId);
     const claimerShifts = await this.shiftsOverlappingWindow(
       claimerId,
@@ -5281,6 +5322,8 @@ interface LocalBucket {
   /* HR-PHASE2 */
   policies: HrAccrualPolicy[];
   ledger: HrAccrualLedgerEntry[];
+  /** Leave carryover runs (mirrors private.leave_carryover_runs). */
+  carryoverRuns?: { basis: CarryoverBasis; year: number; run: LeaveCarryoverRun }[];
   overtimeRules: HrOvertimeRules | null;
   /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
   payRates: HrStaffSitePayRate[];
@@ -6317,6 +6360,7 @@ class LocalHrStore implements HrStore {
     private kioskTestSeed?: KioskTestSeed,
     private actorRoleKey?: string,
     private swapScope?: HrSwapScope,
+    private staffAccess?: readonly StaffAccessRef[],
   ) {}
 
   /** Wave 6 item 3: auditors are read-only — swap writes are refused in
@@ -6657,6 +6701,12 @@ class LocalHrStore implements HrStore {
     for (const [owner, bucket] of Object.entries(buckets)) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
       bucket.shifts = bucket.shifts.map((shift) => shift.id === id ? updated : shift);
+      // Likewise a yes to a swap covers the shift as it was (hr_shift_swap_unaccept).
+      if (updated.startsAt !== current.startsAt || updated.endsAt !== current.endsAt || updated.siteId !== current.siteId) {
+        for (const swap of bucket.swaps ?? []) {
+          if (swap.status === "pending" && [swap.offeredShiftId, swap.requestedShiftId].includes(id)) swap.acceptedAt = null;
+        }
+      }
       this.saveBucketFor(owner, bucket);
     }
     if (claimed) rememberClaimedShift(this.agencyId, updated);
@@ -8556,6 +8606,59 @@ class LocalHrStore implements HrStore {
     return this.mutate((b) => this.postLedgerEntryLocal(b, buildLedgerReversal(original, reason)));
   }
 
+  private carryoverView(basis: CarryoverBasis, year: number): LeaveCarryoverPreview {
+    const today = todayStamp();
+    const thisYear = Number(today.slice(0, 4));
+    if (year !== thisYear && !(basis === "calendar_year" && year === thisYear + 1)) {
+      throw new Error("Carryover is only available for this year and next year.");
+    }
+    const asOf = year === thisYear ? today : `${year}-01-01`;
+    const run =
+      this.allAgencyBuckets()
+        .flatMap((bucket) => bucket.carryoverRuns ?? [])
+        .filter((r) => r.basis === basis && r.year === year)
+        .sort((a, b) => b.run.ranAt.localeCompare(a.run.ranAt))[0]?.run ?? null;
+    const closed = basis === "calendar_year" && run !== null;
+    const lines = closed
+      ? []
+      : leaveCarryoverLines({ policies: this.load().policies, ledger: this.mergedLedger(), basis, asOf, staffAccess: this.staffAccess });
+    return {
+      basis,
+      year,
+      run,
+      lines,
+      canRun: !closed && asOf <= today && lines.length > 0,
+      fingerprint: leaveCarryoverFingerprint(lines),
+    };
+  }
+
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    return this.carryoverView(basis, year);
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const view = this.carryoverView(basis, year);
+    if (year > Number(todayStamp().slice(0, 4))) throw new Error(carryoverEarlyError(year));
+    if (basis === "calendar_year" && view.run) throw new Error(carryoverDoneError(year));
+    if (view.lines.length === 0) throw new Error(CARRYOVER_EMPTY_ERROR);
+    if (view.fingerprint !== fingerprint) throw new Error(CARRYOVER_CHANGED_ERROR);
+    return this.mutate((b) => {
+      for (const line of view.lines) {
+        this.postLedgerEntryLocal(b, {
+          staffId: line.staffId,
+          leaveType: line.leaveType,
+          periodStart: line.startsOn,
+          adjustment: -line.forfeited,
+          note: `carryover ${line.startsOn.slice(0, 4)}`,
+          submissionKey: `${CARRYOVER_KEY}${line.staffId}:${line.leaveType}:${line.startsOn}`,
+        });
+      }
+      const run: LeaveCarryoverRun = { ...leaveCarryoverTotals(view.lines), ranAt: nowIso(), ranBy: "" };
+      b.carryoverRuns = [...(b.carryoverRuns ?? []), { basis, year, run }];
+      return run;
+    });
+  }
+
   /* ----------------------------- Overtime rules --------------------------- */
 
   async getOvertimeRules(): Promise<HrOvertimeRules> {
@@ -8757,9 +8860,13 @@ class LocalHrStore implements HrStore {
         if (offered.staffId !== requesterId || offered.status !== "published") {
           throw new Error("Only a published shift on this person's schedule can be swapped.");
         }
-        if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.status === "pending")) {
-          throw new Error("This shift is already offered for swap.");
-        }
+      }
+      // The database holds everyone to these two (hr_shift_swap_guard).
+      if (offered.status !== "published") {
+        throw new Error("Only a published shift that has not started can be swapped.");
+      }
+      if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.requesterId === requesterId && s.status === "pending")) {
+        throw new Error("This shift is already offered for swap.");
       }
       if (targetId !== null && targetId === requesterId) {
         throw new Error(onBehalf ? "Choose a different person to take the shift." : "You can't offer a shift swap to yourself.");
@@ -8804,6 +8911,7 @@ class LocalHrStore implements HrStore {
         createdAt: now,
         updatedAt: now,
         postedBy: this.userId,
+        acceptedAt: null,
       };
       b.swaps.push(swap);
       return swap;
@@ -8827,6 +8935,7 @@ class LocalHrStore implements HrStore {
       if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
         throw new Error("This shift was offered to someone else.");
       }
+      if (swap.acceptedAt) throw new Error("You already accepted this swap.");
       const offered = this.getShiftLocal(b, swap.offeredShiftId);
       let claimedShift: HrShift | null = null;
       if (counterOfferShiftId) {
@@ -8847,8 +8956,12 @@ class LocalHrStore implements HrStore {
         nowIso: nowIso(),
       });
       if (problems.length > 0) throw new Error(problems.join(" "));
+      if (offered.status !== "published" || offered.staffId !== swap.requesterId) {
+        throw new Error("This shift can no longer be swapped. It has started or is off the schedule.");
+      }
       swap.targetStaffId = claimerId;
-      if (counterOfferShiftId) swap.requestedShiftId = counterOfferShiftId;
+      swap.acceptedAt = nowIso();
+      if (counterOfferShiftId) swap.requestedShiftId ??= counterOfferShiftId;
       swap.updatedAt = nowIso();
       return swap;
     });
@@ -9849,6 +9962,8 @@ export function createHrStore(opts: {
   kioskTestSeed?: KioskTestSeed;
   /** Batch 47: swap-target visibility context for createShiftSwap. */
   swapScope?: HrSwapScope;
+  /** Demo only: the agency's members, for leave carryover. Hosted reads memberships itself. */
+  staffAccess?: readonly StaffAccessRef[];
 }): HrStore {
   const client = createSupabaseBrowserClient();
   if (client) {
@@ -9857,7 +9972,7 @@ export function createHrStore(opts: {
     ));
   }
   return plainHubReads(withReadinessSignal(
-    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope),
+    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope, opts.staffAccess),
   ));
 }
 

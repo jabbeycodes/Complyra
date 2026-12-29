@@ -4,14 +4,26 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GEOCODE_UNAVAILABLE, handleGeocodeAddress } from "./handler.ts";
+import { createClient } from "@supabase/supabase-js";
+import { HostedApi } from "../../../src/data/hostedApi.ts";
+import {
+  GEOCODE_LOOKUP_LIMIT,
+  GEOCODE_NOT_ALLOWED,
+  GEOCODE_THROTTLED,
+  GEOCODE_UNAVAILABLE,
+  handleGeocodeAddress,
+} from "./handler.ts";
 import {
   censusGeocodeUrl,
   isParseableAddress,
   parseCensusResponse,
 } from "../_shared/censusGeocoder.ts";
 
-const ENV: Record<string, string> = { SUPABASE_URL: "https://example.invalid", SUPABASE_ANON_KEY: "anon" };
+const ENV: Record<string, string> = {
+  SUPABASE_URL: "https://example.invalid",
+  SUPABASE_ANON_KEY: "anon",
+  SUPABASE_SERVICE_ROLE_KEY: "service",
+};
 
 const CENSUS_HIT = {
   result: {
@@ -24,15 +36,68 @@ const CENSUS_HIT = {
   },
 };
 
-function deps(opts: { user?: { id: string } | null; census?: unknown; censusStatus?: number; throws?: boolean }) {
+const ADDRESS = "100 Main St, St. Louis, MO 63101";
+
+/**
+ * A small in-memory stand-in for the two things the gate asks the database:
+ * which house pins the CALLER may manage (list_site_gps_pins, as the caller)
+ * and the shared throttle ledger (service role only).
+ */
+function deps(opts: {
+  user?: { id: string } | null;
+  census?: unknown;
+  censusStatus?: number;
+  throws?: boolean;
+  /** Agencies the caller belongs to → how many house pins they may manage there. */
+  agencies?: Record<string, number>;
+  /** Lookups already in the caller's bucket. */
+  used?: number;
+  failing?: "memberships" | "list_site_gps_pins" | "sign_in_record_failure" | "sign_in_allowed";
+}) {
   const urls: string[] = [];
+  const agencies = opts.agencies ?? { a1: 2 };
+  const user = opts.user === undefined ? { id: "u1" } : opts.user;
+  const ledger: string[] = Array.from({ length: opts.used ?? 0 }, () => "geocode:u1");
+  const fail = (name: string) => (opts.failing === name ? { data: null, error: { message: "down" } } : null);
+  const caller = {
+    auth: { getUser: async () => ({ data: { user } }) },
+    rpc: async (name: string, args: { p_agency_id: string }) => {
+      assert.equal(name, "list_site_gps_pins", "the caller's own client only asks for their pins");
+      return (
+        fail(name) ?? {
+          data: Array.from({ length: agencies[args.p_agency_id] ?? 0 }, (_, i) => ({ id: `s${i}` })),
+          error: null,
+        }
+      );
+    },
+  };
+  const admin = {
+    from: (table: string) => ({
+      select: () => ({
+        eq: async (column: string, value: string) => {
+          assert.deepEqual([table, column, value], ["memberships", "user_id", user?.id]);
+          return fail(table) ?? { data: Object.keys(agencies).map((agency_id) => ({ agency_id })), error: null };
+        },
+      }),
+    }),
+    rpc: async (name: string, args: { p_keys: string[]; p_limits?: number[] }) => {
+      const failed = fail(name);
+      if (failed) return failed;
+      if (name === "sign_in_record_failure") {
+        ledger.push(...args.p_keys);
+        return { data: null, error: null };
+      }
+      assert.equal(name, "sign_in_allowed");
+      const ok = args.p_keys.every((key, i) => ledger.filter((k) => k === key).length < args.p_limits![i]);
+      return { data: ok, error: null };
+    },
+  };
   return {
     urls,
+    ledger,
     deps: {
       env: (k: string) => ENV[k],
-      createClient: () => ({
-        auth: { getUser: async () => ({ data: { user: opts.user === undefined ? { id: "u1" } : opts.user } }) },
-      }),
+      createClient: (_url: string, key: string) => (key === "service" ? admin : caller),
       fetch: async (url: string) => {
         urls.push(url);
         if (opts.throws) throw new Error("network down");
@@ -86,6 +151,57 @@ test("signed out callers are refused", async () => {
   assert.equal(noUser.status, 401);
 });
 
+test("signed-in staff who cannot set a house pin are refused before any lookup", async () => {
+  for (const agencies of [{ a1: 0 }, {}]) {
+    const d = deps({ agencies });
+    const res = await handleGeocodeAddress(post({ address: ADDRESS }), d.deps);
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { error: GEOCODE_NOT_ALLOWED, code: "not_allowed" });
+    assert.equal(d.urls.length, 0);
+    assert.equal(d.ledger.length, 0);
+  }
+});
+
+test("managing pins in any one of the caller's agencies is enough", async () => {
+  const d = deps({ agencies: { a1: 0, a2: 1 } });
+  const res = await handleGeocodeAddress(post({ address: ADDRESS }), d.deps);
+  assert.equal(res.status, 200);
+  assert.equal(d.urls.length, 1);
+});
+
+test("the last lookup in the window goes through and the next one is a plain 429", async () => {
+  const d = deps({ used: GEOCODE_LOOKUP_LIMIT - 1 });
+  assert.equal((await handleGeocodeAddress(post({ address: ADDRESS }), d.deps)).status, 200);
+  const res = await handleGeocodeAddress(post({ address: ADDRESS }), d.deps);
+  assert.equal(res.status, 429);
+  assert.deepEqual(await res.json(), { error: GEOCODE_THROTTLED, code: "throttled" });
+  assert.equal(d.urls.length, 1);
+});
+
+test("a burst sent at once cannot pass the limit", async () => {
+  const d = deps({ used: GEOCODE_LOOKUP_LIMIT - 2 });
+  const all = await Promise.all(
+    Array.from({ length: 10 }, () => handleGeocodeAddress(post({ address: ADDRESS }), d.deps)),
+  );
+  assert.ok(all.filter((r) => r.status === 200).length <= 2);
+  assert.ok(d.urls.length <= 2);
+});
+
+test("one person's lookups never use up another's", async () => {
+  const d = deps({ user: { id: "u2" }, used: GEOCODE_LOOKUP_LIMIT });
+  assert.equal((await handleGeocodeAddress(post({ address: ADDRESS }), d.deps)).status, 200);
+});
+
+test("when the permission or the limit cannot be checked, nothing is looked up", async () => {
+  for (const failing of ["memberships", "list_site_gps_pins", "sign_in_record_failure", "sign_in_allowed"] as const) {
+    const d = deps({ failing });
+    const res = await handleGeocodeAddress(post({ address: ADDRESS }), d.deps);
+    assert.equal(res.status, 500, failing);
+    assert.equal((await res.json()).error, GEOCODE_UNAVAILABLE);
+    assert.equal(d.urls.length, 0);
+  }
+});
+
 test("an empty address is a plain 400", async () => {
   const res = await handleGeocodeAddress(post({ address: "  " }), deps({}).deps);
   assert.equal(res.status, 400);
@@ -117,4 +233,22 @@ test("address parsing and response parsing", () => {
   assert.equal(parseCensusResponse({ result: { addressMatches: [{ coordinates: { x: "bad", y: 1 } }] } }), null);
   assert.equal(parseCensusResponse(null), null);
   assert.match(censusGeocodeUrl("1 A St, B, MO"), /address=1\+A\+St%2C\+B%2C\+MO/);
+});
+
+test("the app shows a refused or limited lookup in this function's own words", async () => {
+  // The app's real call and the real supabase-js client, answered by the real handler.
+  const ask = (d: ReturnType<typeof deps>) =>
+    HostedApi.prototype.geocodeHouseAddress.call(
+      {
+        requireSession: async () => ({}),
+        client: createClient("https://example.invalid", "anon", {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: { fetch: (input, init) => handleGeocodeAddress(new Request(input, init), d.deps) },
+        }),
+      } as unknown as HostedApi,
+      ADDRESS,
+    );
+  assert.equal((await ask(deps({})))?.lat, 38.627005);
+  await assert.rejects(ask(deps({ agencies: { a1: 0 } })), { message: GEOCODE_NOT_ALLOWED });
+  await assert.rejects(ask(deps({ used: GEOCODE_LOOKUP_LIMIT })), { message: GEOCODE_THROTTLED });
 });

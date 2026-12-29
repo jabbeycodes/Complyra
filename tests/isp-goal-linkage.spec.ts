@@ -82,6 +82,49 @@ for (const width of [320, 390]) {
   });
 }
 
+/**
+ * Sim 2026-12-28: at a home not staffed around the clock, the plan card's last
+ * line stopped at "...for who is on" and read as cut off. It must be a finished
+ * sentence and show whole, from ISP Data and from Quick log.
+ */
+for (const width of [320, 360, 390]) {
+  test(`phone ${width}: the plan card says all of why today has no set entry`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, "sarah.mitchell");
+    await reloadWithDemoEdit(page, (db) => {
+      db.sites.forEach((site: { staffed24h: boolean }) => { site.staffed24h = false; });
+    });
+    if (await homePickerShown(page)) await page.getByRole("button", { name: /Cedar House/ }).first().click();
+    for (const route of ["isp-data", "quick-log"]) {
+      await page.goto(`/#/${route}`);
+      if (route === "quick-log") await page.getByRole("button", { name: /Shift notes/ }).first().click();
+      await page.getByRole("button", { name: /Ellis Hart/ }).click();
+      const card = page.getByRole("button", { name: PLAN });
+      const line = card.locator(".isp-today-line > span");
+      await expect(line).toHaveText(
+        "Today: No entry today. This home is not staffed around the clock. Check the schedule to see who is working.",
+      );
+      expect((await card.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+      // Whole: no line of the text falls outside a box that would hide it.
+      const hidden = await line.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        const cutBy: string[] = [];
+        for (let box: Element | null = el; box && !box.matches(".msh-list"); box = box.parentElement) {
+          const { left, right, top, bottom } = box.getBoundingClientRect();
+          const inside = text.left >= left - 1 && text.right <= right + 1 && text.top >= top - 1 && text.bottom <= bottom + 1;
+          if (!inside) cutBy.push(box.className || box.tagName);
+        }
+        return cutBy;
+      });
+      expect(hidden).toEqual([]);
+      await noSideways(page);
+      await page.screenshot({ path: shot(`isp-plan-card-${route}-${width}.png`) });
+    }
+  });
+}
+
 test("phone: once the shift's grace has passed, the same empty day reads as due", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Set before sign-in: a jump this long under a signed-in page is 15 idle
