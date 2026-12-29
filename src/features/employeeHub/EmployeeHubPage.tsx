@@ -4074,8 +4074,10 @@ function TeamScheduleTab({
   const [timeOff, setTimeOff] = useState<TimeOffSpan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  // T589-style save feedback: what just happened, in words.
-  const [saved, setSaved] = useState("");
+  // T589-style save feedback: what just happened, in words. A publish that was
+  // refused keeps its reasons here, not in `error`, which every reload clears.
+  const [{ saved, refused }, setOutcome] = useState({ saved: "", refused: "" });
+  const setSaved = (text: string, reasons = "") => setOutcome({ saved: text, refused: reasons });
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<HrShift | null>(null);
@@ -4529,11 +4531,11 @@ function TeamScheduleTab({
     setBusy(false);
     setReviewOpen(false);
     const held = drafts.length - published - failures.length;
-    setSaved(
-      `Published ${published} shift${published === 1 ? "" : "s"}. ${notified.size} staff member${notified.size === 1 ? " was" : "s were"} notified just now.` +
-        (held > 0 ? ` ${held} stay${held === 1 ? "s" : ""} a draft.` : ""),
-    );
-    if (failures.length) setError(failures.join(" "));
+    const result = { published, held, failed: failures.length, notified: notified.size, weekHasShifts: true };
+    const why = failures.join(" ");
+    // Nothing published is not a success, so it is only ever said as a refusal.
+    if (published === 0 && why) setSaved("", `${publishWeekNotice({ ...result, reasonsFollow: true })} ${why}`);
+    else setSaved(publishWeekNotice(result), why);
     load();
     if (published > 0) await refreshScheduleActivity(refreshWorkspace);
   };
@@ -4553,6 +4555,7 @@ function TeamScheduleTab({
         </button>
       </div>
       {error && !showForm && <div className="hub-error" role="alert">{error}</div>}
+      {refused && <div className="hub-error" role="alert">{refused}</div>}
       {saved && (
         <p className="sched-saved" role="status">
           <Check size={18} aria-hidden="true" /> {saved}
