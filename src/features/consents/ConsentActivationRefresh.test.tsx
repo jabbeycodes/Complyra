@@ -136,6 +136,7 @@ describe("consent activation reflects immediately (X10)", () => {
     });
 
     const seen: string[] = [];
+    let refreshCount = 0;
     // A sibling reader on the shared hook (as the Overview scores, the
     // chart's medication banner and the profile photo gate are).
     function SharedRegisterReader() {
@@ -152,6 +153,7 @@ describe("consent activation reflects immediately (X10)", () => {
       const [session, setSession] = React.useState<SessionUser | null>(firstSession);
       const [workspace, setWorkspace] = React.useState<WorkspaceView | null>(firstWorkspace);
       const refresh = async () => {
+        refreshCount++;
         if (refreshFails) throw new Error("Connection dropped.");
         const active = await api.getSession();
         setSession((previous) => stableSession(previous, active));
@@ -189,7 +191,7 @@ describe("consent activation reflects immediately (X10)", () => {
       await React.act(async () => root.unmount());
       container.remove();
     };
-    return { person, buttons, shared, coverageCount, mediaRowStatus, seen, close };
+    return { api, refreshes: () => refreshCount, person, buttons, shared, coverageCount, mediaRowStatus, seen, close };
   }
 
   it("activating a draft updates the panel row, the coverage row and the shared register without a reload", async () => {
@@ -251,6 +253,51 @@ describe("consent activation reflects immediately (X10)", () => {
     });
     assert.match(mediaRowStatus() ?? "", /Active|Current/, "the panel row reads current");
     assert.equal(document.querySelector('#chart-consents [role="alert"]'), null, "no failure is shown");
+    await close();
+  });
+
+  it("a saved change closes its form, says it was saved and reaches the app when only the re-read fails", async () => {
+    const { api, person, buttons, refreshes, close } = await openDraft();
+    const click = (button: HTMLElement) =>
+      React.act(async () => {
+        button.click();
+        await settle();
+        await settle();
+      });
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("All"))!);
+    await click(buttons(person.fullName)[0]);
+    await click(buttons("Activate signed consent")[0]);
+    const mediaRow = [...document.querySelectorAll(".consent-table tr")].find((tr) =>
+      tr.textContent?.includes("Photo/media release"),
+    )!;
+    await click([...mediaRow.querySelectorAll("button")].find((b) => b.textContent === "Record revocation")!);
+    const reason = document.querySelector("#chart-consents form.cx-form textarea") as HTMLTextAreaElement;
+    const form = reason.closest("form")!;
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "Withdrawn.");
+      reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+
+    // The save lands, then the connection drops for every read.
+    const read = api.getConsents.bind(api);
+    const revoke = api.revokeConsent.bind(api);
+    api.revokeConsent = async (...input: Parameters<typeof revoke>) => {
+      await revoke(...input);
+      api.getConsents = async () => {
+        throw new Error("Connection dropped.");
+      };
+    };
+    const refreshed = refreshes();
+    await React.act(async () => {
+      form.requestSubmit();
+      await settle();
+      await settle();
+    });
+
+    assert.equal((await read()).revocations.filter((r) => r.reason === "Withdrawn.").length, 1, "the change is saved");
+    assert.equal(document.querySelectorAll("#chart-consents form.cx-form textarea").length, 0, "the form does not stay open to be sent twice");
+    assert.match(document.querySelector('#chart-consents [role="alert"]')?.textContent ?? "", /^Your change is saved/);
+    assert.equal(refreshes(), refreshed + 1, "the rest of the app is still told to refresh");
     await close();
   });
 });

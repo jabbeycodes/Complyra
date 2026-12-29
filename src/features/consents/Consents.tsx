@@ -139,16 +139,27 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         void onChanged?.();
         void refresh().catch(() => undefined);
     }
+    async function reread() {
+        try {
+            setData(applyScope(await api.getConsents()));
+        }
+        catch {
+            setError('Your change is saved, but this list could not be updated. Reload the page to see it.');
+        }
+    }
     async function run(action: () => Promise<unknown>) {
         setBusy(true);
         setError('');
         try {
             await action();
-            setData(applyScope(await api.getConsents()));
+            // Saved from here on: the form closes and the app hears about it
+            // before the re-read, so a dropped connection never leaves a saved
+            // form open to be sent twice.
             changed();
             setDraft(null);
             setRevoking(null);
             setConfig(null);
+            await reread();
         }
         catch (e) {
             setError(e instanceof Error ? e.message : 'Could not save consent.');
@@ -209,7 +220,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
     <RightsPackets individualId={individualId} onChanged={changed}/>
-    <Packets individualId={individualId} onFiled={async () => { setData(applyScope(await api.getConsents())); void refresh().catch(() => undefined); }} onChanged={onChanged}/>
+    <Packets individualId={individualId} onFiled={async () => { void refresh().catch(() => undefined); await reread(); }} onChanged={onChanged}/>
     <section className="cx-block" aria-labelledby={`cx-consents-${individualId ?? 'all'}`}>
     <div className="cx-block-head">
       <h2 id={`cx-consents-${individualId ?? 'all'}`}>{individualId ? 'Consents and version history' : 'Consents register'}</h2>
