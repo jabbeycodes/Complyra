@@ -33,6 +33,7 @@ export interface Agency extends Partial<AgencyIdentity> {
   status: AgencyStatus;
   monthlyDue?: import("./monthlyChecks").MonthlyDueSettings;
   logoPath?: string | null;
+  idleTimeoutMinutes?: number | null;
 }
 
 export interface Program {
@@ -186,6 +187,11 @@ export interface RequirementRecord {
   status: Status;
   evidenceNote: string;
   completedAt?: string;
+}
+
+export interface PcspAcknowledgmentApproval {
+  approvedBy: string | null;
+  approvedAt: string;
 }
 
 export interface AcknowledgmentPacket {

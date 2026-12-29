@@ -1,3 +1,4 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
@@ -121,6 +122,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -3418,13 +3420,16 @@ export class HostedApi implements ComplyraApi {
     await this.logSignatureAudit({ action: "logout" });
     // T525: end THIS device's session only. supabase-js defaults to the
     // global scope, which revokes every session the account holds, so a
-    // sign-out (or the 15-minute inactivity logoff) on one device ended the
+    // sign-out (or the idle sign-out) on one device ended the
     // person's session on every other device mid-task: watchSessionLoss
     // there found its session revoked and dropped to the sign-in screen
     // right after a save. "local" still revokes this session on the server.
     // Other flows that must end every session keep their own server calls.
-    await this.client.auth.signOut({ scope: "local" });
+    const { error } = await this.client.auth.signOut({ scope: "local" });
     this.forgetSession();
+    // Offline with an expired token, the library leaves the saved sign-in on
+    // the device. On a shared device the person has to be told.
+    throwIf(error, "Could not complete sign-out.");
   }
 
   // ── PHASE 8 FAMILY ACCESS ───────────────────────────────────────────────
@@ -3783,6 +3788,20 @@ export class HostedApi implements ComplyraApi {
       email: String(row.email ?? ""),
       phone: String(row.phone ?? ""),
     }));
+  }
+
+  async getIdleTimeout(agencyId: string) {
+    const { data, error } = await this.client.from("agency_idle_timeout")
+      .select("timeout_minutes").eq("agency_id", agencyId).maybeSingle();
+    throwIf(error, "Could not load the idle timeout.");
+    return data ? data.timeout_minutes as number | null : DEFAULT_IDLE_TIMEOUT_MINUTES;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const { error } = await this.client.from("agency_idle_timeout")
+      .upsert({ agency_id: agencyId, timeout_minutes: minutes });
+    throwIf(error, "Could not save the idle timeout.");
   }
 
   async updateAgencyIdentity(identity: AgencyIdentity) {
@@ -4610,6 +4629,14 @@ export class HostedApi implements ComplyraApi {
       "requirement",
       id,
     );
+  }
+
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const { data, error } = await this.client
+      .rpc("get_pcsp_acknowledgment_approval", { p_individual_id: individualId })
+      .maybeSingle<{ approved_by: string | null; approved_at: string }>();
+    throwIf(error, "Could not load PCSP acknowledgment approval.");
+    return data ? { approvedBy: data.approved_by, approvedAt: data.approved_at } : null;
   }
 
   async completeRequirement(id: string, evidence: string) {

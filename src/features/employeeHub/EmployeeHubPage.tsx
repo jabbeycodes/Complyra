@@ -64,6 +64,13 @@ import {
 } from "./readinessRequirementDraft";
 import { DataContext, useData } from "../../data/DataProvider";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
+import {
+  agencyDaysRange,
+  agencyInputToIso,
+  formatAgencyDate,
+  formatAgencyTime,
+  isoToAgencyInput,
+} from "../../data/agencyTime";
 import { createSupabaseBrowserClient } from "../../data/index";
 import {
   hasHubTeamPermission,
@@ -71,6 +78,7 @@ import {
   type PermissionKey,
 } from "../../data/permissions";
 import { staffVisibleTo } from "../../data/dashboard";
+import { everyStaff } from "../../data/staffDeactivation";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { PAYROLL_OVERTIME_OWNERSHIP } from "../ruleOwnership";
 import type { SessionUser } from "../../data/types";
@@ -148,6 +156,7 @@ import {
   overlappingPayPeriod,
   payPeriodOverlapMessage,
   payrollDate,
+  payrollDateRange,
   payrollIntro,
   timecardGate,
   type HrTimecardDoubleApproval,
@@ -158,6 +167,7 @@ import {
   overlappingPeriodPairs,
   payDateProblem,
   payPeriodFrequencyLabel,
+  payPeriodGaps,
   suggestNextPayPeriod,
   weekStartLabel,
   workWeekAlignmentNote,
@@ -238,6 +248,7 @@ import {
   StaffingConfigForm,
   StaffingPatternRow,
 } from "./StaffingBoard";
+import { LeaveCarryoverCard } from "./LeaveCarryoverCard";
 import { BinderTab } from "../newHireBinder/BinderPanel";
 import { useMyCertificates } from "../certificates/MyCertificateUploads";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
@@ -404,11 +415,9 @@ interface EmployeeHubShellProps {
 
 /* --------------------------------- utils --------------------------------- */
 
+/** The agency calendar day of an instant (never the device-local day). */
 function dayStamp(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return agencyToday(d);
 }
 
 function addDays(d: Date, n: number): Date {
@@ -417,18 +426,13 @@ function addDays(d: Date, n: number): Date {
   return x;
 }
 
+/** Punch / shift times read on the agency clock, whoever is looking. */
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 function fmtDate(iso: string): string {
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return formatAgencyDate(iso);
 }
 
 function fmtDateTime(iso: string): string {
@@ -626,11 +630,9 @@ function timecardOptions(
   return { weekStartsOn, ...(overtimeRules ? { overtimeRules } : {}) };
 }
 
+/** datetime-local value on the agency clock (pairs with agencyInputToIso). */
 function toLocalInputValue(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isoToAgencyInput(iso);
 }
 
 /* ------------------------------- tab registry ----------------------------- */
@@ -947,12 +949,12 @@ export function EmployeeHubShell({
           const stamp = centralTodayIso();
           const [shiftsToday, perStaff] = await Promise.all([
             store
-              .listShifts(`${stamp}T00:00:00`, `${stamp}T23:59:59`)
+              .listShifts(agencyDaysRange(stamp).from, agencyDaysRange(stamp).to)
               .catch(() => [] as HrShift[]),
             Promise.all(
               staffList.map((s) =>
                 store
-                  .listPunches(s.userId, `${stamp}T00:00:00`, `${stamp}T23:59:59`)
+                  .listPunches(s.userId, agencyDaysRange(stamp).from, agencyDaysRange(stamp).to)
                   .catch(() => [] as HrPunch[]),
               ),
             ),
@@ -2472,7 +2474,7 @@ export function MyTimecardTab({
     try {
       const c = await store.requestPunchCorrection(punchId, {
         requestedKind: corrKind,
-        requestedAt: new Date(corrAt).toISOString(),
+        requestedAt: agencyInputToIso(corrAt) ?? new Date(corrAt).toISOString(),
         reason: corrReason.trim(),
       });
       setCorrections((prev) => [c, ...prev]);
@@ -5101,7 +5103,7 @@ function AttendanceTab({
     Promise.all(
       visibleStaff.map((s) =>
         store
-          .listPunches(s.userId, `${date}T00:00:00`, `${date}T23:59:59`)
+          .listPunches(s.userId, agencyDaysRange(date).from, agencyDaysRange(date).to)
           .catch(() => [] as HrPunch[]),
       ),
     )
@@ -5296,7 +5298,7 @@ function TimecardsTab({
     const punchWindow = payPeriodPunchWindow(period, { weekStartsOn });
     Promise.all([
       store.listPunches(staffId, punchWindow.from, punchWindow.to),
-      store.listShifts(`${period.startsOn}T00:00:00`, `${period.endsOn}T23:59:59`),
+      store.listShifts(agencyDaysRange(period.startsOn, period.endsOn).from, agencyDaysRange(period.startsOn, period.endsOn).to),
       store.getTimecardApproval(period.id, staffId),
       store.listPunchCorrections({ staffId }),
       // History is additive: a missing history never blocks the card.
@@ -6154,6 +6156,7 @@ function PayrollTab({
   const newPeriodClash = endsOn >= startsOn ? overlappingPayPeriod(periods, startsOn, endsOn) : null;
   const newPayDateProblem = endsOn >= startsOn ? payDateProblem(endsOn, payDate) : null;
   const existingOverlaps = overlappingPeriodPairs(periods);
+  const gaps = payPeriodGaps(periods);
 
   const create = async () => {
     if (endsOn < startsOn) {
@@ -6585,6 +6588,13 @@ function PayrollTab({
                   </>
                 )}
               </div>
+              {gaps.has(p.id) && (
+                <p className="hub-clearance-warning" data-testid="payroll-gap">
+                  <AlertTriangle size={16} aria-hidden="true" /> No pay period covers {payrollDateRange(gaps.get(p.id)!)}. Hours worked
+                  then are not on a timecard.
+                  {canCreatePeriod && " If anyone worked, create a period for those days."}
+                </p>
+              )}
               {p.status === "open" && p.reopenReason && (
                 <span className="hub-item-sub">Reopened: {p.reopenReason}</span>
               )}
@@ -6780,6 +6790,7 @@ function PaySettingsSection({
       <div className="hub-pay-grid">
         <OvertimeRulesCard store={store} />
         <AccrualPoliciesCard store={store} />
+        <LeaveCarryoverCard store={store} staffList={staffList} />
         <SitePayRatesCard store={store} staffList={staffList} sites={sites} />
         <EmployeeNumbersCard store={store} staffList={staffList} />
       </div>
@@ -7602,7 +7613,13 @@ export default function EmployeeHubPage({
   // mid-flight; a real scope change still rebuilds it.
   const staffDirectory = (workspace?.staff ?? []).map((s) => ({ id: s.id, siteId: s.siteId }));
   const assignmentSiteIds = workspace?.assignmentSiteIds ?? [];
-  const scopeKey = `${staffDirectory.map((s) => `${s.id}:${s.siteId ?? ""}`).join(",")}|${assignmentSiteIds.join(",")}`;
+  // Demo only: leave carryover leaves out people whose access has ended.
+  const staffAccess = everyStaff(workspace).map((s) => ({ id: s.id, expiresOn: s.expiresOn }));
+  const scopeKey = [
+    staffDirectory.map((s) => `${s.id}:${s.siteId ?? ""}`).join(","),
+    assignmentSiteIds.join(","),
+    staffAccess.map((s) => `${s.id}:${s.expiresOn ?? ""}`).join(","),
+  ].join("|");
   const store = useMemo(
     () =>
       session
@@ -7618,6 +7635,7 @@ export default function EmployeeHubPage({
               staffDirectory,
               assignmentSiteIds,
             },
+            staffAccess,
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps

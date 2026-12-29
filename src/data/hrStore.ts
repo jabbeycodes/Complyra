@@ -16,13 +16,27 @@
  * Entity types and pure logic (validateClockIn/validateClockOut, the punch
  * guards) come from ./hr, owned by the domain workstream.
  */
+import {
+  CARRYOVER_CHANGED_ERROR,
+  CARRYOVER_EMPTY_ERROR,
+  CARRYOVER_KEY,
+  carryoverDoneError,
+  carryoverEarlyError,
+  leaveCarryoverFingerprint,
+  leaveCarryoverLines,
+  leaveCarryoverTotals,
+  type CarryoverBasis,
+  type LeaveCarryoverPreview,
+  type LeaveCarryoverRun,
+  type StaffAccessRef,
+} from "./leaveCarryover";
 import { plainHubReads } from "./plainReads";
 import { plainText } from "./plainText";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { evaluatePunchGeofence, hasUsableFix, type PunchLocationInput } from "./geofence";
 import { scheduledStartIso } from "./lateness";
-import { centralTodayIso } from "./menuRecords";
-import { zonedWallTimeMs } from "./dueItems";
+import { addDaysIso, centralTodayIso } from "./menuRecords";
+import { agencyDaysRange } from "./agencyTime";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
 import {
   ShiftOverlapError,
@@ -225,11 +239,20 @@ import {
  * "today" in the product.
  */
 export function punchDayRange(d: Date = new Date()): { from: string; to: string } {
+  return agencyDaysRange(centralTodayIso(d));
+}
+
+/**
+ * The window "Who's here now" scans for open sessions: the start of
+ * YESTERDAY's agency day through the end of today's, as real UTC instants.
+ * An overnight shift that clocked in at 10 PM is still here at 2 AM; the
+ * old zone-less `${today}T00:00:00` text was read in UTC by the hosted store
+ * (and compared as text by the local one), so evening sessions were judged
+ * against the wrong day (T1).
+ */
+export function openPunchWindow(d: Date = new Date()): { from: string; to: string } {
   const today = centralTodayIso(d);
-  return {
-    from: new Date(zonedWallTimeMs(today, 0, "America/Chicago")).toISOString(),
-    to: new Date(zonedWallTimeMs(today, 24 * 60, "America/Chicago") - 1).toISOString(),
-  };
+  return agencyDaysRange(addDaysIso(today, -1), today);
 }
 
 /**
@@ -769,6 +792,10 @@ export interface HrStore {
    * entry is itself a reversal, is already reversed, or no reason is given.
    */
   reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry>;
+  /** Who carries what into the new leave year. Reads only. */
+  previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview>;
+  /** Posts it: once per year, and only what the fingerprinted preview showed. */
+  runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun>;
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
@@ -4243,6 +4270,27 @@ export class SupabaseHrStore implements HrStore {
     return this.postLedgerEntry(buildLedgerReversal(original, reason));
   }
 
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    const { data, error } = await this.client.rpc("preview_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+    });
+    throwIf(error, "Could not load the carryover list");
+    return data as LeaveCarryoverPreview;
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const { data, error } = await this.client.rpc("run_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+      p_fingerprint: fingerprint,
+    });
+    throwIf(error, "Could not run the carryover");
+    return data as LeaveCarryoverRun;
+  }
+
   /* ----------------------------- Overtime rules --------------------------- */
 
   async getOvertimeRules(): Promise<HrOvertimeRules> {
@@ -4911,11 +4959,8 @@ export class SupabaseHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
+    const day = agencyDaysRange(stamp);
+    const shifts = await this.listShifts(day.from, day.to, siteId);
     const mine = shifts
       .filter((s) => s.staffId === staffId)
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
@@ -4929,7 +4974,8 @@ export class SupabaseHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -5064,13 +5110,14 @@ export class SupabaseHrStore implements HrStore {
   private async listSitePunchesToday(
     siteId: string,
   ): Promise<Record<string, unknown>[]> {
-    const stamp = todayStamp();
+    const { from, to } = openPunchWindow();
     const { data, error } = await this.client
       .from("hr_punches")
       .select("*")
       .eq("agency_id", this.agencyId)
       .eq("site_id", siteId)
-      .gte("punched_at", `${stamp}T00:00:00`)
+      .gte("punched_at", from)
+      .lte("punched_at", to)
       .order("punched_at", { ascending: true });
     throwIf(error, "Could not load site punches");
     return (data ?? []) as Record<string, unknown>[];
@@ -5273,6 +5320,8 @@ interface LocalBucket {
   /* HR-PHASE2 */
   policies: HrAccrualPolicy[];
   ledger: HrAccrualLedgerEntry[];
+  /** Leave carryover runs (mirrors private.leave_carryover_runs). */
+  carryoverRuns?: { basis: CarryoverBasis; year: number; run: LeaveCarryoverRun }[];
   overtimeRules: HrOvertimeRules | null;
   /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
   payRates: HrStaffSitePayRate[];
@@ -6309,6 +6358,7 @@ class LocalHrStore implements HrStore {
     private kioskTestSeed?: KioskTestSeed,
     private actorRoleKey?: string,
     private swapScope?: HrSwapScope,
+    private staffAccess?: readonly StaffAccessRef[],
   ) {}
 
   /** Wave 6 item 3: auditors are read-only — swap writes are refused in
@@ -8548,6 +8598,59 @@ class LocalHrStore implements HrStore {
     return this.mutate((b) => this.postLedgerEntryLocal(b, buildLedgerReversal(original, reason)));
   }
 
+  private carryoverView(basis: CarryoverBasis, year: number): LeaveCarryoverPreview {
+    const today = todayStamp();
+    const thisYear = Number(today.slice(0, 4));
+    if (year !== thisYear && !(basis === "calendar_year" && year === thisYear + 1)) {
+      throw new Error("Carryover is only available for this year and next year.");
+    }
+    const asOf = year === thisYear ? today : `${year}-01-01`;
+    const run =
+      this.allAgencyBuckets()
+        .flatMap((bucket) => bucket.carryoverRuns ?? [])
+        .filter((r) => r.basis === basis && r.year === year)
+        .sort((a, b) => b.run.ranAt.localeCompare(a.run.ranAt))[0]?.run ?? null;
+    const closed = basis === "calendar_year" && run !== null;
+    const lines = closed
+      ? []
+      : leaveCarryoverLines({ policies: this.load().policies, ledger: this.mergedLedger(), basis, asOf, staffAccess: this.staffAccess });
+    return {
+      basis,
+      year,
+      run,
+      lines,
+      canRun: !closed && asOf <= today && lines.length > 0,
+      fingerprint: leaveCarryoverFingerprint(lines),
+    };
+  }
+
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    return this.carryoverView(basis, year);
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const view = this.carryoverView(basis, year);
+    if (year > Number(todayStamp().slice(0, 4))) throw new Error(carryoverEarlyError(year));
+    if (basis === "calendar_year" && view.run) throw new Error(carryoverDoneError(year));
+    if (view.lines.length === 0) throw new Error(CARRYOVER_EMPTY_ERROR);
+    if (view.fingerprint !== fingerprint) throw new Error(CARRYOVER_CHANGED_ERROR);
+    return this.mutate((b) => {
+      for (const line of view.lines) {
+        this.postLedgerEntryLocal(b, {
+          staffId: line.staffId,
+          leaveType: line.leaveType,
+          periodStart: line.startsOn,
+          adjustment: -line.forfeited,
+          note: `carryover ${line.startsOn.slice(0, 4)}`,
+          submissionKey: `${CARRYOVER_KEY}${line.staffId}:${line.leaveType}:${line.startsOn}`,
+        });
+      }
+      const run: LeaveCarryoverRun = { ...leaveCarryoverTotals(view.lines), ranAt: nowIso(), ranBy: "" };
+      b.carryoverRuns = [...(b.carryoverRuns ?? []), { basis, year, run }];
+      return run;
+    });
+  }
+
   /* ----------------------------- Overtime rules --------------------------- */
 
   async getOvertimeRules(): Promise<HrOvertimeRules> {
@@ -9319,11 +9422,8 @@ class LocalHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
+    const day = agencyDaysRange(stamp);
+    const shifts = await this.listShifts(day.from, day.to, siteId);
     const mine = shifts
       .filter((s) => s.staffId === staffId)
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
@@ -9337,7 +9437,8 @@ class LocalHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -9502,16 +9603,16 @@ class LocalHrStore implements HrStore {
   }
 
   async listOpenPunches(siteId: string): Promise<HrPunch[]> {
-    const stamp = todayStamp();
-    const from = `${stamp}T00:00:00`;
-    const to = `${stamp}T23:59:59.999`;
+    const { from, to } = openPunchWindow();
+    const fromMs = Date.parse(from);
+    const toMs = Date.parse(to);
     const bucket = this.load();
     const siteRows = bucket.punches.filter(
       (p) =>
         p.agencyId === this.agencyId &&
         p.siteId === siteId &&
-        p.punchedAt >= from &&
-        p.punchedAt <= to,
+        Date.parse(p.punchedAt) >= fromMs &&
+        Date.parse(p.punchedAt) <= toMs,
     );
     const byStaff = new Map<string, HrPunch[]>();
     for (const r of siteRows) {
@@ -9843,6 +9944,8 @@ export function createHrStore(opts: {
   kioskTestSeed?: KioskTestSeed;
   /** Batch 47: swap-target visibility context for createShiftSwap. */
   swapScope?: HrSwapScope;
+  /** Demo only: the agency's members, for leave carryover. Hosted reads memberships itself. */
+  staffAccess?: readonly StaffAccessRef[];
 }): HrStore {
   const client = createSupabaseBrowserClient();
   if (client) {
@@ -9851,7 +9954,7 @@ export function createHrStore(opts: {
     ));
   }
   return plainHubReads(withReadinessSignal(
-    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope),
+    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope, opts.staffAccess),
   ));
 }
 

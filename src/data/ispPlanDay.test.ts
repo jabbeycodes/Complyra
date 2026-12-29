@@ -176,6 +176,18 @@ test("a schedule the app cannot read is never reported as due", () => {
   assert.equal(day("23:00", { program: custom, notes: [note()] })!.state, "recorded");
 });
 
+// Sim 2026-12-28: a line ending "...check the schedule for who is on" was read
+// as cut off on the phone's plan card, though all of it was showing.
+test("a day with no set entry is explained in finished sentences", () => {
+  const unstaffed = day("12:00", { staffed24h: false })!;
+  assert.equal(
+    unstaffed.summary,
+    "No entry today. This home is not staffed around the clock. Check the schedule to see who is working.",
+  );
+  assert.equal(unstaffed.rows[0].text, unstaffed.summary);
+  assert.match(day("12:00", { program: program({ schedule: "custom" }) })!.summary, /sets its own schedule\.$/);
+});
+
 test("a plan that is not active today has no state for today", () => {
   assert.equal(day("12:00", { program: program({ status: "draft" }) }), null);
   assert.equal(day("12:00", { program: program({ effectiveOn: "2026-12-26" }) }), null);
