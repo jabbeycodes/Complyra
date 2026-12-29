@@ -8301,18 +8301,44 @@ export class HostedApi implements ComplyraApi {
       p_individual_id: individualId,
       p_taken_on: takenOn,
     });
-    if (error) {
-      // The record was refused (consent, date or permission): take the
-      // uploaded file back out so a refused photo is never left stored on
-      // its own. Best effort — the refusal is the error that matters, and
-      // storage only allows this while the file has no photo record.
-      try {
-        await this.client.storage.from(PHOTOS_BUCKET).remove([path]);
-      } catch {
-        // A failed cleanup never masks the refusal.
-      }
-    }
-    throwIf(error, "Could not save the photo.");
+    if (error) await this.settleRefusedPhoto(session, individualId, { id, path }, error.message || "Could not save the photo.");
+  }
+
+  /**
+   * The photo record was refused (consent, date or permission): take the
+   * uploaded file back out, so a refused photo is not left stored on its
+   * own. Storage reports a refused delete as success with an empty list, so
+   * only a listed file counts as deleted. One that may still be stored is
+   * said and recorded; docs/photo-file-cleanup.md is how it is cleared.
+   * Returns only when the photo turns out to be saved.
+   */
+  private async settleRefusedPhoto(
+    session: SessionUser,
+    individualId: string,
+    photo: { id: string; path: string },
+    refusal: string,
+  ): Promise<void> {
+    const { data: removed, error: removeError } = await this.client.storage
+      .from(PHOTOS_BUCKET)
+      .remove([photo.path])
+      .catch((error: Error) => ({ data: null, error }));
+    if (!removeError && removed && removed.length > 0) throw new Error(refusal);
+    // A recorded photo is never deleted through storage. If the record is
+    // there, the save worked and only its reply was lost.
+    const { data: record } = await this.client.from("individual_photos").select("id").eq("id", photo.id).maybeSingle();
+    if (record) return;
+    const recorded = await this.audit(
+      session,
+      "individual.photo_cleanup_pending",
+      `A photo that was not saved may still be stored and needs deleting: ${photo.path} (${removeError?.message ?? "storage deleted nothing"})`,
+      "individual",
+      individualId,
+    ).then(() => true, () => false);
+    throw new Error(
+      `${refusal.replace(/[.\s]*$/, ".")} The uploaded file could not be deleted. ${
+        recorded ? "This is noted in Activity so an administrator can clear it." : "Tell your administrator so it can be cleared."
+      }`,
+    );
   }
 
   async removeIndividualPhoto(photoId: string, reason: string) {
