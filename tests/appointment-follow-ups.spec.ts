@@ -3,7 +3,8 @@ import { test, expect, type Page } from "./fixtures";
 /**
  * X6: a follow-up written on the signed consultation form reaches the
  * Individual's chart (Health · Overview) and Audit Me's deadline list, and
- * opening it there shows its record. Demo sign-ins only.
+ * opening it there shows its record. It stays open until staff book it from
+ * the card. Demo sign-ins only.
  */
 test.setTimeout(120_000);
 const MORGAN = "Morgan Pruitt";
@@ -94,7 +95,7 @@ for (const { width, followUpOn, words, pill } of [
     const showAll = page.getByRole("button", { name: /^Show all \d+ deadlines$/ });
     await expect(page.locator(".cc-item").first()).toBeVisible({ timeout: 30_000 });
     if (await showAll.isVisible()) await showAll.click();
-    const row = page.locator("li.cc-item").filter({ hasText: "Appointment follow-up" }).last();
+    const row = page.locator("li.cc-item").filter({ hasText: "Appointment follow-up" }).filter({ hasText: MORGAN }).last();
     await expect(row).toContainText(`${MORGAN} — follow-up with ${CONSULTANT}`);
     await row.scrollIntoViewIfNeeded();
     await noSidewaysScroll(page);
@@ -105,5 +106,30 @@ for (const { width, followUpOn, words, pill } of [
     await expect(source).toContainText(DETAILS);
     await noSidewaysScroll(page);
     await page.screenshot({ path: shot("source") });
+    await page.keyboard.press("Escape");
+
+    // Only booking it closes it: Book follow-up opens New appointment with
+    // the consultant and the follow-up date, linked to the form.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.locator(".sidebar").getByRole("button", { name: "Individuals", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(MORGAN) }).first().click();
+    await page.setViewportSize({ width, height: 844 });
+    await expect(card).toContainText(DETAILS);
+    await card.getByRole("button", { name: `Book follow-up with ${CONSULTANT}` }).click();
+    const booking = health.locator("form.appointment-form");
+    await expect(booking).toContainText("Book follow-up");
+    await expect(booking).toContainText(`Follow-up for the ${CONSULTANT} visit`);
+    await expect(booking.getByLabel("Date")).toHaveValue(followUpOn);
+    await expect(booking.getByLabel("Consultant")).toHaveValue(CONSULTANT);
+    await noSidewaysScroll(page);
+    await booking.getByRole("button", { name: "Save appointment" }).click();
+    const anyway = page.getByRole("button", { name: "Save anyway" });
+    if (await anyway.isVisible({ timeout: 1_000 }).catch(() => false)) await anyway.click();
+    await expect(booking).toHaveCount(0, { timeout: 30_000 });
+    await expect(
+      health.locator(".appointment-card").filter({ hasText: `Follow-up for the ${CONSULTANT} visit` }),
+    ).toHaveCount(1);
+    await health.getByRole("tab", { name: "Overview" }).click();
+    await expect(card).toContainText("No follow-ups waiting to be booked.");
   });
 }

@@ -5,9 +5,14 @@
  * next?") and the Individual's chart (Health · Overview). It used to be
  * written to the form and read by nothing but the form and its PDF, in the
  * local store and hosted alike.
+ *
+ * It stays open until staff book it: an appointment linked to the form
+ * (followUpForFormId / follow_up_for_form_id). Any other visit with the same
+ * consultant, whenever it was booked, leaves it open.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -16,7 +21,12 @@ import { HostedApi } from "./hostedApi";
 import { DEMO_AGENCY_CODE, DEMO_NURSE_USERNAME, createEvergreenSeed } from "./seed";
 import { DEMO_PASSWORD, type SessionUser } from "./types";
 import { addDaysIso, centralTodayIso as todayIso } from "./menuRecords";
-import { appointmentFollowUps, type SaveConsultationFormInput } from "./consultationForms";
+import {
+  appointmentFollowUps,
+  followUpBookingChoices,
+  type ConsultationForm,
+  type SaveConsultationFormInput,
+} from "./consultationForms";
 import { buildTimeline, type TimelineFacts } from "./deadlineTimeline";
 import type { Appointment } from "./appointments";
 import { auditSourceRecords, selectAuditSources } from "./auditSourceRecords";
@@ -160,20 +170,78 @@ test("local: a follow-up recorded at completion reaches the timeline and the cha
   assert.equal(sources.length, 1, "Audit Me can open the follow-up's source record");
   assert.equal(sources[0].scoreFact, false, "a follow-up never moves the score");
 
-  // Booking the follow-up visit (after the recorded one) closes it.
+  const isOpen = async () =>
+    (await api.listAppointmentFollowUps(person.id)).some((row) => row.id === followUp.id);
+
+  // A later visit with the same consultant that staff did not book for it
+  // leaves it open.
   await api.createAppointment({
+    individualId: person.id,
+    startsOn: addDaysIso(followUpOn, -2),
+    startTime: "13:00",
+    endTime: "14:00",
+    timezone: appointment.timezone,
+    consultant: appointment.consultant,
+  });
+  assert.equal(await isOpen(), true, "an unlinked visit does not book the follow-up");
+
+  // Booking the follow-up visit for it closes it.
+  const { id: bookingId } = await api.createAppointment({
     individualId: person.id,
     startsOn: followUpOn,
     startTime: "09:00",
     endTime: "10:00",
     timezone: appointment.timezone,
     consultant: appointment.consultant,
+    followUpForFormId: followUp.id,
   });
-  assert.equal(
-    (await api.listAppointmentFollowUps(person.id)).some((row) => row.appointmentId === appointment.id),
-    false,
-    "a booked follow-up visit is no longer an open follow-up",
+  assert.equal(await isOpen(), false, "a booked follow-up visit is no longer an open follow-up");
+  const booked = (await api.listAppointmentFollowUps(person.id, { includeBooked: true }))
+    .find((row) => row.id === followUp.id);
+  assert.equal(booked?.bookedAppointmentId, bookingId, "the chart can name the booking");
+
+  // An edit that leaves the link out keeps it; removing the booking reopens it.
+  const bookingRow = () =>
+    api.listAppointments(person.id).then((rows) => rows.find((row) => row.id === bookingId)!);
+  const { followUpForFormId: _unused, ...withoutLink } = await bookingRow();
+  await api.updateAppointment(bookingId, { ...withoutLink, reason: "Bring the lab slip" });
+  assert.equal((await bookingRow()).followUpForFormId, followUp.id);
+  assert.equal(await isOpen(), false);
+  await api.deleteAppointment(bookingId);
+  assert.equal(await isOpen(), true, "removing the linked booking reopens the follow-up");
+});
+
+test("local: a follow-up link must name a follow-up on the same Individual's chart", async () => {
+  const api = new LocalApi(new MemoryStore(structuredClone(createEvergreenSeed())));
+  const nurse = await api.signIn({
+    agencyCode: DEMO_AGENCY_CODE,
+    username: DEMO_NURSE_USERNAME,
+    password: DEMO_PASSWORD,
+  });
+  const [person, other] = (await api.loadWorkspace(nurse)).individuals;
+  const visitDraft = {
+    startsOn: todayIso(), startTime: "07:00", endTime: "07:30",
+    timezone: "America/Chicago", consultant: "Neurology clinic",
+  };
+  const { id: visitId } = await api.createAppointment({ individualId: person.id, ...visitDraft });
+  const form = await api.saveConsultationForm(signedWithFollowUp(visitId, addDaysIso(todayIso(), 60)));
+  await assert.rejects(
+    api.createAppointment({
+      individualId: other.id, ...visitDraft, startsOn: addDaysIso(todayIso(), 60), followUpForFormId: form.id,
+    }),
+    /not on this Individual's chart/,
   );
+  await assert.rejects(
+    api.updateAppointment(visitId, { ...visitDraft, followUpForFormId: form.id }),
+    /cannot be the follow-up to itself/,
+  );
+  await assert.rejects(
+    api.createAppointment({
+      individualId: person.id, ...visitDraft, startsOn: addDaysIso(todayIso(), 60), followUpForFormId: "no-such-form",
+    }),
+    /not on this Individual's chart/,
+  );
+  assert.equal((await api.listAppointmentFollowUps(person.id)).length >= 1, true, "still open");
 });
 
 test("open follow-ups: only answered, dated follow-ups on live, recorded visits", () => {
@@ -231,7 +299,10 @@ test("open follow-ups: only answered, dated follow-ups on live, recorded visits"
   assert.equal(rows[1].specialty, "Neurology");
 });
 
-test("a visit already on the calendar never hides a new follow-up; only a booking made for it closes it", () => {
+test("only a booking linked to the follow-up closes it; removing it reopens, relinking closes", () => {
+  // The owner's case: a form signed November 1 asks for a February
+  // follow-up. A routine visit with the same consultant, created November 2
+  // for December, is not that follow-up.
   const visit = {
     id: "a-visit", agencyId: "agency-1", individualId: "individual-1",
     startsOn: "2026-11-01", startTime: "09:00", endTime: "10:00", timezone: "America/Chicago",
@@ -244,33 +315,40 @@ test("a visit already on the calendar never hides a new follow-up; only a bookin
     id: "f-1", agencyId: "agency-1", individualId: "individual-1", appointmentId: "a-visit",
     status: "signed", followUpRequired: true, followUpDate: "2027-02-01", followUpDetails: "Recheck in three months.",
     signedAt, createdAt: "2026-11-01T16:30:00.000Z", updatedAt: signedAt,
-  } as never;
+  } as unknown as ConsultationForm;
   const later = (id: string, extra: Partial<Appointment>) =>
-    ({ ...visit, id, startsOn: "2026-12-15", completedAt: null, ...extra }) as Appointment;
+    ({ ...visit, id, completedAt: null, followUpForFormId: null, ...extra }) as Appointment;
   const open = (appointments: Appointment[]) =>
     appointmentFollowUps([form], appointments).map((row) => row.id);
 
-  // A routine visit booked before the recommendation was recorded.
-  const routine = later("a-routine", { createdAt: "2026-10-15T12:00:00.000Z" });
-  assert.deepEqual(open([visit, routine]), ["f-1"], "a pre-existing visit does not close the request");
+  const routine = later("a-routine", { startsOn: "2026-12-10", createdAt: "2026-11-02T14:00:00.000Z" });
+  assert.deepEqual(open([visit, routine]), ["f-1"], "an unrelated routine visit leaves the follow-up open");
+  // Even one on the follow-up date itself, unless staff link it.
+  const sameDay = later("a-same-day", { startsOn: "2027-02-01", createdAt: "2026-11-03T14:00:00.000Z" });
+  assert.deepEqual(open([visit, routine, sameDay]), ["f-1"], "a same-consultant visit is not a booking by itself");
+  // The routine visit is offered for linking, but offering it changes nothing.
+  assert.deepEqual(
+    followUpBookingChoices(appointmentFollowUps([form], [visit])[0], [visit, routine, sameDay]).map((row) => row.id),
+    ["a-routine", "a-same-day"],
+  );
 
-  // A visit booked once the recommendation was recorded closes it.
-  const booking = later("a-booking", { startsOn: "2027-02-01", createdAt: "2026-11-03T14:00:00.000Z" });
-  assert.deepEqual(open([visit, routine, booking]), [], "a booking made for the request closes it");
+  // A booking linked to the form closes it.
+  const booking = later("a-booking", { startsOn: "2027-02-01", createdAt: "2026-11-03T14:00:00.000Z", followUpForFormId: "f-1" });
+  assert.deepEqual(open([visit, routine, booking]), [], "a booking linked to the follow-up closes it");
+  const [booked] = appointmentFollowUps([form], [visit, routine, booking], { includeBooked: true });
+  assert.equal(booked.bookedAppointmentId, "a-booking");
 
-  // Removing that booking reopens the request; booking again closes it.
+  // Soft-deleting that booking reopens it; linking a new booking closes it again.
   const removed = { ...booking, deletedAt: "2026-11-10T09:00:00.000Z" };
   assert.deepEqual(open([visit, routine, removed]), ["f-1"], "a removed booking reopens it");
-  const rebooked = later("a-rebooked", { startsOn: "2027-02-08", createdAt: "2026-11-11T09:00:00.000Z" });
-  assert.deepEqual(open([visit, routine, removed, rebooked]), [], "a rebooking closes it again");
+  const rebooked = later("a-rebooked", { startsOn: "2027-02-08", createdAt: "2026-11-11T09:00:00.000Z", followUpForFormId: "f-1" });
+  assert.deepEqual(open([visit, routine, removed, rebooked]), [], "a relinked booking closes it again");
 
-  // When the form's recording time cannot be read, nothing counts as booked.
-  const unreadable = { ...(form as object), signedAt: null, updatedAt: "", createdAt: "" } as never;
-  assert.deepEqual(
-    appointmentFollowUps([unreadable], [visit, booking]).map((row) => row.id),
-    ["f-1"],
-    "an unreadable recording time keeps the request open",
-  );
+  // A link that names another form, sits on another Individual, or is the
+  // visit itself never closes it.
+  assert.deepEqual(open([visit, later("a-x", { followUpForFormId: "f-other" })]), ["f-1"]);
+  assert.deepEqual(open([visit, later("a-y", { individualId: "individual-2", followUpForFormId: "f-1" })]), ["f-1"]);
+  assert.deepEqual(open([{ ...visit, followUpForFormId: "f-1" }]), ["f-1"]);
 });
 
 // ---- Hosted: the same path against an in-memory Supabase double ----
@@ -418,10 +496,98 @@ test("hosted: a booking past the first 1,000 appointments still closes the follo
     fake.tables.appointments.push({ ...visit, id: `past-${n}`, starts_on: "2026-01-05" });
   }
   assert.equal((await api.listAppointmentFollowUps()).length, 1, "open until it is booked");
+  // Unlinked visits with the same consultant past the first page never close it.
+  fake.tables.appointments.push({ ...visit, id: "routine", starts_on: "2026-12-10" });
+  assert.equal((await api.listAppointmentFollowUps()).length, 1, "an unlinked visit leaves it open");
   fake.tables.appointments.push({
     ...visit, id: "booked", starts_on: "2027-02-20", created_at: "2026-11-21T09:00:00.000Z",
+    follow_up_for_form_id: "form-1",
   });
   assert.deepEqual(await api.listAppointmentFollowUps(), []);
+  const [booked] = await api.listAppointmentFollowUps(INDIVIDUAL, { includeBooked: true });
+  assert.equal(booked.bookedAppointmentId, "booked", "the linked row past 1,000 is the booking");
+});
+
+test("hosted: the follow-up link round-trips through create, edit and read", async () => {
+  const fake = fakeSupabase();
+  const api = new HostedApi(fake.client);
+  const internals = api as unknown as {
+    requireSession(): Promise<SessionUser>;
+    individualRecord(id: string): Promise<unknown>;
+  };
+  internals.requireSession = async () =>
+    ({ userId: "user-nurse", agencyId: AGENCY, roleKey: "nurse", fullName: "A nurse" }) as SessionUser;
+  internals.individualRecord = async () => ({ id: INDIVIDUAL, agencyId: AGENCY, fullName: "Individual A" });
+  const form = await api.saveConsultationForm(signedWithFollowUp("appt-1", "2027-02-20"));
+  assert.equal((await api.listAppointmentFollowUps(INDIVIDUAL)).length, 1);
+
+  const draft = {
+    startsOn: "2027-02-20", startTime: "09:00", endTime: "10:00",
+    timezone: "America/Chicago", consultant: "Neurology clinic",
+  };
+  // An ordinary visit sends no link column at all.
+  const { id: routineId } = await api.createAppointment({ individualId: INDIVIDUAL, ...draft, startsOn: "2026-12-10" });
+  const routineRow = fake.tables.appointments.find((row) => row.id === routineId)!;
+  assert.equal("follow_up_for_form_id" in routineRow, false);
+
+  const { id } = await api.createAppointment({ individualId: INDIVIDUAL, ...draft, followUpForFormId: form.id });
+  const row = fake.tables.appointments.find((item) => item.id === id)!;
+  assert.equal(row.follow_up_for_form_id, form.id, "insert writes follow_up_for_form_id");
+  const read = (await api.listAppointments(INDIVIDUAL)).find((item) => item.id === id)!;
+  assert.equal(read.followUpForFormId, form.id, "the mapper reads it back");
+  assert.equal((await api.listAppointments(INDIVIDUAL)).find((item) => item.id === routineId)!.followUpForFormId, null);
+  assert.deepEqual(await api.listAppointmentFollowUps(INDIVIDUAL), [], "the linked booking closes it");
+
+  // An edit that leaves the link out (or repeats it) does not send it.
+  const patches: Record<string, unknown>[] = [];
+  const from = fake.client.from.bind(fake.client);
+  (fake.client as unknown as { from: typeof from }).from = (table: string) => {
+    const builder = from(table) as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const update = builder.update;
+    builder.update = (values: unknown) => {
+      if (table === "appointments") patches.push(values as Record<string, unknown>);
+      return update(values);
+    };
+    return builder as never;
+  };
+  await api.updateAppointment(id, { ...draft, reason: "Bring the lab slip" });
+  await api.updateAppointment(id, { ...draft, followUpForFormId: form.id });
+  assert.equal(patches.length, 2);
+  assert.ok(patches.every((patch) => !("follow_up_for_form_id" in patch)), "unchanged link is never sent");
+  assert.equal(row.follow_up_for_form_id, form.id);
+
+  // Clearing it reopens the follow-up; relinking closes it again.
+  await api.updateAppointment(id, { ...draft, followUpForFormId: null });
+  assert.equal(row.follow_up_for_form_id, null);
+  assert.equal((await api.listAppointmentFollowUps(INDIVIDUAL)).length, 1, "unlinked: open again");
+  await api.updateAppointment(routineId, { ...draft, startsOn: "2026-12-10", followUpForFormId: form.id });
+  assert.deepEqual(await api.listAppointmentFollowUps(INDIVIDUAL), [], "relinked: closed again");
+});
+
+test("migration: appointments carry an explicit, checked link to the follow-up's form", () => {
+  const sql = readFileSync(
+    new URL("../../supabase/migrations/20261229090000_appointment_follow_up_link.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    sql,
+    /add column if not exists follow_up_for_form_id uuid\s+references public\.appointment_consultations \(id\) on delete set null/,
+  );
+  assert.match(sql, /create index if not exists appointments_follow_up_for_form_idx/);
+  // Same agency, same Individual, a form that asks for a follow-up, not the visit's own.
+  assert.match(sql, /v_form\.agency_id is distinct from new\.agency_id/);
+  assert.match(sql, /v_form\.individual_id is distinct from new\.individual_id/);
+  assert.match(sql, /v_form\.follow_up_required is not true/);
+  assert.match(sql, /v_form\.appointment_id = new\.id/);
+  // Only scheduling roles may set or clear it (not a DSP completing the visit).
+  assert.match(sql, /'\{administrator,compliance_admin,house_manager,degreed_professional_manager,program_manager,nurse\}'/);
+  assert.match(
+    sql,
+    /create trigger appointments_follow_up_link\s+before insert or update of follow_up_for_form_id on public\.appointments/,
+  );
+  assert.match(sql, /revoke all on function private\.appointment_follow_up_link\(\) from public, anon, authenticated/);
+  // No new policy or grant: the existing row policies already cover the column.
+  assert.doesNotMatch(sql, /create policy|grant /i);
 });
 
 test("the chart never shows an unread follow-up list as empty", () => {

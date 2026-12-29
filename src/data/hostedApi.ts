@@ -1021,6 +1021,19 @@ function overlapConfirmation(draft: AppointmentDraft) {
   return draft.overlapConfirmed ? { overlap_confirmed_at: new Date().toISOString() } : {};
 }
 
+/**
+ * X6: the consultation form this visit books the follow-up for. Sent only
+ * when the draft changes it (current: what the row holds now), so every
+ * other save leaves the column alone.
+ * The database checks the form is this Individual's
+ * (private.appointment_follow_up_link).
+ */
+function followUpLinkColumn(draft: AppointmentDraft, current: string | null = null) {
+  if (draft.followUpForFormId === undefined) return {};
+  if ((draft.followUpForFormId ?? null) === current) return {};
+  return { follow_up_for_form_id: draft.followUpForFormId ?? null };
+}
+
 /** A PostgREST "column not found" (a column whose migration is not applied yet). */
 function isMissingColumn(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
@@ -8908,6 +8921,8 @@ export class HostedApi implements ComplyraApi {
         reason: draft.reason ?? "",
         visit_address: draft.visitAddress ?? "",
         reminders: draft.reminders ?? [],
+        // X6: only when the edit set or cleared the follow-up link.
+        ...followUpLinkColumn(draft, existing.followUpForFormId ?? null),
         updated_by: session.userId,
         updated_by_name: session.fullName,
         ...overlapConfirmation(patch),
@@ -9108,7 +9123,10 @@ export class HostedApi implements ComplyraApi {
     return mapConsultationForm(data!);
   }
 
-  async listAppointmentFollowUps(individualId?: string): Promise<AppointmentFollowUp[]> {
+  async listAppointmentFollowUps(
+    individualId?: string,
+    options: { includeBooked?: boolean } = {},
+  ): Promise<AppointmentFollowUp[]> {
     const session = await this.requireSession();
     if (!canSeeAppointments(session.roleKey)) return [];
     // RLS: appointment_consultations_select / appointments follow chart
@@ -9126,8 +9144,9 @@ export class HostedApi implements ComplyraApi {
     const forms = formRows.map(mapConsultationForm);
     if (forms.length === 0) return [];
     // The Individuals' appointments: the visit each follow-up was recorded
-    // on, and any later visit that already books it. Every row is read: a
-    // list cut at 1,000 could miss the booking and show it as still open.
+    // on, and the visit linked to it (follow_up_for_form_id) that books it.
+    // Every row is read: a list cut at 1,000 could miss the booking and show
+    // it as still open.
     const individualIds = [...new Set(forms.map((form) => form.individualId))];
     const appointmentRows = await readAllRows(
       (first, last) => this.client
@@ -9139,7 +9158,7 @@ export class HostedApi implements ComplyraApi {
         .range(first, last),
       "Could not load follow-ups.",
     );
-    return appointmentFollowUps(forms, appointmentRows.map(mapAppointment));
+    return appointmentFollowUps(forms, appointmentRows.map(mapAppointment), options);
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {
@@ -9179,6 +9198,7 @@ export class HostedApi implements ComplyraApi {
       reason: draft.reason ?? "",
       visit_address: draft.visitAddress ?? "",
       reminders: draft.reminders ?? [],
+      ...followUpLinkColumn(draft),
       created_by: actor.userId,
       created_by_name: actor.fullName,
     };

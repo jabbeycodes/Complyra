@@ -277,7 +277,9 @@ export default function IndividualChart({
     if (!healthEnabled) return;
     let live = true;
     api
-      .listAppointmentFollowUps(individualId)
+      // Booked ones too: each booking on the Appointments tab names the
+      // follow-up it is for. The Follow-ups card lists the open ones.
+      .listAppointmentFollowUps(individualId, { includeBooked: true })
       .then((rows) => {
         if (live) setFollowUpLoad({ individualId, rows });
       })

@@ -2,7 +2,7 @@ import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
 import { AppointmentOverlapWarning } from "./appointments/AppointmentOverlapWarning";
 import type { AppointmentOverlaps } from "../data/appointmentSafeguards";
 import { useEffect, useState } from "react";
-import { AlertTriangle, Pencil, Plus } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Link2, Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   APPOINTMENT_TIMEZONES,
@@ -14,7 +14,11 @@ import {
   type AppointmentDraft,
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
-import type { AppointmentFollowUp, ConsultationForm } from "../data/consultationForms";
+import {
+  followUpBookingChoices,
+  type AppointmentFollowUp,
+  type ConsultationForm,
+} from "../data/consultationForms";
 import {
   ALLERGY_SEVERITIES,
   allergiesUnchanged,
@@ -52,7 +56,10 @@ export default function HealthCard({
   individualName: string;
   defaultVisitAddress: string;
   appointments: Appointment[];
-  /** Follow-ups recorded on this Individual's visits and not booked yet. */
+  /**
+   * Follow-ups recorded on this Individual's visits. The card lists the open
+   * ones; a booked one (bookedAppointmentId) names its booking.
+   */
   followUps: FollowUpList;
   profile: IndividualProfile;
   canManage: boolean;
@@ -76,7 +83,36 @@ export default function HealthCard({
     if (startOnAppointments) setTab("appointments");
   }, [startOnAppointments]);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
+  // What New appointment opens with: blank, or a follow-up's booking.
+  const [newDraft, setNewDraft] = useState<AppointmentDraft>(() => blankDraft(defaultVisitAddress));
   const [editingAllergies, setEditingAllergies] = useState(false);
+  const followUpRows = Array.isArray(followUps) ? followUps : [];
+  /** "Follow-up for the Neurology clinic visit (November 1, 2026)". */
+  const followUpLabel = (formId: string | null | undefined) => {
+    if (!formId) return null;
+    const source = followUpRows.find((row) => row.id === formId);
+    return source
+      ? `Follow-up for the ${source.consultant} visit (${formatAppointmentDate(source.visitOn)})`
+      : "Follow-up booking";
+  };
+  // X6: Book follow-up opens New appointment with the visit's consultant and
+  // the follow-up date, linked to the form; saving it closes the follow-up.
+  const bookFollowUp = (followUp: AppointmentFollowUp) => {
+    const visit = appointments.find((row) => row.id === followUp.appointmentId);
+    setNewDraft({
+      ...blankDraft(visit?.visitAddress || defaultVisitAddress),
+      startsOn: followUp.followUpOn,
+      startTime: visit?.startTime ?? "09:00",
+      endTime: visit?.endTime ?? "10:00",
+      timezone: visit?.timezone ?? DEFAULT_APPOINTMENT_TIMEZONE,
+      consultant: followUp.consultant,
+      specialty: followUp.specialty,
+      reason: followUp.details ? `Follow-up: ${followUp.details}`.slice(0, 500) : "Follow-up visit",
+      followUpForFormId: followUp.id,
+    });
+    setEditingId("new");
+    setTab("appointments");
+  };
 
   return (
     <section className="chart-widget health-widget" aria-labelledby="health-heading">
@@ -119,7 +155,15 @@ export default function HealthCard({
               setEditingAllergies(false);
             }}
           />
-          <FollowUpsBlock followUps={followUps} />
+          <FollowUpsBlock
+            followUps={followUps}
+            appointments={appointments}
+            canManage={canManage}
+            onBook={bookFollowUp}
+            onLink={(followUp, appointment) =>
+              onUpdate(appointment.id, { ...toDraft(appointment), followUpForFormId: followUp.id })
+            }
+          />
       </TabsPanel>
 
       <TabsPanel id="health-panel-appointments" value="appointments">
@@ -133,7 +177,10 @@ export default function HealthCard({
           <button
             className="button primary"
             type="button"
-            onClick={() => setEditingId("new")}
+            onClick={() => {
+              setNewDraft(blankDraft(defaultVisitAddress));
+              setEditingId("new");
+            }}
           >
             <Plus size={16} /> New appointment
           </button>
@@ -141,8 +188,9 @@ export default function HealthCard({
       </div>
       {editingId === "new" && (
         <AppointmentForm
-          title="New appointment"
-          initial={blankDraft(defaultVisitAddress)}
+          title={newDraft.followUpForFormId ? "Book follow-up" : "New appointment"}
+          initial={newDraft}
+          followUpLabel={followUpLabel}
           overlapsFor={(draft) => overlapsFor(null, draft)}
           onCancel={() => setEditingId(null)}
           onSave={async (draft) => {
@@ -167,10 +215,14 @@ export default function HealthCard({
             <p>{formatAppointmentWhen(row)}</p>
             {row.specialty ? <p>{row.specialty}</p> : null}
             {row.reason ? <p>{row.reason}</p> : null}
+            {row.followUpForFormId ? (
+              <p className="appointment-follow-up-for">{followUpLabel(row.followUpForFormId)}</p>
+            ) : null}
             {editingId === row.id ? (
               <AppointmentForm
                 title="Edit appointment"
                 initial={toDraft(row)}
+                followUpLabel={followUpLabel}
                 overlapsFor={(draft) => overlapsFor(row.id, draft)}
                 onCancel={() => setEditingId(null)}
                 onSave={async (draft) => {
@@ -203,10 +255,27 @@ export default function HealthCard({
 /** The list, or why there is none: an unread list is never shown as empty. */
 type FollowUpList = AppointmentFollowUp[] | "loading" | "failed";
 
-/** Follow-ups from signed consultation forms, until the visit is booked. */
-function FollowUpsBlock({ followUps }: { followUps: FollowUpList }) {
+/**
+ * Follow-ups from signed consultation forms, until staff book one: Book
+ * follow-up opens New appointment linked to it, or a visit already on the
+ * calendar with that consultant can be linked. Nothing else closes one.
+ */
+function FollowUpsBlock({
+  followUps,
+  appointments,
+  canManage,
+  onBook,
+  onLink,
+}: {
+  followUps: FollowUpList;
+  appointments: Appointment[];
+  canManage: boolean;
+  onBook: (followUp: AppointmentFollowUp) => void;
+  onLink: (followUp: AppointmentFollowUp, appointment: Appointment) => Promise<boolean>;
+}) {
   const today = centralTodayIso();
-  const overdue = Array.isArray(followUps) && followUps.some((row) => row.followUpOn < today);
+  const open = Array.isArray(followUps) ? followUps.filter((row) => !row.bookedAppointmentId) : [];
+  const overdue = open.some((row) => row.followUpOn < today);
   return (
     <article className="obligation-card follow-up-card">
       <header>
@@ -219,22 +288,89 @@ function FollowUpsBlock({ followUps }: { followUps: FollowUpList }) {
         <p>Loading follow-ups…</p>
       ) : followUps === "failed" ? (
         <p role="alert">Follow-ups could not be loaded. Reload the chart to try again.</p>
-      ) : followUps.length === 0 ? (
+      ) : open.length === 0 ? (
         <p>No follow-ups waiting to be booked.</p>
       ) : (
-        <ul className="allergy-list">
-          {followUps.map((row) => (
+        <ul className="allergy-list follow-up-list">
+          {open.map((row) => (
             <li key={row.id}>
               <strong>{row.consultant}</strong>
               {` — by ${formatAppointmentDate(row.followUpOn)}`}
               {row.followUpOn < today ? " (overdue)" : ""}
               {row.details ? ` · ${row.details}` : ""}
               {` · from the ${formatAppointmentDate(row.visitOn)} visit`}
+              {canManage ? (
+                <FollowUpBooking
+                  followUp={row}
+                  choices={followUpBookingChoices(row, appointments)}
+                  onBook={() => onBook(row)}
+                  onLink={(appointment) => onLink(row, appointment)}
+                />
+              ) : null}
             </li>
           ))}
         </ul>
       )}
     </article>
+  );
+}
+
+function FollowUpBooking({
+  followUp,
+  choices,
+  onBook,
+  onLink,
+}: {
+  followUp: AppointmentFollowUp;
+  choices: Appointment[];
+  onBook: () => void;
+  onLink: (appointment: Appointment) => Promise<boolean>;
+}) {
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  const choice = choices.find((row) => row.id === picked);
+  return (
+    <div className="chart-actions follow-up-actions">
+      <button
+        className="button"
+        type="button"
+        onClick={onBook}
+        aria-label={`Book follow-up with ${followUp.consultant}`}
+      >
+        <CalendarPlus size={16} aria-hidden="true" /> Book follow-up
+      </button>
+      {choices.length > 0 ? (
+        <>
+          <label>
+            Or link a booked visit
+            <select value={picked} onChange={(e) => setPicked(e.target.value)}>
+              <option value="">Choose a visit</option>
+              {choices.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {formatAppointmentWhen(row)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="button"
+            type="button"
+            disabled={!choice || busy}
+            onClick={async () => {
+              if (!choice) return;
+              setBusy(true);
+              try {
+                if (await onLink(choice)) setPicked("");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Link2 size={16} aria-hidden="true" /> Link visit
+          </button>
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -442,6 +578,7 @@ function toDraft(row: Appointment): AppointmentDraft {
     reason: row.reason,
     visitAddress: row.visitAddress,
     reminders: row.reminders,
+    followUpForFormId: row.followUpForFormId ?? null,
   };
 }
 
@@ -449,10 +586,13 @@ function AppointmentForm({
   title,
   initial,
   overlapsFor,
+  followUpLabel,
   onSave,
   onCancel,
 }: {
   overlapsFor: (draft: AppointmentDraft) => AppointmentOverlaps;
+  /** X6: names the follow-up a linked visit books. */
+  followUpLabel: (formId: string | null | undefined) => string | null;
   title: string;
   initial: AppointmentDraft;
   onSave: (draft: AppointmentDraft) => Promise<void>;
@@ -480,6 +620,18 @@ function AppointmentForm({
       }}
     >
       <strong>{title}</strong>
+      {draft.followUpForFormId ? (
+        <p className="appointment-follow-up-for">
+          {followUpLabel(draft.followUpForFormId)}.{" "}
+          <button
+            className="button"
+            type="button"
+            onClick={() => setDraft({ ...draft, followUpForFormId: null })}
+          >
+            Not a follow-up
+          </button>
+        </p>
+      ) : null}
       <label>
         Date
         <input

@@ -1853,9 +1853,14 @@ export interface ComplyraApi {
   /**
    * Follow-ups recorded on consultation forms and not yet booked, across
    * the Individuals the user can read (or one Individual's chart). Empty
-   * for roles that cannot see Health.
+   * for roles that cannot see Health. A follow-up is booked only by a live
+   * appointment linked to its form (followUpForFormId). includeBooked also
+   * returns the booked ones (bookedAppointmentId set).
    */
-  listAppointmentFollowUps(individualId?: string): Promise<AppointmentFollowUp[]>;
+  listAppointmentFollowUps(
+    individualId?: string,
+    options?: { includeBooked?: boolean },
+  ): Promise<AppointmentFollowUp[]>;
   // ===== LIFEPATH-P2 API (training engine) =====
   /** All training topics (checklist verbatim + A1–A6 supplemental sets). */
   listTrainingTopics(scope?: "agency" | "site"): Promise<TrainingTopic[]>;
@@ -13002,6 +13007,7 @@ export class LocalApi implements ComplyraApi {
     const person = accessibleIndividual(this.store, session, input.individualId);
     const draft = validateAppointmentDraft(input);
     ensurePlanCollections(this.store);
+    this.assertFollowUpLink(session.agencyId, person.id, null, draft.followUpForFormId);
     const overlap = await this.assertAppointmentFree(draft, person.id, null, input.overlapConfirmed);
     const now = new Date().toISOString();
     const row: Appointment = {
@@ -13012,6 +13018,7 @@ export class LocalApi implements ComplyraApi {
       specialty: draft.specialty ?? "",
       reason: draft.reason ?? "",
       visitAddress: draft.visitAddress ?? "",
+      followUpForFormId: draft.followUpForFormId ?? null,
       ...blankAppointmentStamps(session, now),
     };
     this.store.db.appointments.push(row);
@@ -13029,6 +13036,32 @@ export class LocalApi implements ComplyraApi {
     return { id: row.id };
   }
 
+  /**
+   * X6: the follow-up a visit books must be one asked for on this
+   * Individual's chart, and not the visit's own form. Mirrors
+   * private.appointment_follow_up_link.
+   */
+  private assertFollowUpLink(
+    agencyId: string,
+    individualId: string,
+    appointmentId: string | null,
+    formId: string | null | undefined,
+  ) {
+    if (!formId) return;
+    const form = (this.store.db.consultationForms ?? []).find((row) => row.id === formId);
+    if (
+      !form ||
+      form.agencyId !== agencyId ||
+      form.individualId !== individualId ||
+      form.followUpRequired !== true
+    ) {
+      throw new Error("That follow-up is not on this Individual's chart.");
+    }
+    if (appointmentId && form.appointmentId === appointmentId) {
+      throw new Error("A visit cannot be the follow-up to itself.");
+    }
+  }
+
   async updateAppointment(appointmentId: string, patch: AppointmentDraft) {
     const session = assertSession(this.store);
     if (!canManageAppointments(session.roleKey)) {
@@ -13042,6 +13075,9 @@ export class LocalApi implements ComplyraApi {
     if (isAppointmentRemoved(row)) throw new Error("That appointment was already removed.");
     accessibleIndividual(this.store, session, row.individualId);
     const draft = validateAppointmentDraft(patch);
+    if (draft.followUpForFormId !== undefined && draft.followUpForFormId !== (row.followUpForFormId ?? null)) {
+      this.assertFollowUpLink(session.agencyId, row.individualId, row.id, draft.followUpForFormId);
+    }
     const detail = appointmentChangeDetail(row, draft);
     const before = { ...row };
     const { appointmentMoved, visitRetimed } = await import("./appointmentSafeguards");
@@ -13316,7 +13352,10 @@ export class LocalApi implements ComplyraApi {
     return next;
   }
 
-  async listAppointmentFollowUps(individualId?: string): Promise<AppointmentFollowUp[]> {
+  async listAppointmentFollowUps(
+    individualId?: string,
+    options: { includeBooked?: boolean } = {},
+  ): Promise<AppointmentFollowUp[]> {
     const session = assertSession(this.store);
     if (!canSeeAppointments(session.roleKey)) return [];
     ensurePlanCollections(this.store);
@@ -13336,6 +13375,7 @@ export class LocalApi implements ComplyraApi {
       this.store.db.appointments.filter(
         (row) => row.agencyId === session.agencyId && readable(row.individualId),
       ),
+      options,
     );
   }
 

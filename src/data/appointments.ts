@@ -43,6 +43,12 @@ export interface Appointment {
   consultationFileId: string | null;
   /** T652: when reminders go out. Absent on rows saved before reminders. */
   reminders?: AppointmentReminderKind[];
+  /**
+   * X6: the consultation form whose follow-up this visit was booked for.
+   * Staff set it when they book (or link) the follow-up; only this link
+   * closes the follow-up. null or absent: an ordinary visit.
+   */
+  followUpForFormId?: string | null;
 }
 
 /** UI and filters use Scheduled vs Completed — never "upcoming". */
@@ -67,6 +73,11 @@ export type AppointmentDraft = {
   reminders?: AppointmentReminderKind[];
   /** T687: the scheduler said yes to a second visit at the same time. */
   overlapConfirmed?: boolean;
+  /**
+   * X6: the consultation form whose follow-up this visit books. Absent:
+   * leave the link as it is (an edit that does not touch it); null: clear it.
+   */
+  followUpForFormId?: string | null;
 };
 
 export type HealthActor = {
@@ -137,6 +148,11 @@ export function validateAppointmentDraft(input: AppointmentDraft): AppointmentDr
     reason: input.reason?.trim() ?? "",
     visitAddress: input.visitAddress?.trim() ?? "",
     reminders: normalizeReminders(input.reminders),
+    // Only present when the caller set or cleared the link, so an edit that
+    // leaves it out keeps the follow-up booked.
+    ...(input.followUpForFormId === undefined
+      ? {}
+      : { followUpForFormId: input.followUpForFormId?.trim() || null }),
   };
 }
 
@@ -424,6 +440,9 @@ export function appointmentChangeDetail(before: Appointment, after: AppointmentD
   const remindersFrom = reminderTimesText(before.reminders);
   const remindersTo = reminderTimesText(after.reminders);
   if (remindersFrom !== remindersTo) changes.push(`Reminders: ${remindersFrom} → ${remindersTo}`);
+  if (after.followUpForFormId !== undefined && (after.followUpForFormId ?? null) !== (before.followUpForFormId ?? null)) {
+    changes.push(after.followUpForFormId ? "Booked as a follow-up" : "Follow-up link removed");
+  }
   return changes.length ? changes.join("; ") : "Appointment updated";
 }
 

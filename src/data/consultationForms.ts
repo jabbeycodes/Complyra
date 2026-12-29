@@ -185,12 +185,12 @@ export function consultationAuditDetail(
 }
 
 /**
- * A follow-up the provider asked for on a recorded visit, still waiting to
- * be booked. Read from the consultation form (no separate store): the
- * deadline timeline and the Individual's chart (Health · Overview) list it.
+ * A follow-up the provider asked for on a recorded visit. Read from the
+ * consultation form (no separate store): the deadline timeline and the
+ * Individual's chart (Health · Overview) list the open ones.
  */
 export interface AppointmentFollowUp {
-  /** The consultation form's id. */
+  /** The consultation form's id: what a booking links to. */
   id: string;
   appointmentId: string;
   individualId: string;
@@ -201,32 +201,32 @@ export interface AppointmentFollowUp {
   /** The follow-up date the provider gave. */
   followUpOn: string;
   details: string;
-}
-
-const sameConsultant = (a: string, b: string) =>
-  a.trim().toLowerCase() === b.trim().toLowerCase();
-
-/** When the form recorded the recommendation: signed, or last saved. */
-function recommendationRecordedAt(form: ConsultationForm): number {
-  const at = Date.parse(form.signedAt ?? form.updatedAt ?? form.createdAt ?? "");
-  return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
+  /**
+   * The live appointment staff booked for it (its followUpForFormId is this
+   * form), or null while it is still open.
+   */
+  bookedAppointmentId: string | null;
 }
 
 /**
- * Open follow-ups: the form says follow-up is required and gives a date,
- * the visit is recorded (form signed, or the appointment completed), and
- * the appointment was not removed. Soonest first.
+ * Follow-ups on recorded visits: the form says follow-up is required and
+ * gives a date, the visit is recorded (form signed, or the appointment
+ * completed), and the appointment was not removed. Soonest first.
  *
- * Only a booking made for the request closes it: a later appointment with
- * the same consultant for that Individual, created once the form recorded
- * the recommendation. A routine visit already on the calendar never hides a
- * new follow-up. Removing that booking (appointments are only soft-deleted)
- * reopens the follow-up, and booking again closes it. When the recording
- * time cannot be read, nothing counts as booked, so the request stays open.
+ * Only an explicit link closes one: a live appointment for the same
+ * Individual whose followUpForFormId is this form (staff set it when they
+ * book the follow-up, or link a visit already on the calendar). Another
+ * visit with the same consultant, however and whenever it was booked, never
+ * does. Removing the linked booking (appointments are only soft-deleted)
+ * reopens the follow-up; linking another booking closes it again.
+ *
+ * Open follow-ups only, unless includeBooked asks for the booked ones too
+ * (the chart labels each booking with the follow-up it is for).
  */
 export function appointmentFollowUps(
   forms: ConsultationForm[],
   appointments: Appointment[],
+  options: { includeBooked?: boolean } = {},
 ): AppointmentFollowUp[] {
   const byId = new Map(appointments.map((row) => [row.id, row]));
   const rows: AppointmentFollowUp[] = [];
@@ -235,18 +235,14 @@ export function appointmentFollowUps(
     const visit = byId.get(form.appointmentId);
     if (!visit || visit.deletedAt || visit.individualId !== form.individualId) continue;
     if (form.status !== "signed" && !visit.completedAt) continue;
-    const recordedAt = recommendationRecordedAt(form);
-    const booked = appointments.some(
+    const booking = appointments.find(
       (row) =>
+        row.followUpForFormId === form.id &&
         row.id !== visit.id &&
         row.individualId === visit.individualId &&
-        !row.deletedAt &&
-        row.startsOn > visit.startsOn &&
-        sameConsultant(row.consultant, visit.consultant) &&
-        // Same-millisecond saves count: a booking cannot predate its request.
-        Date.parse(row.createdAt) >= recordedAt,
+        !row.deletedAt,
     );
-    if (booked) continue;
+    if (booking && !options.includeBooked) continue;
     rows.push({
       id: form.id,
       appointmentId: visit.id,
@@ -256,9 +252,37 @@ export function appointmentFollowUps(
       visitOn: visit.startsOn,
       followUpOn: form.followUpDate,
       details: form.followUpDetails,
+      bookedAppointmentId: booking?.id ?? null,
     });
   }
   return rows.sort(
     (a, b) => a.followUpOn.localeCompare(b.followUpOn) || a.id.localeCompare(b.id),
   );
+}
+
+const sameConsultant = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Visits already on the calendar that staff may link to an open follow-up:
+ * this Individual's live, not yet completed appointments with the same
+ * consultant after the recorded visit, not booked for another follow-up.
+ * Offering one is only a choice; nothing links until staff pick it.
+ */
+export function followUpBookingChoices(
+  followUp: Pick<AppointmentFollowUp, "appointmentId" | "individualId" | "consultant" | "visitOn">,
+  appointments: Appointment[],
+): Appointment[] {
+  return appointments
+    .filter(
+      (row) =>
+        row.id !== followUp.appointmentId &&
+        row.individualId === followUp.individualId &&
+        !row.deletedAt &&
+        !row.completedAt &&
+        !row.followUpForFormId &&
+        row.startsOn > followUp.visitOn &&
+        sameConsultant(row.consultant, followUp.consultant),
+    )
+    .sort((a, b) => `${a.startsOn}T${a.startTime}`.localeCompare(`${b.startsOn}T${b.startTime}`) || a.id.localeCompare(b.id));
 }
