@@ -58,6 +58,17 @@ describe("Evergreen showcase: identity and scope", () => {
     }
   });
 
+  it("never links an appointment to a consultation form the hosted seed does not write", () => {
+    // The local demo links a visit to its signed follow-up form, but hosted
+    // seeding writes no appointment_consultations rows; a link would be
+    // refused by the appointments_follow_up_link trigger.
+    const forms = new Set(rowsOf("appointment_consultations").map((row) => row.id));
+    for (const row of rowsOf("appointments")) {
+      const link = row.follow_up_for_form_id;
+      if (link != null) assert.ok(forms.has(link), `appointment ${String(row.id)} links to a form that is not written`);
+    }
+  });
+
   it("is repeatable: the same moment gives the same ids", () => {
     assert.deepEqual(buildEvergreenShowcase(input()), built);
     assert.equal(showcaseId("x"), showcaseId("x"));
