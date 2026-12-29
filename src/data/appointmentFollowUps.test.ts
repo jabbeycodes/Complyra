@@ -79,6 +79,11 @@ function renderHealthCard(
 ) {
   const noop = async () => undefined;
   const saved = async () => true;
+  // Nothing here makes a packet. Never returning fits any result type
+  // onGenerate has, and a call would fail the test instead of passing quietly.
+  const noPacket = async (): Promise<never> => {
+    throw new Error("This test does not make a packet");
+  };
   return renderToStaticMarkup(
     React.createElement(HealthCard, {
       individualName: "Individual A",
@@ -92,7 +97,7 @@ function renderHealthCard(
       onCreate: saved,
       onUpdate: saved,
       onDelete: noop,
-      onGenerate: noop,
+      onGenerate: noPacket,
       onComplete: noop,
       onOpenConsultation: noop,
       onSaveAllergies: noop,

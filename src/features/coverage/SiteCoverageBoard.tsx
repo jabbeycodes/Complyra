@@ -32,14 +32,16 @@ import type { ReadinessApi } from "../../data/staffReadiness";
 import { readinessReasonText } from "../../data/staffReadiness";
 import {
   TimeOffConflictError,
+  publishGate,
   publishReadiness,
   shiftHasEnded,
   shiftWhen,
   timeOffForShift,
+  type GateResult,
   type OverlapShift,
 } from "../../data/shiftSafeguards";
 import { outsideHouseNote, shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
-import { ConfirmShiftRemoval, ShiftAckLine } from "../scheduling/ShiftSafeguards";
+import { ConfirmShiftRemoval, PublishReviewDialog, ShiftAckLine } from "../scheduling/ShiftSafeguards";
 import { useMinuteClock } from "../scheduling/useMinuteClock";
 import {
   shiftBlocksForSite,
@@ -62,6 +64,8 @@ import {
   shiftTimeOnDate,
   weekDates,
 } from "./coverageWeek";
+import { refreshScheduleActivity } from "./scheduleActivityLog";
+import { draftShiftsToPublish, publishGatedDrafts, publishWeekNotice } from "./publishWeek";
 
 type StaffChoice = {
   id: string;
@@ -197,6 +201,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const [hours, setHours] = useState<SiteFacts | null>(null);
   // T588: the row waiting on "Yes, cancel the shift".
   const [removing, setRemoving] = useState<HrShift | null>(null);
+  // X7 (a): the week's drafts, sorted by the publish gate (T586), waiting
+  // on the review dialog.
+  const [publishReview, setPublishReview] = useState<GateResult<HrShift> | null>(null);
 
   const canEdit = Boolean(
     session && (canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule")),
@@ -356,6 +363,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     // loadWeek reads the session and site already listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, siteId, weekStart]);
+
+  // A notice speaks about the house and week it was given on.
+  useEffect(() => setNotice(""), [siteId, weekStart]);
 
   if (!canEdit) return null;
 
@@ -557,6 +567,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         }),
       );
       await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
+      await refreshScheduleActivity(refresh);
     } catch (err) {
       setError((err as Error).message || "Could not post this shift.");
     } finally {
@@ -678,11 +689,13 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             ? `Past shift corrected: ${shiftWhen(times.startsAt, times.endsAt)}, ${nameOf(draft.staffId)}. The reason is in the activity log.`
             : draft.publishes
             ? `Saved and published: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} was notified just now and will get reminders before it starts.`
-            : `Saved as a draft: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} has not been told yet. Use Review and publish in Team Schedule when it is ready.`,
+            : `Saved as a draft: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} has not been told yet. Use Publish week when it is ready.`,
         );
       }
       setDraft(null);
       await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
+      // The entry was stored as part of the save; show it in the Activity log.
+      await refreshScheduleActivity(refresh);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) learnTimeOff(draft.staffId, draftTimes);
       setError((err as Error).message || "Could not save the shift.");
@@ -707,6 +720,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           : "Shift cancelled.",
       );
       await loadWeek(weekStart);
+      await refreshScheduleActivity(refresh);
     } catch (err) {
       setError((err as Error).message || "Could not take this person off the shift.");
     } finally {
@@ -774,6 +788,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}. Add someone else, or open those for a PRN.`
         : "";
       setNotice(`Put ${added} shifts on this week from the usual house hours.${left}`);
+      if (added > 0) {
+        await refreshScheduleActivity(refresh);
+      }
     } catch (err) {
       setError((err as Error).message || "Could not fill this week.");
     } finally {
@@ -845,8 +862,129 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         ? ` Left ${plan.skipped.length} open: ${skippedSummary(plan.skipped.map((row) => row.why))}.`
         : "";
       setNotice(`Copied ${added} shifts from last week. Change any row a PRN is covering.${left}`);
+      if (added > 0) {
+        await refreshScheduleActivity(refresh);
+      }
     } catch (err) {
       setError((err as Error).message || "Could not copy last week.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * X7 (a): publish the week. Rows this board adds are published as they
+   * save; drafts ("scheduled") come from the Team Schedule or from an
+   * edited draft. The control is always offered: an empty or
+   * already-published week answers with a notice, never a disabled or
+   * missing button. Drafts go through the same publish gate as Review and
+   * publish (T586): a NOT READY or unchecked person, time off, someone from
+   * outside the house, a double booking or a start in the past holds a
+   * shift back, and only an overridable hold publishes, with a reason.
+   */
+  async function openPublishWeek() {
+    if (!session || !siteId || busy) return;
+    // An unread week is not an empty one. A failed read already says so above.
+    if (!weekLoaded) {
+      setError((shown) => shown || "This week's shifts are still loading. Try again in a moment.");
+      return;
+    }
+    setError("");
+    const drafts = draftShiftsToPublish(shifts, dates);
+    if (drafts.length === 0) {
+      setNotice(publishWeekNotice({ published: 0, weekHasShifts: live.length > 0 }));
+      return;
+    }
+    // Nothing publishes past a check that could not be read.
+    if (bulkUnread || agencyShifts === null) {
+      setError(bulkUnread ?? "This week's shifts are still loading. Try again in a moment.");
+      return;
+    }
+    if (readiness.loading) {
+      setError("Still checking each person's readiness. Try again in a moment.");
+      return;
+    }
+    setNotice("");
+    // Drafts can name people from outside this house, whose readiness the
+    // board has not read. Read theirs now; anyone still without a verdict
+    // is held back as unchecked by the gate.
+    const unread = people.filter(
+      (person) =>
+        person.roleKey &&
+        !readiness.byStaff.has(person.id) &&
+        drafts.some((row) => row.staffId === person.id),
+    );
+    let extra: typeof readiness.byStaff = new Map();
+    if (unread.length) {
+      setBusy(true);
+      try {
+        const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
+        extra = await readStaffReadiness(
+          store,
+          (api ?? null) as ReadinessApi | null,
+          session,
+          unread.map((person) => ({ userId: person.id, roleKey: person.roleKey as string })),
+        ).catch(() => new Map());
+      } finally {
+        setBusy(false);
+      }
+    }
+    const verdicts = new Map([...readiness.byStaff, ...extra]);
+    const notReady = new Map(
+      drafts.flatMap((row) =>
+        row.staffId ? [[row.staffId, publishReadiness(verdicts, row.staffId, readinessReasonText)] as const] : [],
+      ),
+    );
+    setPublishReview(
+      publishGate({
+        drafts,
+        allShifts: checkShifts,
+        notReady,
+        nameOf,
+        outsideNote: (shift) => (shift.staffId ? outsideNoteOf(shift.staffId) : null),
+        timeOff: approvedLeave,
+      }),
+    );
+  }
+
+  async function publishWeek(gate: GateResult<HrShift>, choice: { overrideIds: string[]; reason: string }) {
+    if (!session || !siteId) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
+      const result = await publishGatedDrafts({
+        gate,
+        ...choice,
+        update: (id, patch) => store.updateShift(id, patch),
+      });
+      for (const failure of result.failures) {
+        if (failure.error instanceof TimeOffConflictError && failure.shift.staffId) {
+          learnTimeOff(failure.shift.staffId, failure.shift);
+        }
+      }
+      setPublishReview(null);
+      setNotice(
+        publishWeekNotice({
+          published: result.published,
+          weekHasShifts: true,
+          held: result.held,
+          failed: result.failures.length,
+        }),
+      );
+      const failureList = result.failures
+        .map((row) => `${shiftWhen(row.shift.startsAt, row.shift.endsAt)}: ${(row.error as Error)?.message || "could not publish"}`)
+        .join(" ");
+      if (failureList) setError(failureList);
+      // A reload failure adds to the list of refused shifts; it never replaces it.
+      await loadWeek(weekStart).catch(() => {
+        const reload = result.published > 0 ? "Published. Could not reload this week's coverage." : "Could not reload this week's coverage.";
+        setError(failureList ? `${failureList} ${reload}` : reload);
+      });
+      if (result.published > 0) {
+        await refreshScheduleActivity(refresh);
+      }
     } finally {
       setBusy(false);
     }
@@ -904,6 +1042,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             <div className="coverage-bulk">
               <button type="button" className="button" disabled={busy || !weekLoaded || Boolean(bulkUnread)} onClick={() => void fillWeek()}>Fill open hours</button>
               <button type="button" className="button" disabled={busy || !weekLoaded || Boolean(bulkUnread)} onClick={() => void copyLastWeek()}>Use last week</button>
+              <button type="button" className="button primary" disabled={busy} onClick={() => void openPublishWeek()}>Publish week</button>
             </div>
           </div>
           <p className="coverage-hours">{shiftScheduleSummary(shiftClockFromFacts(facts))}</p>
@@ -1000,6 +1139,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                         <strong>{row.staffId ? nameOf(row.staffId) : unfilledRowLabel(row, now)}</strong>
                         <span>{shiftTimeOnDate(row.startsAt, row.endsAt, day.date)}</span>
                       </div>
+                      {row.status === "scheduled" && <p className="coverage-unpublished">Not published yet</p>}
                       {acc && <p className="coverage-accountability">{accountabilityLine(acc)}</p>}
                       <ShiftAckLine shift={row} />
                       {override && <p className="coverage-override">{override}</p>}
@@ -1040,6 +1180,16 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             ))}
           </div>
           </>
+          )}
+          {publishReview && (
+            <PublishReviewDialog
+              clear={publishReview.clear}
+              held={publishReview.held}
+              describe={(shift) => `${shiftWhen(shift.startsAt, shift.endsAt)} · ${shift.staffId ? nameOf(shift.staffId) : "Open shift"}`}
+              busy={busy}
+              onPublish={(choice) => void publishWeek(publishReview, choice)}
+              onClose={() => setPublishReview(null)}
+            />
           )}
           {removing && (
             <ConfirmShiftRemoval

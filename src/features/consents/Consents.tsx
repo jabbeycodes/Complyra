@@ -1,6 +1,7 @@
 import { plainText } from "../../data/plainText";
 import { everyStaff } from "../../data/staffDeactivation";
 import Packets from "./Packets";
+import { refreshAfterSave } from './refreshAfterSave';
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
 import { useData } from '../../data/DataProvider';
@@ -90,7 +91,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
      */
     onChanged?: () => void | Promise<void>;
 }) {
-    const { api, session, workspace } = useData();
+    const { api, session, workspace, refresh } = useData();
     const [data, setData] = useState<ConsentRegister | null>(null);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
@@ -128,16 +129,38 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
             setError(e.message); });
         return () => { live = false; };
     }, [api, role, session?.userId, individualId]);
+    /**
+     * X10: tell every other reader that a consent or rights packet changed.
+     * onChanged re-reads the list behind the side panel at once; the app
+     * refresh reaches the rest (Overview scores, the chart's readiness line,
+     * the photo consent check), which used to say "Draft" until a reload. The
+     * change is already saved, so a refresh that fails is not a failed save.
+     */
+    function changed() {
+        void onChanged?.();
+        refreshAfterSave(refresh);
+    }
+    async function reread() {
+        try {
+            setData(applyScope(await api.getConsents()));
+        }
+        catch {
+            setError('Your change is saved, but this list could not be updated. Reload the page to see it.');
+        }
+    }
     async function run(action: () => Promise<unknown>) {
         setBusy(true);
         setError('');
         try {
             await action();
-            setData(applyScope(await api.getConsents()));
-            void onChanged?.();
+            // Saved from here on: the form closes and the app hears about it
+            // before the re-read, so a dropped connection never leaves a saved
+            // form open to be sent twice.
+            changed();
             setDraft(null);
             setRevoking(null);
             setConfig(null);
+            await reread();
         }
         catch (e) {
             setError(e instanceof Error ? e.message : 'Could not save consent.');
@@ -197,8 +220,8 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     const revokeForm = revoking && <form ref={formRef} className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.revokeConsent(revoking, revokedOn, reason)); }}><h4>Record revocation</h4><p>Recorded by {plainText(session?.fullName ?? "")}. The signed consent stays in history.</p><div className="cx-form-grid"><label>Revocation date<input type="date" required value={revokedOn} onChange={e => setRevokedOn(e.target.value)}/></label></div><label>Reason<textarea required value={reason} onChange={e => setReason(e.target.value)}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setRevoking(null)}>Cancel</button><button className="button danger" disabled={busy}>Record revocation</button></div></form>;
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
-    <RightsPackets individualId={individualId} onChanged={onChanged}/>
-    <Packets individualId={individualId} onFiled={async () => setData(applyScope(await api.getConsents()))} onChanged={onChanged}/>
+    <RightsPackets individualId={individualId} onChanged={changed}/>
+    <Packets individualId={individualId} onFiled={async () => { refreshAfterSave(refresh); await reread(); }} onChanged={onChanged}/>
     <section className="cx-block" aria-labelledby={`cx-consents-${individualId ?? 'all'}`}>
     <div className="cx-block-head">
       <h2 id={`cx-consents-${individualId ?? 'all'}`}>{individualId ? 'Consents and version history' : 'Consents register'}</h2>

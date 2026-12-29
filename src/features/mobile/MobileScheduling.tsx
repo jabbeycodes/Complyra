@@ -1,10 +1,12 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
+import { DataContext } from "../../data/DataProvider";
+import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
 import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
 import { canStillOffer, cancelPostingQuestion, describeOpenShiftWhen, offerHoursQuestion, slotsLeft, unfilledRowLabel, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -73,7 +75,8 @@ import {
  * "Cancel shift" cancels the shift row exactly as the desktop button does,
  * and what it assigns is written as published, like the desktop board.
  * Drafts are published, and swaps decided, in Team Schedule, which the
- * "More scheduling" buttons open. The accountability line on every card is the
+ * "More scheduling" buttons open. Every change's Activity log entry is
+ * written with the save itself (X7 d). The accountability line on every card is the
  * Phase 2 engine's rollup (getShiftAccountability) printed in words —
  * the state never rides on color alone.
  *
@@ -127,6 +130,10 @@ export default function MobileScheduling({
   // The shift or posting whose details are open.
   const [detail, setDetail] = useState<OpenWeekItem | null>(null);
   const loadTicket = useRef(0);
+  // X7 (d): the database (or local store) writes each change's Activity
+  // entry with the save; reload the workspace so the log shows it. Absent
+  // outside the DataProvider (tests).
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
 
   const canManage =
     canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule");
@@ -268,6 +275,7 @@ export default function MobileScheduling({
           : "Shift cancelled.",
       );
       await load(siteId, weekStart);
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not cancel this shift.",
@@ -313,6 +321,7 @@ export default function MobileScheduling({
       });
       setNotice(said);
       await load(siteId, weekStart);
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not offer this shift to staff.");
     } finally {
@@ -354,6 +363,7 @@ export default function MobileScheduling({
           : `${nameById.get(staffId) ?? "Staff member"} is on the shift now.`,
       );
       await load(siteId, weekStart);
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(err instanceof TimeOffConflictError ? PHONE_TIME_OFF_REFUSAL : err instanceof Error ? err.message : "Could not save the assignment.");
     } finally {
@@ -705,6 +715,7 @@ export default function MobileScheduling({
             setAdding(false);
             setNotice(message);
             void load(site.id, weekStart);
+            void refreshScheduleActivity(refreshWorkspace);
           }}
         />
       )}

@@ -12,6 +12,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EmployeeHubShell, LeaveLedgerHistory, defaultTimecardStaffId, describeOvertimeRules, hubRowActionScope, hubSchedulingFormScope, rowActionAllowed, swapClaimable, type HubStaffEntry, type HubSite } from "./EmployeeHubPage";
 import type { HrStore } from "../../data/hrStore";
+import { WeekPublishBanner } from "../scheduling/ShiftSafeguards";
+import { weekPublishState } from "../../data/shiftSafeguards";
 import {
   DEFAULT_BINDER_TEMPLATE,
   defaultBinderTemplateLibrary,
@@ -1530,6 +1532,34 @@ describe("phase-2 pay settings", () => {
     const html = renderWith(pmSession, makeStubStore(), "team-schedule");
     assert.ok(html.includes("Shift swap approvals"), "approvals section");
   });
+
+  it("X7 (a): the week publish banner keeps an enabled publish control, drafts or not", () => {
+    // The Team Schedule renders main's WeekPublishBanner once its week has
+    // loaded; it used to drop the control whenever there were no drafts.
+    const banner = (drafts: number, total: number) =>
+      renderToStaticMarkup(
+        React.createElement(WeekPublishBanner, {
+          state: weekPublishState(
+            Array.from({ length: total }, (_, i) => ({
+              id: `s${i}`,
+              staffId: "u1",
+              startsAt: "2030-01-07T12:00:00Z",
+              endsAt: "2030-01-07T20:00:00Z",
+              status: i < drafts ? "scheduled" : "published",
+            })) as never,
+          ),
+          onPublish: () => {},
+        }),
+      );
+    const buttonOf = (html: string) =>
+      /<button[^>]*>(?:(?!<\/button>).)*<\/button>/s.exec(html)?.[0] ?? "";
+    for (const [drafts, total] of [[0, 0], [0, 3]] as const) {
+      const button = buttonOf(banner(drafts, total));
+      assert.ok(button.includes("Publish week"), `Publish week offered (${total} shifts, no drafts)`);
+      assert.ok(!/\sdisabled=""/.test(button), "and it is not disabled");
+    }
+    assert.ok(buttonOf(banner(2, 3)).includes("Review and publish 2 drafts"), "with drafts it opens the gated review");
+  });
 });
 
 /* ------------------------- wave 6: HR hub + auditor ------------------------ */
@@ -1762,6 +1792,35 @@ describe("schedule reads after a reload (T168)", () => {
     const text = await withDom(() => sectionAfterStoreSwap("schedule", dspSession));
     assert.doesNotMatch(text, /No shifts this week/);
     assert.match(text, /DSP day shift/);
+  });
+
+  it("X7 (a): a Team Schedule week that did not load says so, never that it is empty or published", async () => {
+    await withDom(async () => {
+      const { createRoot } = await import("react-dom/client");
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      const store: HrStore = {
+        ...makeStubStore(),
+        listShifts: async () => {
+          throw new Error("The schedule could not be read.");
+        },
+      };
+      await React.act(async () => {
+        root.render(
+          <EmployeeHubShell session={pmSession} store={store} staffList={staffList} sites={sites} initialTab="team-schedule" />,
+        );
+        await wait(200);
+      });
+      const section = container.querySelector('section[aria-label="Team schedule"]')!;
+      const publish = Array.from(section.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Publish week");
+      if (publish) await React.act(async () => publish.click());
+      const text = section.textContent ?? "";
+      assert.match(text, /The schedule could not be read/, "the failed read stays on screen");
+      assert.doesNotMatch(text, /nothing to publish/i);
+      await React.act(async () => root.unmount());
+      container.remove();
+    });
   });
 
   it("a fresh mount over the same records (a reload) shows the same week", async () => {

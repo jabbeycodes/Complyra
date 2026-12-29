@@ -1,5 +1,6 @@
 import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
 import { AppointmentOverlapWarning } from "./appointments/AppointmentOverlapWarning";
+import type { PrintOutcome } from "../data/openFile";
 import type { AppointmentOverlaps } from "../data/appointmentSafeguards";
 import { useEffect, useState } from "react";
 import { AlertTriangle, CalendarPlus, Link2, Pencil, Plus } from "lucide-react";
@@ -77,7 +78,7 @@ export default function HealthCard({
   /** T688: open on Appointments (an appointment notice was followed here). */
   startOnAppointments?: boolean;
   onDelete: (id: string) => Promise<void>;
-  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
+  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<PrintOutcome>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenConsultation: (fileId: string) => Promise<void>;
   onSaveAllergies: (allergies: Allergy[]) => Promise<void>;
