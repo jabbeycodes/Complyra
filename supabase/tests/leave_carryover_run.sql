@@ -5,7 +5,8 @@
 -- another agency, a DSP and a direct caller of the old function are refused;
 -- a year that has not begun cannot be run; every run is in the activity log
 -- and each person is told; the daily sweep reminds HR until it is done; the
--- policy in effect on the boundary governs even if it has ended since.
+-- policy in effect on the boundary governs even if it has ended since, and a
+-- policy HR turned off still sets the limit when it was the last one.
 -- Dates are relative to this year so the file never goes stale.
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -192,7 +193,8 @@ select is(pg_temp.on_day('anniversary', 6, 1), 'sick/' || (make_date(pg_temp.y()
 update hr_accrual_policies set effective_to = make_date(pg_temp.y(), 3, 9) where agency_id = pg_temp.agency(4) and leave_type = 'sick';
 select is(pg_temp.on_day('anniversary', 6, 1), null, 'one that ended the day before the anniversary does not');
 update hr_accrual_policies set active = false where agency_id = pg_temp.agency(4) and leave_type = 'pto';
-select is(pg_temp.on_day('calendar_year', 2, 1), null, 'a policy HR turned off takes nothing, whatever its dates');
+select is(pg_temp.on_day('calendar_year', 2, 1), 'pto/0/40/60',
+  'turned off by HR: it was the last policy, so its limit still carries the balance');
 update hr_accrual_policies set active = true where agency_id = pg_temp.agency(4) and leave_type = 'pto';
 select private.sweep_leave_carryover_due(make_timestamptz(pg_temp.y(), 2, 1, 9, 0, 0, 'America/Chicago'));
 select is((select count(*)::int from notifications where type = 'hr.leave_carryover_due' and agency_id = pg_temp.agency(4)), 1, 'HR is reminded about it');
@@ -202,6 +204,67 @@ select lives_ok($$select pg_temp.run(4)$$, 'and HR can run it');
 select is(pg_temp.balance(0), 40::numeric, 'which leaves the limit');
 select throws_like($$select pg_temp.run(4)$$, '%already%', 'once');
 reset role;
+
+-- ── A policy HR turned off: the balance is kept, under the last policy's limit ──
+-- Agency 5. Each leave type is one way a policy stops being active.
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into agencies (id, name, agency_code, state_code, status) values (pg_temp.agency(5), 'Carryover 5', 'LCR5-MO', 'MO', 'active');
+insert into auth.users(id, email) select ('d7400000-0000-0000-0000-00000000001' || n)::uuid, 'lcr-1' || n || '@example.invalid' from generate_series(0, 2) n;
+update profiles set must_change_password = false, full_name = 'Agency five ' || right(id::text, 1), home_agency_id = pg_temp.agency(5)
+where id::text like 'd7400000-0000-0000-0000-00000000001%';
+insert into memberships(agency_id, user_id, role, role_key) values
+ (pg_temp.agency(5), 'd7400000-0000-0000-0000-000000000010', 'administrator', 'administrator'),
+ (pg_temp.agency(5), 'd7400000-0000-0000-0000-000000000011', 'dsp', 'dsp'),
+ (pg_temp.agency(5), 'd7400000-0000-0000-0000-000000000012', 'dsp', 'dsp');
+insert into hr_accrual_policies(id, agency_id, leave_type, carryover_cap_hours, carryover_basis, effective_from, effective_to, active, created_by) values
+ -- Two were turned off; the later one is the last policy.
+ ('e7400000-0000-0000-0000-000000000002', pg_temp.agency(5), 'pto', 10, 'calendar_year', make_date(pg_temp.y() - 3, 1, 1), null, false, 'd7400000-0000-0000-0000-000000000010'),
+ ('e7400000-0000-0000-0000-000000000001', pg_temp.agency(5), 'pto', 40, 'calendar_year', make_date(pg_temp.y() - 1, 1, 1), null, false, 'd7400000-0000-0000-0000-000000000010'),
+ -- Turned off and replaced in January, before HR ran the carryover.
+ ('e7400000-0000-0000-0000-000000000003', pg_temp.agency(5), 'sick', 24, 'calendar_year', make_date(pg_temp.y() - 1, 1, 1), null, false, 'd7400000-0000-0000-0000-000000000010'),
+ ('e7400000-0000-0000-0000-000000000004', pg_temp.agency(5), 'sick', 0, 'calendar_year', make_date(pg_temp.y(), 1, 10), null, true, 'd7400000-0000-0000-0000-000000000010'),
+ -- The active one governs, even over one that started later and was turned off.
+ ('e7400000-0000-0000-0000-000000000005', pg_temp.agency(5), 'vacation', 0, 'calendar_year', make_date(pg_temp.y() - 1, 12, 1), null, false, 'd7400000-0000-0000-0000-000000000010'),
+ ('e7400000-0000-0000-0000-000000000006', pg_temp.agency(5), 'vacation', 16, 'calendar_year', make_date(pg_temp.y() - 3, 1, 1), null, true, 'd7400000-0000-0000-0000-000000000010');
+insert into hr_accrual_ledger(agency_id, staff_id, period_start, leave_type, accrued, balance, note)
+select pg_temp.agency(5), ('d7400000-0000-0000-0000-00000000001' || t.n)::uuid, make_date(pg_temp.y() - 1, 6, 1), t.leave_type, t.hours, 0, 'earned'
+from (values (1, 'pto', 100), (1, 'sick', 30), (1, 'vacation', 20), (2, 'pto', 12)) t(n, leave_type, hours);
+create function pg_temp.five(p_basis text default 'calendar_year') returns text language sql security definer as $$
+  select string_agg(concat_ws('/', right(l.staff_id::text, 1), l.leave_type, trim_scale(l.carried), trim_scale(l.forfeited)), ' ' order by l.staff_id, l.leave_type)
+  from private.leave_carryover_lines(pg_temp.agency(5), pg_temp.today(), p_basis) l $$;
+create function pg_temp.left_of(p_n int, p_type text) returns numeric language sql security definer as $$
+  select sum(accrued - used + adjustment) from public.hr_accrual_ledger
+  where staff_id = ('d7400000-0000-0000-0000-00000000001' || p_n)::uuid and leave_type = p_type $$;
+
+select is(pg_temp.five(), '1/pto/40/60 1/sick/24/6 1/vacation/16/4 2/pto/12/0',
+  'the last policy sets the limit, a January replacement does not, an active one always comes first');
+select is(pg_temp.five('anniversary'), null, 'and only on the last policy''s own basis');
+update hr_accrual_policies set effective_to = make_date(pg_temp.y() - 1, 12, 31) where id = 'e7400000-0000-0000-0000-000000000001';
+select is(pg_temp.five(), '1/sick/24/6 1/vacation/16/4',
+  'a last policy with an end date before January 1 takes nothing, and an older one does not step in');
+update hr_accrual_policies set effective_to = null where id = 'e7400000-0000-0000-0000-000000000001';
+select private.sweep_leave_carryover_due(make_timestamptz(pg_temp.y(), 1, 12, 9, 0, 0, 'America/Chicago'));
+select is((select count(*)::int from notifications where type = 'hr.leave_carryover_due' and agency_id = pg_temp.agency(5)), 1, 'HR is reminded');
+select is(pg_temp.left_of(1, 'pto'), 100::numeric, 'turning a policy off, looking and reminding all leave the balance alone');
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"role":"authenticated","sub":"d7400000-0000-0000-0000-000000000010"}', true);
+select is((select string_agg(concat_ws('/', l ->> 'leaveType', l ->> 'policyActive', pg_temp.y() - left(l ->> 'policyStartsOn', 4)::int), ' ' order by l ->> 'leaveType')
+  from jsonb_array_elements(pg_temp.preview(5) -> 'lines') l where l ->> 'staffId' like '%11'),
+  'pto/false/1 sick/false/1 vacation/true/3', 'the preview says which policy set each limit, and whether it is turned off');
+select is(pg_temp.run(5) - 'ranAt' - 'ranBy', '{"people":2,"carriedHours":92,"forfeitedHours":70}'::jsonb, 'HR runs it');
+select is(array[pg_temp.left_of(1, 'pto'), pg_temp.left_of(1, 'sick'), pg_temp.left_of(1, 'vacation'), pg_temp.left_of(2, 'pto')],
+  array[40, 24, 16, 12]::numeric[], 'balances are kept up to the limit, in full when under it');
+select throws_like($$select pg_temp.run(5)$$, '%already%', 'a second run is refused');
+reset role;
+update hr_accrual_policies set active = true where id = 'e7400000-0000-0000-0000-000000000001';
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select is((select count(*)::int from apply_accrual_carryover(pg_temp.agency(5), pg_temp.today())), 0, 'turning the policy back on does not make the year due again');
+select is(pg_temp.left_of(1, 'pto'), 40::numeric, 'and nothing more is taken');
+select is((select string_agg(concat_ws('/', l ->> 'leave_type', right(l ->> 'policy_id', 1), l ->> 'policy_active', l ->> 'cap'), ' ' order by l ->> 'leave_type')
+  from audit_events e, jsonb_array_elements(e.metadata -> 'lines') l
+  where e.agency_id = pg_temp.agency(5) and e.action = 'leave.carryover_run' and l ->> 'staff_id' like '%11'),
+  'pto/1/false/40 sick/3/false/24 vacation/6/true/16', 'the activity log records the policy and limit behind each line, and that it was off');
 
 select * from finish();
 rollback;
