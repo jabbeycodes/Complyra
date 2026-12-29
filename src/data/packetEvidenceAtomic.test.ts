@@ -196,3 +196,21 @@ test('a signing link revoked during the evidence write is refused, and the packe
     await assert.rejects(() => pending, /unavailable or expired/);
     assert.deepEqual(consentState(f.db, id), before);
 });
+
+test('late booklet receipt: a failed page write leaves the receipt pending and retryable', async () => {
+    const f = fixture();
+    const id = await f.api.createConsentPacket({ individualId: f.person.id, signerName: 'Jordan Lee', effectiveOn: centralTodayIso(), reviewOn: '2099-12-31', outstandingAfterDays: 1 });
+    await f.api.generateConsentPacket(id);
+    const token = await f.api.sendConsentPacket(id, 7);
+    await f.api.signConsentPacket(token, choices, consentSigner);
+    const receipt = { outcome: 'signed' as const, printedName: 'Individual', signature: 'Individual', reviewedBy: 'Staff', reason: '', witness: '', signedOn: todayStamp(), checked: true };
+    const page = new File([new Uint8Array([137, 80, 78, 71])], 'receipt.png', { type: 'image/png' });
+    const before = consentState(f.db, id);
+    failWrites();
+    await assert.rejects(() => f.api.recordConsentPacketRightsReceipt(id, receipt, page), /file store is full/);
+    assert.deepEqual(consentState(f.db, id), before);
+    assert.equal(f.db.consentPackets!.find(p => p.id === id)!.rightsReceipt ?? null, null);
+    packetEvidenceWriter.write = realWrite;
+    await f.api.recordConsentPacketRightsReceipt(id, receipt, page);
+    assert.equal((await f.api.getConsentPacketReceiptEvidence(id)).name, 'receipt.png');
+});

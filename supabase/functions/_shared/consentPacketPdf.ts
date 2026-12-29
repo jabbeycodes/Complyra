@@ -1,9 +1,11 @@
 import {
   isReceipt,
   itemSignature,
+  lateReceiptNote,
+  packetTimestamp,
+  type DisplaySigner,
   type PacketChoices,
   type PacketSection,
-  type PacketSignature,
   type PacketSnapshot,
 } from './consentPacketContent.ts';
 import {
@@ -47,7 +49,7 @@ export function drawConsentPacket(
   pdf: PacketPdfDocument,
   snapshot: PacketSnapshot,
   choices?: PacketChoices | null,
-  signer?: PacketSignature | null,
+  signer?: DisplaySigner | null,
   brand?: Pick<PacketBrand, 'logoDataUrl' | 'complyrerLogoDataUrl'> | null,
 ) {
   const layout = new PacketLayout(pdf, {
@@ -148,16 +150,19 @@ function drawSections(
   snapshot: PacketSnapshot,
   sections: readonly PacketSection[],
   choices?: PacketChoices | null,
-  signer?: PacketSignature | null,
+  signer?: DisplaySigner | null,
 ) {
+  const late = signer?.lateReceipt;
   const filed = !!signer;
   const collected = (section: PacketSection) =>
-    filed && (signer.sections ? !!signer.sections[section.key] : section.kind === 'decisions');
+    // The link signs every decision section at once; a late receipt adds only its own.
+    filed && (section.kind === 'decisions' && (!signer.sections || !!late) || !!signer.sections?.[section.key]);
   const signedByLine = (section: PacketSection) => {
     const own = signer?.sections?.[section.key];
-    return isReceipt(own) && own.outcome === 'unable'
+    const line = isReceipt(own) && own.outcome === 'unable'
       ? `Individual unable to sign. Witness: ${own.witness}`
       : `Signed by: ${section.signedBy}`;
+    return isReceipt(own) && late ? `${line}. Added after filing, ${packetTimestamp(late.recordedAt)}` : line;
   };
   layout.firstPageHeader();
   layout.title('Annual Rights & Consents packet');
@@ -190,7 +195,8 @@ function drawSections(
       const own = signer?.sections?.[section.key];
       layout.receiptBlock(
         isReceipt(own) ? { ...own, signedOn: day(own.signedOn) } : null,
-        filed && !own ? 'Not collected through the secure link. Collect the Individual\'s receipt on paper.' : undefined,
+        filed && !own ? 'Not collected through the secure link. Collect the Individual\'s receipt on paper.'
+          : late ? lateReceiptNote(late) : undefined,
       );
       return;
     }
@@ -219,6 +225,6 @@ function drawSections(
     const own = signer ? itemSignature(snapshot, signer, section.itemKeys[0]) : null;
     layout.signatureBlock(own ? { ...own, signedOn: day(own.signedOn) } : null);
   });
-  if (signer && !signer.sections)
+  if (signer && (!signer.sections || late))
     layout.body('The signer confirmed these choices and agreed that the entered signature records their intent for each decision section above.');
 }

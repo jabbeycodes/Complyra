@@ -46,6 +46,23 @@ export interface ReceiptSignature {
     signedOn: string;
     checked: boolean;
 }
+/** A booklet receipt added after its packet was filed: who added it, when, and the signed page kept as proof. */
+export interface LateReceipt {
+    recordedAt: string;
+    recordedBy: string;
+    evidenceName: string;
+}
+/** What screens and the printed packet draw. Never submitted or stored: it adds a late receipt to the signed record for display. */
+export type DisplaySigner = PacketSignature & { lateReceipt?: LateReceipt };
+/** Central wall-clock time, so a printed copy reads the same wherever it is made. */
+export function packetTimestamp(iso: string): string {
+    // Some runtimes put a narrow no-break space before AM/PM; PDF fonts cannot draw it.
+    return new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).replace(/\u202f/g, ' ');
+}
+/** The one sentence that keeps a late receipt from reading as part of the original signing. */
+export function lateReceiptNote(late: LateReceipt): string {
+    return `Added after filing by ${late.recordedBy} on ${packetTimestamp(late.recordedAt)}. It was not part of the packet signed through the secure link. Signed page on file: ${late.evidenceName}.`;
+}
 export type SectionSignatures = Record<string, DecisionSignature | ReceiptSignature>;
 export interface PacketSection {
     key: string;

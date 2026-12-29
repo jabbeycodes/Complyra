@@ -123,6 +123,7 @@ test("a packet filed through the link without its booklet receipt needs action a
   assert.equal(clean.needsAction, false);
   // And once the receipt is recorded after filing, the packet is complete too.
   const corrected = { ...filed, rightsReceipt: { outcome: "unable", printedName: "Ellis Hart", signature: "", reviewedBy: "HM", reason: "Physical limitation", witness: "W", signedOn: "2026-11-02", checked: true } } as unknown as ConsentPacket;
+  assert.deepEqual(requestStep(corrected, now), { reached: 4, label: "Signed through the secure link · booklet receipt added after filing", late: false });
   const [fixed] = coverageRows({ register, rightsPackets: [signedRights("p1", "2026-06-01")], consentPackets: [corrected], roleKey: "house_manager", today: TODAY, now });
   assert.equal(fixed.receiptPendingRequests, 0);
   assert.equal(fixed.needsAction, false);

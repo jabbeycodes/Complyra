@@ -1,9 +1,9 @@
 import { todayStamp } from './status';
 import type { ConsentType } from './consents';
-export { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, AUTHORITY_OPTIONS, HEALTH_SCOPE, validatePacketSubmission, validatePacketReceipt, emptyDecisionSignature, emptyReceiptSignature, isReceipt, paperSigner, packetSignedOn, itemSignature } from '../../supabase/functions/_shared/consentPacketContent';
-export type { PacketSignature, PacketChoices, PacketSnapshot, PacketSection, SectionSignatures, DecisionSignature, ReceiptSignature } from '../../supabase/functions/_shared/consentPacketContent';
+export { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, AUTHORITY_OPTIONS, HEALTH_SCOPE, validatePacketSubmission, validatePacketReceipt, emptyDecisionSignature, emptyReceiptSignature, isReceipt, paperSigner, packetSignedOn, itemSignature, lateReceiptNote } from '../../supabase/functions/_shared/consentPacketContent';
+export type { PacketSignature, PacketChoices, PacketSnapshot, PacketSection, SectionSignatures, DecisionSignature, ReceiptSignature, LateReceipt, DisplaySigner } from '../../supabase/functions/_shared/consentPacketContent';
 import { isReceipt } from '../../supabase/functions/_shared/consentPacketContent';
-import type { PacketSnapshot, PacketSignature, PacketChoices, ReceiptSignature } from '../../supabase/functions/_shared/consentPacketContent';
+import type { PacketSnapshot, PacketSignature, PacketChoices, ReceiptSignature, DisplaySigner } from '../../supabase/functions/_shared/consentPacketContent';
 export interface ConsentPacket {
     audit?: {
         event: string;
@@ -31,6 +31,9 @@ export interface ConsentPacket {
     /** Booklet receipt recorded after filing (the secure link cannot collect it). */
     rightsReceipt?: ReceiptSignature | null;
     rightsReceiptRecordedAt?: string | null;
+    rightsReceiptRecordedBy?: string | null;
+    /** The signed receipt page, kept apart from the link filing's own evidence. */
+    rightsReceiptEvidenceName?: string | null;
 }
 export interface PacketCreateInput {
     individualId: string;
@@ -76,14 +79,21 @@ export function packetRightsReceiptStatus(packet: ConsentPacket): PacketRightsRe
 export function packetReceiptPending(packet: ConsentPacket): boolean {
     return packet.status === 'filed' && packetRightsReceiptStatus(packet) === 'pending';
 }
-/** The signer as displays and the packet PDF should present it: a receipt recorded after filing stands in for the one the link could not collect. */
-export function packetDisplaySigner(packet: ConsentPacket): PacketSignature | null {
+/** The signer as displays and the packet PDF should present it: a receipt recorded after filing fills its section, marked as added later. */
+export function packetDisplaySigner(packet: ConsentPacket): DisplaySigner | null {
     if (!packet.signer || !packet.rightsReceipt)
         return packet.signer;
     const key = packet.snapshot?.sections?.find(s => s.kind === 'receipt')?.key;
     if (!key || isReceipt(packet.signer.sections?.[key]))
         return packet.signer;
-    return { ...packet.signer, sections: { ...(packet.signer.sections ?? {}), [key]: packet.rightsReceipt } };
+    return { ...packet.signer, sections: { ...(packet.signer.sections ?? {}), [key]: packet.rightsReceipt },
+        lateReceipt: { recordedAt: packet.rightsReceiptRecordedAt ?? '', recordedBy: packet.rightsReceiptRecordedBy ?? '', evidenceName: packet.rightsReceiptEvidenceName ?? '' } };
+}
+/** Who an audit entry names. The packet's signer signed the packet; a manager recorded the late receipt. */
+export function packetAuditActor(packet: ConsentPacket, entry: NonNullable<ConsentPacket['audit']>[number]): string {
+    if (entry.event === 'rights_receipt_recorded')
+        return packet.rightsReceiptRecordedBy ? `recorded by ${packet.rightsReceiptRecordedBy}` : '';
+    return entry.signerName ? `${entry.signerName}; ${entry.authority ?? ''}` : '';
 }
 export function packetOutstanding(packet: ConsentPacket, now = new Date()) {
     return packet.status === 'sent' && !!packet.sentAt && now.getTime() >= Date.parse(packet.sentAt) + packet.outstandingAfterDays * 86400000;

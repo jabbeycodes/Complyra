@@ -150,6 +150,8 @@ export function requestStep(packet: ConsentPacket, now = new Date()): { reached:
     const status = packetStatus(packet, now);
     const late = packetOutstanding(packet, now);
     if (packet.status === 'filed' && packetReceiptPending(packet)) return { reached: 4, label: 'Filed — Rights booklet receipt pending · corrective action required', late: true };
+    // Only a link-signed packet can take its booklet receipt later.
+    if (packet.status === 'filed' && packet.rightsReceipt) return { reached: 4, label: 'Signed through the secure link · booklet receipt added after filing', late: false };
     if (packet.status === 'filed') return { reached: 4, label: 'Signed paper copy filed', late: false };
     if (packet.status === 'signed') return { reached: 4, label: 'Signed', late: false };
     if (status === 'expired') return { reached: packet.openedAt ? 3 : 2, label: 'Signing link expired', late: true };

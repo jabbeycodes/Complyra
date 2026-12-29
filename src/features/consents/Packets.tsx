@@ -3,7 +3,7 @@ import { consentSigningLink } from "../../data/consentSigningLink";
 import { useEffect, useState } from 'react';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
-import { packetStatus, packetOutstanding, packetReceiptPending, packetDisplaySigner, emptyReceiptSignature, validatePacketReceipt, evidenceBlob, type ConsentPacket, type PacketChoices, type PacketSignature, type ReceiptSignature } from '../../data/consentPackets';
+import { packetStatus, packetOutstanding, packetReceiptPending, packetDisplaySigner, packetAuditActor, emptyReceiptSignature, validatePacketReceipt, evidenceBlob, type ConsentPacket, type PacketChoices, type PacketSignature, type ReceiptSignature } from '../../data/consentPackets';
 import { buildConsentPacketPdf } from '../../pdf/consentPacketPdf';
 import { downloadBlob } from '../../data/openFile';
 import PrintDownloadButtons from '../../components/PrintDownloadButtons';
@@ -41,6 +41,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     const [paper, setPaper] = useState<ConsentPacket | null>(null);
     const [receiptFor, setReceiptFor] = useState<ConsentPacket | null>(null);
     const [receipt, setReceipt] = useState<ReceiptSignature>(() => emptyReceiptSignature('', todayStamp()));
+    const [receiptFile, setReceiptFile] = useState<File>();
     const [file, setFile] = useState<File>();
     const [choices, setChoices] = useState<PacketChoices>({});
     const [signer, setSigner] = useState<PacketSignature>({ printedName: '', authority: 'Self', authorityOther: '', signature: '', witness: '', signedOn: todayStamp(), accepted: false });
@@ -96,15 +97,17 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
  {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(consentSigningLink(publicAppOrigin(), window.location.pathname, token)); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
  {p.generatedAt && <PrintDownloadButtons what="packet" className="button ghost" load={async () => ({ name: 'Consent packet.pdf', blob: pdf(p) })}/>}
  {p.signedAt && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getConsentPacketEvidence(p.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
- {manage && packetReceiptPending(p) && <button className="button primary" disabled={busy} onClick={() => { setReceiptFor(p); setReceipt(emptyReceiptSignature(p.snapshot.individualName, todayStamp())); }}>Record booklet receipt</button>}
+ {p.rightsReceiptEvidenceName && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getConsentPacketReceiptEvidence(p.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download signed booklet receipt</button>}
+ {manage && packetReceiptPending(p) && <button className="button primary" disabled={busy} onClick={() => { setReceiptFor(p); setReceiptFile(undefined); setReceipt(emptyReceiptSignature(p.snapshot.individualName, todayStamp())); }}>Record booklet receipt</button>}
  </div>
  {manage && p.generatedAt && !p.signedAt && <details className="cx-history"><summary>Link settings</summary><label className="cx-inline-field">Signing link expires in days<input type="number" min={1} max={30} value={expiry} onChange={e => setExpiry(Number(e.target.value))}/></label><p>Issuing a replacement link closes the previous one.</p></details>}
- {p.audit && <details className="cx-history"><summary>Packet audit trail</summary><ul>{p.audit.map((a, i) => <li key={i}>{a.event} — {fmt(a.at)}{a.signerName ? ` — ${a.signerName}; ${a.authority}` : ''}</li>)}</ul></details>}
+ {p.audit && <details className="cx-history"><summary>Packet audit trail</summary><ul>{p.audit.map((a, i) => <li key={i}>{a.event} — {fmt(a.at)}{packetAuditActor(p, a) && ` — ${packetAuditActor(p, a)}`}</li>)}</ul></details>}
  </article>;
     })}
  {paper && <form className="cx-form" onSubmit={e => { e.preventDefault(); if (file)
         void run(async () => { await api.filePaperConsentPacket(paper.id, choices, signer, file); setPaper(null); await onFiled?.(); }); }}><h4>Confirm paper packet choices and signatures</h4><PacketForm paper snapshot={paper.snapshot} choices={choices} signer={signer} onChoices={setChoices} onSigner={setSigner}/><label>Signed copy (PDF, PNG, JPEG; up to 4 MB)<input required type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0])}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setPaper(null)}>Cancel</button><button className="button primary" disabled={busy || !file}>File signed packet</button></div></form>}
- {receiptFor && <form className="cx-form" onSubmit={e => { e.preventDefault(); void run(async () => { validatePacketReceipt(receipt, receiptFor.snapshot); await api.recordConsentPacketRightsReceipt(receiptFor.id, receipt); setReceiptFor(null); await onFiled?.(); }); }}><h4>Record the Rights booklet receipt — {receiptFor.snapshot.individualName}</h4><p>The signing link cannot collect the Individual’s booklet receipt, so this packet filed without it. Record the receipt from the signed paper copy; the packet’s signed record does not change.</p>
+ {receiptFor && <form className="cx-form" onSubmit={e => { e.preventDefault(); if (receiptFile) void run(async () => { validatePacketReceipt(receipt, receiptFor.snapshot); await api.recordConsentPacketRightsReceipt(receiptFor.id, receipt, receiptFile); setReceiptFor(null); await onFiled?.(); }); }}><h4>Record the Rights booklet receipt — {receiptFor.snapshot.individualName}</h4><p>The signing link cannot collect the Individual’s booklet receipt, so this packet filed without it. Attach the signed paper receipt and record it here. The packet will show it was added after filing; the signed record does not change.</p>
+ <label>Signed receipt page (PDF, PNG, JPEG; up to 4 MB)<input required type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => { setReceiptFile(e.target.files?.[0]); setReceipt(r => ({ ...r, checked: false })); }}/></label>
  <fieldset className="packet-section"><legend>{receiptFor.snapshot.sections?.find(s => s.kind === 'receipt')?.title ?? 'Rights booklet receipt'}</legend>
  {receiptFor.snapshot.sections?.find(s => s.kind === 'receipt')?.text && <p>{receiptFor.snapshot.sections.find(s => s.kind === 'receipt')!.text}</p>}
  <label>Individual’s printed name<input required maxLength={500} value={receipt.printedName} onChange={e => editReceipt({ printedName: e.target.value })}/></label>
@@ -117,7 +120,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
  <label>Signature date<input type="date" required max={todayStamp()} value={receipt.signedOn} onChange={e => editReceipt({ signedOn: e.target.value })}/></label>
  <label className="packet-check"><input type="checkbox" required checked={receipt.checked} onChange={e => setReceipt(r => ({ ...r, checked: e.target.checked }))}/>I checked this section’s signature, date and answers on the signed copy.</label>
  </fieldset>
- <div className="cx-form-actions"><button type="button" className="button" onClick={() => setReceiptFor(null)}>Cancel</button><button className="button primary" disabled={busy}>Record receipt</button></div></form>}
+ <div className="cx-form-actions"><button type="button" className="button" onClick={() => setReceiptFor(null)}>Cancel</button><button className="button primary" disabled={busy || !receiptFile}>Record receipt</button></div></form>}
  {manage && <details className="cx-create" id={individualId ? `cx-create-${individualId}` : undefined}><summary>Create a packet</summary><form className="cx-form" onSubmit={e => { e.preventDefault(); void run(async () => { await api.createConsentPacket({ individualId: person, signerName, effectiveOn, reviewOn, outstandingAfterDays: windowDays }); }); }}>
  <div className="cx-form-grid">
  {individualId ? null : <label>Individual<select required value={person} onChange={e => setPerson(e.target.value)}><option value="">Choose Individual</option>{workspace?.individuals.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>}

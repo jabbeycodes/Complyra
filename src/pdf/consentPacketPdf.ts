@@ -4,7 +4,7 @@ import { PACKET_PAGE, type PacketBrand } from '../../supabase/functions/_shared/
 import type {
   PacketSnapshot,
   PacketChoices,
-  PacketSignature,
+  DisplaySigner,
 } from '../data/consentPackets';
 
 /**
@@ -16,7 +16,7 @@ import type {
 export function buildConsentPacketPdf(
   snapshot: PacketSnapshot,
   choices?: PacketChoices | null,
-  signer?: PacketSignature | null,
+  signer?: DisplaySigner | null,
   brand?: Pick<PacketBrand, 'logoDataUrl' | 'complyrerLogoDataUrl'> | null,
 ) {
   const pdf = new jsPDF(PACKET_PAGE);

@@ -2342,7 +2342,7 @@ export class HostedApi implements ComplyraApi {
         throwIf(error, 'Could not load packets.');
         // consent_packet_receipts is keyed by packet_id, so PostgREST embeds it
         // as one object (or null), not a list.
-        return (data ?? []).map(r => ({ id: r.id, agencyId: r.agency_id, individualId: r.individual_id, createdBy: r.created_by, createdAt: r.created_at, snapshot: r.snapshot, status: r.status, generatedAt: r.generated_at, sentAt: r.sent_at, openedAt: r.opened_at, signedAt: r.signed_at, filedAt: r.filed_at, linkExpiresAt: r.link_expires_at, outstandingAfterDays: r.outstanding_after_days, choices: r.choices, signer: r.signer, evidenceName: r.evidence_name, rightsReceipt: r.consent_packet_receipts?.receipt ?? null, rightsReceiptRecordedAt: r.consent_packet_receipts?.recorded_at ?? null, audit: (r.consent_packet_audit ?? []).map((a: Record<string, string>) => ({ event: a.event, at: a.at, signerName: a.signer_name, authority: a.authority })) }));
+        return (data ?? []).map(r => ({ id: r.id, agencyId: r.agency_id, individualId: r.individual_id, createdBy: r.created_by, createdAt: r.created_at, snapshot: r.snapshot, status: r.status, generatedAt: r.generated_at, sentAt: r.sent_at, openedAt: r.opened_at, signedAt: r.signed_at, filedAt: r.filed_at, linkExpiresAt: r.link_expires_at, outstandingAfterDays: r.outstanding_after_days, choices: r.choices, signer: r.signer, evidenceName: r.evidence_name, rightsReceipt: r.consent_packet_receipts?.receipt ?? null, rightsReceiptRecordedAt: r.consent_packet_receipts?.recorded_at ?? null, rightsReceiptRecordedBy: r.consent_packet_receipts?.recorded_by_name ?? null, rightsReceiptEvidenceName: r.consent_packet_receipts?.evidence_name ?? null, audit: (r.consent_packet_audit ?? []).map((a: Record<string, string>) => ({ event: a.event, at: a.at, signerName: a.signer_name, authority: a.authority })) }));
     }
     async createConsentPacket(input: PacketCreateInput): Promise<string> {
         assertConsentRole(await this.requireSession(), true);
@@ -2377,12 +2377,19 @@ export class HostedApi implements ComplyraApi {
         throwIf(error, 'Could not load packet evidence.');
         return data;
     }
-    async recordConsentPacketRightsReceipt(id: string, receipt: ReceiptSignature) {
+    async recordConsentPacketRightsReceipt(id: string, receipt: ReceiptSignature, file: File) {
         assertConsentRole(await this.requireSession(), true);
         // The database holds the recorded receipt to the paper route's rules.
         validatePacketReceipt(receipt);
-        const { error } = await this.client.rpc('record_consent_packet_rights_receipt', { p_id: id, p_receipt: receipt });
+        const evidence = await packetFile(file);
+        const { error } = await this.client.rpc('record_consent_packet_rights_receipt', { p_id: id, p_receipt: receipt, p_evidence: evidence });
         throwIf(error, 'Could not record the booklet receipt.');
+    }
+    async getConsentPacketReceiptEvidence(id: string): Promise<PacketEvidence> {
+        assertConsentRole(await this.requireSession());
+        const { data, error } = await this.client.rpc('get_consent_packet_receipt_evidence', { p_id: id });
+        throwIf(error, 'Could not load the signed receipt page.');
+        return data;
     }
     async listRightsPackets(): Promise<import("./rightsPackets").RightsPacket[]> {
         const session = await this.requireSession();

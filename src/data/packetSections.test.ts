@@ -22,6 +22,7 @@ const receipt = (patch = {}) => ({ outcome: 'signed', printedName: 'Ellis Hart',
 const sections = (patch: Record<string, unknown> = {}) => ({ booklet: receipt(), rights: sign(), information: sign(), services: sign(), media: sign(), ...patch }) as unknown as P.SectionSignatures;
 const single = (): P.PacketSignature => ({ printedName: 'Jordan Lee', authority: 'Guardian', authorityOther: '', signature: 'Jordan Lee', witness: 'Taylor Witness', signedOn: todayStamp(), accepted: true });
 const paper = (s = sections()) => P.paperSigner(s);
+const page = (name = 'Booklet receipt.png') => new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], name, { type: 'image/png' });
 async function setup() {
     const db = createEvergreenSeed();
     const store = new MemoryStore(db);
@@ -217,12 +218,12 @@ test('receipt state: the link files pending, paper files recorded, a pre-section
 test('recording the booklet receipt after link filing completes the packet, once', async () => {
     const f = await setup();
     const hm = f.db.memberships.find(m => m.roleKey === 'house_manager')!;
-    await assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature), /not yet signed/);
+    await assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature, page()), /not yet signed/);
     const token = await f.api.sendConsentPacket(f.id, 7);
     f.store.sessionUserId = null;
     await f.api.signConsentPacket(token, choices, single());
     f.store.sessionUserId = hm.userId;
-    const rejects = (r: unknown, re: RegExp) => assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, r as P.ReceiptSignature), re);
+    const rejects = (r: unknown, re: RegExp) => assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, r as P.ReceiptSignature, page()), re);
     await rejects(receipt({ reviewedBy: '' }), /reviewed/);
     await rejects(receipt({ signature: '' }), /signature/);
     await rejects(receipt({ outcome: 'unable', signature: '', witness: 'W' }), /reason/);
@@ -230,7 +231,7 @@ test('recording the booklet receipt after link filing completes the packet, once
     await rejects(receipt({ checked: false }), /check/);
     await rejects(receipt({ signedOn: '2999-01-01' }), /future/);
     assert.equal(P.packetRightsReceiptStatus(f.packet), 'pending');
-    await f.api.recordConsentPacketRightsReceipt(f.id, receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation', witness: 'Taylor Witness' }) as P.ReceiptSignature);
+    await f.api.recordConsentPacketRightsReceipt(f.id, receipt({ outcome: 'unable', signature: '', reason: 'Physical limitation', witness: 'Taylor Witness' }) as P.ReceiptSignature, page());
     assert.equal(P.packetRightsReceiptStatus(f.packet), 'recorded');
     assert.equal(P.packetReceiptPending(f.packet), false);
     assert.equal(f.packet.rightsReceipt?.outcome, 'unable');
@@ -248,13 +249,59 @@ test('a paper filing already holds the receipt, and the printed packet shows a r
     assert.ok(before.includes('Not collected through the secure link'));
     const hm = f.db.memberships.find(m => m.roleKey === 'house_manager')!;
     f.store.sessionUserId = hm.userId;
-    await f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature);
+    await f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature, page());
     const after = buildConsentPacketPdf(f.packet.snapshot, choices, P.packetDisplaySigner(f.packet)).output();
     assert.ok(!after.includes('Not collected through the secure link'));
     assert.ok(after.includes('Ellis Hart'));
     const papered = await setup();
     await papered.api.filePaperConsentPacket(papered.id, choices, paper(), papered.file);
-    await assert.rejects(() => papered.api.recordConsentPacketRightsReceipt(papered.id, receipt() as P.ReceiptSignature), /already recorded/);
+    await assert.rejects(() => papered.api.recordConsentPacketRightsReceipt(papered.id, receipt() as P.ReceiptSignature, page()), /already recorded/);
+});
+test('a late receipt keeps its signed page, apart from the link filing, and names who added it', async () => {
+    const f = await setup();
+    const hm = f.db.memberships.find(m => m.roleKey === 'house_manager')!;
+    const manager = f.db.profiles.find(p => p.id === hm.userId)!.fullName;
+    const token = await f.api.sendConsentPacket(f.id, 7);
+    f.store.sessionUserId = null;
+    await f.api.signConsentPacket(token, choices, single());
+    f.store.sessionUserId = hm.userId;
+    const filed = await f.api.getConsentPacketEvidence(f.id);
+    await assert.rejects(() => f.api.getConsentPacketReceiptEvidence(f.id), /No signed receipt page/);
+    await assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature, new File(['not a picture'], 'x.png', { type: 'image/png' })), /match its file type/);
+    assert.equal(P.packetRightsReceiptStatus(f.packet), 'pending');
+    await f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature, page());
+    const kept = await f.api.getConsentPacketReceiptEvidence(f.id);
+    assert.deepEqual([kept.name, kept.mime, atob(kept.base64).slice(1, 4)], ['Booklet receipt.png', 'image/png', 'PNG']);
+    // A second attempt changes neither the page nor the link filing's evidence.
+    await assert.rejects(() => f.api.recordConsentPacketRightsReceipt(f.id, receipt() as P.ReceiptSignature, page('Other.png')), /already recorded/);
+    assert.equal((await f.api.getConsentPacketReceiptEvidence(f.id)).name, 'Booklet receipt.png');
+    assert.deepEqual(await f.api.getConsentPacketEvidence(f.id), filed);
+    const [packet] = (await f.api.listConsentPackets()).filter(p => p.id === f.id);
+    const entry = (event: string) => P.packetAuditActor(packet, packet.audit!.find(a => a.event === event)!);
+    assert.equal(entry('rights_receipt_recorded'), `recorded by ${manager}`);
+    assert.equal(entry('signed'), 'Jordan Lee; Guardian');
+});
+test('print: a late receipt says who added it and when; one signed with the packet does not', async () => {
+    const f = await setup();
+    const filed = { ...f.packet, status: 'filed' as const, signer: single(), choices, rightsReceipt: receipt() as P.ReceiptSignature,
+        rightsReceiptRecordedAt: '2026-12-02T15:05:00Z', rightsReceiptRecordedBy: 'Morgan Manager', rightsReceiptEvidenceName: 'Booklet receipt.png' };
+    const text = (page: string) => [...page.matchAll(/\(((?:[^()\\]|\\.)*)\) Tj/g)].map(m => m[1]).join(' ');
+    const [cover, booklet] = pagesOf(buildConsentPacketPdf(f.packet.snapshot, choices, P.packetDisplaySigner(filed))).map(text);
+    assert.match(cover, /Added after filing, Dec 2, 2026, 9:05 AM CST/);
+    assert.match(booklet, /Added after filing by Morgan Manager on Dec 2, 2026, 9:05 AM CST\. It was not part of the packet signed through the secure link\. Signed page on file: Booklet receipt\.png\./);
+    assert.ok(!buildConsentPacketPdf(f.packet.snapshot, choices, paper()).output().includes('Added after filing'));
+});
+test('print: adding the booklet receipt later leaves the link-signed sections shown as signed', async () => {
+    const f = await setup();
+    const filed = { ...f.packet, status: 'filed' as const, signer: single(), choices };
+    const ticks = (packet: P.ConsentPacket) => {
+        const pages = pagesOf(buildConsentPacketPdf(f.packet.snapshot, choices, P.packetDisplaySigner(packet)));
+        // A tick is two short strokes; a rule or a box is not drawn this way on the cover.
+        const strokes = [...pages[0].matchAll(/([\d.]+) ([\d.]+) m\s+([\d.]+) ([\d.]+) l/g)].filter(m => Math.abs(Number(m[1]) - Number(m[3])) < 8 && m[2] !== m[4]);
+        return { ticked: strokes.length / 2, confirmed: pages.at(-1)!.includes('The signer confirmed these choices') };
+    };
+    assert.deepEqual(ticks(filed), { ticked: 4, confirmed: true });
+    assert.deepEqual(ticks({ ...filed, rightsReceipt: receipt() as P.ReceiptSignature, rightsReceiptRecordedAt: '2026-12-02T15:05:00Z', rightsReceiptRecordedBy: 'Morgan Manager', rightsReceiptEvidenceName: 'x.png' }), { ticked: 5, confirmed: true });
 });
 test('the migration freezes exactly the content the app uses', () => {
     const dir = 'supabase/migrations';
@@ -276,12 +323,13 @@ test('hosted: a recorded receipt arrives as one embedded object and completes th
   // consent_packet_receipts is keyed by packet_id: PostgREST embeds an object, or null.
   const receipt = { ...P.emptyReceiptSignature('Individual One', '2026-12-01'), signature: 'Individual One', reviewedBy: 'Staff One', checked: true };
   const { api } = hostedPackets(() => ({ data: [
-    { ...linkFiled, consent_packet_receipts: { receipt, recorded_at: '2026-12-02T15:00:00Z' } },
+    { ...linkFiled, consent_packet_receipts: { receipt, recorded_at: '2026-12-02T15:00:00Z', recorded_by_name: 'Morgan Manager', evidence_name: 'Booklet receipt.png' } },
     { ...linkFiled, id: 'p2', consent_packet_receipts: null },
   ], error: null }));
   const [recorded, pending] = await api.listConsentPackets();
   assert.equal(P.packetRightsReceiptStatus(recorded), 'recorded');
   assert.equal(recorded.rightsReceiptRecordedAt, '2026-12-02T15:00:00Z');
+  assert.deepEqual(P.packetDisplaySigner(recorded)!.lateReceipt, { recordedAt: '2026-12-02T15:00:00Z', recordedBy: 'Morgan Manager', evidenceName: 'Booklet receipt.png' });
   assert.equal(P.packetRightsReceiptStatus(pending), 'pending');
 });
 
@@ -294,4 +342,12 @@ test('hosted: packets still load before the receipt migration lands, and other f
   const down = hostedPackets(() => ({ data: null, error: { code: '500', message: 'offline' } }));
   await assert.rejects(() => down.api.listConsentPackets());
   assert.equal(down.asked.length, 1);
+});
+
+test('hosted: recording a receipt sends its signed page with it', async () => {
+  const sent: [string, Record<string, unknown>][] = [];
+  const api = new HostedApi({ rpc: async (name: string, args: Record<string, unknown>) => { sent.push([name, args]); return { data: null, error: null }; } } as unknown as SupabaseClient);
+  (api as unknown as { requireSession: () => Promise<SessionUser> }).requireSession = async () => ({ agencyId: 'a', roleKey: 'house_manager' }) as SessionUser;
+  await api.recordConsentPacketRightsReceipt('p1', receipt() as P.ReceiptSignature, page());
+  assert.deepEqual(sent, [['record_consent_packet_rights_receipt', { p_id: 'p1', p_receipt: receipt(), p_evidence: { name: 'Booklet receipt.png', mime: 'image/png', base64: 'iVBORw0KGgo=' } }]]);
 });

@@ -17,6 +17,7 @@ import {
 } from "../../data/consents";
 import {
   evidenceBlob,
+  packetAuditActor,
   packetDisplaySigner,
   packetOutstanding,
   packetReceiptPending,
@@ -510,9 +511,8 @@ export default function MobileConsents({
                         {packet.audit.map((entry, index) => (
                           <small key={index}>
                             {entry.event} — {agencyDay(entry.at)}
-                            {entry.signerName
-                              ? ` — ${entry.signerName}; ${entry.authority ?? ""}`
-                              : ""}
+                            {packetAuditActor(packet, entry) &&
+                              ` — ${packetAuditActor(packet, entry)}`}
                           </small>
                         ))}
                       </CollapsiblePanel>
@@ -585,6 +585,22 @@ export default function MobileConsents({
                           File signed paper copy
                         </button>
                       </>
+                    )}
+                    {packet.rightsReceiptEvidenceName && (
+                      <button
+                        type="button"
+                        className="msh-chip-button"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            const evidence =
+                              await api.getConsentPacketReceiptEvidence(packet.id);
+                            downloadBlob(evidence.name, evidenceBlob(evidence));
+                          })
+                        }
+                      >
+                        Download signed booklet receipt
+                      </button>
                     )}
                     {packet.signedAt && (
                       <button

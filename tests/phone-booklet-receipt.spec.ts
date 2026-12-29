@@ -1,13 +1,16 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, homePickerShown, type Page } from "./fixtures";
 import { shownSigningLink } from "./one-time-link";
 
 /**
  * A packet signed through the secure link files without the Individual's
- * Rights booklet receipt. It says so, and a manager records the receipt from
- * the same register, on a phone as well as a desktop.
+ * Rights booklet receipt. It says so, and a manager attaches the signed page
+ * and records the receipt from the same register, on a phone as well as a
+ * desktop. The packet then says the receipt was added after filing.
  */
 test.setTimeout(120_000);
 const TAP = 48;
+const receiptPage = { name: "Booklet receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7 signed booklet receipt") };
 
 async function openPacket(page: Page) {
   await page.evaluate(() => (location.hash = "#/consents"));
@@ -78,6 +81,11 @@ for (const width of [320, 360, 390, 1280]) {
 
     await packets.getByRole("button", { name: "Record booklet receipt", exact: true }).click();
     const form = packets.locator("form").filter({ hasText: "Record the Rights booklet receipt" });
+    // No page, no receipt: the record needs the signed copy behind it.
+    const record = form.getByRole("button", { name: "Record receipt", exact: true });
+    await expect(record).toBeDisabled();
+    await form.getByLabel(/^Signed receipt page/).setInputFiles(receiptPage);
+    await expect(record).toBeEnabled();
     await form.getByLabel("Did the Individual sign?").selectOption("unable");
     await form.getByLabel("Reason unable to sign").fill("Physical limitation");
     await form.getByLabel("Witness name").fill("Witness Person");
@@ -98,12 +106,36 @@ for (const width of [320, 360, 390, 1280]) {
     if (process.env.SHOTS) await form.screenshot({ path: `${process.env.SHOTS}/form-${width}.png` });
     expect(problems).toEqual([]);
 
-    await form.getByRole("button", { name: "Record receipt", exact: true }).click();
+    await record.click();
     await expect(form).toHaveCount(0);
     await expect(packets.getByText(/Rights booklet receipt pending/)).toHaveCount(0);
     await expect(packets.getByRole("button", { name: "Record booklet receipt", exact: true })).toHaveCount(0);
     await expect(packets.getByText(/Physical limitation/)).toBeVisible();
     await expect(requests).toHaveText("None open");
+    await expect(packets.getByText("Signed through the secure link · booklet receipt added after filing", { exact: true })).toBeVisible();
+    await expect(packets.getByText(/^Added after filing by James Wilson on .+ C[SD]T\. .*Signed page on file: Booklet receipt\.pdf\.$/)).toBeVisible();
+    const keep = packets.getByRole("button", { name: "Download signed booklet receipt", exact: true });
+    const [download] = await Promise.all([page.waitForEvent("download"), keep.click()]);
+    expect(download.suggestedFilename()).toBe("Booklet receipt.pdf");
+    expect(await readFile(await download.path())).toEqual(receiptPage.buffer);
+    expect(await packets.evaluate((el) => [...el.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().right > innerWidth + 0.5).length)).toBe(0);
     if (process.env.SHOTS) await packets.screenshot({ path: `${process.env.SHOTS}/recorded-${width}.png` });
+
+    if (!desktop) {
+      // The phone chart shows the same thing and opens the same page.
+      const person = (await page.locator(".cw-name").first().innerText()).trim();
+      await page.goto("about:blank");
+      await page.goto("/");
+      if (await homePickerShown(page)) await page.getByRole("button", { name: /Willow House/ }).first().click();
+      await page.locator(".msh-tile", { hasText: "Health" }).first().click();
+      await page.getByRole("button", { name: new RegExp(person) }).first().click();
+      await page.getByRole("button", { name: /Consent register and packets/ }).click();
+      const row = page.locator(".msh-row.static").filter({ hasText: "Added after filing" });
+      await expect(row).toBeVisible();
+      const open = row.getByRole("button", { name: "Download signed booklet receipt", exact: true });
+      expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (process.env.SHOTS) await row.screenshot({ path: `${process.env.SHOTS}/chart-recorded-${width}.png` });
+    }
   });
 }
