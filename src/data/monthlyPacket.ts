@@ -17,7 +17,7 @@ import { addCalendarDays, formatClock, isAppointmentRemoved, type Appointment } 
 import { ageOn, cleaner, diagnosisList, isNoKnownAllergy, type IdentityNumbers } from "./emergencySheet";
 import type { GerReport } from "./ger";
 import {
-  HEALTH_TRACK_KINDS, HEALTH_TRACK_KIND_LABELS, glucoseOutOfRange, healthEntryNeedsAlert, healthTrackTitle, vitalsConcerns,
+  HEALTH_TRACK_KINDS, HEALTH_TRACK_KIND_LABELS, glucoseOutOfRange, healthEntryNeedsAlert, healthTrackTitle, seizureEntryType, vitalsConcerns,
   type HealthTrackEntry, type HealthTrackKind,
 } from "./healthTrack";
 import { centralTodayIso } from "./menuRecords";
@@ -118,6 +118,8 @@ function dayRuns(days: string[]): string {
 const NOT_GIVEN: MarCellStatus[] = ["missed", "refused", "held", "wasted", "on_hold", "loa"];
 /** Written many times a day; counted here, and read in the chart. */
 const COUNTED_KINDS: HealthTrackKind[] = ["intake", "elimination", "sleep"];
+/** The seizure log also holds "no activity" checks; those are not seizures. */
+const isNoSeizureCheck = (entry: HealthTrackEntry) => entry.kind === "seizure" && seizureEntryType(entry.details) === "no activity";
 
 const medicineName = (row: Pick<MarMonthRow, "medicationName" | "strength">) => [row.medicationName, row.strength].filter(Boolean).join(" ");
 const cellsOf = (row: MarMonthRow, status: MarCellStatus) => row.cells.filter((cell) => cell.status === status);
@@ -161,7 +163,7 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
 
   const prn = input.prnDoses?.filter((dose) => inMonth(dose.givenOn)).sort(byDay((dose) => dose.givenAt)) ?? null;
   const health = input.health?.filter((entry) => inMonth(entry.occurredOn) && !entry.voidedAt).sort(byDay((entry) => entry.occurredOn)) ?? null;
-  const listedHealth = health?.filter((entry) => !COUNTED_KINDS.includes(entry.kind) || healthEntryNeedsAlert(entry)) ?? null;
+  const listedHealth = health?.filter((entry) => !(COUNTED_KINDS.includes(entry.kind) || isNoSeizureCheck(entry)) || healthEntryNeedsAlert(entry)) ?? null;
   const events = input.events?.filter((row) =>
     (row.individualId === input.individualId || row.linkedIndividualIds.includes(input.individualId))
     && (row.status === "submitted" || row.status === "approved") && inMonth(row.eventDate),
@@ -214,7 +216,7 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
       { label: "Doses not given", value: mar ? (total ? `${total} (${counts.map((row) => `${row.n} ${row.status === "loa" ? "away from home" : MAR_CELL_LABEL[row.status].toLowerCase()}`).join(", ")})` : "0") : NOT_READ },
       { label: "Doses with no record", value: mar ? String(mar.totals.noRecord) : NOT_READ },
       { label: "As-needed doses", value: count(prn) },
-      { label: "Seizures", value: count(health?.filter((entry) => entry.kind === "seizure") ?? null) },
+      { label: "Seizures", value: count(health?.filter((entry) => entry.kind === "seizure" && !isNoSeizureCheck(entry)) ?? null) },
       { label: "Health readings to look at", value: count(health?.filter(healthEntryNeedsAlert) ?? null) },
       { label: "Appointments", value: count(seen) },
       { label: "Event reports", value: count(events) },
@@ -235,8 +237,11 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
       [concerns(entry), entry.note].filter((words) => words?.trim()).join(". "),
     ]),
     healthCounts: health
-      ? [["intake", "Meals and fluids"], ["elimination", "Bathroom records"], ["sleep", "Sleep records"]]
-        .map(([kind, label]) => [label, health.filter((entry) => entry.kind === kind).length] as const)
+      ? [
+        ...[["intake", "Meals and fluids"], ["elimination", "Bathroom records"], ["sleep", "Sleep records"]]
+          .map(([kind, label]) => [label, health.filter((entry) => entry.kind === kind).length] as const),
+        ["Checks with no seizure activity", health.filter(isNoSeizureCheck).length] as const,
+      ]
         .filter(([, n]) => n > 0).map(([label, n]) => `${label}: ${n}`).join(". ")
       : "",
     appointments: part("Appointments this month", "No appointments this month.", seen, (row) => [

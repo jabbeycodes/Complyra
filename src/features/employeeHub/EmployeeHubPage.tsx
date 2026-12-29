@@ -12,7 +12,7 @@ import { plainText } from "../../data/plainText";
  * push-notification API for these, so the counts live on the tabs themselves.
  */
 import { downloadBlob } from "../../data/openFile";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
@@ -62,7 +62,7 @@ import {
   requirementInputFromDraft,
   type RequirementDraft,
 } from "./readinessRequirementDraft";
-import { useData } from "../../data/DataProvider";
+import { DataContext, useData } from "../../data/DataProvider";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
 import {
   agencyDaysRange,
@@ -85,6 +85,7 @@ import type { SessionUser } from "../../data/types";
 import type { HrStaffingPattern } from "../../data/hr";
 import { emitHrEvent } from "../notifications/useNotifications";
 import {
+  dedupeKeyFor,
   swapDecidedPayload,
   swapRequestedPayload,
   timeOffCancelledPayload,
@@ -183,6 +184,8 @@ import { useWeekOffset, weeksFromNow } from "../coverage/useWeekOffset";
 import { useEntryState } from "../../navigation/entryState";
 import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
+import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
+import { publishWeekNotice } from "../coverage/publishWeek";
 import {
   TimecardDecisionRecord,
   amendmentNotice,
@@ -318,6 +321,7 @@ import {
 } from "./TimeExceptionQueue";
 import {
   timeExceptionOverrideProblem,
+  recentExceptionRange,
   timeExceptionTileCounts,
   TIMECARD_OVERRIDE_NOTE_REQUIRED,
   type TimeException,
@@ -578,10 +582,10 @@ export function describeOvertimeRules(
  * until a manager decides it.)
  */
 export function swapClaimable(
-  swap: { status: string; requesterId: string; targetStaffId: string | null },
+  swap: { status: string; requesterId: string; targetStaffId: string | null; acceptedAt?: string | null },
   userId: string,
 ): boolean {
-  if (swap.status !== "pending") return false;
+  if (swap.status !== "pending" || swap.acceptedAt) return false;
   if (swap.requesterId === userId) return false;
   return swap.targetStaffId === null || swap.targetStaffId === userId;
 }
@@ -932,7 +936,7 @@ export function EmployeeHubShell({
   const [performanceFocusId, setPerformanceFocusId] = useState<string | null>(null);
   const [badges, setBadges] = useState<BadgeCounts>({ attendance: 0, timecards: 0, timeoff: 0, documents: 0, exceptions: 0 });
   /** "Fix on the timecard" from the exception queue: whose card to open. */
-  const [timecardFocusId, setTimecardFocusId] = useState<string | null>(null);
+  const [timecardFocus, setTimecardFocus] = useState<{ staffId: string; workDate: string } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((k) => k + 1);
 
@@ -985,11 +989,8 @@ export function EmployeeHubShell({
           }
         }
         if (can("timeclock.manage_exceptions") && store.listTimeExceptions) {
-          const today = centralTodayIso();
-          const from = new Date(`${today}T00:00:00Z`);
-          from.setUTCDate(from.getUTCDate() - 13);
           const rows = await store
-            .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+            .listTimeExceptions(recentExceptionRange(centralTodayIso()))
             .catch(() => [] as TimeException[]);
           counts.exceptions = timeExceptionTileCounts(rows).critical;
         }
@@ -1211,7 +1212,7 @@ export function EmployeeHubShell({
             staffList={staffList}
             sites={sites}
             onChanged={refresh}
-            focusStaffId={timecardFocusId}
+            focus={timecardFocus}
           />
         
         }</TabsPanel>
@@ -1223,8 +1224,8 @@ export function EmployeeHubShell({
             sites={sites}
             onOpenTimecard={
               canReviewTimecards
-                ? (staffId) => {
-                    setTimecardFocusId(staffId);
+                ? (staffId, workDate) => {
+                    setTimecardFocus({ staffId, workDate });
                     setTab("timecards");
                   }
                 : undefined
@@ -1682,7 +1683,22 @@ function SwapBoard({
       // and throws user-facing errors, shown inline below.
       const created = await store.createShiftSwap(input);
       // For someone else, the server tells that person and the target.
-      if (!forStaff) notifyManagers(created.id, shiftById.get(created.offeredShiftId));
+      if (!forStaff) {
+        const offered = shiftById.get(created.offeredShiftId);
+        notifyManagers(created.id, offered);
+        if (notifyClient && created.targetStaffId) {
+          void emitHrEvent(
+            notifyClient,
+            swapRequestedPayload({
+              agencyId: session.agencyId,
+              userId: created.targetStaffId,
+              swapId: created.id,
+              title: "You were asked to take a shift",
+              body: `${staffName(staffList, session.userId)} asked you to take ${describeShift(offered)}. Accept it on the swap board in My Schedule. It is not yours until a manager approves.`,
+            }),
+          );
+        }
+      }
       setNotice(
         forStaff
           ? `Posted for ${staffName(staffList, posterId)}. They still work the shift until the swap is approved in Team Schedule.`
@@ -1728,14 +1744,17 @@ function SwapBoard({
       if (notifyClient) {
         void emitHrEvent(
           notifyClient,
-          swapDecidedPayload({
-            agencyId: session.agencyId,
-            userId: swap.requesterId,
-            swapId: updated.id,
-            approved: true,
-            title: "Your shift swap was claimed",
-            body: `${staffName(staffList, session.userId)} claimed your swap offer (${describeShift(shiftById.get(updated.offeredShiftId))}).`,
-          }),
+          // Not an approval, and not under its key: that would swallow the real one.
+          {
+            ...swapRequestedPayload({
+              agencyId: session.agencyId,
+              userId: swap.requesterId,
+              swapId: updated.id,
+              title: "Your shift swap was accepted",
+              body: `${staffName(staffList, session.userId)} said yes to ${describeShift(shiftById.get(updated.offeredShiftId))}. You still work it until a manager approves.`,
+            }),
+            dedupeKey: dedupeKeyFor("hr.swap_requested", updated.id, "accepted", updated.acceptedAt ?? ""),
+          },
         );
       }
       load();
@@ -1860,7 +1879,8 @@ function SwapBoard({
       ) : (
         <ul className="hub-list">
           {openSwaps.map((s) => {
-            const blocker = readOnlyAuditor ? null : swapClaimBlocker({ swap: s, shifts, userId: session.userId });
+            const accepted = Boolean(s.acceptedAt) && s.targetStaffId === session.userId;
+            const blocker = readOnlyAuditor || accepted ? null : swapClaimBlocker({ swap: s, shifts, userId: session.userId });
             return (
             <li className="hub-list-item" key={s.id}>
               <div className="hub-item-main">
@@ -1877,12 +1897,15 @@ function SwapBoard({
                 {blocker && (
                   <span className="open-shift-why"><Info size={18} aria-hidden="true" /> {blocker}</span>
                 )}
+                {accepted && (
+                  <span className="open-shift-why"><Check size={18} aria-hidden="true" /> You accepted. It is not your shift until a manager approves the swap.</span>
+                )}
               </div>
               <div className="hub-row">
                 <span className={statusClass(s.status)}>{s.status}</span>
                 {!readOnlyAuditor && !blocker && swapClaimable(s, session.userId) && (
                   <button className="hub-btn primary" disabled={busy} onClick={() => claim(s)}>
-                    <Check size={16} /> Claim
+                    <Check size={16} /> {s.targetStaffId ? "Accept" : "Claim"}
                   </button>
                 )}
               </div>
@@ -4029,6 +4052,10 @@ function TeamScheduleTab({
 }) {
   const assignableStaff = formStaffList ?? staffList;
   const formSiteOptions = formSites ?? sites;
+  // X7 (d): the database (or local store) writes each change's Activity
+  // entry with the save; reload the workspace so the log shows it. Absent
+  // outside the DataProvider (tests).
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const [weekOffset, setWeekOffset] = useWeekOffset("teamSchedule");
   const [keptSite, setSiteFilter] = useEntryState("teamSchedule.site", "");
   const siteFilter = formSiteOptions.some((s) => s.id === keptSite) ? keptSite : "";
@@ -4040,6 +4067,8 @@ function TeamScheduleTab({
   // T585: every house's shifts around this week, for the overlap check.
   // Null = could not be read; the database still refuses an overlap.
   const [agencyShifts, setAgencyShifts] = useState<HrShift[] | null>(null);
+  // The week's read failed: the page shows that error, not a publish state.
+  const [weekUnread, setWeekUnread] = useState(false);
   // Approved time off, plus any the database refused a save for because
   // this person may not read it (another house's request).
   const [timeOff, setTimeOff] = useState<TimeOffSpan[]>([]);
@@ -4105,10 +4134,12 @@ function TeamScheduleTab({
         setShifts(rows.filter((shift) =>
           shift.status !== "cancelled" && days.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
         ));
+        setWeekUnread(false);
         setLoading(false);
       })
       .catch((err) => {
         if (seq !== loadSeq.current) return;
+        setWeekUnread(true);
         setError(errMessage(err, "Could not load shifts."));
         setLoading(false);
       });
@@ -4122,6 +4153,9 @@ function TeamScheduleTab({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, weekStart, days, siteFilter]);
+
+  // A notice speaks about the week and site it was given on.
+  useEffect(() => setSaved(""), [weekStart, siteFilter]);
 
   // The person filter: everyone this viewer can schedule, with their home
   // as the second line; the most-scheduled people this week are pinned.
@@ -4407,6 +4441,7 @@ function TeamScheduleTab({
       setShowForm(false);
       setEditing(null);
       load();
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) {
         setTimeOff((rows) => [...rows, timeOffForShift(form.staffId, span)]);
@@ -4437,6 +4472,7 @@ function TeamScheduleTab({
       );
       setRemoving(null);
       load();
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not cancel the shift."));
     } finally {
@@ -4499,6 +4535,7 @@ function TeamScheduleTab({
     );
     if (failures.length) setError(failures.join(" "));
     load();
+    if (published > 0) await refreshScheduleActivity(refreshWorkspace);
   };
 
   const statusWords = (status: HrShift["status"]) =>
@@ -4719,11 +4756,20 @@ function TeamScheduleTab({
           />
         </label>
       </div>
-      {!loading && (
+      {!loading && !weekUnread && (
         <WeekPublishBanner
           state={weekState}
           busy={busy}
-          onPublish={drafts.length > 0 ? () => { setSaved(""); setReviewOpen(true); } : undefined}
+          onPublish={() => {
+            setError("");
+            if (drafts.length > 0) {
+              setSaved("");
+              setReviewOpen(true);
+            } else {
+              // X7 (a): nothing to publish is said, never a dead button.
+              setSaved(publishWeekNotice({ published: 0, weekHasShifts: weekState.total > 0 }));
+            }
+          }}
         />
       )}
       <h3 style={{ margin: "20px 0 8px" }}>Recurring coverage this week</h3>
@@ -4848,6 +4894,7 @@ function SwapApprovalList({
   staffList: HubStaffEntry[];
 }) {
   const notifyClient = useNotifyClient();
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const [swaps, setSwaps] = useState<HrShiftSwap[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [loading, setLoading] = useState(true);
@@ -4913,6 +4960,8 @@ function SwapApprovalList({
       setDecidingId(null);
       setDecisionNote("");
       load();
+      // X7 (d): an approved swap is a schedule change, so its entries show at once.
+      if (approve) await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not decide the swap."));
     } finally {
@@ -4950,6 +4999,14 @@ function SwapApprovalList({
                 </span>
                 {s.status === "pending" && !s.targetStaffId && (
                   <span className="open-shift-why"><Info size={18} aria-hidden="true" /> Waiting for someone to claim it. You can approve after that.</span>
+                )}
+                {s.targetStaffId && (
+                  <span className="open-shift-why">
+                    {s.acceptedAt ? <Check size={18} aria-hidden="true" /> : <Info size={18} aria-hidden="true" />}{" "}
+                    {s.acceptedAt
+                      ? `${staffName(staffList, s.targetStaffId)} accepted.`
+                      : `No yes on record from ${staffName(staffList, s.targetStaffId)}. Check with them before you approve.`}
+                  </span>
                 )}
                 {decidingId === s.id ? (
                   <div className="hub-inline-form" style={{ marginTop: 8 }}>
@@ -5012,11 +5069,8 @@ function AttendanceTab({
   useEffect(() => {
     if (!canSeeExceptions || !store.listTimeExceptions) return;
     let cancelled = false;
-    const today = centralTodayIso();
-    const from = new Date(`${today}T00:00:00Z`);
-    from.setUTCDate(from.getUTCDate() - 13);
     store
-      .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+      .listTimeExceptions(recentExceptionRange(centralTodayIso()))
       .then((rows) => {
         if (!cancelled) setTileCounts(timeExceptionTileCounts(rows));
       })
@@ -5158,15 +5212,15 @@ function TimecardsTab({
   staffList,
   sites,
   onChanged,
-  focusStaffId = null,
+  focus = null,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   sites: HubSite[];
   onChanged: () => void;
-  /** The exception queue's "Fix on the timecard": open this person's card. */
-  focusStaffId?: string | null;
+  /** The exception queue's "Fix on the timecard": this person's card for the period holding that day. */
+  focus?: { staffId: string; workDate: string } | null;
 }) {
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
@@ -5210,7 +5264,7 @@ function TimecardsTab({
       .then((p) => {
         setPeriods(p);
         // T639: open on the current pay period, never a future one.
-        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, agencyToday()));
+        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, focus?.workDate ?? agencyToday()));
       })
       .catch(() => setPeriods([]));
   }, [store]);
@@ -5220,14 +5274,14 @@ function TimecardsTab({
   // existing selection that is still on the roster is left alone.
   useEffect(() => {
     if (!staffList.length) return;
-    if (focusStaffId && staffList.some((s) => s.userId === focusStaffId)) return;
+    if (focus && staffList.some((s) => s.userId === focus.staffId)) return;
     if (staffId && staffList.some((s) => s.userId === staffId)) return;
     setStaffId(defaultTimecardStaffId(session, staffList));
   }, [staffList]);
   // "Fix on the timecard" from the exception queue.
   useEffect(() => {
-    if (focusStaffId) setStaffId(focusStaffId);
-  }, [focusStaffId]);
+    if (focus) setStaffId(focus.staffId);
+  }, [focus]);
 
   const period = periods.find((p) => p.id === periodId);
 

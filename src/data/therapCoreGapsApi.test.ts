@@ -608,6 +608,79 @@ test("health api: a correction needs a rationale and preserves the original", as
   );
 });
 
+// ───────────────────────────── X8 ─────────────────────────────
+
+test("X8: a weight entry is recorded and listed under its own tracker", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  const person = personAtHmSite(store, dsp.siteId);
+  const weight = await api.addHealthTrackEntry(person.id, {
+    kind: "weight",
+    occurredOn: "2026-10-26",
+    details: { weightLb: "151.2", timeOfDay: "07:10", method: "Standing scale" },
+  });
+  assert.equal(weight.kind, "weight");
+  assert.equal(weight.title, "Weight 151.2 lb");
+  const listed = await api.listHealthTrackEntries({ individualId: person.id, kind: "weight" });
+  assert.deepEqual(listed.map((e) => e.id), [weight.id]);
+  assert.equal(listed[0].details.method, "Standing scale");
+  const vitals = await api.listHealthTrackEntries({ individualId: person.id, kind: "vitals" });
+  assert.ok(!vitals.some((e) => e.id === weight.id), "weight is not filed under vitals");
+});
+
+test("X8: a no-seizure-activity check is recorded without alerting", async () => {
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  const person = personAtHmSite(store, dsp.siteId);
+  const check = await api.addHealthTrackEntry(person.id, {
+    kind: "seizure",
+    occurredOn: "2026-10-26",
+    details: { entryType: "no activity", timeOfDay: "22:00" },
+  });
+  assert.equal(check.title, "No seizure activity observed");
+  assert.equal(
+    store.db.notifications.filter((n) =>
+      n.dedupeKey.startsWith(`incident.followup:health:${check.id}:`),
+    ).length,
+    0,
+  );
+});
+
+test("X8: a no-activity check corrected to a seizure alerts; the author's own entry, kept history", async () => {
+  // Editing rides main's audited correction path (correctHealthTrackEntry);
+  // X8 only checks it works with the seizure entry type.
+  const store = makeStore();
+  const api = new LocalApi(store);
+  const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
+  const person = personAtHmSite(store, dsp.siteId);
+  const seizure = await api.addHealthTrackEntry(person.id, {
+    kind: "seizure",
+    occurredOn: "2026-10-26",
+    details: { entryType: "no activity", timeOfDay: "22:00" },
+  });
+  const edited = await api.correctHealthTrackEntry(
+    seizure.id,
+    {
+      kind: "seizure",
+      occurredOn: "2026-10-26",
+      details: { entryType: "seizure", timeOfDay: "22:00", seizureType: "Absence", durationMinutes: "1" },
+    },
+    "Reviewed the overnight video; there was a brief seizure.",
+  );
+  assert.equal(edited.title, "Absence — 1 min");
+  assert.ok(
+    store.db.notifications.some((n) =>
+      n.dedupeKey.startsWith(`incident.followup:health:${seizure.id}:`),
+    ),
+    "the corrected-in seizure alerts managers",
+  );
+  const history = store.db.healthTrackEntryHistory.filter((row) => row.entryId === seizure.id);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].title, "No seizure activity observed");
+});
+
 test("T663: one event report opens by id, inside the reader's own access", async () => {
   const store = makeStore();
   const api = new LocalApi(store);

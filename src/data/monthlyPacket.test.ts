@@ -91,6 +91,21 @@ test("readings that need a look come with a plain reason; meals and fluids are c
   assert.match(packet.healthCounts, /Meals and fluids: 2/);
 });
 
+test("a no-activity check is never counted or listed as a seizure", () => {
+  const entry = (details: Record<string, string>) => ({ id: Math.random().toString(), kind: "seizure", details, occurredOn: "2026-11-08", title: "", note: "", flaggedAbnormal: false, recordedByName: "Test Staff" }) as unknown as HealthTrackEntry;
+  const check = { entryType: "no activity", timeOfDay: "14:00" };
+  // A row from before the entry type existed carries none, and is a seizure.
+  const packet = buildMonthlyPacket(input({ health: [entry(check), entry(check), entry({ seizureType: "Tonic-clonic" })] }));
+  assert.equal(glance(packet, "Seizures"), "1");
+  assert.equal(packet.health.rows.length, 1);
+  assert.ok(packet.health.rows[0].includes("Tonic-clonic"));
+  assert.equal(packet.healthCounts, "Checks with no seizure activity: 2");
+
+  const quiet = buildMonthlyPacket(input({ health: [entry(check)] }));
+  assert.equal(glance(quiet, "Seizures"), "0");
+  assert.equal(quiet.health.empty, "Only everyday records were written this month.");
+});
+
 test("goals add up the scores in the notes", () => {
   const note = (id: string, level: string) => ({ id, noteDate: "2026-11-03", shift: "7a–3p", staffName: "Test Staff", summary: "Good day", scores: [{ taskId: "t1", taskTitle: "Brush teeth", levelId: level, comment: "" }] }) as unknown as ShiftNoteView;
   const packet = buildMonthlyPacket(input({ notes: [note("a", "y"), note("b", "y"), note("c", "n")], levelLabels: { y: "Yes", n: "No" } }));

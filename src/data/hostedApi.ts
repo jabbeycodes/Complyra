@@ -287,8 +287,10 @@ import {
 } from "./appointments";
 import { AppointmentOverlapError } from "./appointmentSafeguards";
 import {
+  appointmentFollowUps,
   consultationAuditDetail,
   validateConsultationForm,
+  type AppointmentFollowUp,
   type ConsultationForm,
   type SaveConsultationFormInput,
 } from "./consultationForms";
@@ -1017,6 +1019,19 @@ function throwIfAppointmentOverlap(error: { code?: string; message: string } | n
 /** Sent only for a confirmed overlap; the server writes its own time and person. */
 function overlapConfirmation(draft: AppointmentDraft) {
   return draft.overlapConfirmed ? { overlap_confirmed_at: new Date().toISOString() } : {};
+}
+
+/**
+ * X6: the consultation form this visit books the follow-up for. Sent only
+ * when the draft changes it (current: what the row holds now), so every
+ * other save leaves the column alone.
+ * The database checks the form is this Individual's
+ * (private.appointment_follow_up_link).
+ */
+function followUpLinkColumn(draft: AppointmentDraft, current: string | null = null) {
+  if (draft.followUpForFormId === undefined) return {};
+  if ((draft.followUpForFormId ?? null) === current) return {};
+  return { follow_up_for_form_id: draft.followUpForFormId ?? null };
 }
 
 /** A PostgREST "column not found" (a column whose migration is not applied yet). */
@@ -2129,9 +2144,7 @@ export class HostedApi implements ComplyraApi {
     }
     const voidReason = validatePersonalSpendingVoidReason(reason);
 
-    // Validate + insert the replacement BEFORE voiding, so a failed
-    // replacement never leaves a half-applied correction behind.
-    let replacementRow: PersonalSpendingEntryRow | null = null;
+    let replacementId: string | null = null;
     if (replacement) {
       if (replacement.individualId !== existing.individualId) {
         throw new Error(
@@ -2160,45 +2173,42 @@ export class HostedApi implements ComplyraApi {
         draft,
         existing.id,
       );
-      const { data, error } = await this.client
+      // One transaction records the replacement and voids the original, so
+      // a dropped connection never leaves both counting. The database guard
+      // stamps who and when, and re-checks every rule above.
+      const { data, error } = await this.client.rpc(
+        "replace_personal_spending_entry",
+        {
+          p_entry_id: existing.id,
+          p_reason: voidReason,
+          p_entry_date: draft.entryDate,
+          p_kind: draft.kind,
+          p_location: draft.location,
+          p_purpose: draft.purpose,
+          p_amount_cents: draft.amountCents,
+          p_note: draft.note,
+          p_receipt_photo: draft.receiptPhoto,
+        },
+      );
+      if (isMissingRpc(error)) {
+        throw new Error("Corrections cannot be saved right now. The entry has not been changed.");
+      }
+      throwIf(error, "Could not save the correction.");
+      replacementId = data as string;
+    } else {
+      const { error } = await this.client
         .from("personal_spending_entries")
-        .insert({
-          agency_id: session.agencyId,
-          site_id: existing.siteId,
-          individual_id: existing.individualId,
-          entry_date: draft.entryDate,
-          kind: draft.kind,
-          location: draft.location,
-          purpose: draft.purpose,
-          amount_cents: draft.amountCents,
-          note: draft.note,
-          receipt_photo: draft.receiptPhoto,
-          recorded_by: session.userId,
-          recorded_by_name: session.fullName,
-          recorded_by_role: session.roleKey,
-          replaces_entry_id: existing.id,
+        .update({
+          voided_at: new Date().toISOString(),
+          voided_by: session.userId,
+          void_reason: voidReason,
         })
+        .eq("id", existing.id)
+        .eq("agency_id", session.agencyId)
         .select("*")
         .single();
-      throwIf(error, "Could not save the replacement entry.");
-      replacementRow = this.personalSpendingFromRow(
-        data as Record<string, unknown>,
-      );
+      throwIf(error, "Could not void that entry.");
     }
-
-    const { error } = await this.client
-      .from("personal_spending_entries")
-      .update({
-        voided_at: new Date().toISOString(),
-        voided_by: session.userId,
-        void_reason: voidReason,
-        replaced_by_entry_id: replacementRow?.id ?? null,
-      })
-      .eq("id", existing.id)
-      .eq("agency_id", session.agencyId)
-      .select("*")
-      .single();
-    throwIf(error, "Could not void that entry.");
     const views = await this.personalSpendingViewsFor(
       session,
       existing.individualId,
@@ -2207,9 +2217,7 @@ export class HostedApi implements ComplyraApi {
     if (!voided) throw new Error("Personal spending entry not found.");
     return {
       voided,
-      replacement: replacementRow
-        ? (views.find((view) => view.id === replacementRow!.id) ?? null)
-        : null,
+      replacement: views.find((view) => view.id === replacementId) ?? null,
     };
   }
 
@@ -8923,6 +8931,8 @@ export class HostedApi implements ComplyraApi {
         reason: draft.reason ?? "",
         visit_address: draft.visitAddress ?? "",
         reminders: draft.reminders ?? [],
+        // X6: only when the edit set or cleared the follow-up link.
+        ...followUpLinkColumn(draft, existing.followUpForFormId ?? null),
         updated_by: session.userId,
         updated_by_name: session.fullName,
         ...overlapConfirmation(patch),
@@ -9123,6 +9133,44 @@ export class HostedApi implements ComplyraApi {
     return mapConsultationForm(data!);
   }
 
+  async listAppointmentFollowUps(
+    individualId?: string,
+    options: { includeBooked?: boolean } = {},
+  ): Promise<AppointmentFollowUp[]> {
+    const session = await this.requireSession();
+    if (!canSeeAppointments(session.roleKey)) return [];
+    // RLS: appointment_consultations_select / appointments follow chart
+    // read access, so only Individuals the user can read come back.
+    const formRows = await readAllRows((first, last) => {
+      let query = this.client
+        .from("appointment_consultations")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("follow_up_required", true)
+        .not("follow_up_date", "is", null);
+      if (individualId) query = query.eq("individual_id", individualId);
+      return query.order("id", { ascending: true }).range(first, last);
+    }, "Could not load follow-ups.");
+    const forms = formRows.map(mapConsultationForm);
+    if (forms.length === 0) return [];
+    // The Individuals' appointments: the visit each follow-up was recorded
+    // on, and the visit linked to it (follow_up_for_form_id) that books it.
+    // Every row is read: a list cut at 1,000 could miss the booking and show
+    // it as still open.
+    const individualIds = [...new Set(forms.map((form) => form.individualId))];
+    const appointmentRows = await readAllRows(
+      (first, last) => this.client
+        .from("appointments")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .in("individual_id", individualIds)
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load follow-ups.",
+    );
+    return appointmentFollowUps(forms, appointmentRows.map(mapAppointment), options);
+  }
+
   async recordConsultationPacketGenerated(appointmentId: string) {
     const session = await this.requireSession();
     if (!canSeeAppointments(session.roleKey)) {
@@ -9160,6 +9208,7 @@ export class HostedApi implements ComplyraApi {
       reason: draft.reason ?? "",
       visit_address: draft.visitAddress ?? "",
       reminders: draft.reminders ?? [],
+      ...followUpLinkColumn(draft),
       created_by: actor.userId,
       created_by_name: actor.fullName,
     };
