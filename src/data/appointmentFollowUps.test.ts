@@ -231,6 +231,48 @@ test("open follow-ups: only answered, dated follow-ups on live, recorded visits"
   assert.equal(rows[1].specialty, "Neurology");
 });
 
+test("a visit already on the calendar never hides a new follow-up; only a booking made for it closes it", () => {
+  const visit = {
+    id: "a-visit", agencyId: "agency-1", individualId: "individual-1",
+    startsOn: "2026-11-01", startTime: "09:00", endTime: "10:00", timezone: "America/Chicago",
+    consultant: "Neurology clinic", specialty: "Neurology", reason: "",
+    createdAt: "2026-10-01T15:00:00.000Z",
+    deletedAt: null, completedAt: "2026-11-01T16:00:00.000Z",
+  } as Appointment;
+  const signedAt = "2026-11-01T17:00:00.000Z";
+  const form = {
+    id: "f-1", agencyId: "agency-1", individualId: "individual-1", appointmentId: "a-visit",
+    status: "signed", followUpRequired: true, followUpDate: "2027-02-01", followUpDetails: "Recheck in three months.",
+    signedAt, createdAt: "2026-11-01T16:30:00.000Z", updatedAt: signedAt,
+  } as never;
+  const later = (id: string, extra: Partial<Appointment>) =>
+    ({ ...visit, id, startsOn: "2026-12-15", completedAt: null, ...extra }) as Appointment;
+  const open = (appointments: Appointment[]) =>
+    appointmentFollowUps([form], appointments).map((row) => row.id);
+
+  // A routine visit booked before the recommendation was recorded.
+  const routine = later("a-routine", { createdAt: "2026-10-15T12:00:00.000Z" });
+  assert.deepEqual(open([visit, routine]), ["f-1"], "a pre-existing visit does not close the request");
+
+  // A visit booked once the recommendation was recorded closes it.
+  const booking = later("a-booking", { startsOn: "2027-02-01", createdAt: "2026-11-03T14:00:00.000Z" });
+  assert.deepEqual(open([visit, routine, booking]), [], "a booking made for the request closes it");
+
+  // Removing that booking reopens the request; booking again closes it.
+  const removed = { ...booking, deletedAt: "2026-11-10T09:00:00.000Z" };
+  assert.deepEqual(open([visit, routine, removed]), ["f-1"], "a removed booking reopens it");
+  const rebooked = later("a-rebooked", { startsOn: "2027-02-08", createdAt: "2026-11-11T09:00:00.000Z" });
+  assert.deepEqual(open([visit, routine, removed, rebooked]), [], "a rebooking closes it again");
+
+  // When the form's recording time cannot be read, nothing counts as booked.
+  const unreadable = { ...(form as object), signedAt: null, updatedAt: "", createdAt: "" } as never;
+  assert.deepEqual(
+    appointmentFollowUps([unreadable], [visit, booking]).map((row) => row.id),
+    ["f-1"],
+    "an unreadable recording time keeps the request open",
+  );
+});
+
 // ---- Hosted: the same path against an in-memory Supabase double ----
 
 type Row = Record<string, unknown>;
@@ -369,13 +411,16 @@ test("hosted: a booking past the first 1,000 appointments still closes the follo
   fake.tables.appointment_consultations.push({
     id: "form-1", agency_id: AGENCY, individual_id: INDIVIDUAL, appointment_id: "appt-1",
     status: "signed", follow_up_required: true, follow_up_date: "2027-02-20",
+    signed_at: "2026-11-20T18:00:00.000Z",
   });
   const visit = fake.tables.appointments[0];
   for (let n = 0; n < MAX_ROWS; n += 1) {
     fake.tables.appointments.push({ ...visit, id: `past-${n}`, starts_on: "2026-01-05" });
   }
   assert.equal((await api.listAppointmentFollowUps()).length, 1, "open until it is booked");
-  fake.tables.appointments.push({ ...visit, id: "booked", starts_on: "2027-02-20" });
+  fake.tables.appointments.push({
+    ...visit, id: "booked", starts_on: "2027-02-20", created_at: "2026-11-21T09:00:00.000Z",
+  });
   assert.deepEqual(await api.listAppointmentFollowUps(), []);
 });
 

@@ -206,11 +206,23 @@ export interface AppointmentFollowUp {
 const sameConsultant = (a: string, b: string) =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** When the form recorded the recommendation: signed, or last saved. */
+function recommendationRecordedAt(form: ConsultationForm): number {
+  const at = Date.parse(form.signedAt ?? form.updatedAt ?? form.createdAt ?? "");
+  return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
+}
+
 /**
  * Open follow-ups: the form says follow-up is required and gives a date,
  * the visit is recorded (form signed, or the appointment completed), and
- * the appointment was not removed. Booking a later appointment with the
- * same consultant for that Individual closes it. Soonest first.
+ * the appointment was not removed. Soonest first.
+ *
+ * Only a booking made for the request closes it: a later appointment with
+ * the same consultant for that Individual, created once the form recorded
+ * the recommendation. A routine visit already on the calendar never hides a
+ * new follow-up. Removing that booking (appointments are only soft-deleted)
+ * reopens the follow-up, and booking again closes it. When the recording
+ * time cannot be read, nothing counts as booked, so the request stays open.
  */
 export function appointmentFollowUps(
   forms: ConsultationForm[],
@@ -223,12 +235,16 @@ export function appointmentFollowUps(
     const visit = byId.get(form.appointmentId);
     if (!visit || visit.deletedAt || visit.individualId !== form.individualId) continue;
     if (form.status !== "signed" && !visit.completedAt) continue;
+    const recordedAt = recommendationRecordedAt(form);
     const booked = appointments.some(
       (row) =>
+        row.id !== visit.id &&
         row.individualId === visit.individualId &&
         !row.deletedAt &&
         row.startsOn > visit.startsOn &&
-        sameConsultant(row.consultant, visit.consultant),
+        sameConsultant(row.consultant, visit.consultant) &&
+        // Same-millisecond saves count: a booking cannot predate its request.
+        Date.parse(row.createdAt) >= recordedAt,
     );
     if (booked) continue;
     rows.push({
