@@ -28,6 +28,7 @@ import {
 } from "./openShifts";
 import { createHrStore, type HrStore } from "./hrStore";
 import { rememberClaimedShift } from "./localSchedule";
+import { recordLocalShiftAudit } from "./localShiftAudit";
 import { PastShiftError, ShiftOverlapError, TimeOffConflictError } from "./shiftSafeguards";
 import { DEFAULT_OVERTIME_LINES, overtimeLinesFrom, type OvertimeLines } from "./rules";
 import { LocalRulesStore } from "./rulesStore";
@@ -373,6 +374,8 @@ export class LocalOpenShiftStore implements OpenShiftStore {
       postedByName: this.actor.fullName,
       createdAt: this.now().toISOString(),
     };
+    // X7 (d): mirrors the hr_open_shifts_audit trigger, in this same save.
+    recordLocalShiftAudit({ op: "post_open_shift", posting: shift }, this.actor.userId);
     bucket.shifts.push(shift);
     this.save(bucket);
     return shift.id;

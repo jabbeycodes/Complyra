@@ -13,10 +13,10 @@ import {
 } from "./geofence";
 import type { GeocodeMatch } from "./geocode";
 import {
-  canRecordScheduleActivity,
-  scheduleActivityProblem,
-  type ScheduleActivityInput,
-} from "./scheduleActivity";
+  registerLocalShiftAuditLog,
+  shiftAuditEntries,
+  type LocalShiftAuditLog,
+} from "./localShiftAudit";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -1849,12 +1849,6 @@ export interface ComplyraApi {
   }): Promise<void>;
   updateIndividualAllergies(individualId: string, allergies: Allergy[]): Promise<void>;
   recordConsultationPacketGenerated(appointmentId: string): Promise<void>;
-  /**
-   * X7: one Activity log entry for a scheduling change (a shift added,
-   * changed, taken off, or a week published). The shift itself is saved
-   * through the HR store; this writes the agency's audit row for it.
-   */
-  recordScheduleActivity(input: import("./scheduleActivity").ScheduleActivityInput): Promise<void>;
   /** The filled consultation packet for an appointment; null when not started. */
   getConsultationForm(appointmentId: string): Promise<ConsultationForm | null>;
   /** Save a draft, or sign (final). Signing checks the agency's consultation rules. */
@@ -3001,6 +2995,11 @@ const browserStore = new MemoryStore(demoSeed());
 let hydrated = false;
 
 async function persistMeta(store: MemoryStore) {
+  persistMetaNow(store);
+}
+
+/** persistMeta without the promise: throws when the browser refuses the write. */
+function persistMetaNow(store: MemoryStore) {
   if (typeof localStorage === "undefined") return;
   localStorage.setItem(
     META_KEY,
@@ -4999,11 +4998,76 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   };
 }
 
+/**
+ * X7 (d): the local mirror of the hr_shifts_audit / hr_open_shifts_audit
+ * triggers. The local HR and open-shift stores call append() before they
+ * keep a shift change; it adds the entries to this store's audit log and
+ * persists them, or throws having kept none of them, and then the store
+ * does not keep the change either. One handle per store.
+ */
+const shiftAuditLogs = new WeakMap<MemoryStore, LocalShiftAuditLog>();
+
+function shiftAuditLogFor(store: MemoryStore): LocalShiftAuditLog {
+  const known = shiftAuditLogs.get(store);
+  if (known) return known;
+  // The browser's store must read back what was saved before it is written,
+  // or persisting would overwrite it. hydrate() has no await, so this call
+  // finishes loading before it returns.
+  const ready = () => {
+    if (store === browserStore && !hydrated) void hydrate();
+    return true;
+  };
+  const handle: LocalShiftAuditLog = {
+    holdsAgency: (agencyId) => ready() && store.db.agencies.some((agency) => agency.id === agencyId),
+    signedInTo: (agencyId) => ready() && currentSession(store)?.agencyId === agencyId,
+    append(change, fallbackActorId) {
+      const entries = shiftAuditEntries(change, {
+        siteName: (siteId) => store.db.sites.find((site) => site.id === siteId)?.name ?? null,
+        staffName: (staffId) => store.db.profiles.find((profile) => profile.id === staffId)?.fullName ?? null,
+      });
+      if (!entries.length) return;
+      const session = currentSession(store);
+      const added: LocalDatabase["audit"] = [];
+      try {
+        for (const entry of entries) {
+          const row: LocalDatabase["audit"][number] = {
+            id: crypto.randomUUID(),
+            agencyId: entry.agencyId,
+            // auth.uid() in the trigger: whoever is signed in.
+            actorId: session?.agencyId === entry.agencyId ? session.userId : fallbackActorId,
+            action: entry.action,
+            targetType: entry.targetType,
+            targetId: entry.targetId,
+            detail: entry.detail,
+            createdAt: new Date().toISOString(),
+            metadata: entry.metadata,
+          };
+          store.db.audit.unshift(row);
+          added.push(row);
+        }
+        persistMetaNow(store);
+      } catch (err) {
+        for (const row of added) {
+          const at = store.db.audit.indexOf(row);
+          if (at >= 0) store.db.audit.splice(at, 1);
+        }
+        throw err;
+      }
+    },
+  };
+  shiftAuditLogs.set(store, handle);
+  return handle;
+}
+
 /** MESSAGING: monotonic clock backing LocalApi.messageNow(). */
 let messageClockMs = 0;
 
 export class LocalApi implements ComplyraApi {
-  constructor(private store: MemoryStore = browserStore) {}
+  constructor(private store: MemoryStore = browserStore) {
+    // X7 (d): the local HR and open-shift stores write their Activity
+    // entries into this store's audit log, inside the same save.
+    registerLocalShiftAuditLog(shiftAuditLogFor(store));
+  }
 
   // ── LIFE EVENTS — per-Individual timeline (local) ─────────────────────
   // Context, not compliance: nothing here queues a notification or a due
@@ -13317,17 +13381,6 @@ export class LocalApi implements ComplyraApi {
     );
     await persistMeta(this.store);
     return next;
-  }
-
-  async recordScheduleActivity(input: ScheduleActivityInput) {
-    const session = assertSession(this.store);
-    if (!canRecordScheduleActivity(session)) {
-      throw new Error("You cannot change the schedule.");
-    }
-    const problem = scheduleActivityProblem(input);
-    if (problem) throw new Error(problem);
-    log(this.store, session, input.action, input.detail.trim(), "hr_shift", input.shiftId ?? undefined);
-    await persistMeta(this.store);
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {

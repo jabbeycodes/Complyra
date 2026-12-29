@@ -55,8 +55,7 @@ export default function AddShiftSheet({
   weekStart: string;
   todayIso: string;
   onClose: () => void;
-  /** `saved`: the new row, so the caller can write its Activity log entry (X7 d). */
-  onSaved: (message: string, saved?: { shift: HrShift; corrected: boolean }) => void;
+  onSaved: (message: string) => void;
 }) {
   const dates = weekDates(weekStart);
   const clock = shiftClockFromFacts(facts);
@@ -198,7 +197,7 @@ export default function AddShiftSheet({
     setBusy(true);
     setError("");
     try {
-      const created = await store.createShift({
+      await store.createShift({
         siteId: site.id,
         staffId: person.id,
         title: "Coverage",
@@ -213,7 +212,6 @@ export default function AddShiftSheet({
         correcting
           ? `Past shift corrected: ${shiftWhen(span.startsAt, span.endsAt)}, ${person.name}. The reason is in the activity log.`
           : `Saved and published: ${shiftWhen(span.startsAt, span.endsAt)}. ${person.name} was notified just now and will get reminders before it starts.`,
-        { shift: created, corrected: correcting },
       );
     } catch (err) {
       setError(err instanceof TimeOffConflictError ? PHONE_TIME_OFF_REFUSAL : err instanceof Error ? err.message : "Could not save the shift.");

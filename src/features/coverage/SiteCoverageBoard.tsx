@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ScheduleActivityInput } from "../../data/scheduleActivity";
 import "./coverage.css";
 import { can } from "../../data/status";
 import { useData } from "../../data/DataProvider";
@@ -65,7 +64,7 @@ import {
   shiftTimeOnDate,
   weekDates,
 } from "./coverageWeek";
-import { recordScheduleChange, shiftActivityDetail } from "./scheduleActivityLog";
+import { refreshScheduleActivity } from "./scheduleActivityLog";
 import { draftShiftsToPublish, publishGatedDrafts, publishWeekNotice } from "./publishWeek";
 
 type StaffChoice = {
@@ -568,15 +567,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         }),
       );
       await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
-      await recordScheduleChange(
-        api,
-        {
-          action: "open_shift.posted",
-          detail: shiftActivityDetail({ who: "Open for a PRN", siteName: site?.name, startsAt: shift.startsAt, endsAt: shift.endsAt }),
-          shiftId: shift.id,
-        },
-        refresh,
-      );
+      await refreshScheduleActivity(refresh);
     } catch (err) {
       setError((err as Error).message || "Could not post this shift.");
     } finally {
@@ -653,7 +644,6 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     setBusy(true);
     setError("");
     setNotice("");
-    let logged: ScheduleActivityInput | null = null;
     try {
       const times = draftTimes;
       if (draft.staffId === "__open__") {
@@ -667,10 +657,6 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             endsAt: times.endsAt,
           }),
         );
-        logged = {
-          action: "open_shift.posted",
-          detail: shiftActivityDetail({ who: "Open for a PRN", siteName: site?.name, ...times }),
-        };
       } else {
         const store = createHrStore({ agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey });
         const reason = draft.reason.trim();
@@ -687,18 +673,15 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           ...(correcting ? { correctionReason: reason } : {}),
           ...(reasonsRequired.some((row) => row.kind === "time_off") ? { timeOffReason: reason } : {}),
         };
-        const saved = draft.shiftId
-          ? await store.updateShift(draft.shiftId, {
-              ...assignment,
-              // The store adds a correction to the notes already there.
-              ...(!correcting && draft.reason !== draft.originalReason.reason ? { notes } : {}),
-            })
-          : await store.createShift({ ...assignment, siteId, title: "Coverage", status: "published", notes: correcting ? null : notes });
-        logged = {
-          action: correcting ? "shift.corrected" : draft.shiftId ? "shift.updated" : "shift.created",
-          detail: shiftActivityDetail({ who: nameOf(draft.staffId), siteName: site?.name, ...times }),
-          shiftId: saved.id,
-        };
+        if (draft.shiftId) {
+          await store.updateShift(draft.shiftId, {
+            ...assignment,
+            // The store adds a correction to the notes already there.
+            ...(!correcting && draft.reason !== draft.originalReason.reason ? { notes } : {}),
+          });
+        } else {
+          await store.createShift({ ...assignment, siteId, title: "Coverage", status: "published", notes: correcting ? null : notes });
+        }
         // D72: a published save tells the person at once. An edited draft
         // stays a draft, so nobody has been told yet; say so plainly.
         setNotice(
@@ -711,7 +694,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       }
       setDraft(null);
       await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
-      if (logged) await recordScheduleChange(api, logged, refresh);
+      // The entry was written with the save; show it in the Activity log.
+      await refreshScheduleActivity(refresh);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) learnTimeOff(draft.staffId, draftTimes);
       setError((err as Error).message || "Could not save the shift.");
@@ -736,20 +720,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           : "Shift cancelled.",
       );
       await loadWeek(weekStart);
-      await recordScheduleChange(
-        api,
-        {
-          action: "shift.cancelled",
-          detail: shiftActivityDetail({
-            who: shift.staffId ? nameOf(shift.staffId) : null,
-            siteName: site?.name,
-            startsAt: shift.startsAt,
-            endsAt: shift.endsAt,
-          }),
-          shiftId: shift.id,
-        },
-        refresh,
-      );
+      await refreshScheduleActivity(refresh);
     } catch (err) {
       setError((err as Error).message || "Could not take this person off the shift.");
     } finally {
@@ -818,14 +789,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         : "";
       setNotice(`Put ${added} shifts on this week from the usual house hours.${left}`);
       if (added > 0) {
-        await recordScheduleChange(
-          api,
-          {
-            action: "schedule.filled",
-            detail: `${added} shifts put on ${site?.name ?? "the house"} for the week of ${dayHeading(dates[0])} from the usual house hours`,
-          },
-          refresh,
-        );
+        await refreshScheduleActivity(refresh);
       }
     } catch (err) {
       setError((err as Error).message || "Could not fill this week.");
@@ -899,14 +863,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         : "";
       setNotice(`Copied ${added} shifts from last week. Change any row a PRN is covering.${left}`);
       if (added > 0) {
-        await recordScheduleChange(
-          api,
-          {
-            action: "schedule.copied",
-            detail: `${added} shifts copied from last week to ${site?.name ?? "the house"} for the week of ${dayHeading(dates[0])}`,
-          },
-          refresh,
-        );
+        await refreshScheduleActivity(refresh);
       }
     } catch (err) {
       setError((err as Error).message || "Could not copy last week.");
@@ -1012,7 +969,6 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         publishWeekNotice({
           published: result.published,
           weekHasShifts: true,
-          notified: result.notified.size,
           held: result.held,
         }),
       );
@@ -1025,14 +981,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       }
       await loadWeek(weekStart).catch(() => setError("Published. Could not reload this week's coverage."));
       if (result.published > 0) {
-        await recordScheduleChange(
-          api,
-          {
-            action: "schedule.published",
-            detail: `${result.published} ${result.published === 1 ? "shift" : "shifts"} published at ${site?.name ?? "the house"} for the week of ${dayHeading(dates[0])}`,
-          },
-          refresh,
-        );
+        await refreshScheduleActivity(refresh);
       }
     } finally {
       setBusy(false);

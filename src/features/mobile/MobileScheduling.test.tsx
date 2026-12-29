@@ -12,8 +12,10 @@ import type { SessionUser } from "../../data/types";
  * add sheet was dropped in favour of it, and this test pins that a
  * manager is offered it and a DSP is not.
  *
- * (d) A scheduling change on the phone writes its Activity log entry
- * through api.recordScheduleActivity.
+ * (d) A scheduling change on the phone gets its Activity log entry from
+ * the save itself: the local HR store writes it in the same mutation (the
+ * local mirror of the hr_shifts_audit trigger). The test registers the
+ * audit log it goes into.
  */
 
 const AGENCY = "agency-x7-mobile";
@@ -48,6 +50,8 @@ describe("MobileScheduling (X7 c, d)", () => {
   let createRoot: typeof import("react-dom/client").createRoot;
   let MobileScheduling: typeof import("./MobileScheduling").default;
   let createHrStore: typeof import("../../data/hrStore").createHrStore;
+  let shiftAudit: typeof import("../../data/localShiftAudit");
+  let auditLog: import("../../data/localShiftAudit").LocalShiftAuditLog | null = null;
 
   before(async () => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -130,6 +134,7 @@ describe("MobileScheduling (X7 c, d)", () => {
     ({ createRoot } = await import("react-dom/client"));
     MobileScheduling = (await import("./MobileScheduling")).default;
     ({ createHrStore } = await import("../../data/hrStore"));
+    shiftAudit = await import("../../data/localShiftAudit");
   });
 
   after(() => {
@@ -150,12 +155,23 @@ describe("MobileScheduling (X7 c, d)", () => {
 
   async function mount(session: SessionUser) {
     const activity: Array<{ action: string; detail: string }> = [];
+    if (auditLog) shiftAudit.unregisterLocalShiftAuditLog(auditLog);
+    auditLog = {
+      holdsAgency: (agencyId) => agencyId === AGENCY,
+      signedInTo: (agencyId) => agencyId === AGENCY,
+      append(change) {
+        for (const entry of shiftAudit.shiftAuditEntries(change, {
+          siteName: (id) => (id === SITE ? "Test house" : null),
+          staffName: () => null,
+        })) {
+          activity.push({ action: entry.action, detail: entry.detail });
+        }
+      },
+    };
+    shiftAudit.registerLocalShiftAuditLog(auditLog);
     const api = {
       getShiftAccountability: async () => [],
       getStaffTrainingProfile: async () => null,
-      recordScheduleActivity: async (input: { action: string; detail: string }) => {
-        activity.push(input);
-      },
     } as unknown as ComplyraApi;
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -237,7 +253,8 @@ describe("MobileScheduling (X7 c, d)", () => {
       assert.ok(document.body.textContent?.includes("Shift cancelled."), "the cancel saved");
       const entry = view.activity.find((row) => row.action === "shift.cancelled");
       assert.ok(entry, "the cancel is in the Activity log");
-      assert.match(entry!.detail, /Open shift · Test house/);
+      assert.match(entry!.detail, /^Shift cancelled: .+ at Test house$/);
+      assert.equal(view.activity.filter((row) => row.action === "shift.cancelled").length, 1, "logged once");
     } finally {
       await view.cleanup();
     }

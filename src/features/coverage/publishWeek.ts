@@ -34,8 +34,6 @@ export function draftShiftsToPublish<T extends Pick<HrShift, "id" | "status" | "
 
 export interface PublishRunResult<T> {
   published: number;
-  /** Staff told about a shift just now. */
-  notified: Set<string>;
   /** Drafts left as drafts: held by the gate and not chosen. */
   held: number;
   failures: Array<{ shift: T; error: unknown }>;
@@ -53,7 +51,6 @@ export async function publishGatedDrafts<T extends HrShift>(input: {
   reason: string;
   update: (id: string, patch: Partial<HrShiftInput>) => Promise<unknown>;
 }): Promise<PublishRunResult<T>> {
-  const notified = new Set<string>();
   const failures: PublishRunResult<T>["failures"] = [];
   let published = 0;
   let held = 0;
@@ -61,7 +58,6 @@ export async function publishGatedDrafts<T extends HrShift>(input: {
     try {
       await input.update(shift.id, patch);
       published += 1;
-      if (shift.staffId) notified.add(shift.staffId);
     } catch (error) {
       failures.push({ shift, error });
     }
@@ -81,25 +77,25 @@ export async function publishGatedDrafts<T extends HrShift>(input: {
       ...(kinds.includes("time_off") ? { timeOffReason: reason } : {}),
     });
   }
-  return { published, notified, held, failures };
+  return { published, held, failures };
 }
 
-/** What the board says after Publish week. */
+/**
+ * What the board says after Publish week. It says what publishing did:
+ * the shifts are no longer drafts, so staff can see them (the converse of
+ * the drafts "staff cannot see" line). It never claims anyone was notified:
+ * this code does not send or confirm a notice.
+ */
 export function publishWeekNotice(input: {
   published: number;
   weekHasShifts: boolean;
-  notified?: number;
   held?: number;
 }): string {
   const held = input.held ?? 0;
   const heldLine = held > 0 ? ` ${held} stay${held === 1 ? "s" : ""} a draft.` : "";
   if (input.published > 0) {
-    const noun = input.published === 1 ? "shift" : "shifts";
-    const told =
-      input.notified === undefined
-        ? " Staff see them on their schedule now."
-        : ` ${input.notified} staff member${input.notified === 1 ? " was" : "s were"} notified just now.`;
-    return `Published ${input.published} ${noun} for this week.${told}${heldLine}`;
+    const one = input.published === 1;
+    return `Published ${input.published} ${one ? "shift" : "shifts"} for this week. Staff can see ${one ? "it" : "them"} on their schedule now.${heldLine}`;
   }
   if (held > 0) return `Nothing was published.${heldLine}`;
   return input.weekHasShifts

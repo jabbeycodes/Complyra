@@ -183,7 +183,7 @@ import { useWeekOffset, weeksFromNow } from "../coverage/useWeekOffset";
 import { useEntryState } from "../../navigation/entryState";
 import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
-import { recordScheduleChange, shiftActivityDetail } from "../coverage/scheduleActivityLog";
+import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
 import { publishWeekNotice } from "../coverage/publishWeek";
 import {
   TimecardDecisionRecord,
@@ -4031,8 +4031,9 @@ function TeamScheduleTab({
 }) {
   const assignableStaff = formStaffList ?? staffList;
   const formSiteOptions = formSites ?? sites;
-  // X7 (d): reload the workspace after a scheduling entry so the Activity
-  // log shows it; absent outside the DataProvider (tests).
+  // X7 (d): the database (or local store) writes each change's Activity
+  // entry with the save; reload the workspace so the log shows it. Absent
+  // outside the DataProvider (tests).
   const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const [weekOffset, setWeekOffset] = useWeekOffset("teamSchedule");
   const [keptSite, setSiteFilter] = useEntryState("teamSchedule.site", "");
@@ -4399,7 +4400,8 @@ function TeamScheduleTab({
         ...(correctsRecord ? { correctionReason: publishReason.trim() } : {}),
         ...(formTimeOff ? { timeOffReason: publishReason.trim() } : {}),
       };
-      const savedShift = editing ? await store.updateShift(editing.id, input) : await store.createShift(input);
+      if (editing) await store.updateShift(editing.id, input);
+      else await store.createShift(input);
       const who = form.staffId ? assigneeName : "Nobody";
       setSaved(
         correcting
@@ -4418,26 +4420,7 @@ function TeamScheduleTab({
       setShowForm(false);
       setEditing(null);
       load();
-      await recordScheduleChange(
-        api,
-        {
-          action: correctsRecord
-            ? "shift.corrected"
-            : editing && input.status === "cancelled" && editing.status !== "cancelled"
-              ? "shift.cancelled"
-              : editing
-                ? "shift.updated"
-                : "shift.created",
-          detail: shiftActivityDetail({
-            who: input.staffId ? staffName(staffList, input.staffId) : null,
-            siteName: input.siteId ? siteName(sites, input.siteId) : null,
-            startsAt: input.startsAt,
-            endsAt: input.endsAt,
-          }),
-          shiftId: savedShift.id,
-        },
-        refreshWorkspace,
-      );
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) {
         setTimeOff((rows) => [...rows, timeOffForShift(form.staffId, span)]);
@@ -4466,23 +4449,9 @@ function TeamScheduleTab({
           ? `Shift cancelled. ${staffName(staffList, removing.staffId)} was notified.`
           : "Shift cancelled.",
       );
-      const cancelled = removing;
       setRemoving(null);
       load();
-      await recordScheduleChange(
-        api,
-        {
-          action: "shift.cancelled",
-          detail: shiftActivityDetail({
-            who: cancelled.staffId ? staffName(staffList, cancelled.staffId) : null,
-            siteName: cancelled.siteId ? siteName(sites, cancelled.siteId) : null,
-            startsAt: cancelled.startsAt,
-            endsAt: cancelled.endsAt,
-          }),
-          shiftId: cancelled.id,
-        },
-        refreshWorkspace,
-      );
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not cancel the shift."));
     } finally {
@@ -4545,17 +4514,7 @@ function TeamScheduleTab({
     );
     if (failures.length) setError(failures.join(" "));
     load();
-    if (published > 0) {
-      const where = siteFilter ? siteName(sites, siteFilter) : "all sites";
-      await recordScheduleChange(
-        api,
-        {
-          action: "schedule.published",
-          detail: `${published} ${published === 1 ? "shift" : "shifts"} published at ${where} for the week of ${fmtDate(weekStart)}`,
-        },
-        refreshWorkspace,
-      );
-    }
+    if (published > 0) await refreshScheduleActivity(refreshWorkspace);
   };
 
   const statusWords = (status: HrShift["status"]) =>

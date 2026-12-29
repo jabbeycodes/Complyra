@@ -12,13 +12,6 @@ import {
 } from "./geofence";
 import type { GeocodeMatch } from "./geocode";
 import {
-  canRecordScheduleActivity,
-  scheduleActivityProblem,
-  scheduleActivityTargetId,
-  scheduleActivityWrittenByServer,
-  type ScheduleActivityInput,
-} from "./scheduleActivity";
-import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
@@ -9111,24 +9104,6 @@ export class HostedApi implements ComplyraApi {
       appointment.id,
     );
     return mapConsultationForm(data!);
-  }
-
-  async recordScheduleActivity(input: ScheduleActivityInput) {
-    const session = await this.requireSession();
-    if (!canRecordScheduleActivity(session)) {
-      throw new Error("You cannot change the schedule.");
-    }
-    const problem = scheduleActivityProblem(input);
-    if (problem) throw new Error(problem);
-    // The hr_shifts_audit trigger already wrote this one from the row.
-    if (scheduleActivityWrittenByServer(input.action)) return;
-    await this.audit(
-      session,
-      input.action,
-      input.detail.trim(),
-      "hr_shift",
-      scheduleActivityTargetId(input.shiftId) ?? undefined,
-    );
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {

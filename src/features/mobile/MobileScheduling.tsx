@@ -6,7 +6,7 @@ import type { SessionUser } from "../../data/types";
 import type { HrShift, HrTimeOffRequest } from "../../data/hr";
 import { createHrStore } from "../../data/hrStore";
 import { DataContext } from "../../data/DataProvider";
-import { recordScheduleChange, shiftActivityDetail } from "../coverage/scheduleActivityLog";
+import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
 import { createOpenShiftStore, offerHoursToStaff } from "../../data/openShiftStore";
 import { canStillOffer, cancelPostingQuestion, describeOpenShiftWhen, offerHoursQuestion, slotsLeft, unfilledRowLabel, type HrOpenShift } from "../../data/openShifts";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -74,8 +74,8 @@ import {
  * store, assignments write the assignee of record with updateShift,
  * "Cancel shift" cancels the shift row exactly as the desktop button does,
  * and there is no publish step because the desktop board writes rows
- * directly as published. Every change writes its Activity log entry
- * (X7 d). The accountability line on every card is the
+ * directly as published. Every change's Activity log entry is written
+ * with the save itself (X7 d). The accountability line on every card is the
  * Phase 2 engine's rollup (getShiftAccountability) printed in words —
  * the state never rides on color alone.
  *
@@ -126,8 +126,9 @@ export default function MobileScheduling({
   // The shift or posting whose details are open.
   const [detail, setDetail] = useState<OpenWeekItem | null>(null);
   const loadTicket = useRef(0);
-  // X7 (d): reload the workspace after an Activity log entry so the log
-  // shows it; absent outside the DataProvider (tests).
+  // X7 (d): the database (or local store) writes each change's Activity
+  // entry with the save; reload the workspace so the log shows it. Absent
+  // outside the DataProvider (tests).
   const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
 
   const canManage =
@@ -270,20 +271,7 @@ export default function MobileScheduling({
           : "Shift cancelled.",
       );
       await load(siteId, weekStart);
-      await recordScheduleChange(
-        api,
-        {
-          action: "shift.cancelled",
-          detail: shiftActivityDetail({
-            who: shift.staffId ? (nameById.get(shift.staffId) ?? "Staff member") : null,
-            siteName: site?.name,
-            startsAt: shift.startsAt,
-            endsAt: shift.endsAt,
-          }),
-          shiftId: shift.id,
-        },
-        refreshWorkspace,
-      );
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not cancel this shift.",
@@ -329,15 +317,7 @@ export default function MobileScheduling({
       });
       setNotice(said);
       await load(siteId, weekStart);
-      await recordScheduleChange(
-        api,
-        {
-          action: "open_shift.posted",
-          detail: shiftActivityDetail({ who: null, siteName: site?.name, startsAt, endsAt }),
-          shiftId: row?.id ?? null,
-        },
-        refreshWorkspace,
-      );
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not offer this shift to staff.");
     } finally {
@@ -379,20 +359,7 @@ export default function MobileScheduling({
           : `${nameById.get(staffId) ?? "Staff member"} is on the shift now.`,
       );
       await load(siteId, weekStart);
-      await recordScheduleChange(
-        api,
-        {
-          action: correcting ? "shift.corrected" : "shift.updated",
-          detail: shiftActivityDetail({
-            who: nameById.get(staffId) ?? "Staff member",
-            siteName: site?.name,
-            startsAt: shift.startsAt,
-            endsAt: shift.endsAt,
-          }),
-          shiftId: shift.id,
-        },
-        refreshWorkspace,
-      );
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(err instanceof TimeOffConflictError ? PHONE_TIME_OFF_REFUSAL : err instanceof Error ? err.message : "Could not save the assignment.");
     } finally {
@@ -730,26 +697,11 @@ export default function MobileScheduling({
           weekStart={weekStart}
           todayIso={todayIso}
           onClose={() => setAdding(false)}
-          onSaved={(message, saved) => {
+          onSaved={(message) => {
             setAdding(false);
             setNotice(message);
             void load(site.id, weekStart);
-            if (saved) {
-              void recordScheduleChange(
-                api,
-                {
-                  action: saved.corrected ? "shift.corrected" : "shift.created",
-                  detail: shiftActivityDetail({
-                    who: saved.shift.staffId ? (nameById.get(saved.shift.staffId) ?? "Staff member") : null,
-                    siteName: site.name,
-                    startsAt: saved.shift.startsAt,
-                    endsAt: saved.shift.endsAt,
-                  }),
-                  shiftId: saved.shift.id,
-                },
-                refreshWorkspace,
-              );
-            }
+            void refreshScheduleActivity(refreshWorkspace);
           }}
         />
       )}

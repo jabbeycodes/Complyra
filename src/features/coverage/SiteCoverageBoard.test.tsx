@@ -8,6 +8,9 @@ import type { SessionUser } from "../../data/types";
  * X7 regression (scheduling publish / save, seen in a live test of the
  * hosted app). The real SiteCoverageBoard renders over the real local HR
  * store; the api is a recording stand-in for the parts the board reads.
+ * Activity entries are written by the local HR store itself, inside the
+ * save (the local mirror of the hr_shifts_audit trigger); the test
+ * registers the audit log they go into.
  */
 
 const AGENCY = "agency-x7";
@@ -46,6 +49,8 @@ describe("SiteCoverageBoard (X7)", () => {
   let DataContext: typeof import("../../data/DataProvider").DataContext;
   let Board: typeof import("./SiteCoverageBoard").default;
   let createHrStore: typeof import("../../data/hrStore").createHrStore;
+  let shiftAudit: typeof import("../../data/localShiftAudit");
+  let auditLog: import("../../data/localShiftAudit").LocalShiftAuditLog | null = null;
 
   before(async () => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -92,6 +97,7 @@ describe("SiteCoverageBoard (X7)", () => {
     ({ DataContext } = await import("../../data/DataProvider"));
     Board = (await import("./SiteCoverageBoard")).default;
     ({ createHrStore } = await import("../../data/hrStore"));
+    shiftAudit = await import("../../data/localShiftAudit");
   });
 
   after(() => {
@@ -102,8 +108,29 @@ describe("SiteCoverageBoard (X7)", () => {
     dom.window.localStorage.clear();
   });
 
-  function recordingApi() {
+  /** The audit log the local stores write into; `refuse` makes every write fail. */
+  function useAuditLog(refuse = false) {
     const activity: Array<{ action: string; detail: string; shiftId: string | null }> = [];
+    if (auditLog) shiftAudit.unregisterLocalShiftAuditLog(auditLog);
+    auditLog = {
+      holdsAgency: (agencyId) => agencyId === AGENCY,
+      signedInTo: (agencyId) => agencyId === AGENCY,
+      append(change) {
+        if (refuse) throw new Error("audit_events insert refused");
+        for (const entry of shiftAudit.shiftAuditEntries(change, {
+          siteName: (id) => (id === SITE ? "Test house" : null),
+          staffName: (id) => (id === "dsp-1" ? "A DSP" : null),
+        })) {
+          activity.push({ action: entry.action, detail: entry.detail, shiftId: entry.targetId });
+        }
+      },
+    };
+    shiftAudit.registerLocalShiftAuditLog(auditLog);
+    return activity;
+  }
+
+  function recordingApi(options: { refuseAudit?: boolean } = {}) {
+    const activity = useAuditLog(options.refuseAudit);
     const api = {
       listStaffNeedingClearance: async () => [],
       getShiftAccountability: async () => [],
@@ -111,9 +138,6 @@ describe("SiteCoverageBoard (X7)", () => {
       // could not be read.
       getStaffTrainingProfile: async () => ({ clearedForInRatio: true }),
       saveSiteFacts: async () => {},
-      recordScheduleActivity: async (input: { action: string; detail: string; shiftId?: string | null }) => {
-        activity.push({ action: input.action, detail: input.detail, shiftId: input.shiftId ?? null });
-      },
     } as unknown as ComplyraApi;
     return { api, activity };
   }
@@ -316,7 +340,11 @@ describe("SiteCoverageBoard (X7)", () => {
       const rows = await allShifts();
       assert.ok(rows.every((row) => row.status === "published"), "every shift on the week is published");
       assert.match(document.querySelector(".coverage-notice")?.textContent ?? "", /Published 1 shift/);
-      assert.ok(activity.some((row) => row.action === "schedule.published"), "publishing is in the Activity log");
+      assert.deepEqual(
+        activity.filter((row) => row.action === "shift.published").map((row) => row.shiftId),
+        rows.filter((row) => row.staffId === null).map((row) => row.id),
+        "publishing the draft is in the Activity log, once",
+      );
       assert.ok(buttonByText(document, "Publish week"), "the control stays");
     } finally {
       await board.cleanup();
@@ -352,7 +380,7 @@ describe("SiteCoverageBoard (X7)", () => {
       assert.equal(publishNow.disabled, true, "nothing publishes without a decision and a reason");
       const rows = await allShifts();
       assert.equal(rows[0].status, "scheduled", "the draft is still a draft");
-      assert.equal(activity.length, 0);
+      assert.deepEqual(activity.map((row) => row.action), ["shift.created"], "only the draft's own add; nothing published");
     } finally {
       await board.cleanup();
     }
@@ -395,7 +423,7 @@ describe("SiteCoverageBoard (X7)", () => {
     }
   });
 
-  it("(d) writes an Activity log entry for a saved shift and reloads the workspace", async () => {
+  it("(d) the save itself writes one Activity entry per change, and the workspace reloads", async () => {
     const { api, activity } = recordingApi();
     const board = await mount(api);
     try {
@@ -404,21 +432,63 @@ describe("SiteCoverageBoard (X7)", () => {
       assert.equal(activity.length, 1);
       assert.equal(activity[0].action, "shift.created");
       assert.equal(activity[0].shiftId, saved.id);
-      assert.match(activity[0].detail, /A DSP · Test house · /);
+      assert.match(activity[0].detail, /^Shift added: .+ at Test house for A DSP$/);
       assert.ok(board.refreshes() >= 1, "the Activity log is reloaded");
 
-      const change = buttonByText(document, "Change");
-      await click(change);
-      const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+      // Saving the Change dialog with nothing changed is not a schedule change.
+      await click(buttonByText(document, "Change"));
+      let form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+      await React.act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await settle();
+      assert.equal(activity.length, 1, "no entry for a save that changed nothing");
+
+      // A new end time is.
+      await click(buttonByText(document, "Change"));
+      form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+      const ends = form.querySelector<HTMLInputElement>('input[aria-label="Shift ends"]')!;
+      const [h, m] = ends.value.split(":").map(Number);
+      await React.act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
+        setter.call(ends, `${String((h + 23) % 24).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
+        ends.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+      await settle();
+      await giveReasonIfAsked();
       await React.act(async () => {
         form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       });
       await settle();
       assert.equal(activity[1]?.action, "shift.updated");
+      assert.equal(activity.length, 2);
 
       await click(buttonByText(document, "Cancel shift"));
       await click(buttonByText(document, "Yes, cancel the shift"));
-      assert.equal(activity[2]?.action, "shift.cancelled");
+      assert.deepEqual(activity.map((row) => row.action), ["shift.created", "shift.updated", "shift.cancelled"]);
+    } finally {
+      await board.cleanup();
+    }
+  });
+
+  it("(d) when the Activity entry cannot be written, the shift is not saved and the dialog says so", async () => {
+    const { api, activity } = recordingApi({ refuseAudit: true });
+    const board = await mount(api);
+    try {
+      const add = Array.from(document.querySelectorAll<HTMLButtonElement>("button.coverage-add"))[1];
+      await click(add);
+      await choose(document.querySelector<HTMLSelectElement>('select[aria-label="Who is working"]')!, "dsp-1");
+      await giveReasonIfAsked();
+      const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+      await React.act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await settle();
+      assert.equal((await allShifts()).length, 0, "nothing was saved");
+      assert.equal(activity.length, 0);
+      assert.match(document.body.textContent ?? "", /Not saved: the Activity log entry for this change could not be written/);
+      assert.ok(document.querySelector("form.coverage-draft"), "the dialog stays open so the save can be tried again");
+      assert.doesNotMatch(document.body.textContent ?? "", /Saved and published/);
     } finally {
       await board.cleanup();
     }

@@ -38,6 +38,7 @@ import { scheduledStartIso } from "./lateness";
 import { addDaysIso, centralTodayIso } from "./menuRecords";
 import { agencyDaysRange } from "./agencyTime";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
+import { recordLocalShiftAudit } from "./localShiftAudit";
 import {
   ShiftOverlapError,
   findShiftOverlaps,
@@ -6662,6 +6663,9 @@ class LocalHrStore implements HrStore {
         agencyId: this.agencyId,
         createdBy: input.createdBy ?? this.userId,
       };
+      // X7 (d): the Activity entry is written first, in this same save; if
+      // it cannot be written this throws and the shift is not kept.
+      recordLocalShiftAudit({ op: "insert", after: shift, correctionReason }, this.userId);
       b.shifts.push(shift);
       return shift;
     });
@@ -6694,6 +6698,9 @@ class LocalHrStore implements HrStore {
     updated.timeOffReason = timeOffReasonFor(updated, current, patch.timeOffReason, this.agencyTimeOff());
     // D72: a new time, house or person needs a fresh "Got it".
     if (moved) updated.acknowledgedAt = null;
+    // X7 (d): the Activity entry first, in this same save (mirrors the
+    // hr_shifts_audit trigger); if it throws, no copy below is changed.
+    recordLocalShiftAudit({ op: "update", before: current, after: updated, correctionReason }, this.userId);
     // The agency schedule can show rows created in another local user's
     // bucket. Update the persisted copies and any in-memory pickup fallback.
     for (const [owner, bucket] of Object.entries(buckets)) {
@@ -6706,7 +6713,9 @@ class LocalHrStore implements HrStore {
   }
 
   async deleteShift(id: string): Promise<void> {
-    if (this.agencyShifts().some((shift) => shift.id === id && shiftHasEnded(shift.endsAt))) throw new PastShiftError();
+    const existing = this.agencyShifts().find((shift) => shift.id === id);
+    if (existing && shiftHasEnded(existing.endsAt)) throw new PastShiftError();
+    if (existing) recordLocalShiftAudit({ op: "delete", before: existing }, this.userId);
     for (const [owner, bucket] of Object.entries(this.loadAllBuckets())) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
       bucket.shifts = bucket.shifts.filter((shift) => shift.id !== id);

@@ -1,41 +1,16 @@
 /**
- * The scheduling surfaces' side of X7 (d): after a shift write lands in
- * the HR store, write its Activity log entry through the api (the same
- * audit row every other module writes) and reload the workspace so the
- * Activity log shows it without a page reload.
+ * X7 (d): a scheduling change's Activity log entry is written with the
+ * change itself, never by a separate call from the screen. Hosted, the
+ * hr_shifts_audit and hr_open_shifts_audit triggers write it in the same
+ * transaction as the row (20261229100000); in the local demo the HR and
+ * open-shift stores write it inside the same save (src/data/localShiftAudit.ts).
+ * A change whose entry cannot be written is not saved, and the save reports
+ * the error.
  *
- * The shift is already saved when this runs, so a failed entry never
- * turns the save into an error: the caller's save stays a success.
+ * All a scheduling screen does after a save is reload the workspace, so the
+ * Activity log shows the new entry without a page reload. A failed reload
+ * changes nothing: the entry is already stored.
  */
-import type { ScheduleActivityInput } from "../../data/scheduleActivity";
-import { shiftWhen } from "../../data/shiftSafeguards";
-
-type ActivityApi = {
-  recordScheduleActivity?: (input: ScheduleActivityInput) => Promise<void>;
-};
-
-/** The words the database trigger and the save notices use: "A DSP · Test house · Mon, Dec 7, 6:00 AM to 2:00 PM". */
-export function shiftActivityDetail(input: {
-  who: string | null;
-  siteName: string | null | undefined;
-  startsAt: string;
-  endsAt: string;
-}): string {
-  return [input.who ?? "Open shift", input.siteName || null, shiftWhen(input.startsAt, input.endsAt)]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-export async function recordScheduleChange(
-  api: ActivityApi | null | undefined,
-  input: ScheduleActivityInput,
-  refresh?: (() => Promise<void>) | null,
-): Promise<void> {
-  if (!api?.recordScheduleActivity) return;
-  try {
-    await api.recordScheduleActivity(input);
-  } catch {
-    return;
-  }
+export async function refreshScheduleActivity(refresh?: (() => Promise<void>) | null): Promise<void> {
   if (refresh) await refresh().catch(() => {});
 }
