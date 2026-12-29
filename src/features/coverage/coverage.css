@@ -10,7 +10,8 @@
   font-size: 14px;
 }
 
-.coverage-board label,
+/* Not the review dialog's tick box, which keeps its words beside it. */
+.coverage-board label:not(.sched-check),
 .coverage-draft label {
   display: grid;
   gap: 4px;
@@ -51,8 +52,12 @@
 }
 .coverage-bulk {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
+}
+.coverage-bulk .button {
+  white-space: nowrap;
 }
 .coverage-presets,
 .coverage-draft-actions,
@@ -222,13 +227,15 @@
   color: var(--color-ink-2);
 }
 .coverage-accountability,
-.coverage-override {
+.coverage-override,
+.coverage-unpublished {
   margin: 0;
   font-size: 0.72rem;
   line-height: 1.4;
   color: var(--color-muted);
 }
-.coverage-override {
+.coverage-override,
+.coverage-unpublished {
   color: var(--color-status-due);
   font-weight: 600;
 }
@@ -358,6 +365,9 @@
   }
   .coverage-bulk {
     margin-left: 0;
+  }
+  .coverage-bulk .button {
+    min-height: var(--tap-min);
   }
 }
 @media (max-width: 560px) {

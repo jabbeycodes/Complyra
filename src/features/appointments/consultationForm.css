@@ -29,6 +29,8 @@
 }
 .consult-field {
   display: grid;
+  /* minmax(0, …): a field shrinks to its card instead of being cut by it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
   border: 0;
@@ -75,12 +77,20 @@
   background: var(--color-sheet-soft);
   border: 1px solid var(--color-line);
 }
+/* The checklist's phone rules indent and clip its own answer row; not here. */
 .consult-followup .answer-segment {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  width: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
 }
 .consult-followup .answer-option {
-  min-height: 44px;
+  flex: 0 0 auto;
+  min-height: var(--tap-min);
   min-width: 72px;
   padding: 0 16px;
   border-radius: var(--radius-pill);
@@ -150,4 +160,32 @@
     flex: 1 1 100%;
     justify-content: center;
   }
+}
+
+/* X6: booking a follow-up from the chart's Follow-ups card. The visit picker
+   takes the card's width so a 320px phone never scrolls sideways. */
+.follow-up-list li + li {
+  margin-top: 10px;
+}
+.follow-up-actions {
+  margin-top: 6px;
+  align-items: flex-end;
+}
+.health-widget .follow-up-actions .button,
+.health-widget .appointment-follow-up-for .button {
+  min-height: var(--tap-min);
+}
+.follow-up-actions label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.follow-up-actions select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap-min);
+}
+.appointment-follow-up-for {
+  font-weight: 600;
 }

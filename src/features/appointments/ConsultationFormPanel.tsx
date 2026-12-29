@@ -27,10 +27,11 @@ import {
   type ConsultationFormStatus,
 } from "../../data/consultationForms";
 import { centralTodayIso } from "../../data/menuRecords";
-import { runPrintable } from "../../data/openFile";
+import { printableDoneMessage, runPrintable } from "../../data/openFile";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import SignaturePad from "../signatures/SignaturePad";
 import { formatHealthDateTime } from "../../data/appointments";
+import "../../components/printDownload.css";
 import "./consultationForm.css";
 
 export interface ConsultationPanelProps {
@@ -62,7 +63,7 @@ export default function ConsultationFormPanel({
   onComplete,
   onClose,
 }: ConsultationPanelProps) {
-  const { api, session } = useData();
+  const { api, session, refresh } = useData();
   const rules = useOperatingRules(session);
   const [form, setForm] = useState<ConsultationForm | null>(null);
   const [fields, setFields] = useState<ConsultationFormFields>(() =>
@@ -72,6 +73,9 @@ export default function ConsultationFormPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [opening, setOpening] = useState(false);
+  const [opened, setOpened] = useState("");
+  const [openError, setOpenError] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -122,6 +126,9 @@ export default function ConsultationFormPanel({
           );
           setNotice("Signed. The filled packet is saved to the chart and the appointment is completed.");
         } else {
+          // Nothing else reloads the workspace here: refresh so the chart
+          // and the deadline timeline pick up a follow-up just recorded.
+          await refresh?.().catch(() => undefined);
           setNotice("Signed and saved to the appointment.");
         }
       } else {
@@ -134,19 +141,26 @@ export default function ConsultationFormPanel({
     }
   }
 
+  // X10: said beside the buttons, as on the appointment card; the form's own
+  // lines are at the top of a long form, out of view from here.
   async function open(mode: "download" | "print") {
-    setError("");
+    setOpening(true);
+    setOpened("");
+    setOpenError("");
     try {
       const visit: ConsultationForm =
         form && signed
           ? form
           : ({ ...(form ?? {}), ...fields, status: "draft" } as ConsultationForm);
-      await runPrintable(mode, async () => {
+      const made = await runPrintable(mode, async () => {
         const file = await buildPacketFile(appointment, visit);
         return { name: file.name, blob: file };
-      }, { toast: true });
+      });
+      if (made) setOpened(printableDoneMessage(mode, made.outcome));
     } catch (err) {
-      setError((err as Error).message);
+      setOpenError((err as Error).message);
+    } finally {
+      setOpening(false);
     }
   }
 
@@ -343,12 +357,14 @@ export default function ConsultationFormPanel({
                 Date it today
               </button>
             )}
-            <button className="button" type="button" onClick={() => void open("print")}>
+            <button className="button" type="button" disabled={opening} onClick={() => void open("print")}>
               <Printer size={16} aria-hidden="true" /> Print filled
             </button>
-            <button className="button" type="button" onClick={() => void open("download")}>
+            <button className="button" type="button" disabled={opening} onClick={() => void open("download")}>
               <Download size={16} aria-hidden="true" /> Download filled
             </button>
+            {opened && <span className="print-download-note" role="status">{opened}</span>}
+            {openError && <span className="print-download-note" role="alert">{openError}</span>}
             <button className="button" type="button" onClick={onClose}>
               Close
             </button>

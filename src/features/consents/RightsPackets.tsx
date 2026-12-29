@@ -71,7 +71,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
 
     if (!visible) return null;
 
-    async function run(action: () => Promise<unknown>) {
+    async function run(action: () => Promise<unknown>, { saves = true } = {}) {
         setBusy(true);
         setError('');
         try {
@@ -80,7 +80,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
             setStartingFor(null);
             setFile(undefined);
             await load();
-            void onChanged?.();
+            if (saves) void onChanged?.();
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not update the rights packet.');
         } finally {
@@ -156,7 +156,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         </>}
         {manage && !awaiting && <button className={`button ${status.kind === 'signed_current' ? '' : 'primary'}`} disabled={busy} onClick={() => { setStartingFor(person.id); setSignerName(latest?.signer?.printedName ?? ''); }}>{latest ? 'Start renewal' : 'Start a new Rights packet'}</button>}
         {printable && <PrintDownloadButtons what="packet" className="button ghost" load={async () => ({ name: 'Rights packet.pdf', blob: pdf() })} />}
-        {latest?.status === 'filed' && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getRightsPacketEvidence(latest.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
+        {latest?.status === 'filed' && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getRightsPacketEvidence(latest.id); downloadBlob(evidence.name, evidenceBlob(evidence)); }, { saves: false })}>Download filed signed evidence</button>}
       </div>
       {manage && startingFor === person.id && <form className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.createRightsPacket({ individualId: person.id, signerName })); }}>
         <h4>Start the annual Rights packet for {person.name}</h4>

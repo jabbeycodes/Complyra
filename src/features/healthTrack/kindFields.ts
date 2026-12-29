@@ -6,6 +6,7 @@ import {
   MEAL_PORTIONS,
   MEAL_TYPES,
   MENSES_FLOWS,
+  SEIZURE_ENTRY_TYPES,
   SKIN_BODY_LOCATIONS,
   SKIN_CHANGES,
   SKIN_OBSERVATIONS,
@@ -157,12 +158,39 @@ export const HEALTH_KIND_FIELDS: Record<HealthTrackKind, KindField[]> = {
     { key: "weightLb", label: "Weight (lb)" },
     { key: "heightIn", label: "Height (in)" },
   ],
-  seizure: [
+  weight: [
     { key: "timeOfDay", label: "Time", type: "time" },
-    { key: "seizureType", label: "Type / description" },
-    { key: "durationMinutes", label: "Duration (minutes)" },
-    { key: "triggers", label: "Possible triggers" },
-    { key: "postEventState", label: "After the event" },
+    { key: "weightLb", label: "Weight (lb)" },
+    { key: "method", label: "How weighed" },
+  ],
+  seizure: [
+    {
+      key: "entryType",
+      label: "Seizure or no activity",
+      type: "select",
+      options: SEIZURE_ENTRY_TYPES,
+    },
+    { key: "timeOfDay", label: "Time", type: "time" },
+    {
+      key: "seizureType",
+      label: "Type / description",
+      when: (d) => d.entryType !== "no activity",
+    },
+    {
+      key: "durationMinutes",
+      label: "Duration (minutes)",
+      when: (d) => d.entryType !== "no activity",
+    },
+    {
+      key: "triggers",
+      label: "Possible triggers",
+      when: (d) => d.entryType !== "no activity",
+    },
+    {
+      key: "postEventState",
+      label: "After the event",
+      when: (d) => d.entryType !== "no activity",
+    },
   ],
   menses: [
     { key: "endOn", label: "Ended on", type: "date" },
@@ -219,6 +247,7 @@ export const HEALTH_DATE_LABELS: Record<HealthTrackKind, string> = {
   intake: "Date",
   elimination: "Date",
   vitals: "Date taken",
+  weight: "Date weighed",
   seizure: "Date",
   menses: "Started on",
   skin: "Date checked",
