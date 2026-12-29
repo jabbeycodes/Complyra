@@ -354,3 +354,40 @@ test("if the entry cannot be taken back either, the save still rejects, says so,
   assert.equal(reloaded.audit.length, entries + 1, "only the new save's entry");
   assert.equal(reloaded.shifts.length, 1);
 });
+
+test("a pick-up or bid approval whose shift cannot be saved is refused, and the posting stays open", async () => {
+  const { session, site, dsp, hr, scheduling } = await signedInManager();
+  const manager = new LocalOpenShiftStore({
+    agencyId: session.agencyId, userId: session.userId, fullName: session.fullName,
+    canManageSchedule: true, readOnly: false, canPostAgencyWide: false,
+  });
+  const staff = new LocalOpenShiftStore({
+    agencyId: session.agencyId, userId: dsp.id, fullName: dsp.fullName,
+    canManageSchedule: false, readOnly: false, canPostAgencyWide: false,
+  });
+  const posting = { siteId: site.id, kind: "temporary", audience: "site", title: "Coverage", slots: 1, notes: "" } as const;
+  const direct = await manager.postOpenShift({ ...posting, startsAt: at(17, 13), endsAt: at(17, 21), pickupMode: "first_come" });
+  const byBid = await manager.postOpenShift({ ...posting, startsAt: at(19, 13), endsAt: at(19, 21), pickupMode: "approval" });
+  assert.equal(await staff.respond(byBid, "pick_up"), "requested");
+  const bid = (await manager.listResponses()).find((row) => row.openShiftId === byBid)!;
+  const entries = scheduling().length;
+
+  for (const [key, refusal] of [[HR_KEY, ShiftScheduleWriteError], [META_KEY, ShiftAuditWriteError]] as const) {
+    storage.refuse.add(key);
+    await assert.rejects(() => staff.respond(direct, "pick_up"), refusal, `pick-up, ${key} refused`);
+    await assert.rejects(() => manager.decideBid(bid.id, true), refusal, `approval, ${key} refused`);
+    storage.refuse.clear();
+    for (const id of [direct, byBid]) {
+      const row = (await manager.listOpenShifts()).find((shift) => shift.id === id)!;
+      assert.deepEqual([row.status, row.filledCount], ["open", 0], "still open to pick up");
+    }
+    assert.equal(scheduling().length, entries, "no Activity entry");
+    assert.deepEqual(await hr.listShifts(at(1, 0), at(28, 0)), [], "no shift");
+  }
+
+  // Storage back: the same two go through, one shift and one entry each.
+  assert.equal(await staff.respond(direct, "pick_up"), "picked_up");
+  assert.equal(await manager.decideBid(bid.id, true), "approved");
+  assert.equal(scheduling().length, entries + 2);
+  assert.equal((await hr.listShifts(at(1, 0), at(28, 0))).length, 2);
+});

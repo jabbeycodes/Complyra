@@ -28,7 +28,7 @@ import {
 } from "./openShifts";
 import { createHrStore, type HrStore } from "./hrStore";
 import { rememberClaimedShift } from "./localSchedule";
-import { saveWithLocalShiftAudit } from "./localShiftAudit";
+import { saveWithLocalShiftAudit, ShiftAuditWriteError, ShiftScheduleWriteError } from "./localShiftAudit";
 import { PastShiftError, ShiftOverlapError, TimeOffConflictError } from "./shiftSafeguards";
 import { DEFAULT_OVERTIME_LINES, overtimeLinesFrom, type OvertimeLines } from "./rules";
 import { LocalRulesStore } from "./rulesStore";
@@ -438,6 +438,8 @@ export class LocalOpenShiftStore implements OpenShiftStore {
     } catch (err) {
       // A double booking, approved time off or a shift already over refuses the pick-up, as the database does.
       if (err instanceof ShiftOverlapError || err instanceof TimeOffConflictError || err instanceof PastShiftError) throw err;
+      // X7 (d): the shift or its Activity entry could not be stored, so there is no shift to say was picked up.
+      if (err instanceof ShiftAuditWriteError || err instanceof ShiftScheduleWriteError) throw err;
       // The open-shift slot is already filled. The house can still assign the person by hand.
     }
   }
