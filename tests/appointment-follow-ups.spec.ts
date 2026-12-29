@@ -55,6 +55,14 @@ for (const { width, followUpOn, words, pill } of [
     await health.getByRole("radio", { name: "Yes" }).click();
     await health.getByLabel("Follow-up date").fill(followUpOn);
     await health.getByLabel("Follow-up details").fill(DETAILS);
+    // Both answers and every field sit inside the card, tall enough to tap.
+    const spill = await health.locator(".consult-followup").evaluate((form) => {
+      const edge = form.getBoundingClientRect().right;
+      return [...form.querySelectorAll("[role=radio], input:not([type=radio])")]
+        .map((el) => el.getBoundingClientRect())
+        .filter((box) => box.width > 1 && (box.right > edge || box.height < 48)).length;
+    });
+    expect(spill).toBe(0);
     await health.locator(".consult-followup").screenshot({ path: shot("form") });
     await noSidewaysScroll(page);
     await health.getByLabel("Provider name").fill(CONSULTANT);

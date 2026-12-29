@@ -75,12 +75,25 @@
   background: var(--color-sheet-soft);
   border: 1px solid var(--color-line);
 }
+/* minmax(0, …): the fields shrink to the card instead of being cut by it. */
+.consult-followup,
+.consult-signoff {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The checklist's phone rules indent and clip its own answer row; not here. */
 .consult-followup .answer-segment {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  width: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
 }
 .consult-followup .answer-option {
-  min-height: 44px;
+  flex: 0 0 auto;
+  min-height: var(--tap-min);
   min-width: 72px;
   padding: 0 16px;
   border-radius: var(--radius-pill);
