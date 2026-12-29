@@ -15,6 +15,8 @@ import {
   type AppointmentDraft,
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
+import { TimeField } from "../components/TimeField";
+import OrderForm, { useReturnFocus } from "./medicationOrders/OrderForm";
 import {
   followUpBookingChoices,
   type AppointmentFollowUp,
@@ -32,8 +34,11 @@ import {
 import {
   AppointmentActions,
   AppointmentStatusPill,
+  editButtonId,
   WhoWhen,
 } from "./appointments/appointmentUi";
+
+const NEW_APPOINTMENT_ID = "health-new-appointment";
 
 export default function HealthCard({
   individualName,
@@ -87,6 +92,12 @@ export default function HealthCard({
   // What New appointment opens with: blank, or a follow-up's booking.
   const [newDraft, setNewDraft] = useState<AppointmentDraft>(() => blankDraft(defaultVisitAddress));
   const [editingAllergies, setEditingAllergies] = useState(false);
+  // Save, Cancel and Escape all go back to the button that opened the form.
+  const returnFocus = useReturnFocus(false);
+  const closeForm = (openerId: string) => {
+    returnFocus(openerId, NEW_APPOINTMENT_ID);
+    setEditingId(null);
+  };
   const followUpRows = Array.isArray(followUps) ? followUps : [];
   /** "Follow-up for the Neurology clinic visit (November 1, 2026)". */
   const followUpLabel = (formId: string | null | undefined) => {
@@ -176,6 +187,7 @@ export default function HealthCard({
       <div className="chart-actions">
         {canManage && (
           <button
+            id={NEW_APPOINTMENT_ID}
             className="button primary"
             type="button"
             onClick={() => {
@@ -197,9 +209,9 @@ export default function HealthCard({
           initial={newDraft}
           followUpLabel={followUpLabel}
           overlapsFor={(draft) => overlapsFor(null, draft)}
-          onCancel={() => setEditingId(null)}
+          onCancel={() => closeForm(NEW_APPOINTMENT_ID)}
           onSave={async (draft) => {
-            if (await onCreate(draft)) setEditingId(null);
+            if (await onCreate(draft)) closeForm(NEW_APPOINTMENT_ID);
           }}
         />
       )}
@@ -229,9 +241,9 @@ export default function HealthCard({
                 initial={toDraft(row)}
                 followUpLabel={followUpLabel}
                 overlapsFor={(draft) => overlapsFor(row.id, draft)}
-                onCancel={() => setEditingId(null)}
+                onCancel={() => closeForm(editButtonId(row.id))}
                 onSave={async (draft) => {
-                  if (await onUpdate(row.id, draft)) setEditingId(null);
+                  if (await onUpdate(row.id, draft)) closeForm(editButtonId(row.id));
                 }}
               />
             ) : (
@@ -608,6 +620,8 @@ function AppointmentForm({
 }) {
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
+  // What it opened with, so Escape asks only when something was entered.
+  const [opened] = useState(() => JSON.stringify(draft));
   const zones = APPOINTMENT_TIMEZONES.includes(
     draft.timezone as (typeof APPOINTMENT_TIMEZONES)[number],
   )
@@ -615,10 +629,12 @@ function AppointmentForm({
     : ([draft.timezone, ...APPOINTMENT_TIMEZONES] as string[]);
 
   return (
-    <form
+    <OrderForm
+      busy={busy}
+      unsaved={JSON.stringify(draft) !== opened}
+      onClose={onCancel}
       className="renewal-upload appointment-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
+      onSubmit={async () => {
         setBusy(true);
         try {
           await onSave(draft);
@@ -651,19 +667,19 @@ function AppointmentForm({
       </label>
       <label>
         Start
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="Start time"
           value={draft.startTime}
-          onChange={(e) => setDraft({ ...draft, startTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, startTime: next }))}
           required
         />
       </label>
       <label>
         End
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="End time"
           value={draft.endTime}
-          onChange={(e) => setDraft({ ...draft, endTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, endTime: next }))}
           required
         />
       </label>
@@ -726,6 +742,6 @@ function AppointmentForm({
           Cancel
         </button>
       </div>
-    </form>
+    </OrderForm>
   );
 }

@@ -65,6 +65,9 @@ export function AppointmentStatusPill({ appointment }: { appointment: Appointmen
   );
 }
 
+/** The visit's Edit button, where focus goes back when its form closes. */
+export const editButtonId = (appointmentId: string) => `appointment-edit-${appointmentId}`;
+
 export function AppointmentActions({
   appointment,
   canManage,
@@ -194,7 +197,7 @@ export function AppointmentActions({
             </button>
           )}
           {canManage && !removed && onEdit && (
-            <button className="button" type="button" onClick={onEdit}>
+            <button id={editButtonId(appointment.id)} className="button" type="button" onClick={onEdit}>
               <Pencil size={16} /> Edit
             </button>
           )}
