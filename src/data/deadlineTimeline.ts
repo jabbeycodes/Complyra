@@ -20,7 +20,8 @@ export type TimelineItemKind =
   | "corrective-action"
   | "provider-recertification"
   | "rights-renewal"
-  | "physician-letter";
+  | "physician-letter"
+  | "appointment-follow-up";
 
 export type TimelineUrgency = "overdue" | "today" | "this-week" | "upcoming";
 
@@ -37,6 +38,7 @@ export const TIMELINE_KIND_META: Record<
   "provider-recertification": { label: "Provider recertification", icon: "🏛" },
   "rights-renewal": { label: "Rights renewal", icon: "📜" },
   "physician-letter": { label: "Physician order letter", icon: "✍" },
+  "appointment-follow-up": { label: "Appointment follow-up", icon: "🩺" },
 };
 
 export const TIMELINE_URGENCY_META: Record<
@@ -128,6 +130,21 @@ export interface TimelineFacts {
     siteName?: string;
     printedOn: string;
     followUpOn: string;
+  }>;
+  /**
+   * Follow-ups a provider asked for on a recorded visit (the signed
+   * consultation form) that are not booked yet. dueOn is the follow-up
+   * date on the form.
+   */
+  appointmentFollowUps?: Array<{
+    id: string;
+    individualId: string;
+    individualName: string;
+    siteName?: string;
+    consultant: string;
+    visitOn: string;
+    followUpOn: string;
+    details: string;
   }>;
   rightsRenewals?: Array<{
     id: string;
@@ -285,6 +302,24 @@ export function buildTimeline(facts: TimelineFacts): TimelineItem[] {
       siteName: letter.siteName,
       dueOn: letter.followUpOn,
       deepLink: `/plans/${letter.individualId}#annuals-heading`,
+    });
+  }
+
+  for (const followUp of facts.appointmentFollowUps ?? []) {
+    const daysRemaining = daysFrom(today, followUp.followUpOn);
+    items.push({
+      id: `appointment-follow-up:${followUp.id}`,
+      kind: "appointment-follow-up",
+      urgency: urgencyFor(daysRemaining),
+      daysRemaining,
+      title: `${followUp.individualName} — follow-up with ${followUp.consultant} ${daysRemaining < 0 ? "overdue" : "due"}`,
+      detail: followUp.details
+        ? `From the ${followUp.visitOn} visit: ${followUp.details}`
+        : `Follow-up from the ${followUp.visitOn} visit — not booked yet`,
+      personName: followUp.individualName,
+      siteName: followUp.siteName,
+      dueOn: followUp.followUpOn,
+      deepLink: `/plans/${followUp.individualId}#chart-appointments`,
     });
   }
 

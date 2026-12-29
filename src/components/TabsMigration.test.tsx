@@ -418,6 +418,7 @@ describe("Tabs migration (slice 7)", () => {
         individualName="Test Person"
         defaultVisitAddress="1 Main St"
         appointments={[]}
+        followUps={[]}
         profile={profile}
         canManage
         canComplete={false}

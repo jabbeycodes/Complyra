@@ -83,6 +83,7 @@ import {
   caseloadAppointmentsFromWorkspace,
   type AppointmentDraft,
 } from "../data/appointments";
+import type { AppointmentFollowUp } from "../data/consultationForms";
 import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap } from "../data/appointmentSafeguards";
 import { runPrintable, storedFile } from "../data/openFile";
 import { settleWithin } from "../data/settleWithin";
@@ -263,6 +264,32 @@ export default function IndividualChart({
       live = false;
     };
   }, [api, individualId, ordersEnabled, workspace]);
+  // Follow-ups recorded on this Individual's visits (Health · Overview).
+  // Reloads with the workspace, which refreshes when a visit is completed.
+  const healthEnabled = session !== null && canSeeAppointments(session.roleKey);
+  // Rows are null when the load failed, and count only for the Individual
+  // they were read for.
+  const [followUpLoad, setFollowUpLoad] = useState<{
+    individualId: string;
+    rows: AppointmentFollowUp[] | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!healthEnabled) return;
+    let live = true;
+    api
+      // Booked ones too: each booking on the Appointments tab names the
+      // follow-up it is for. The Follow-ups card lists the open ones.
+      .listAppointmentFollowUps(individualId, { includeBooked: true })
+      .then((rows) => {
+        if (live) setFollowUpLoad({ individualId, rows });
+      })
+      .catch(() => {
+        if (live) setFollowUpLoad({ individualId, rows: null });
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, individualId, healthEnabled, workspace]);
   const [medViews, setMedViews] = useState<MedInventoryView[] | null>(null);
   const [medMarks, setMedMarks] = useState<MedDoseMark[]>([]);
   const [prnLogs, setPrnLogs] = useState<PrnDoseLog[]>([]);
@@ -1056,6 +1083,11 @@ export default function IndividualChart({
             individualName={person.name}
             defaultVisitAddress={profile.address}
             appointments={stack.appointments}
+            followUps={
+              followUpLoad?.individualId === individualId
+                ? followUpLoad.rows ?? "failed"
+                : "loading"
+            }
             profile={profile}
             canManage={manageAppointments}
             canComplete={completeAppointments}
