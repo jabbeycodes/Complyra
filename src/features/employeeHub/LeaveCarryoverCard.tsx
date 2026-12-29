@@ -36,7 +36,8 @@ export function LeaveCarryoverCard({ store, staffList }: { store: HrStore; staff
 
   const load = useCallback(async () => {
     try {
-      const policies = (await store.listAccrualPolicies()).filter((p) => p.active);
+      // Inactive ones too: the last policy's limit still applies once it is off.
+      const policies = await store.listAccrualPolicies();
       const bases = (["calendar_year", "anniversary"] as const).filter((b) => policies.some((p) => p.carryoverBasis === b));
       const today = centralTodayIso();
       setViews(await Promise.all(bases.map((b) => store.previewLeaveCarryover(b, leaveCarryoverYear(b, today)))));
@@ -155,6 +156,11 @@ function CarryoverYear({
                 <div className="hub-item-main">
                   <span className="hub-item-title">{name(line)}</span>
                   <span className="hub-item-sub">{lineText(line)}</span>
+                  {line.policyActive === false && (
+                    <span className="hub-item-sub">
+                      Limit from the last policy{line.policyStartsOn ? ` (started ${formatAgencyDate(line.policyStartsOn)})` : ""}, now inactive.
+                    </span>
+                  )}
                   {!yearly && <span className="hub-item-sub">New leave year began {formatAgencyDate(line.startsOn)}</span>}
                   {line.balanceAfter < 0 && (
                     <span className="hub-item-sub">
