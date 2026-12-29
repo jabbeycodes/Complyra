@@ -732,7 +732,7 @@ export function buildEvergreenShowcase(input: ShowcaseInput): {
   push("house_card_entries", "insert", convert(standing(db.houseCardEntries), { dates: ["entry_date"] }));
   push("personal_spending_entries", "insert", convert(standing(db.personalSpendingEntries), { dates: ["entry_date"] }));
   push("ger_reports", "insert", convert(db.gerReports, { dates: ["event_date"], add: { status: "approved", resolution_status: "resolved", reviewed_by_user_id: sarah.id, reviewed_at: at(-1, "16:00"), closure_note: "Reviewed with the team. Supports are in place and no further action is needed." } }));
-  push("appointments", "upsert", convert(db.appointments, { drop: ["consultationFileId"] }).map((row) => (String(row.starts_on) < today && !row.completed_at
+  push("appointments", "upsert", convert(db.appointments, { drop: ["consultationFileId", "followUpForFormId"] }).map((row) => (String(row.starts_on) < today && !row.completed_at
     ? { ...row, completed_by: nurse.id, completed_by_name: nurse.name, completed_at: centralInstant(String(row.starts_on), "16:00"), visit_comments: "Visit completed. Continue the current plan." }
     : row)));
 

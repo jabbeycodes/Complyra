@@ -287,8 +287,10 @@ import {
 } from "./appointments";
 import { AppointmentOverlapError } from "./appointmentSafeguards";
 import {
+  appointmentFollowUps,
   consultationAuditDetail,
   validateConsultationForm,
+  type AppointmentFollowUp,
   type ConsultationForm,
   type SaveConsultationFormInput,
 } from "./consultationForms";
@@ -1017,6 +1019,19 @@ function throwIfAppointmentOverlap(error: { code?: string; message: string } | n
 /** Sent only for a confirmed overlap; the server writes its own time and person. */
 function overlapConfirmation(draft: AppointmentDraft) {
   return draft.overlapConfirmed ? { overlap_confirmed_at: new Date().toISOString() } : {};
+}
+
+/**
+ * X6: the consultation form this visit books the follow-up for. Sent only
+ * when the draft changes it (current: what the row holds now), so every
+ * other save leaves the column alone.
+ * The database checks the form is this Individual's
+ * (private.appointment_follow_up_link).
+ */
+function followUpLinkColumn(draft: AppointmentDraft, current: string | null = null) {
+  if (draft.followUpForFormId === undefined) return {};
+  if ((draft.followUpForFormId ?? null) === current) return {};
+  return { follow_up_for_form_id: draft.followUpForFormId ?? null };
 }
 
 /** A PostgREST "column not found" (a column whose migration is not applied yet). */
@@ -8925,6 +8940,8 @@ export class HostedApi implements ComplyraApi {
         reason: draft.reason ?? "",
         visit_address: draft.visitAddress ?? "",
         reminders: draft.reminders ?? [],
+        // X6: only when the edit set or cleared the follow-up link.
+        ...followUpLinkColumn(draft, existing.followUpForFormId ?? null),
         updated_by: session.userId,
         updated_by_name: session.fullName,
         ...overlapConfirmation(patch),
@@ -9125,6 +9142,44 @@ export class HostedApi implements ComplyraApi {
     return mapConsultationForm(data!);
   }
 
+  async listAppointmentFollowUps(
+    individualId?: string,
+    options: { includeBooked?: boolean } = {},
+  ): Promise<AppointmentFollowUp[]> {
+    const session = await this.requireSession();
+    if (!canSeeAppointments(session.roleKey)) return [];
+    // RLS: appointment_consultations_select / appointments follow chart
+    // read access, so only Individuals the user can read come back.
+    const formRows = await readAllRows((first, last) => {
+      let query = this.client
+        .from("appointment_consultations")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("follow_up_required", true)
+        .not("follow_up_date", "is", null);
+      if (individualId) query = query.eq("individual_id", individualId);
+      return query.order("id", { ascending: true }).range(first, last);
+    }, "Could not load follow-ups.");
+    const forms = formRows.map(mapConsultationForm);
+    if (forms.length === 0) return [];
+    // The Individuals' appointments: the visit each follow-up was recorded
+    // on, and the visit linked to it (follow_up_for_form_id) that books it.
+    // Every row is read: a list cut at 1,000 could miss the booking and show
+    // it as still open.
+    const individualIds = [...new Set(forms.map((form) => form.individualId))];
+    const appointmentRows = await readAllRows(
+      (first, last) => this.client
+        .from("appointments")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .in("individual_id", individualIds)
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load follow-ups.",
+    );
+    return appointmentFollowUps(forms, appointmentRows.map(mapAppointment), options);
+  }
+
   async recordConsultationPacketGenerated(appointmentId: string) {
     const session = await this.requireSession();
     if (!canSeeAppointments(session.roleKey)) {
@@ -9162,6 +9217,7 @@ export class HostedApi implements ComplyraApi {
       reason: draft.reason ?? "",
       visit_address: draft.visitAddress ?? "",
       reminders: draft.reminders ?? [],
+      ...followUpLinkColumn(draft),
       created_by: actor.userId,
       created_by_name: actor.fullName,
     };
