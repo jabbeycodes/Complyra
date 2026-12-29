@@ -329,6 +329,57 @@ describe("Appointments calendar: a clicked day applies (X9a)", () => {
   });
 });
 
+describe("The From–To range and a picked day stay separate", () => {
+  function dateFilter(container: Element, name: string) {
+    const input = container.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`);
+    assert.ok(input, `${name} filter is present`);
+    return input;
+  }
+
+  it("a cleared To date means no end date, not an empty list", async () => {
+    const farDay = addCalendarDays(centralTodayIso(), 45);
+    const { root, container } = await renderPage(async (api) => {
+      const session = await api.signIn({
+        agencyCode: "EVERGREEN-MO",
+        username: "sarah.mitchell",
+        password: "Evergreen!demo1",
+      });
+      const workspace = await api.loadWorkspace(session);
+      await api.createAppointment({
+        individualId: workspace.individuals[0].id,
+        startsOn: farDay,
+        startTime: "13:15",
+        endTime: "14:00",
+        timezone: "America/Chicago",
+        consultant: "Dr. Open Ended",
+        specialty: "",
+        reason: "",
+        visitAddress: "",
+      });
+    });
+    assert.ok(!container.textContent?.includes("Dr. Open Ended"), "outside the default range");
+    await type(dateFilter(container, "To date"), "");
+    assert.ok(container.textContent?.includes("Dr. Open Ended"), "no end date lists later visits");
+    const todayCell = dayCell(container, centralTodayIso());
+    assert.ok(!todayCell.classList.contains("muted"), "days in an open-ended range are not greyed");
+    await React.act(async () => root.unmount());
+  });
+
+  it("an empty picked day does not blame a From–To range that it ignores", async () => {
+    const { root, container } = await renderPage();
+    const today = centralTodayIso();
+    await type(dateFilter(container, "To date"), addCalendarDays(today, 60));
+    const empty = [...container.querySelectorAll<HTMLButtonElement>('[role="gridcell"]')].find(
+      (cell) => cell.getAttribute("aria-label")?.endsWith(", 0 appointments"),
+    );
+    assert.ok(empty, "the month has a day with no visits");
+    await click(empty);
+    assert.ok(container.textContent?.includes("No caseload appointments on this day."));
+    assert.ok(!container.textContent?.includes("No appointments match these filters."));
+    await React.act(async () => root.unmount());
+  });
+});
+
 describe("Appointment time fields accept a typed exact time (X9b)", () => {
   it("typing 2:45 PM or 14:45 sets the time; the spinner keys still step it; Save sends it", async () => {
     const { root, container, created } = await renderPage();
@@ -374,6 +425,25 @@ describe("Appointment time fields accept a typed exact time (X9b)", () => {
     assert.equal(created.length, 1, "the appointment was saved");
     assert.equal(created[0].startTime, "14:45");
     assert.equal(created[0].endTime, "15:30");
+    await React.act(async () => root.unmount());
+  });
+
+  it("leaving an unreadable time says so under the field, until it reads as a time", async () => {
+    const { root, container } = await renderPage();
+    await click(buttonNamed(container, /Add appointment/));
+    const form = container.querySelector(".appointment-form")!;
+    const start = labelledInput(form, "Start");
+    await type(start, "2:4");
+    assert.equal(form.querySelector(".field-error"), null, "no complaint in the middle of typing");
+    await blur(start);
+    const error = form.querySelector(".field-error");
+    assert.match(error?.textContent ?? "", /time like 2:45 PM/);
+    assert.ok(error?.querySelector("svg"), "the problem has an icon as well as words");
+    assert.equal(start.getAttribute("aria-invalid"), "true");
+    assert.equal(start.getAttribute("aria-describedby"), error?.id);
+    await type(start, "2:45 PM");
+    assert.equal(form.querySelector(".field-error"), null);
+    assert.equal(start.getAttribute("aria-invalid"), null);
     await React.act(async () => root.unmount());
   });
 

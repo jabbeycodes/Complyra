@@ -101,21 +101,16 @@ export default function AppointmentsPage({
     [caseload, individualQuery, status, siteId, programName, createdBy],
   );
   const filtered = useMemo(
-    () => anyDate.filter((row) => row.startsOn >= from && row.startsOn <= to),
+    // The shared filter reads a cleared From or To as no limit on that side.
+    () => filterCaseloadAppointments(anyDate, { from, to }),
     [anyDate, from, to],
   );
-  const filtersActive = hasActiveCaseloadFilters(
-    {
-      name: individualQuery,
-      from,
-      to,
-      status,
-      siteId,
-      programName,
-      createdBy,
-    },
-    range,
-  );
+  const otherFilters = { name: individualQuery, status, siteId, programName, createdBy };
+  const filtersActive = hasActiveCaseloadFilters({ ...otherFilters, from, to }, range);
+  // A picked day ignores From–To, so an empty one must not blame that range.
+  const listFiltersActive = selectedDay
+    ? hasActiveCaseloadFilters(otherFilters, range)
+    : filtersActive;
   const counts = useMemo(() => {
     const map = new Map<string, number>();
     for (const row of anyDate) {
@@ -391,7 +386,7 @@ export default function AppointmentsPage({
               return <div key={`empty-${index}`} className="appointments-cell empty" />;
             }
             const count = counts.get(cell.date) ?? 0;
-            const inWindow = cell.date >= from && cell.date <= to;
+            const inWindow = (!from || cell.date >= from) && (!to || cell.date <= to);
             const selected = cell.date === selectedDay;
             const isToday = cell.date === today;
             return (
@@ -477,7 +472,7 @@ export default function AppointmentsPage({
         )}
         {dayRows.length === 0 ? (
           <p>
-            {filtersActive
+            {listFiltersActive
               ? "No appointments match these filters."
               : selectedDay
                 ? "No caseload appointments on this day."

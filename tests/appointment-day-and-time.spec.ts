@@ -1,0 +1,96 @@
+import { test, expect, type Locator, type Page } from "./fixtures";
+
+/**
+ * X9: a day clicked on the Appointments calendar fills the open New
+ * appointment form, and Start/End take a typed time. The layout of the
+ * settled forms is held by chart-upload-forms-layout; this follows the
+ * behaviour in a real browser and measures the time field's error state.
+ */
+const ELLIS = "/#/plans/00000000-0000-4000-8000-000000000101";
+const shot = (page: Page, name: string) =>
+  page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/x9-${name}.png` });
+
+async function signIn(page: Page, mode: "mobile" | "desktop", path: string) {
+  await page.addInitScript((value) => localStorage.setItem("complyrer.viewMode", value), mode);
+  await page.goto(path);
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("cameron.price");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const house = page.getByRole("button", { name: /Cedar House/ }).first();
+  await page.locator("main h1, .topbar").or(page.getByText("Select your home")).first().waitFor({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  if (await page.getByText("Select your home").isVisible()) await house.click();
+  await page.goto(path);
+}
+
+/** The unreadable-time message sits under its field, inside the form, with nothing pushed off the page. */
+async function expectErrorFits(page: Page, form: Locator) {
+  const error = form.locator(".field-error");
+  await expect(error).toHaveText("Enter a time like 2:45 PM or 14:45.");
+  await expect(error.locator("svg")).toBeVisible();
+  // The box itself is marked too, against the host form's own border rule.
+  const border = (field: string) => form.getByLabel(field).evaluate((el) => getComputedStyle(el).borderTopColor);
+  await expect.poll(() => border("Start")).not.toBe(await border("End"));
+  const at = (await error.boundingBox())!;
+  const box = (await form.boundingBox())!;
+  const input = (await form.getByLabel("Start").boundingBox())!;
+  expect(at.y).toBeGreaterThanOrEqual(input.y + input.height - 0.5);
+  expect(at.x).toBeGreaterThanOrEqual(box.x - 0.5);
+  expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+}
+
+async function typeTimes(page: Page, form: Locator, name: string) {
+  const start = form.getByLabel("Start");
+  await start.fill("2:4");
+  await start.blur();
+  await start.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expectErrorFits(page, form);
+  await shot(page, `${name}-error`);
+  await start.fill("2:45 pm");
+  await start.blur();
+  await expect(start).toHaveValue("2:45 PM");
+  await expect(form.locator(".field-error")).toHaveCount(0);
+  await form.getByLabel("End").fill("1530");
+  await form.getByLabel("End").press("ArrowUp");
+  await expect(form.getByLabel("End")).toHaveValue("3:31 PM");
+  await form.getByRole("button", { name: "One minute earlier" }).last().click();
+  await expect(form.getByLabel("End")).toHaveValue("3:30 PM");
+  await start.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await shot(page, `${name}-times`);
+}
+
+for (const [width, mode] of [[320, "mobile"], [360, "mobile"], [390, "mobile"], [1280, "desktop"]] as const) {
+  test.describe(`${width}px`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test("a clicked day and typed times reach the saved visit", async ({ page }) => {
+      await signIn(page, mode, "/#/appointments");
+      await page.getByRole("button", { name: "Add appointment" }).click();
+      const form = page.locator("form.appointment-form");
+      await form.getByLabel("Consultant").fill("Dr. Example");
+
+      const day = page.getByRole("gridcell", { name: /^September 24, 2026,/ });
+      await day.click();
+      await expect(day).toHaveAttribute("aria-pressed", "true");
+      await shot(page, `${width}-calendar`);
+      await expect(form.getByLabel("Date")).toHaveValue("2026-09-24");
+      await expect(form.getByLabel("Consultant")).toHaveValue("Dr. Example");
+
+      await form.getByLabel("Individual").selectOption({ label: "Ellis Hart" });
+      await typeTimes(page, form, `${width}-page`);
+      await form.getByRole("button", { name: "Save appointment" }).click();
+      await expect(page.getByText(/^\s*Saved: Dr\. Example with Ellis Hart, .*2:45 PM–3:30 PM/)).toBeVisible();
+    });
+
+    test("the chart's appointment form takes the same typed times", async ({ page }) => {
+      await signIn(page, mode, ELLIS);
+      const health = page.locator("#chart-appointments");
+      await health.getByRole("tab", { name: "Appointments" }).click();
+      await expect(health.locator("#health-panel-overview")).toHaveCount(0);
+      await health.getByRole("button", { name: "New appointment", exact: true }).click();
+      await typeTimes(page, health.locator("form.appointment-form"), `${width}-chart`);
+    });
+  });
+}

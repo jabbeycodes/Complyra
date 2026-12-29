@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { formatClock } from "../data/appointments";
+import { FieldError } from "./FormField";
 import "./TimeField.css";
 
 const MINUTES_PER_DAY = 24 * 60;
@@ -57,8 +58,9 @@ function display(value: string) {
  * out is the same 24-hour "HH:MM" a native <input type="time"> uses, so
  * it drops into forms that held one. A native time field only offers
  * segment-by-segment spinbuttons; this keeps the spinbutton role and
- * keys and adds free typing. Text that is not a time marks the field
- * invalid (the form will not submit) and leaves the last good value.
+ * keys and adds free typing. Text that is not a time keeps the form from
+ * submitting and leaves the last good value; the field says so once it is
+ * left or a save is tried, not in the middle of typing.
  */
 export function TimeField({
   value,
@@ -80,6 +82,8 @@ export function TimeField({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(() => display(value));
+  const [left, setLeft] = useState(false);
+  const errorId = useId();
   const minutes = toMinutes(value);
 
   // Follow value changes from outside (a reset, a new record) without
@@ -92,6 +96,7 @@ export function TimeField({
   useLayoutEffect(() => {
     inputRef.current?.setCustomValidity(valid ? "" : TIME_FIELD_HINT);
   }, [valid]);
+  const showError = left && !valid;
 
   function commit(next: string) {
     setText(display(next));
@@ -124,13 +129,15 @@ export function TimeField({
         aria-valuemax={MINUTES_PER_DAY - 1}
         aria-valuenow={minutes ?? undefined}
         aria-valuetext={minutes === null ? undefined : formatClock(value.slice(0, 5))}
-        aria-invalid={valid ? undefined : true}
+        aria-invalid={showError || undefined}
+        aria-describedby={showError ? errorId : undefined}
         placeholder="e.g. 2:45 PM"
         required={required}
         value={text}
         onChange={(event) => {
           const nextText = event.target.value;
           setText(nextText);
+          if (parseTypedTime(nextText) !== null) setLeft(false);
           if (nextText.trim() === "") {
             if (value !== "") onChange("");
             return;
@@ -138,7 +145,9 @@ export function TimeField({
           const parsed = parseTypedTime(nextText);
           if (parsed !== null && parsed !== value) onChange(parsed);
         }}
+        onInvalid={() => setLeft(true)}
         onBlur={() => {
+          setLeft(true);
           const parsed = parseTypedTime(text);
           if (parsed !== null) setText(display(parsed));
         }}
@@ -179,6 +188,7 @@ export function TimeField({
       >
         <ChevronUp size={16} aria-hidden />
       </button>
+      {showError && <FieldError id={errorId}>{TIME_FIELD_HINT}</FieldError>}
     </span>
   );
 }
