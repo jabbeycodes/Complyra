@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createEvergreenSeed } from "./seed";
-import { signingGaps } from "./consultationForms";
+import { appointmentFollowUps, signingGaps } from "./consultationForms";
 import { todayIso } from "./chart";
 
 test("the demo has one signed packet and one draft, on real appointments", () => {
@@ -33,6 +33,16 @@ test("the demo has one signed packet and one draft, on real appointments", () =>
   for (const form of [signed, draft]) {
     assert.ok(form.updatedAt.slice(0, 10) <= today, "never saved in the future");
   }
+});
+
+test("the demo's signed follow-up is booked by a visit staff linked to it", () => {
+  const db = createEvergreenSeed();
+  const signed = (db.consultationForms ?? []).find((row) => row.status === "signed")!;
+  const booking = db.appointments.find((row) => row.followUpForFormId === signed.id);
+  assert.ok(booking, "a demo visit is linked to the signed form");
+  assert.equal(booking.individualId, signed.individualId);
+  assert.equal(booking.startsOn, signed.followUpDate, "booked for the date the provider gave");
+  assert.deepEqual(appointmentFollowUps(db.consultationForms ?? [], db.appointments), []);
 });
 
 test("Ellis's visits stay blank for the fill-from-scratch test", () => {
