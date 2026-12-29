@@ -970,16 +970,18 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           published: result.published,
           weekHasShifts: true,
           held: result.held,
+          failed: result.failures.length,
         }),
       );
-      if (result.failures.length) {
-        setError(
-          result.failures
-            .map((row) => `${shiftWhen(row.shift.startsAt, row.shift.endsAt)}: ${(row.error as Error)?.message || "could not publish"}`)
-            .join(" "),
-        );
-      }
-      await loadWeek(weekStart).catch(() => setError("Published. Could not reload this week's coverage."));
+      const failureList = result.failures
+        .map((row) => `${shiftWhen(row.shift.startsAt, row.shift.endsAt)}: ${(row.error as Error)?.message || "could not publish"}`)
+        .join(" ");
+      if (failureList) setError(failureList);
+      // A reload failure adds to the list of refused shifts; it never replaces it.
+      await loadWeek(weekStart).catch(() => {
+        const reload = result.published > 0 ? "Published. Could not reload this week's coverage." : "Could not reload this week's coverage.";
+        setError(failureList ? `${failureList} ${reload}` : reload);
+      });
       if (result.published > 0) {
         await refreshScheduleActivity(refresh);
       }

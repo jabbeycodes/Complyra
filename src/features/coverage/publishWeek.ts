@@ -90,14 +90,22 @@ export function publishWeekNotice(input: {
   published: number;
   weekHasShifts: boolean;
   held?: number;
+  /** Shifts the save refused; they are still drafts. */
+  failed?: number;
 }): string {
   const held = input.held ?? 0;
+  const failed = input.failed ?? 0;
   const heldLine = held > 0 ? ` ${held} stay${held === 1 ? "s" : ""} a draft.` : "";
+  // A refused save is never "already published": those shifts are still drafts.
+  const failedLine =
+    failed > 0
+      ? ` ${failed} ${failed === 1 ? "shift" : "shifts"} could not be published and ${failed === 1 ? "stays a draft" : "stay drafts"}; the reason is shown below.`
+      : "";
   if (input.published > 0) {
     const one = input.published === 1;
-    return `Published ${input.published} ${one ? "shift" : "shifts"} for this week. Staff can see ${one ? "it" : "them"} on their schedule now.${heldLine}`;
+    return `Published ${input.published} ${one ? "shift" : "shifts"} for this week. Staff can see ${one ? "it" : "them"} on their schedule now.${heldLine}${failedLine}`;
   }
-  if (held > 0) return `Nothing was published.${heldLine}`;
+  if (held > 0 || failed > 0) return `Nothing was published.${heldLine}${failedLine}`;
   return input.weekHasShifts
     ? "Nothing to publish: every shift on this week is already published."
     : "Nothing to publish yet: this week has no shifts. Add someone, fill the open hours, or use last week first.";

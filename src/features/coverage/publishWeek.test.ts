@@ -82,3 +82,21 @@ test("X7 (a): Publish week runs the publish gate's answer and never bypasses a h
   assert.equal(none.published, 1);
   assert.match(publishWeekNotice({ published: 0, weekHasShifts: true, held: 3 }), /Nothing was published\. 3 stay a draft/);
 });
+
+test("X7 review: a refused publish is never called an already-published week", () => {
+  assert.equal(
+    publishWeekNotice({ published: 0, weekHasShifts: true, failed: 2 }),
+    "Nothing was published. 2 shifts could not be published and stay drafts; the reason is shown below.",
+  );
+  assert.equal(
+    publishWeekNotice({ published: 0, weekHasShifts: true, held: 1, failed: 1 }),
+    "Nothing was published. 1 stays a draft. 1 shift could not be published and stays a draft; the reason is shown below.",
+  );
+  assert.equal(
+    publishWeekNotice({ published: 2, weekHasShifts: true, failed: 1 }),
+    "Published 2 shifts for this week. Staff can see them on their schedule now. 1 shift could not be published and stays a draft; the reason is shown below.",
+  );
+  for (const failed of [1, 3]) {
+    assert.doesNotMatch(publishWeekNotice({ published: 0, weekHasShifts: true, failed }), /already published|nothing to publish/i);
+  }
+});

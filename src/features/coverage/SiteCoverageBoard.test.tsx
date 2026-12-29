@@ -394,6 +394,63 @@ describe("SiteCoverageBoard (X7)", () => {
     }
   });
 
+  it("X7 review: when every publish is refused, the board never says the week is already published", async () => {
+    const { api, activity } = recordingApi();
+    const store = createHrStore({ agencyId: AGENCY, userId: MANAGER.userId });
+    // An open draft next Wednesday, 9:00-17:00 Central: always ahead of now, and clear of the readiness gate.
+    const day = new Date();
+    day.setUTCDate(day.getUTCDate() + 7 + ((3 - day.getUTCDay() + 7) % 7));
+    const iso = day.toISOString().slice(0, 10);
+    await store.createShift({
+      siteId: SITE,
+      staffId: null,
+      title: "Draft",
+      startsAt: `${iso}T15:00:00.000Z`,
+      endsAt: `${iso}T23:00:00.000Z`,
+      status: "scheduled",
+      notes: null,
+    });
+    const board = await mount(api);
+    const proto = Object.getPrototypeOf(store) as { updateShift: unknown; listShifts: unknown };
+    const update = proto.updateShift;
+    const list = proto.listShifts;
+    try {
+      for (let i = 0; i < 2 && !document.body.textContent?.includes("Not published yet"); i += 1) {
+        await click(buttonByText(document, "Next week"));
+      }
+      assert.ok(document.body.textContent?.includes("Not published yet"), "the draft is on the board");
+      // Every publish is refused, as a refused write would be.
+      proto.updateShift = async () => {
+        throw new Error("The schedule could not be stored.");
+      };
+
+      await click(buttonByText(document, "Publish week"));
+      await click(buttonByText(document, "Publish 1 shift and notify staff"));
+      const notice = document.querySelector(".coverage-notice")?.textContent ?? "";
+      assert.doesNotMatch(notice, /already published/i, "a refused publish is not an already-published week");
+      assert.match(notice, /Nothing was published\. 1 shift could not be published and stays a draft/);
+      assert.match(document.body.textContent ?? "", /The schedule could not be stored/, "the refusal is listed");
+      assert.equal((await allShifts())[0].status, "scheduled", "the draft is still a draft");
+      assert.equal(activity.filter((row) => row.action === "shift.published").length, 0, "nothing published, nothing logged");
+
+      // The same refusal, and then the week cannot be reloaded either.
+      await click(buttonByText(document, "Publish week"));
+      proto.listShifts = async () => {
+        throw new Error("The schedule could not be read.");
+      };
+      await click(buttonByText(document, "Publish 1 shift and notify staff"));
+      const text = document.body.textContent ?? "";
+      assert.match(text, /The schedule could not be stored/, "the reload failure never replaces the refusal");
+      assert.match(text, /Could not reload this week's coverage/);
+      assert.doesNotMatch(text, /Published\. Could not reload/, "nothing was published, so it does not say so");
+      assert.doesNotMatch(document.querySelector(".coverage-notice")?.textContent ?? "", /already published/i);
+    } finally {
+      proto.updateShift = update;
+      proto.listShifts = list;
+      await board.cleanup();
+    }
+  });
+
   it("(b) closes the save dialog cleanly once the shift saves, with no overlap warning against itself", async () => {
     const { api } = recordingApi();
     const board = await mount(api);

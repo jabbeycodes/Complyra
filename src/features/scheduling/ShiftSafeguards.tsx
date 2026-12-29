@@ -51,7 +51,7 @@ export function WeekPublishBanner({
         <h3>{heading}</h3>
         <p>{weekPublishLine(state)}</p>
         {state.level !== "complete" && state.level !== "empty" && (
-          <p className="sched-week-hint">Staff are notified the moment a shift is published to them.</p>
+          <p className="sched-week-hint">Staff see a shift on their schedule once it is published.</p>
         )}
       </div>
       {onPublish && (
