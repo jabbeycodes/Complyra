@@ -63,6 +63,19 @@ async function typeTimes(page: Page, form: Locator, widths: readonly number[], n
   await expect(form.getByLabel("End")).toHaveValue("3:30 PM");
 }
 
+/** Escape asks before dropping what was typed; the answer keeps the form or closes it. */
+async function escapeAsks(page: Page, form: Locator, answer: "Keep editing" | "Close without saving") {
+  await form.getByLabel("Consultant").press("Escape");
+  const ask = page.getByRole("alertdialog", { name: "Close without saving?" });
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: answer }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(form).toHaveCount(answer === "Keep editing" ? 1 : 0);
+}
+
+// Three widths in one sign-in: more than one default 30 s budget on a busy runner.
+test.slow();
+
 // One sign-in per form and layout; the widths are resized through.
 for (const [name, mode, widths] of [
   ["phone", "mobile", [390, 360, 320]],
@@ -90,8 +103,27 @@ for (const [name, mode, widths] of [
       }
 
       await typeTimes(page, form, widths, "page");
+      await escapeAsks(page, form, "Keep editing");
+      await expect(form.getByLabel("Start")).toHaveValue("2:45 PM");
       await form.getByRole("button", { name: "Save appointment" }).click();
       await expect(page.getByText(/^\s*Saved: Dr\. Example with Ellis Hart, .*2:45 PM–3:30 PM/)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Add appointment" })).toBeFocused();
+
+      // Looking at other days keeps an edit that is under way, on its own date.
+      const card = page.locator("article.appointment-card").filter({ hasText: "Dr. Example" });
+      await card.getByRole("button", { name: "Edit", exact: true }).click();
+      await form.getByLabel("Reason").fill("Typed, not saved");
+      const savedOn = await form.getByLabel("Date").inputValue();
+      for (const [i, width] of widths.entries()) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.getByRole("gridcell", { name: new RegExp(`^September ${10 + i}, 2026,`) }).click();
+        await expect(page.locator("#appointments-day-heading")).toContainText(`${10 + i}`);
+        await expect(form.getByLabel("Reason")).toHaveValue("Typed, not saved");
+        await expect(form.getByLabel("Date")).toHaveValue(savedOn);
+        await page.locator("#appointments-day-heading").evaluate((el) => el.scrollIntoView());
+        await shot(page, `${width}-edit-kept`);
+      }
+      await escapeAsks(page, form, "Close without saving");
     });
 
     test("the chart's appointment form takes the same typed times", async ({ page }) => {
@@ -101,6 +133,8 @@ for (const [name, mode, widths] of [
       await expect(health.locator("#health-panel-overview")).toHaveCount(0);
       await health.getByRole("button", { name: "New appointment", exact: true }).click();
       await typeTimes(page, health.locator("form.appointment-form"), widths, "chart");
+      await escapeAsks(page, health.locator("form.appointment-form"), "Close without saving");
+      await expect(health.getByRole("button", { name: "New appointment", exact: true })).toBeFocused();
     });
   });
 }

@@ -14,6 +14,7 @@ import {
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
 import { TimeField } from "../components/TimeField";
+import OrderForm, { useReturnFocus } from "./medicationOrders/OrderForm";
 import type { ConsultationForm } from "../data/consultationForms";
 import {
   ALLERGY_SEVERITIES,
@@ -27,8 +28,11 @@ import {
 import {
   AppointmentActions,
   AppointmentStatusPill,
+  editButtonId,
   WhoWhen,
 } from "./appointments/appointmentUi";
+
+const NEW_APPOINTMENT_ID = "health-new-appointment";
 
 export default function HealthCard({
   individualName,
@@ -74,6 +78,12 @@ export default function HealthCard({
   }, [startOnAppointments]);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [editingAllergies, setEditingAllergies] = useState(false);
+  // Save, Cancel and Escape all go back to the button that opened the form.
+  const returnFocus = useReturnFocus(false);
+  const closeForm = (openerId: string) => {
+    returnFocus(openerId, NEW_APPOINTMENT_ID);
+    setEditingId(null);
+  };
 
   return (
     <section className="chart-widget health-widget" aria-labelledby="health-heading">
@@ -127,6 +137,7 @@ export default function HealthCard({
       <div className="chart-actions">
         {canManage && (
           <button
+            id={NEW_APPOINTMENT_ID}
             className="button primary"
             type="button"
             onClick={() => setEditingId("new")}
@@ -140,9 +151,9 @@ export default function HealthCard({
           title="New appointment"
           initial={blankDraft(defaultVisitAddress)}
           overlapsFor={(draft) => overlapsFor(null, draft)}
-          onCancel={() => setEditingId(null)}
+          onCancel={() => closeForm(NEW_APPOINTMENT_ID)}
           onSave={async (draft) => {
-            if (await onCreate(draft)) setEditingId(null);
+            if (await onCreate(draft)) closeForm(NEW_APPOINTMENT_ID);
           }}
         />
       )}
@@ -168,9 +179,9 @@ export default function HealthCard({
                 title="Edit appointment"
                 initial={toDraft(row)}
                 overlapsFor={(draft) => overlapsFor(row.id, draft)}
-                onCancel={() => setEditingId(null)}
+                onCancel={() => closeForm(editButtonId(row.id))}
                 onSave={async (draft) => {
-                  if (await onUpdate(row.id, draft)) setEditingId(null);
+                  if (await onUpdate(row.id, draft)) closeForm(editButtonId(row.id));
                 }}
               />
             ) : (
@@ -418,6 +429,8 @@ function AppointmentForm({
 }) {
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
+  // What it opened with, so Escape asks only when something was entered.
+  const [opened] = useState(() => JSON.stringify(draft));
   const zones = APPOINTMENT_TIMEZONES.includes(
     draft.timezone as (typeof APPOINTMENT_TIMEZONES)[number],
   )
@@ -425,10 +438,12 @@ function AppointmentForm({
     : ([draft.timezone, ...APPOINTMENT_TIMEZONES] as string[]);
 
   return (
-    <form
+    <OrderForm
+      busy={busy}
+      unsaved={JSON.stringify(draft) !== opened}
+      onClose={onCancel}
       className="renewal-upload appointment-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
+      onSubmit={async () => {
         setBusy(true);
         try {
           await onSave(draft);
@@ -524,6 +539,6 @@ function AppointmentForm({
           Cancel
         </button>
       </div>
-    </form>
+    </OrderForm>
   );
 }

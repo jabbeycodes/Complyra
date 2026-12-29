@@ -39,10 +39,14 @@ import { centralTodayIso } from "../../data/menuRecords";
 import {
   AppointmentActions,
   AppointmentStatusPill,
+  editButtonId,
 } from "./appointmentUi";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { generateConsultationPacket } from "./generateConsultationPacket";
 import type { ConsultationForm } from "../../data/consultationForms";
 import "./appointments.css";
+
+const ADD_APPOINTMENT_ID = "appointments-add";
 
 export default function AppointmentsPage({
   onOpenPerson,
@@ -74,6 +78,16 @@ export default function AppointmentsPage({
   // T589: edit and remove right on the list, with a plain saved message.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  // Save, Cancel and Escape all go back to the button that opened the form.
+  const returnFocus = useReturnFocus(false);
+  const closeAdd = () => {
+    returnFocus(ADD_APPOINTMENT_ID);
+    setAddingAppointment(false);
+  };
+  const closeEdit = (id: string) => {
+    returnFocus(editButtonId(id), ADD_APPOINTMENT_ID);
+    setEditingId(null);
+  };
 
   const caseload = useMemo(
     () =>
@@ -124,6 +138,10 @@ export default function AppointmentsPage({
   const dayRows = selectedDay
     ? anyDate.filter((row) => row.startsOn === selectedDay)
     : [...filtered].sort((a, b) => a.startsOn.localeCompare(b.startsOn));
+  // A visit being edited stays on the page whatever day or filter is picked
+  // next: leaving the list would unmount its form and lose what was typed.
+  const editingRow = caseload.find((row) => row.id === editingId);
+  const listedRows = editingRow && !dayRows.includes(editingRow) ? [editingRow, ...dayRows] : dayRows;
   const cells = monthCells(month);
   const canComplete = canCompleteAppointments(session.roleKey);
   const canAdd = canManageAppointments(session.roleKey);
@@ -435,6 +453,7 @@ export default function AppointmentsPage({
         {canAdd && !addingAppointment && (
           <div className="chart-actions">
             <button
+              id={ADD_APPOINTMENT_ID}
               className="button primary"
               type="button"
               onClick={() => setAddingAppointment(true)}
@@ -450,7 +469,7 @@ export default function AppointmentsPage({
             pickedDay={selectedDay}
             dayPickCount={dayPickCount}
             overlapsFor={(individualId, draft) => overlapsFor(null, individualId, draft)}
-            onCancel={() => setAddingAppointment(false)}
+            onCancel={closeAdd}
             onSave={async (individualId, draft) => {
               const ok = await run(
                 () =>
@@ -461,7 +480,7 @@ export default function AppointmentsPage({
                   }),
                 savedLine(individualId, draft, "Saved"),
               );
-              if (ok) setAddingAppointment(false);
+              if (ok) closeAdd();
             }}
           />
         )}
@@ -470,7 +489,7 @@ export default function AppointmentsPage({
             <Check size={18} aria-hidden="true" /> {notice}
           </p>
         )}
-        {dayRows.length === 0 ? (
+        {dayRows.length === 0 && (
           <p>
             {listFiltersActive
               ? "No appointments match these filters."
@@ -478,10 +497,10 @@ export default function AppointmentsPage({
                 ? "No caseload appointments on this day."
                 : "No caseload appointments in this range."}
           </p>
-        ) : (
-          dayRows.map((row, index) => (
+        )}
+        {listedRows.map((row, index) => (
             <Fragment key={row.id}>
-            {!selectedDay && row.startsOn !== dayRows[index - 1]?.startsOn && (
+            {!selectedDay && row.startsOn !== listedRows[index - 1]?.startsOn && (
               <h3 className="appointments-agenda-date">{formatAppointmentDate(row.startsOn)}</h3>
             )}
             {editingId === row.id ? (
@@ -503,7 +522,7 @@ export default function AppointmentsPage({
                     reminders: row.reminders,
                   },
                 }}
-                onCancel={() => setEditingId(null)}
+                onCancel={() => closeEdit(row.id)}
                 onSave={async (_individualId, draft) => {
                   const ok = await run(
                     () =>
@@ -514,7 +533,7 @@ export default function AppointmentsPage({
                       }),
                     savedLine(row.individualId, draft, "Changes saved"),
                   );
-                  if (ok) setEditingId(null);
+                  if (ok) closeEdit(row.id);
                 }}
               />
             ) : (
@@ -555,8 +574,7 @@ export default function AppointmentsPage({
             />
             )}
             </Fragment>
-          ))
-        )}
+        ))}
       </section>
       </div>
     </div>
@@ -676,6 +694,8 @@ function AddAppointmentForm({
     if (pickedDay) setDraft((current) => ({ ...current, startsOn: pickedDay }));
   }
   const [busy, setBusy] = useState(false);
+  // What it opened with, so Escape asks only when something was entered.
+  const [opened] = useState(() => JSON.stringify([individualId, draft]));
   const zones = APPOINTMENT_TIMEZONES.includes(
     draft.timezone as (typeof APPOINTMENT_TIMEZONES)[number],
   )
@@ -683,10 +703,12 @@ function AddAppointmentForm({
     : ([draft.timezone, ...APPOINTMENT_TIMEZONES] as string[]);
 
   return (
-    <form
+    <OrderForm
+      busy={busy}
+      unsaved={JSON.stringify([individualId, draft]) !== opened}
+      onClose={onCancel}
       className="renewal-upload appointment-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
+      onSubmit={async () => {
         if (!individualId) return;
         setBusy(true);
         try {
@@ -799,6 +821,6 @@ function AddAppointmentForm({
           Cancel
         </button>
       </div>
-    </form>
+    </OrderForm>
   );
 }

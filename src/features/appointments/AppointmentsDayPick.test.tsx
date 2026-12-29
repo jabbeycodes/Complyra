@@ -463,3 +463,120 @@ describe("Appointment time fields accept a typed exact time (X9b)", () => {
     await React.act(async () => root.unmount());
   });
 });
+
+describe("An open appointment form keeps what was typed", () => {
+  async function addVisit(api: InstanceType<typeof LocalApi>, startsOn: string, consultant: string) {
+    const session = await api.signIn({
+      agencyCode: "EVERGREEN-MO",
+      username: "sarah.mitchell",
+      password: "Evergreen!demo1",
+    });
+    const workspace = await api.loadWorkspace(session);
+    await api.createAppointment({
+      individualId: workspace.individuals[0].id,
+      startsOn,
+      startTime: "13:15",
+      endTime: "14:00",
+      timezone: "America/Chicago",
+      consultant,
+      specialty: "",
+      reason: "",
+      visitAddress: "",
+    });
+  }
+
+  async function openEdit(container: Element, consultant: string) {
+    const card = [...container.querySelectorAll(".appointment-card")].find((el) =>
+      el.textContent?.includes(consultant),
+    );
+    assert.ok(card, `${consultant} is listed`);
+    await click(buttonNamed(card, "Edit"));
+    const form = container.querySelector(".appointment-form");
+    assert.ok(form, "the edit form opened");
+    return form;
+  }
+
+  async function escape(form: Element) {
+    await key(labelledInput(form, "Consultant"), "Escape");
+  }
+
+  /** The app shell's confirm host, so Escape's question can be answered. */
+  async function withConfirmHost() {
+    const { ConfirmDialogHost } = await import("../../components/ConfirmDialog");
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await React.act(async () => {
+      root.render(React.createElement(ConfirmDialogHost));
+      await settle();
+    });
+    return root;
+  }
+
+  it("clicking another calendar day keeps an edit that is under way, on its own date", async () => {
+    const today = centralTodayIso();
+    const { root, container } = await renderPage((api) => addVisit(api, today, "Dr. Being Edited"));
+    let form = await openEdit(container, "Dr. Being Edited");
+    await type(labelledInput(form, "Reason"), "typed but not saved");
+
+    const empty = [...container.querySelectorAll<HTMLButtonElement>('[role="gridcell"]')].find((cell) =>
+      cell.getAttribute("aria-label")?.endsWith(", 0 appointments"),
+    );
+    assert.ok(empty, "the month has a day with no visits");
+    await click(empty);
+
+    form = container.querySelector(".appointment-form")!;
+    assert.ok(form, "the edit form stays open");
+    assert.equal(labelledInput(form, "Reason").value, "typed but not saved");
+    assert.equal(labelledInput(form, "Date").value, today, "looking at another day does not move the visit");
+    assert.ok(
+      container.textContent?.includes("No caseload appointments on this day."),
+      "the picked day is still described as empty",
+    );
+
+    await click(buttonNamed(form, "Cancel"));
+    assert.ok(!container.textContent?.includes("Dr. Being Edited"), "once closed, only the picked day is listed");
+    await React.act(async () => root.unmount());
+  });
+
+  it("Escape closes an untouched New appointment form and goes back to its button", async () => {
+    const { root, container } = await renderPage();
+    await click(buttonNamed(container, /Add appointment/));
+    const form = container.querySelector(".appointment-form")!;
+    assert.ok(form.contains(document.activeElement), "opening puts the cursor in the form");
+    await escape(form);
+    assert.equal(container.querySelector(".appointment-form"), null);
+    assert.equal(document.activeElement, buttonNamed(container, /Add appointment/));
+    await React.act(async () => root.unmount());
+  });
+
+  it("Escape asks before dropping what was typed", async () => {
+    const host = await withConfirmHost();
+    const { root, container } = await renderPage();
+    await click(buttonNamed(container, /Add appointment/));
+    const form = container.querySelector(".appointment-form")!;
+    await type(labelledInput(form, "Start"), "2:45 PM");
+    await escape(form);
+    const ask = () => document.querySelector('[role="alertdialog"]');
+    assert.match(ask()?.textContent ?? "", /Close without saving\?/);
+    await click(buttonNamed(ask()!, "Keep editing"));
+    assert.equal(labelledInput(container.querySelector(".appointment-form")!, "Start").value, "2:45 PM");
+    await escape(form);
+    await click(buttonNamed(ask()!, "Close without saving"));
+    assert.equal(container.querySelector(".appointment-form"), null);
+    await React.act(async () => root.unmount());
+    await React.act(async () => host.unmount());
+  });
+
+  it("Escape or Cancel on an edit goes back to that visit's Edit button", async () => {
+    const { root, container } = await renderPage((api) => addVisit(api, centralTodayIso(), "Dr. Keyboard"));
+    for (const close of [escape, (form: Element) => click(buttonNamed(form, "Cancel"))]) {
+      const form = await openEdit(container, "Dr. Keyboard");
+      await close(form);
+      assert.equal(container.querySelector(".appointment-form"), null);
+      assert.equal(document.activeElement?.textContent?.trim(), "Edit");
+      assert.ok(document.activeElement?.closest(".appointment-card")?.textContent?.includes("Dr. Keyboard"));
+    }
+    await React.act(async () => root.unmount());
+  });
+});
