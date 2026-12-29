@@ -38,7 +38,7 @@ import { scheduledStartIso } from "./lateness";
 import { addDaysIso, centralTodayIso } from "./menuRecords";
 import { agencyDaysRange } from "./agencyTime";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
-import { recordLocalShiftAudit } from "./localShiftAudit";
+import { saveWithLocalShiftAudit } from "./localShiftAudit";
 import {
   ShiftOverlapError,
   findShiftOverlaps,
@@ -6652,23 +6652,40 @@ class LocalHrStore implements HrStore {
       if (clashes.length) throw new ShiftOverlapError(clashes);
     }
     const timeOffReason = timeOffReasonFor(input, null, input.timeOffReason, this.agencyTimeOff());
-    return this.mutate((b) => {
-      const shift: HrShift = {
-        ...input,
-        timeOffReason,
-        notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
-        correctionReason,
-        acknowledgedAt: null,
-        id: newId(),
-        agencyId: this.agencyId,
-        createdBy: input.createdBy ?? this.userId,
-      };
-      // X7 (d): the Activity entry is written first, in this same save; if
-      // it cannot be written this throws and the shift is not kept.
-      recordLocalShiftAudit({ op: "insert", after: shift, correctionReason }, this.userId);
-      b.shifts.push(shift);
-      return shift;
-    });
+    const bucket = this.load();
+    const shift: HrShift = {
+      ...input,
+      timeOffReason,
+      notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
+      correctionReason,
+      acknowledgedAt: null,
+      id: newId(),
+      agencyId: this.agencyId,
+      createdBy: input.createdBy ?? this.userId,
+    };
+    // X7 (d): the Activity entry, then the schedule in one storage write;
+    // either failure rejects and leaves both as they were (localShiftAudit.ts).
+    saveWithLocalShiftAudit({ op: "insert", after: shift, correctionReason }, this.userId, () =>
+      this.writeShiftBuckets({ [this.userId]: { ...bucket, shifts: [...bucket.shifts, shift] } }),
+    );
+    return shift;
+  }
+
+  /**
+   * X7 (d): the scheduling saves' storage write. Every changed bucket goes
+   * into ONE localStorage write, which throws when the browser refuses it,
+   * and the in-memory copy changes only after it succeeded, so a refused
+   * write leaves the old schedule everywhere. (save()/saveBucketFor() keep
+   * their keep-in-memory behaviour for every other caller.)
+   */
+  private writeShiftBuckets(next: Record<string, LocalBucket>): void {
+    if (this.storageAvailable()) {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      const root = (raw ? JSON.parse(raw) : {}) as LocalRoot;
+      root[this.agencyId] = { ...(root[this.agencyId] ?? {}), ...next };
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(root));
+    }
+    if (next[this.userId]) this.memory = next[this.userId];
   }
 
   async updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift> {
@@ -6698,16 +6715,18 @@ class LocalHrStore implements HrStore {
     updated.timeOffReason = timeOffReasonFor(updated, current, patch.timeOffReason, this.agencyTimeOff());
     // D72: a new time, house or person needs a fresh "Got it".
     if (moved) updated.acknowledgedAt = null;
-    // X7 (d): the Activity entry first, in this same save (mirrors the
-    // hr_shifts_audit trigger); if it throws, no copy below is changed.
-    recordLocalShiftAudit({ op: "update", before: current, after: updated, correctionReason }, this.userId);
     // The agency schedule can show rows created in another local user's
-    // bucket. Update the persisted copies and any in-memory pickup fallback.
+    // bucket. Update every persisted copy (in one write, after the Activity
+    // entry; mirrors the hr_shifts_audit trigger), then any in-memory
+    // pickup fallback.
+    const next: Record<string, LocalBucket> = {};
     for (const [owner, bucket] of Object.entries(buckets)) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
-      bucket.shifts = bucket.shifts.map((shift) => shift.id === id ? updated : shift);
-      this.saveBucketFor(owner, bucket);
+      next[owner] = { ...bucket, shifts: bucket.shifts.map((shift) => shift.id === id ? updated : shift) };
     }
+    saveWithLocalShiftAudit({ op: "update", before: current, after: updated, correctionReason }, this.userId, () =>
+      this.writeShiftBuckets(next),
+    );
     if (claimed) rememberClaimedShift(this.agencyId, updated);
     return updated;
   }
@@ -6715,11 +6734,13 @@ class LocalHrStore implements HrStore {
   async deleteShift(id: string): Promise<void> {
     const existing = this.agencyShifts().find((shift) => shift.id === id);
     if (existing && shiftHasEnded(existing.endsAt)) throw new PastShiftError();
-    if (existing) recordLocalShiftAudit({ op: "delete", before: existing }, this.userId);
+    const next: Record<string, LocalBucket> = {};
     for (const [owner, bucket] of Object.entries(this.loadAllBuckets())) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
-      bucket.shifts = bucket.shifts.filter((shift) => shift.id !== id);
-      this.saveBucketFor(owner, bucket);
+      next[owner] = { ...bucket, shifts: bucket.shifts.filter((shift) => shift.id !== id) };
+    }
+    if (existing) {
+      saveWithLocalShiftAudit({ op: "delete", before: existing }, this.userId, () => this.writeShiftBuckets(next));
     }
     forgetClaimedShift(this.agencyId, id);
   }

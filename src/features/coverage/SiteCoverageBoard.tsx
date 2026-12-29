@@ -694,7 +694,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       }
       setDraft(null);
       await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
-      // The entry was written with the save; show it in the Activity log.
+      // The entry was stored as part of the save; show it in the Activity log.
       await refreshScheduleActivity(refresh);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) learnTimeOff(draft.staffId, draftTimes);

@@ -6,11 +6,24 @@
  * transaction as the shift row, so a schedule change and its Activity entry
  * land together or not at all. No client call writes these rows.
  *
- * Local demo: there is no database trigger, so the local HR store and the
- * local open-shift store call recordLocalShiftAudit() inside the same
- * synchronous mutation, before they persist the change. The entry goes into
- * the local api's own audit log (the one the Activity log reads). If that
- * write throws, the store throws too and the shift change is not kept.
+ * Local demo: there is no database trigger, and the audit log and the
+ * schedule are two separate browser storage keys, so the two writes cannot
+ * be one transaction. The local HR and open-shift stores make them a
+ * recoverable pair instead, in this order:
+ *
+ *   1. recordLocalShiftAudit() appends the entry to the local api's audit
+ *      log (the one the Activity log reads) and stores it. If that fails,
+ *      nothing was changed: the save rejects with ShiftAuditWriteError.
+ *   2. The store writes the schedule in ONE storage write, and only then
+ *      changes its in-memory copy. If that write fails, the schedule in
+ *      storage and in memory is still the old one; the store calls
+ *      scheduleWriteFailed(), which takes the audit entry back out (a
+ *      smaller write than the one that just worked) and rejects with
+ *      ShiftScheduleWriteError.
+ *   3. If taking the entry back is itself refused, the entry is already gone
+ *      from memory, so the next successful save in this tab overwrites it;
+ *      the error says the Activity log may show it after a reload until
+ *      then. A save never reports success with a mismatched pair.
  *
  * shiftAuditEntries() is the trigger's decision table, line for line.
  */
@@ -177,9 +190,11 @@ export interface LocalShiftAuditLog {
   signedInTo(agencyId: string): boolean;
   /**
    * Appends the entries and persists them, or throws having kept none of
-   * them. Called before the caller keeps its shift change.
+   * them. Called before the caller keeps its shift change. Returns how to
+   * take them back out (removes them and persists again; throws if that
+   * write is refused).
    */
-  append(change: ShiftAuditChange, fallbackActorId: string): void;
+  append(change: ShiftAuditChange, fallbackActorId: string): () => void;
 }
 
 const logs: LocalShiftAuditLog[] = [];
@@ -209,20 +224,66 @@ export class ShiftAuditWriteError extends Error {
   }
 }
 
+export class ShiftScheduleWriteError extends Error {
+  /** The audit entry could not be taken back out of storage. */
+  readonly auditLeftBehind: boolean;
+  constructor(cause: unknown, auditLeftBehind: boolean) {
+    super(
+      auditLeftBehind
+        ? "Not saved: the schedule could not be stored in this browser, so the change was not made. Its Activity log entry could not be taken back yet: if this page is reloaded before the next save, the Activity log may still show it. Try again."
+        : "Not saved: the schedule could not be stored in this browser, so the change was not made and nothing was added to the Activity log. Try again.",
+    );
+    this.name = "ShiftScheduleWriteError";
+    this.auditLeftBehind = auditLeftBehind;
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+/** Takes nothing back: no local audit log took an entry. */
+const NOTHING_TO_UNDO = () => {};
+
 /**
- * Writes the change's entries into the local audit log that holds its
- * agency, preferring one with someone of that agency signed in (the actor,
- * like auth.uid() in the trigger). Throws ShiftAuditWriteError when the
- * write fails; the caller must then not keep its change. Without any local
+ * Step 1: writes the change's entries into the local audit log that holds
+ * its agency, preferring one with someone of that agency signed in (the
+ * actor, like auth.uid() in the trigger). Throws ShiftAuditWriteError when
+ * the write fails; the caller must then not keep its change. Returns how to
+ * take the entries back if the schedule write then fails. Without any local
  * audit log for the agency (a bare store in a unit test) nothing is written.
  */
-export function recordLocalShiftAudit(change: ShiftAuditChange, actorId: string): void {
+export function recordLocalShiftAudit(change: ShiftAuditChange, actorId: string): () => void {
   const agencyId = agencyOf(change);
   const log = logs.find((row) => row.signedInTo(agencyId)) ?? logs.find((row) => row.holdsAgency(agencyId));
-  if (!log) return;
+  if (!log) return NOTHING_TO_UNDO;
   try {
-    log.append(change, actorId);
+    return log.append(change, actorId);
   } catch (err) {
     throw err instanceof ShiftAuditWriteError ? err : new ShiftAuditWriteError(err);
+  }
+}
+
+/**
+ * Step 2 failed: the schedule write was refused after the audit entry was
+ * stored. Takes the entry back and returns the error the save rejects with.
+ */
+export function scheduleWriteFailed(undoAudit: () => void, cause: unknown): ShiftScheduleWriteError {
+  try {
+    undoAudit();
+    return new ShiftScheduleWriteError(cause, false);
+  } catch {
+    return new ShiftScheduleWriteError(cause, true);
+  }
+}
+
+/**
+ * Runs both steps for one scheduling save: the audit entry, then the
+ * schedule write (which must throw when storage refuses it, and must not
+ * change any in-memory copy until it has succeeded).
+ */
+export function saveWithLocalShiftAudit(change: ShiftAuditChange, actorId: string, writeSchedule: () => void): void {
+  const undoAudit = recordLocalShiftAudit(change, actorId);
+  try {
+    writeSchedule();
+  } catch (err) {
+    throw scheduleWriteFailed(undoAudit, err);
   }
 }

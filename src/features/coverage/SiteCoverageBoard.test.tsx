@@ -8,8 +8,8 @@ import type { SessionUser } from "../../data/types";
  * X7 regression (scheduling publish / save, seen in a live test of the
  * hosted app). The real SiteCoverageBoard renders over the real local HR
  * store; the api is a recording stand-in for the parts the board reads.
- * Activity entries are written by the local HR store itself, inside the
- * save (the local mirror of the hr_shifts_audit trigger); the test
+ * Activity entries are written by the local HR store itself, as part of
+ * the save (the local mirror of the hr_shifts_audit trigger); the test
  * registers the audit log they go into.
  */
 
@@ -112,10 +112,11 @@ describe("SiteCoverageBoard (X7)", () => {
   function useAuditLog(refuse = false) {
     const activity: Array<{ action: string; detail: string; shiftId: string | null }> = [];
     if (auditLog) shiftAudit.unregisterLocalShiftAuditLog(auditLog);
-    auditLog = {
+    const log: import("../../data/localShiftAudit").LocalShiftAuditLog = {
       holdsAgency: (agencyId) => agencyId === AGENCY,
       signedInTo: (agencyId) => agencyId === AGENCY,
       append(change) {
+        const start = activity.length;
         if (refuse) throw new Error("audit_events insert refused");
         for (const entry of shiftAudit.shiftAuditEntries(change, {
           siteName: (id) => (id === SITE ? "Test house" : null),
@@ -123,9 +124,16 @@ describe("SiteCoverageBoard (X7)", () => {
         })) {
           activity.push({ action: entry.action, detail: entry.detail, shiftId: entry.targetId });
         }
+        const count = activity.length;
+        const added = activity.slice(start);
+        // How the real log takes its entries back after a refused schedule write.
+        return () => {
+          if (activity.length === count) activity.splice(start, added.length);
+        };
       },
     };
-    shiftAudit.registerLocalShiftAuditLog(auditLog);
+    auditLog = log;
+    shiftAudit.registerLocalShiftAuditLog(log);
     return activity;
   }
 
@@ -490,6 +498,37 @@ describe("SiteCoverageBoard (X7)", () => {
       assert.ok(document.querySelector("form.coverage-draft"), "the dialog stays open so the save can be tried again");
       assert.doesNotMatch(document.body.textContent ?? "", /Saved and published/);
     } finally {
+      await board.cleanup();
+    }
+  });
+  it("(d) when the schedule itself cannot be stored, nothing is saved, the entry is taken back, and the dialog says so", async () => {
+    const { api, activity } = recordingApi();
+    const board = await mount(api);
+    const storage = dom.window.Storage.prototype;
+    const working = storage.setItem;
+    try {
+      const add = Array.from(document.querySelectorAll<HTMLButtonElement>("button.coverage-add"))[1];
+      await click(add);
+      await choose(document.querySelector<HTMLSelectElement>('select[aria-label="Who is working"]')!, "dsp-1");
+      await giveReasonIfAsked();
+      // The browser refuses the schedule's storage key (a full quota).
+      storage.setItem = function (this: Storage, key: string, value: string) {
+        if (key === "complyrer.hr.v1") throw new Error("QuotaExceededError");
+        return working.call(this, key, value);
+      };
+      const form = document.querySelector<HTMLFormElement>("form.coverage-draft")!;
+      await React.act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await settle();
+      storage.setItem = working;
+      assert.equal((await allShifts()).length, 0, "nothing was saved");
+      assert.equal(activity.length, 0, "the Activity entry was taken back");
+      assert.match(document.body.textContent ?? "", /Not saved: the schedule could not be stored in this browser/);
+      assert.ok(document.querySelector("form.coverage-draft"), "the dialog stays open so the save can be tried again");
+      assert.doesNotMatch(document.body.textContent ?? "", /Saved and published/);
+    } finally {
+      storage.setItem = working;
       await board.cleanup();
     }
   });

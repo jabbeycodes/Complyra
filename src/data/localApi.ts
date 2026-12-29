@@ -5001,9 +5001,10 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
 /**
  * X7 (d): the local mirror of the hr_shifts_audit / hr_open_shifts_audit
  * triggers. The local HR and open-shift stores call append() before they
- * keep a shift change; it adds the entries to this store's audit log and
- * persists them, or throws having kept none of them, and then the store
- * does not keep the change either. One handle per store.
+ * write a shift change; it adds the entries to this store's audit log and
+ * persists them, or throws having kept none of them. It returns how to take
+ * them back when the schedule write then fails (src/data/localShiftAudit.ts
+ * describes the order). One handle per store.
  */
 const shiftAuditLogs = new WeakMap<MemoryStore, LocalShiftAuditLog>();
 
@@ -5025,9 +5026,15 @@ function shiftAuditLogFor(store: MemoryStore): LocalShiftAuditLog {
         siteName: (siteId) => store.db.sites.find((site) => site.id === siteId)?.name ?? null,
         staffName: (staffId) => store.db.profiles.find((profile) => profile.id === staffId)?.fullName ?? null,
       });
-      if (!entries.length) return;
+      if (!entries.length) return () => {};
       const session = currentSession(store);
       const added: LocalDatabase["audit"] = [];
+      const takeOut = () => {
+        for (const row of added) {
+          const at = store.db.audit.indexOf(row);
+          if (at >= 0) store.db.audit.splice(at, 1);
+        }
+      };
       try {
         for (const entry of entries) {
           const row: LocalDatabase["audit"][number] = {
@@ -5047,12 +5054,15 @@ function shiftAuditLogFor(store: MemoryStore): LocalShiftAuditLog {
         }
         persistMetaNow(store);
       } catch (err) {
-        for (const row of added) {
-          const at = store.db.audit.indexOf(row);
-          if (at >= 0) store.db.audit.splice(at, 1);
-        }
+        takeOut();
         throw err;
       }
+      // Out of memory first, so even a refused write below leaves the next
+      // successful save to overwrite the stored entry.
+      return () => {
+        takeOut();
+        persistMetaNow(store);
+      };
     },
   };
   shiftAuditLogs.set(store, handle);
@@ -5065,7 +5075,8 @@ let messageClockMs = 0;
 export class LocalApi implements ComplyraApi {
   constructor(private store: MemoryStore = browserStore) {
     // X7 (d): the local HR and open-shift stores write their Activity
-    // entries into this store's audit log, inside the same save.
+    // entries into this store's audit log as part of each scheduling save
+    // (taken back if the schedule write is then refused).
     registerLocalShiftAuditLog(shiftAuditLogFor(store));
   }
 

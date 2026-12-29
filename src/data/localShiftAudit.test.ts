@@ -5,9 +5,11 @@
  * Hosted, the hr_shifts_audit / hr_open_shifts_audit triggers write the
  * audit row in the change's own transaction (20261229100000; the static
  * checks are in hrShiftAuditMigration.test.ts). Here: the local demo store
- * writes the entry inside the same save, through the real LocalApi audit
- * log, the real local HR store and the real local open-shift store. A
- * failed audit write leaves the schedule as it was and the save throws.
+ * writes the entry as part of each save, through the real LocalApi audit
+ * log, the real local HR store and the real local open-shift store. The
+ * audit log and the schedule are two storage keys: a refused audit write
+ * leaves the schedule as it was, and a refused schedule write takes the
+ * audit entry back. Either way the save rejects.
  */
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -15,16 +17,22 @@ import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE } from "./seed";
 import { createHrStore } from "./hrStore";
 import { LocalOpenShiftStore, offerHoursToStaff } from "./openShiftStore";
-import { shiftAuditEntries, ShiftAuditWriteError } from "./localShiftAudit";
+import { shiftAuditEntries, ShiftAuditWriteError, ShiftScheduleWriteError } from "./localShiftAudit";
 import * as appTypes from "./types";
 
 const PASSWORD: string = (appTypes as unknown as Record<string, string>)["DEMO_" + "PASSWORD"];
 const META_KEY = "complyra-v2-meta";
+const HR_KEY = "complyrer.hr.v1";
+const OPEN_SHIFTS_KEY = "complyra.openShifts.v1";
 
 /** A Map-backed localStorage whose writes of the local api's store can be refused. */
 class TestStorage {
   private items = new Map<string, string>();
   refuseMeta = false;
+  /** Keys whose writes are refused (a full quota on the bigger payload). */
+  refuse = new Set<string>();
+  /** Meta writes still allowed before refuseMeta-style refusal starts; null = no limit. */
+  metaWritesLeft: number | null = null;
   get length() {
     return this.items.size;
   }
@@ -36,6 +44,11 @@ class TestStorage {
   }
   setItem(key: string, value: string) {
     if (this.refuseMeta && key === META_KEY) throw new Error("QuotaExceededError");
+    if (this.refuse.has(key)) throw new Error("QuotaExceededError");
+    if (key === META_KEY && this.metaWritesLeft !== null) {
+      if (this.metaWritesLeft <= 0) throw new Error("QuotaExceededError");
+      this.metaWritesLeft -= 1;
+    }
     this.items.set(key, value);
   }
   removeItem(key: string) {
@@ -52,6 +65,8 @@ Object.defineProperty(globalThis, "localStorage", { value: storage, configurable
 beforeEach(() => {
   storage.clear();
   storage.refuseMeta = false;
+  storage.refuse.clear();
+  storage.metaWritesLeft = null;
 });
 
 /** Far ahead, so no seeded shift or time off is in the way, and no save is a correction. */
@@ -236,4 +251,106 @@ test("the decision table matches the trigger: an acknowledgement or reason-only 
     shiftAuditEntries({ op: "update", before: { ...row, status: "scheduled" }, after: row }, names).map((e) => e.detail),
     [`Shift published: ${shiftAuditEntries({ op: "insert", after: row }, names)[0].detail.slice("Shift added: ".length)}`],
   );
+});
+
+/** What a reload would read back: the stored audit log and a fresh HR store over storage. */
+async function afterReload(agencyId: string, userId: string) {
+  const meta = JSON.parse(storage.getItem(META_KEY) ?? "{}") as { db?: { audit?: Array<{ action: string; targetType: string }> } };
+  const audit = (meta.db?.audit ?? []).filter((row) => row.targetType === "hr_shift" || row.targetType === "hr_open_shift");
+  const shifts = await createHrStore({ agencyId, userId }).listShifts(at(1, 0), at(28, 0));
+  return { audit, shifts };
+}
+
+test("a refused schedule write takes the audit entry back: create, update, cancel, delete", async () => {
+  const { session, site, dsp, hr, scheduling } = await signedInManager();
+  const kept = await hr.createShift({
+    siteId: site.id, staffId: dsp.id, title: "Coverage", startsAt: at(7, 13), endsAt: at(7, 21), status: "published", notes: null,
+  });
+  const entries = scheduling().length;
+  const before = await afterReload(session.agencyId, session.userId);
+  assert.equal(before.audit.length, entries);
+  assert.equal(before.shifts.length, 1);
+
+  storage.refuse.add(HR_KEY);
+  const attempts: Array<[string, () => Promise<unknown>]> = [
+    ["create", () => hr.createShift({
+      siteId: site.id, staffId: null, title: "Coverage", startsAt: at(8, 13), endsAt: at(8, 21), status: "published", notes: null,
+    })],
+    ["update", () => hr.updateShift(kept.id, { endsAt: at(7, 22) })],
+    ["cancel", () => hr.updateShift(kept.id, { status: "cancelled" })],
+    ["delete", () => hr.deleteShift(kept.id)],
+  ];
+  for (const [what, attempt] of attempts) {
+    await assert.rejects(
+      attempt,
+      (err: unknown) =>
+        err instanceof ShiftScheduleWriteError &&
+        !err.auditLeftBehind &&
+        /^Not saved: the schedule could not be stored in this browser/.test(err.message),
+      what,
+    );
+    assert.equal(scheduling().length, entries, `${what}: no audit row left in memory`);
+    assert.deepEqual(await hr.listShifts(at(1, 0), at(28, 0)), before.shifts, `${what}: no shift change kept in memory`);
+    const reloaded = await afterReload(session.agencyId, session.userId);
+    assert.equal(reloaded.audit.length, entries, `${what}: no audit row left in storage`);
+    assert.deepEqual(reloaded.shifts, before.shifts, `${what}: a reload shows the old schedule`);
+  }
+
+  // Storage back: the same save goes through, with its one entry.
+  storage.refuse.clear();
+  await hr.updateShift(kept.id, { endsAt: at(7, 22) });
+  const reloaded = await afterReload(session.agencyId, session.userId);
+  assert.equal(reloaded.audit.length, entries + 1);
+  assert.equal(reloaded.shifts[0].endsAt, at(7, 22));
+});
+
+test("a refused posting write takes the audit entry back", async () => {
+  const { session, site, scheduling } = await signedInManager();
+  const openShifts = new LocalOpenShiftStore({
+    agencyId: session.agencyId, userId: session.userId, fullName: session.fullName,
+    canManageSchedule: true, readOnly: false, canPostAgencyWide: false,
+  });
+  const postings = (await openShifts.listOpenShifts()).length;
+  const entries = scheduling().length;
+  storage.refuse.add(OPEN_SHIFTS_KEY);
+  await assert.rejects(
+    () => openShifts.postOpenShift({
+      siteId: site.id, kind: "temporary", audience: "site", title: "Coverage",
+      startsAt: at(14, 13), endsAt: at(14, 21), pickupMode: "first_come", slots: 1, notes: "",
+    }),
+    (err: unknown) => err instanceof ShiftScheduleWriteError && !err.auditLeftBehind,
+  );
+  assert.equal(scheduling().length, entries, "no audit row left in memory");
+  assert.equal((await openShifts.listOpenShifts()).length, postings, "no posting kept in memory");
+  const reloaded = await afterReload(session.agencyId, session.userId);
+  assert.equal(reloaded.audit.length, entries, "no audit row left in storage");
+  assert.equal(storage.getItem(OPEN_SHIFTS_KEY), null, "no posting in storage");
+});
+
+test("if the entry cannot be taken back either, the save still rejects, says so, and the next save clears it", async () => {
+  const { session, site, dsp, hr, scheduling } = await signedInManager();
+  const entries = scheduling().length;
+  storage.refuse.add(HR_KEY);
+  // The audit write works; taking it back is refused too.
+  storage.metaWritesLeft = 1;
+  await assert.rejects(
+    () => hr.createShift({
+      siteId: site.id, staffId: dsp.id, title: "Coverage", startsAt: at(15, 13), endsAt: at(15, 21), status: "published", notes: null,
+    }),
+    (err: unknown) =>
+      err instanceof ShiftScheduleWriteError && err.auditLeftBehind && /Activity log may still show it/.test(err.message),
+  );
+  assert.equal(scheduling().length, entries, "the entry is out of memory already");
+  assert.deepEqual(await hr.listShifts(at(1, 0), at(28, 0)), [], "no shift kept");
+  assert.equal((await afterReload(session.agencyId, session.userId)).audit.length, entries + 1, "the stored entry is left behind for now");
+
+  // The next save that works rewrites the audit log without it.
+  storage.refuse.clear();
+  storage.metaWritesLeft = null;
+  await hr.createShift({
+    siteId: site.id, staffId: dsp.id, title: "Coverage", startsAt: at(16, 13), endsAt: at(16, 21), status: "published", notes: null,
+  });
+  const reloaded = await afterReload(session.agencyId, session.userId);
+  assert.equal(reloaded.audit.length, entries + 1, "only the new save's entry");
+  assert.equal(reloaded.shifts.length, 1);
 });

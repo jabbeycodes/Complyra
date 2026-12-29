@@ -13,7 +13,7 @@ import type { SessionUser } from "../../data/types";
  * manager is offered it and a DSP is not.
  *
  * (d) A scheduling change on the phone gets its Activity log entry from
- * the save itself: the local HR store writes it in the same mutation (the
+ * the save itself: the local HR store writes it as part of the save (the
  * local mirror of the hr_shifts_audit trigger). The test registers the
  * audit log it goes into.
  */
@@ -156,19 +156,27 @@ describe("MobileScheduling (X7 c, d)", () => {
   async function mount(session: SessionUser) {
     const activity: Array<{ action: string; detail: string }> = [];
     if (auditLog) shiftAudit.unregisterLocalShiftAuditLog(auditLog);
-    auditLog = {
+    const log: import("../../data/localShiftAudit").LocalShiftAuditLog = {
       holdsAgency: (agencyId) => agencyId === AGENCY,
       signedInTo: (agencyId) => agencyId === AGENCY,
       append(change) {
+        const start = activity.length;
         for (const entry of shiftAudit.shiftAuditEntries(change, {
           siteName: (id) => (id === SITE ? "Test house" : null),
           staffName: () => null,
         })) {
           activity.push({ action: entry.action, detail: entry.detail });
         }
+        const count = activity.length;
+        const added = activity.slice(start);
+        // How the real log takes its entries back after a refused schedule write.
+        return () => {
+          if (activity.length === count) activity.splice(start, added.length);
+        };
       },
     };
-    shiftAudit.registerLocalShiftAuditLog(auditLog);
+    auditLog = log;
+    shiftAudit.registerLocalShiftAuditLog(log);
     const api = {
       getShiftAccountability: async () => [],
       getStaffTrainingProfile: async () => null,

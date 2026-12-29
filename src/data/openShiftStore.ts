@@ -28,7 +28,7 @@ import {
 } from "./openShifts";
 import { createHrStore, type HrStore } from "./hrStore";
 import { rememberClaimedShift } from "./localSchedule";
-import { recordLocalShiftAudit } from "./localShiftAudit";
+import { saveWithLocalShiftAudit } from "./localShiftAudit";
 import { PastShiftError, ShiftOverlapError, TimeOffConflictError } from "./shiftSafeguards";
 import { DEFAULT_OVERTIME_LINES, overtimeLinesFrom, type OvertimeLines } from "./rules";
 import { LocalRulesStore } from "./rulesStore";
@@ -321,6 +321,20 @@ export class LocalOpenShiftStore implements OpenShiftStore {
     }
   }
 
+  /**
+   * X7 (d): save() for a posting. Throws when the browser refuses the write,
+   * and changes the in-memory copy only after it succeeded.
+   */
+  private saveOrThrow(bucket: LocalOpenShiftBucket): void {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      const root = raw ? (JSON.parse(raw) as Record<string, LocalOpenShiftBucket>) : {};
+      root[this.actor.agencyId] = bucket;
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(root));
+    }
+    localMemory.set(this.actor.agencyId, bucket);
+  }
+
   private canManage(shift: HrOpenShift): boolean {
     return shift.audience === "agency" ? this.actor.canPostAgencyWide : this.actor.canManageSchedule;
   }
@@ -374,10 +388,12 @@ export class LocalOpenShiftStore implements OpenShiftStore {
       postedByName: this.actor.fullName,
       createdAt: this.now().toISOString(),
     };
-    // X7 (d): mirrors the hr_open_shifts_audit trigger, in this same save.
-    recordLocalShiftAudit({ op: "post_open_shift", posting: shift }, this.actor.userId);
-    bucket.shifts.push(shift);
-    this.save(bucket);
+    // X7 (d): mirrors the hr_open_shifts_audit trigger: the Activity entry,
+    // then the posting in one storage write; either failure rejects and
+    // leaves both as they were (localShiftAudit.ts).
+    saveWithLocalShiftAudit({ op: "post_open_shift", posting: shift }, this.actor.userId, () =>
+      this.saveOrThrow({ ...bucket, shifts: [...bucket.shifts, shift] }),
+    );
     return shift.id;
   }
 
