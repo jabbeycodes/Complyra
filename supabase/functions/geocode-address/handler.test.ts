@@ -235,7 +235,7 @@ test("address parsing and response parsing", () => {
   assert.match(censusGeocodeUrl("1 A St, B, MO"), /address=1\+A\+St%2C\+B%2C\+MO/);
 });
 
-test("the app shows each refusal in this function's own words", async () => {
+test("the app shows a refused or limited lookup in this function's own words", async () => {
   // The app's real call and the real supabase-js client, answered by the real handler.
   const ask = (d: ReturnType<typeof deps>) =>
     HostedApi.prototype.geocodeHouseAddress.call(

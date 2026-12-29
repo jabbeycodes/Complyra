@@ -1,7 +1,7 @@
 /**
  * Time exception queue (2026-12-18, Paycor study builds #1 + #2).
  *
- * One place where a manager sees what is wrong with a period's time, how
+ * One place where a manager sees what is wrong with recent time, how
  * severe it is, why, who acknowledged it, and what remains before approval.
  * The workflow follows Paycor's Manage Exceptions (status / severity filters,
  * acknowledge-with-notes, history) — never its forms — and beats it where
@@ -286,8 +286,8 @@ export function TimeExceptionQueue({
   /** Seeds the first render (tests). */
   initialRows?: TimeException[];
   initialFilter?: TimeExceptionFilter;
-  /** "Fix on the timecard": open the Timecards tab on this person. */
-  onOpenTimecard?: (staffId: string) => void;
+  /** "Fix on the timecard": open the Timecards tab on this person, in the pay period of that day. */
+  onOpenTimecard?: (staffId: string, workDate: string) => void;
 }) {
   const today = centralTodayIso();
   const canDecide = hasHubTeamPermission(session, "hub.review_timecards");
@@ -615,7 +615,7 @@ export function TimeExceptionQueue({
                     <span className="hub-item-sub">Someone else must handle your own time.</span>
                   )}
                   {row.status === "pending" && !isReport && !own && canDecide && onOpenTimecard && (
-                    <button type="button" className="hub-btn" onClick={() => onOpenTimecard(row.staffId)}>
+                    <button type="button" className="hub-btn" onClick={() => onOpenTimecard(row.staffId, row.workDate)}>
                       Fix on the timecard
                     </button>
                   )}

@@ -29,6 +29,8 @@ import {
   type TimeException,
 } from "../../data/timeExceptions";
 import type { SessionUser } from "../../data/types";
+import { describePayPeriod } from "../../data/payrollIntegrity";
+import type { HrPayPeriod } from "../../data/hr";
 import { centralTodayIso } from "../../data/menuRecords";
 
 const MANAGER = "user-exc-manager";
@@ -354,6 +356,7 @@ describe("the counts and the queue they open look at the same days", () => {
   const periods = [
     { id: "now", startsOn: today, endsOn: day(-13), status: "open" },
     { id: "short", startsOn: day(4), endsOn: day(1), status: "open" },
+    { id: "older", startsOn: day(18), endsOn: day(5), status: "open" },
   ];
   const hub = () => {
     const store = createHrStore({ agencyId: "agency-exc-window", userId: MANAGER, roleKey: "house_manager" });
@@ -374,6 +377,19 @@ describe("the counts and the queue they open look at the same days", () => {
       await click(tab(view.container, "Exceptions"));
       assert.deepEqual(tiles(view.container), ["3", "0", "1"], "what the queue counts");
       assert.equal(view.container.querySelectorAll("li.hub-exc-row").length, 3, "and lists");
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it("Fix on the timecard opens the pay period the exception is in, not today's", async () => {
+    const view = await mount(<EmployeeHubShell session={managerSession} store={hub()} staffList={staffList} sites={[]} />);
+    try {
+      await click(tab(view.container, "Exceptions"));
+      await click(button(view.container, "Fix on the timecard"));
+      const pickers = [...view.container.querySelectorAll('[role="combobox"]')].map((p) => p.textContent ?? "");
+      assert.ok(pickers.some((t) => t.includes("Staff Member One")), "that person");
+      assert.ok(pickers.some((t) => t.includes(describePayPeriod(periods[2] as HrPayPeriod))), `that period: ${pickers.join(" | ")}`);
     } finally {
       await view.unmount();
     }

@@ -85,7 +85,9 @@ describe("hosted payroll close", () => {
   });
 
   test("a lock with nothing typed sends no reason, and the database's refusal reaches the person", async () => {
-    const why = "This pay period has unfinished items: Staff One: submitted, not approved.";
+    const why = "This pay period isn't ready to lock. Say why you are going ahead anyway, or fix these first: Staff One: submitted, not approved.";
+    assert.ok(CLOSE_SQL.includes("'% Say why you are going ahead anyway, or fix these first: %'"));
+    assert.ok(CLOSE_SQL.includes("'This pay period isn''t ready to lock.'"));
     const { sent, store } = hosted(refusal(why));
     await assert.rejects(store.lockPayPeriod("p1", { overrideReason: "   ", reviewedBlockers: ["one"] }), (e: Error) => e.message.includes(why));
     assert.ok(!("close_override_note" in sent[0].body));
@@ -126,6 +128,7 @@ describe("hosted leave carryover", () => {
       "The 2027 carryover has already been run. It can only be run once.",
       "Leave balances changed since you opened this list. Check the new list, then try again.",
     ]) {
+      assert.ok(CARRY_SQL.includes(why.replace("2027", "%")), "the migration's own sentence");
       await assert.rejects(hosted(refusal(why)).store.runLeaveCarryover("calendar_year", 2027, "old"), (e: Error) => e.message.includes(why));
     }
   });
