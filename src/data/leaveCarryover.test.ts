@@ -33,9 +33,8 @@ test("hours used past the cap before a late run show as a negative balance after
   assert.equal(line.balanceAfter, -30);
 });
 
-test("nothing for a negative balance, an inactive policy, or a policy that began after the boundary", () => {
+test("nothing for a negative balance or a policy that began after the boundary", () => {
   assert.deepEqual(lines([policy()], [entry("2026-06-01", -8)]), []);
-  assert.deepEqual(lines([policy({ active: false })], [entry("2026-06-01", 100)]), []);
   assert.deepEqual(lines([policy({ effectiveFrom: "2027-01-02" })], [entry("2026-06-01", 100)]), []);
 });
 
@@ -46,9 +45,27 @@ test("the policy in effect on the boundary governs, even if it has ended since",
   assert.deepEqual(late("2027-01-15"), [["2027-01-01", 40, 60]]);
   assert.deepEqual(late("2027-01-01"), [["2027-01-01", 40, 60]], "January 1 was its last day");
   assert.deepEqual(late("2026-12-31"), [], "ended before January 1");
-  assert.deepEqual(late("2027-01-15", { active: false }), [], "turned off by HR");
+  assert.deepEqual(late("2027-01-15", { active: false }), [["2027-01-01", 40, 60]], "turned off by HR as well");
   assert.deepEqual(late("2027-03-10", {}, "anniversary"), [["2027-03-10", 40, 60]]);
   assert.deepEqual(late("2027-03-09", {}, "anniversary"), []);
+});
+
+test("a policy HR turned off: the balance carries under the last policy's cap", () => {
+  const earned = [entry("2026-06-01", 100)];
+  const off = (over: Partial<HrAccrualPolicy>) => policy({ active: false, ...over });
+  const of = (...policies: HrAccrualPolicy[]) => lines(policies, earned).map((l) => [l.carried, l.forfeited, l.policyActive]);
+  assert.deepEqual(of(off({})), [[40, 60, false]]);
+  assert.deepEqual(lines([off({})], [entry("2026-06-01", 12)]).map((l) => [l.carried, l.forfeited]), [[12, 0]], "under the cap, all of it");
+  const older = off({ carryoverCapHours: 10, effectiveFrom: "2024-01-01" });
+  assert.deepEqual(of(older, off({})), [[40, 60, false]], "the later of two");
+  assert.equal(lines([older, off({})], earned)[0].policyStartsOn, "2025-01-01", "and the line says which");
+  assert.deepEqual(of(off({}), older), [[40, 60, false]], "in either order");
+  const sameDay = (createdAt: string, carryoverCapHours: number) => off({ createdAt, carryoverCapHours });
+  assert.deepEqual(of(sameDay("2026-02-01T00:00:00Z", 30), sameDay("2026-01-01T00:00:00Z", 20)), [[30, 70, false]], "same start: the one added last");
+  assert.deepEqual(of(off({}), policy({ carryoverCapHours: 0, effectiveFrom: "2027-01-10" })), [[40, 60, false]], "replaced in January, before the run");
+  assert.deepEqual(of(policy({ carryoverCapHours: 80 }), off({ effectiveFrom: "2026-12-01" })), [[80, 20, true]], "an active policy comes first");
+  assert.deepEqual(of(older, off({ effectiveTo: "2026-12-31" })), [], "the last one ended before January 1, and an older one does not step in");
+  assert.deepEqual(lines([off({ carryoverBasis: "anniversary" }), policy({ effectiveFrom: "2027-01-10" })], earned), [], "only on its own basis");
 });
 
 test("people whose access has ended are left out, on the day the list is read as of", () => {
@@ -117,6 +134,29 @@ test("demo store: preview, one run, then refused", async () => {
   const after = await hr.previewLeaveCarryover("calendar_year", YEAR);
   assert.equal(after.canRun, false);
   assert.equal(after.run?.people, 1);
+});
+
+test("demo store: turning the policy off keeps the balance under its cap, and turning it back on does not take more", async () => {
+  hub.storage.clear();
+  const hr = hub.as(HR);
+  const made = await hr.createAccrualPolicy({
+    leaveType: "pto",
+    tenureBands: [{ minYears: 0, maxYears: null, hoursPerPeriod: 4 }],
+    carryoverCapHours: 40,
+    carryoverBasis: "calendar_year",
+    effectiveFrom: `${YEAR - 1}-01-01`,
+    effectiveTo: null,
+  });
+  await hr.postLedgerEntry({ staffId: STAFF, leaveType: "pto", periodStart: `${YEAR - 1}-06-01`, accrued: 100 });
+  await hr.setAccrualPolicyActive(made.id, false);
+  const total = async () => (await hr.listLedgerEntries(STAFF)).reduce((n, e) => n + e.accrued - e.used + e.adjustment, 0);
+  assert.equal(await total(), 100);
+  const view = await hr.previewLeaveCarryover("calendar_year", YEAR);
+  assert.deepEqual(view.lines.map((l) => [l.staffId, l.carried, l.forfeited]), [[STAFF, 40, 60]]);
+  await hr.runLeaveCarryover("calendar_year", YEAR, view.fingerprint);
+  await hr.setAccrualPolicyActive(made.id, true);
+  await assert.rejects(() => hr.runLeaveCarryover("calendar_year", YEAR, view.fingerprint), /already been run/);
+  assert.equal(await total(), 40);
 });
 
 test("demo store: someone whose access has ended is not listed and keeps their balance", async () => {
