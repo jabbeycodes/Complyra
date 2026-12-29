@@ -45,10 +45,10 @@ const view = (over: Partial<LeaveCarryoverPreview> = {}): LeaveCarryoverPreview 
   ...over,
 });
 
-function show(preview: LeaveCarryoverPreview, run?: HrStore["runLeaveCarryover"]) {
+function show(preview: LeaveCarryoverPreview, run?: HrStore["runLeaveCarryover"], policyActive = true) {
   let current = preview;
   const store = {
-    listAccrualPolicies: async () => [{ active: true, leaveType: "pto", carryoverBasis: "calendar_year" }],
+    listAccrualPolicies: async () => [{ active: policyActive, leaveType: "pto", carryoverBasis: "calendar_year" }],
     previewLeaveCarryover: async () => current,
     runLeaveCarryover: run ?? (async () => {
       const done = { people: 2, carriedHours: 52.5, forfeitedHours: 60, ranAt: "2027-01-05T03:00:00Z", ranBy: "HR Person" };
@@ -85,6 +85,15 @@ test("the short anniversary button still names what it runs", async () => {
   const ui = show(view({ basis: "anniversary" }));
   const button = await ui.findByRole("button", { name: "Run carryover for work anniversaries" });
   assert.equal(button.textContent?.trim(), "Run carryover");
+  ui.unmount();
+});
+
+test("with the only policy turned off, HR still sees the list, and that the limit is the last policy's", async () => {
+  const [first, second] = view().lines;
+  const ui = show(view({ lines: [{ ...first, policyActive: false, policyStartsOn: "2026-01-01" }, { ...second, policyActive: true, policyStartsOn: "2026-01-01" }] }), undefined, false);
+  await ui.findByText(/100 hours. Keeps 40, loses 60./);
+  assert.equal(ui.getAllByText("Limit from the last policy (started Jan 1, 2026), now inactive.").length, 1, "only on the line it applies to");
+  assert.equal(ui.queryByText(/Add an accrual policy first/), null);
   ui.unmount();
 });
 

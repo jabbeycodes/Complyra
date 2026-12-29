@@ -57,6 +57,7 @@ test("open hours are offered from the board, listed in Open Shifts, and cancelle
   await page.locator(".right-now-segment", { hasText: "Open shifts today" }).click();
   await expect(page.getByRole("tab", { name: /^Open Shifts/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByText(/are not offered to staff until you post them/)).toBeVisible();
+  await page.getByRole("button", { name: "Post coverage" }).click();
   await expect(page.locator("#open-shift-site [data-slot=select-value]")).toHaveText("Choose a program site");
   await shot(page, "open-shifts-desktop");
 
