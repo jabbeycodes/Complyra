@@ -949,20 +949,17 @@ describe("coverage posting gates (wave 7T, simulation batch 157)", () => {
 
   it("HR posts coverage (founder decision 2026-12-02)", () => {
     const html = render(hrSession, "open-shifts");
-    assert.ok(html.includes("Post coverage"), "post-coverage form for HR");
-    assert.ok(html.includes("Post shift"), "post-shift button for HR");
+    assert.ok(html.includes('id="post-coverage"'), "post-coverage button for HR");
   });
 
   it("a program manager keeps site coverage posting", () => {
     const html = render(pmSession, "open-shifts");
-    assert.ok(html.includes("Post coverage"), "post-coverage form for PM");
-    assert.ok(html.includes("Post shift"), "post-shift button for PM");
+    assert.ok(html.includes('id="post-coverage"'), "post-coverage button for PM");
   });
 
   it("an administrator keeps coverage posting", () => {
     const html = render(adminSession, "open-shifts");
-    assert.ok(html.includes("Post coverage"), "post-coverage form for administrator");
-    assert.ok(html.includes("Post shift"), "post-shift button for administrator");
+    assert.ok(html.includes('id="post-coverage"'), "post-coverage button for administrator");
   });
 
   it("item 5: a house manager's scheduling-form scope covers only their own house", () => {
@@ -1486,6 +1483,11 @@ describe("phase-2 domain adapters", () => {
       swapClaimable({ ...base, targetStaffId: "user-alex" }, "user-alex"),
       true,
       "targeted at me",
+    );
+    assert.equal(
+      swapClaimable({ ...base, targetStaffId: "user-alex", acceptedAt: base.createdAt }, "user-alex"),
+      false,
+      "already accepted",
     );
     assert.equal(
       swapClaimable({ ...base, status: "approved" }, "user-alex"),

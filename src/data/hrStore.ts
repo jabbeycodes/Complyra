@@ -1650,6 +1650,7 @@ function mapShiftSwap(r: Record<string, unknown>): HrShiftSwap {
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
     postedBy: r.posted_by == null ? null : String(r.posted_by),
+    acceptedAt: r.accepted_at == null ? null : String(r.accepted_at),
   };
 }
 
@@ -4574,6 +4575,7 @@ export class SupabaseHrStore implements HrStore {
     if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
       throw new Error("This shift was offered to someone else.");
     }
+    if (swap.acceptedAt) throw new Error("You already accepted this swap.");
     const offered = await this.getShiftById(swap.offeredShiftId);
     const claimerShifts = await this.shiftsOverlappingWindow(
       claimerId,
@@ -6715,6 +6717,7 @@ class LocalHrStore implements HrStore {
     updated.timeOffReason = timeOffReasonFor(updated, current, patch.timeOffReason, this.agencyTimeOff());
     // D72: a new time, house or person needs a fresh "Got it".
     if (moved) updated.acknowledgedAt = null;
+    const rescheduled = updated.startsAt !== current.startsAt || updated.endsAt !== current.endsAt || updated.siteId !== current.siteId;
     // The agency schedule can show rows created in another local user's
     // bucket. Update every persisted copy (in one write, after the Activity
     // entry; mirrors the hr_shifts_audit trigger), then any in-memory
@@ -6722,7 +6725,14 @@ class LocalHrStore implements HrStore {
     const next: Record<string, LocalBucket> = {};
     for (const [owner, bucket] of Object.entries(buckets)) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
-      next[owner] = { ...bucket, shifts: bucket.shifts.map((shift) => shift.id === id ? updated : shift) };
+      next[owner] = {
+        ...bucket,
+        shifts: bucket.shifts.map((shift) => shift.id === id ? updated : shift),
+        // Likewise a yes to a swap covers the shift as it was (hr_shift_swap_unaccept).
+        // A copy, so a refused write leaves the yes in place too.
+        swaps: !rescheduled ? bucket.swaps : bucket.swaps?.map((swap) =>
+          swap.status === "pending" && [swap.offeredShiftId, swap.requestedShiftId].includes(id) ? { ...swap, acceptedAt: null } : swap),
+      };
     }
     saveWithLocalShiftAudit({ op: "update", before: current, after: updated, correctionReason }, this.userId, () =>
       this.writeShiftBuckets(next),
@@ -8882,9 +8892,13 @@ class LocalHrStore implements HrStore {
         if (offered.staffId !== requesterId || offered.status !== "published") {
           throw new Error("Only a published shift on this person's schedule can be swapped.");
         }
-        if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.status === "pending")) {
-          throw new Error("This shift is already offered for swap.");
-        }
+      }
+      // The database holds everyone to these two (hr_shift_swap_guard).
+      if (offered.status !== "published") {
+        throw new Error("Only a published shift that has not started can be swapped.");
+      }
+      if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.requesterId === requesterId && s.status === "pending")) {
+        throw new Error("This shift is already offered for swap.");
       }
       if (targetId !== null && targetId === requesterId) {
         throw new Error(onBehalf ? "Choose a different person to take the shift." : "You can't offer a shift swap to yourself.");
@@ -8929,6 +8943,7 @@ class LocalHrStore implements HrStore {
         createdAt: now,
         updatedAt: now,
         postedBy: this.userId,
+        acceptedAt: null,
       };
       b.swaps.push(swap);
       return swap;
@@ -8952,6 +8967,7 @@ class LocalHrStore implements HrStore {
       if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
         throw new Error("This shift was offered to someone else.");
       }
+      if (swap.acceptedAt) throw new Error("You already accepted this swap.");
       const offered = this.getShiftLocal(b, swap.offeredShiftId);
       let claimedShift: HrShift | null = null;
       if (counterOfferShiftId) {
@@ -8972,8 +8988,12 @@ class LocalHrStore implements HrStore {
         nowIso: nowIso(),
       });
       if (problems.length > 0) throw new Error(problems.join(" "));
+      if (offered.status !== "published" || offered.staffId !== swap.requesterId) {
+        throw new Error("This shift can no longer be swapped. It has started or is off the schedule.");
+      }
       swap.targetStaffId = claimerId;
-      if (counterOfferShiftId) swap.requestedShiftId = counterOfferShiftId;
+      swap.acceptedAt = nowIso();
+      if (counterOfferShiftId) swap.requestedShiftId ??= counterOfferShiftId;
       swap.updatedAt = nowIso();
       return swap;
     });

@@ -73,9 +73,10 @@ import {
  * (features/coverage/SiteCoverageBoard): shifts load through the HR
  * store, assignments write the assignee of record with updateShift,
  * "Cancel shift" cancels the shift row exactly as the desktop button does,
- * and there is no publish step because the desktop board writes rows
- * directly as published. Every change's Activity log entry is written
- * with the save itself (X7 d). The accountability line on every card is the
+ * and what it assigns is written as published, like the desktop board.
+ * Drafts are published, and swaps decided, in Team Schedule, which the
+ * "More scheduling" buttons open. Every change's Activity log entry is
+ * written with the save itself (X7 d). The accountability line on every card is the
  * Phase 2 engine's rollup (getShiftAccountability) printed in words —
  * the state never rides on color alone.
  *
@@ -90,6 +91,7 @@ export default function MobileScheduling({
   staff,
   siteId,
   onSiteChange,
+  onOpenHubTab,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -99,6 +101,8 @@ export default function MobileScheduling({
   /** T672: the shell holds the picked house, so its header can name it. */
   siteId: string | null;
   onSiteChange: (siteId: string) => void;
+  /** Open the Employee Hub on one tab, as the desktop Scheduling page does. */
+  onOpenHubTab?: (tab: string) => void;
 }) {
   const todayIso = centralTodayIso();
   const [weekOffset, setWeekOffset] = useWeekOffset("phoneSchedule");
@@ -432,6 +436,16 @@ export default function MobileScheduling({
         >
           Assign a shift
         </button>
+      )}
+      {canOffer && onOpenHubTab && (
+        <div className="msh-sched-more" role="group" aria-label="More scheduling">
+          <button type="button" className="msh-chip-button" onClick={() => onOpenHubTab("team-schedule")}>
+            Publish drafts and decide swaps
+          </button>
+          <button type="button" className="msh-chip-button" onClick={() => onOpenHubTab("open-shifts")}>
+            Open Shifts
+          </button>
+        </div>
       )}
 
       {error && (

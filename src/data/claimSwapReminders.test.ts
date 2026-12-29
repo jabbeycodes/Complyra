@@ -112,6 +112,42 @@ test("T651: a house manager posts for their own staff only, on that person's rec
   await assert.rejects(() => dsp.createShiftSwap({ offeredShiftId: theirs.id, onBehalfOfStaffId: "one" }), /houses you schedule/);
 });
 
+test("T768: the person asked accepts once, and the yes is recorded; only published shifts are offered", async () => {
+  const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const store = createHrStore({ agencyId: "agency-accept", userId: "one" });
+  const make = (day: number, status: "published" | "scheduled" = "published", staffId = "one") =>
+    store.createShift({ siteId: "maple", staffId, title: "Day", startsAt: future(day), endsAt: future(day + 0.3), status, notes: null });
+  const draft = await make(2, "scheduled");
+  await assert.rejects(() => store.createShiftSwap({ offeredShiftId: draft.id }), /Only a published shift/);
+
+  const asked = await store.createShiftSwap({ offeredShiftId: (await make(4)).id, targetStaffId: "two" });
+  assert.equal(asked.acceptedAt, null, "being asked is not a yes");
+  await assert.rejects(() => store.claimShiftSwap(asked.id, "three"), /offered to someone else/);
+  const yes = await store.claimShiftSwap(asked.id, "two");
+  assert.ok(yes.acceptedAt);
+  assert.equal(yes.status, "pending", "a manager still decides");
+  await assert.rejects(() => store.claimShiftSwap(asked.id, "two"), /already accepted/);
+
+  await store.updateShift(asked.offeredShiftId, { notes: "Bring keys" });
+  assert.ok((await store.listShiftSwaps())[0].acceptedAt, "a note keeps the yes");
+  await store.updateShift(asked.offeredShiftId, { startsAt: future(4.1), endsAt: future(4.4) });
+  assert.equal((await store.listShiftSwaps()).find((row) => row.id === asked.id)?.acceptedAt, null, "a moved shift needs a new yes");
+
+  // Two people trading the same hours: the one given up is no clash.
+  const mine = await make(12);
+  const theirs = await make(12, "published", "two");
+  const trade = await store.createShiftSwap({ offeredShiftId: mine.id, requestedShiftId: theirs.id, targetStaffId: "two" });
+  assert.ok((await store.claimShiftSwap(trade.id, "two")).acceptedAt);
+
+  const open = await store.createShiftSwap({ offeredShiftId: (await make(6)).id });
+  assert.ok((await store.claimShiftSwap(open.id, "three")).acceptedAt, "claiming is a yes too");
+
+  const gone = await make(8);
+  const late = await store.createShiftSwap({ offeredShiftId: gone.id, targetStaffId: "two" });
+  await store.updateShift(gone.id, { status: "cancelled" });
+  await assert.rejects(() => store.claimShiftSwap(late.id, "two"), /can no longer be swapped/);
+});
+
 test("T650: the store says why a posting is not open to someone", async () => {
   const base = { agencyId: "agency-eligibility", canPostAgencyWide: false };
   const hm = new LocalOpenShiftStore({ ...base, userId: "hm", fullName: "Manager", canManageSchedule: true });

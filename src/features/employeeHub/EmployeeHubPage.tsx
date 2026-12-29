@@ -85,6 +85,7 @@ import type { SessionUser } from "../../data/types";
 import type { HrStaffingPattern } from "../../data/hr";
 import { emitHrEvent } from "../notifications/useNotifications";
 import {
+  dedupeKeyFor,
   swapDecidedPayload,
   swapRequestedPayload,
   timeOffCancelledPayload,
@@ -320,6 +321,7 @@ import {
 } from "./TimeExceptionQueue";
 import {
   timeExceptionOverrideProblem,
+  recentExceptionRange,
   timeExceptionTileCounts,
   TIMECARD_OVERRIDE_NOTE_REQUIRED,
   type TimeException,
@@ -580,10 +582,10 @@ export function describeOvertimeRules(
  * until a manager decides it.)
  */
 export function swapClaimable(
-  swap: { status: string; requesterId: string; targetStaffId: string | null },
+  swap: { status: string; requesterId: string; targetStaffId: string | null; acceptedAt?: string | null },
   userId: string,
 ): boolean {
-  if (swap.status !== "pending") return false;
+  if (swap.status !== "pending" || swap.acceptedAt) return false;
   if (swap.requesterId === userId) return false;
   return swap.targetStaffId === null || swap.targetStaffId === userId;
 }
@@ -934,7 +936,7 @@ export function EmployeeHubShell({
   const [performanceFocusId, setPerformanceFocusId] = useState<string | null>(null);
   const [badges, setBadges] = useState<BadgeCounts>({ attendance: 0, timecards: 0, timeoff: 0, documents: 0, exceptions: 0 });
   /** "Fix on the timecard" from the exception queue: whose card to open. */
-  const [timecardFocusId, setTimecardFocusId] = useState<string | null>(null);
+  const [timecardFocus, setTimecardFocus] = useState<{ staffId: string; workDate: string } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((k) => k + 1);
 
@@ -987,11 +989,8 @@ export function EmployeeHubShell({
           }
         }
         if (can("timeclock.manage_exceptions") && store.listTimeExceptions) {
-          const today = centralTodayIso();
-          const from = new Date(`${today}T00:00:00Z`);
-          from.setUTCDate(from.getUTCDate() - 13);
           const rows = await store
-            .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+            .listTimeExceptions(recentExceptionRange(centralTodayIso()))
             .catch(() => [] as TimeException[]);
           counts.exceptions = timeExceptionTileCounts(rows).critical;
         }
@@ -1213,7 +1212,7 @@ export function EmployeeHubShell({
             staffList={staffList}
             sites={sites}
             onChanged={refresh}
-            focusStaffId={timecardFocusId}
+            focus={timecardFocus}
           />
         
         }</TabsPanel>
@@ -1225,8 +1224,8 @@ export function EmployeeHubShell({
             sites={sites}
             onOpenTimecard={
               canReviewTimecards
-                ? (staffId) => {
-                    setTimecardFocusId(staffId);
+                ? (staffId, workDate) => {
+                    setTimecardFocus({ staffId, workDate });
                     setTab("timecards");
                   }
                 : undefined
@@ -1684,7 +1683,22 @@ function SwapBoard({
       // and throws user-facing errors, shown inline below.
       const created = await store.createShiftSwap(input);
       // For someone else, the server tells that person and the target.
-      if (!forStaff) notifyManagers(created.id, shiftById.get(created.offeredShiftId));
+      if (!forStaff) {
+        const offered = shiftById.get(created.offeredShiftId);
+        notifyManagers(created.id, offered);
+        if (notifyClient && created.targetStaffId) {
+          void emitHrEvent(
+            notifyClient,
+            swapRequestedPayload({
+              agencyId: session.agencyId,
+              userId: created.targetStaffId,
+              swapId: created.id,
+              title: "You were asked to take a shift",
+              body: `${staffName(staffList, session.userId)} asked you to take ${describeShift(offered)}. Accept it on the swap board in My Schedule. It is not yours until a manager approves.`,
+            }),
+          );
+        }
+      }
       setNotice(
         forStaff
           ? `Posted for ${staffName(staffList, posterId)}. They still work the shift until the swap is approved in Team Schedule.`
@@ -1730,14 +1744,17 @@ function SwapBoard({
       if (notifyClient) {
         void emitHrEvent(
           notifyClient,
-          swapDecidedPayload({
-            agencyId: session.agencyId,
-            userId: swap.requesterId,
-            swapId: updated.id,
-            approved: true,
-            title: "Your shift swap was claimed",
-            body: `${staffName(staffList, session.userId)} claimed your swap offer (${describeShift(shiftById.get(updated.offeredShiftId))}).`,
-          }),
+          // Not an approval, and not under its key: that would swallow the real one.
+          {
+            ...swapRequestedPayload({
+              agencyId: session.agencyId,
+              userId: swap.requesterId,
+              swapId: updated.id,
+              title: "Your shift swap was accepted",
+              body: `${staffName(staffList, session.userId)} said yes to ${describeShift(shiftById.get(updated.offeredShiftId))}. You still work it until a manager approves.`,
+            }),
+            dedupeKey: dedupeKeyFor("hr.swap_requested", updated.id, "accepted", updated.acceptedAt ?? ""),
+          },
         );
       }
       load();
@@ -1862,7 +1879,8 @@ function SwapBoard({
       ) : (
         <ul className="hub-list">
           {openSwaps.map((s) => {
-            const blocker = readOnlyAuditor ? null : swapClaimBlocker({ swap: s, shifts, userId: session.userId });
+            const accepted = Boolean(s.acceptedAt) && s.targetStaffId === session.userId;
+            const blocker = readOnlyAuditor || accepted ? null : swapClaimBlocker({ swap: s, shifts, userId: session.userId });
             return (
             <li className="hub-list-item" key={s.id}>
               <div className="hub-item-main">
@@ -1879,12 +1897,15 @@ function SwapBoard({
                 {blocker && (
                   <span className="open-shift-why"><Info size={18} aria-hidden="true" /> {blocker}</span>
                 )}
+                {accepted && (
+                  <span className="open-shift-why"><Check size={18} aria-hidden="true" /> You accepted. It is not your shift until a manager approves the swap.</span>
+                )}
               </div>
               <div className="hub-row">
                 <span className={statusClass(s.status)}>{s.status}</span>
                 {!readOnlyAuditor && !blocker && swapClaimable(s, session.userId) && (
                   <button className="hub-btn primary" disabled={busy} onClick={() => claim(s)}>
-                    <Check size={16} /> Claim
+                    <Check size={16} /> {s.targetStaffId ? "Accept" : "Claim"}
                   </button>
                 )}
               </div>
@@ -4976,6 +4997,14 @@ function SwapApprovalList({
                 {s.status === "pending" && !s.targetStaffId && (
                   <span className="open-shift-why"><Info size={18} aria-hidden="true" /> Waiting for someone to claim it. You can approve after that.</span>
                 )}
+                {s.targetStaffId && (
+                  <span className="open-shift-why">
+                    {s.acceptedAt ? <Check size={18} aria-hidden="true" /> : <Info size={18} aria-hidden="true" />}{" "}
+                    {s.acceptedAt
+                      ? `${staffName(staffList, s.targetStaffId)} accepted.`
+                      : `No yes on record from ${staffName(staffList, s.targetStaffId)}. Check with them before you approve.`}
+                  </span>
+                )}
                 {decidingId === s.id ? (
                   <div className="hub-inline-form" style={{ marginTop: 8 }}>
                     <label>
@@ -5037,11 +5066,8 @@ function AttendanceTab({
   useEffect(() => {
     if (!canSeeExceptions || !store.listTimeExceptions) return;
     let cancelled = false;
-    const today = centralTodayIso();
-    const from = new Date(`${today}T00:00:00Z`);
-    from.setUTCDate(from.getUTCDate() - 13);
     store
-      .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+      .listTimeExceptions(recentExceptionRange(centralTodayIso()))
       .then((rows) => {
         if (!cancelled) setTileCounts(timeExceptionTileCounts(rows));
       })
@@ -5183,15 +5209,15 @@ function TimecardsTab({
   staffList,
   sites,
   onChanged,
-  focusStaffId = null,
+  focus = null,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   sites: HubSite[];
   onChanged: () => void;
-  /** The exception queue's "Fix on the timecard": open this person's card. */
-  focusStaffId?: string | null;
+  /** The exception queue's "Fix on the timecard": this person's card for the period holding that day. */
+  focus?: { staffId: string; workDate: string } | null;
 }) {
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
@@ -5235,7 +5261,7 @@ function TimecardsTab({
       .then((p) => {
         setPeriods(p);
         // T639: open on the current pay period, never a future one.
-        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, agencyToday()));
+        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, focus?.workDate ?? agencyToday()));
       })
       .catch(() => setPeriods([]));
   }, [store]);
@@ -5245,14 +5271,14 @@ function TimecardsTab({
   // existing selection that is still on the roster is left alone.
   useEffect(() => {
     if (!staffList.length) return;
-    if (focusStaffId && staffList.some((s) => s.userId === focusStaffId)) return;
+    if (focus && staffList.some((s) => s.userId === focus.staffId)) return;
     if (staffId && staffList.some((s) => s.userId === staffId)) return;
     setStaffId(defaultTimecardStaffId(session, staffList));
   }, [staffList]);
   // "Fix on the timecard" from the exception queue.
   useEffect(() => {
-    if (focusStaffId) setStaffId(focusStaffId);
-  }, [focusStaffId]);
+    if (focus) setStaffId(focus.staffId);
+  }, [focus]);
 
   const period = periods.find((p) => p.id === periodId);
 
