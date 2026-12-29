@@ -34,7 +34,7 @@ const workedDay = (staffId: string) => [
   punch(`${staffId}-out2`, staffId, "out", "2026-09-11T15:00:00-05:00"),
 ];
 
-async function openHub(page: Page, width: number, section: string) {
+async function openHub(page: Page, width: number, section: string, periods: object[] = PERIODS) {
   await page.setViewportSize({ width, height: 740 });
   await page.addInitScript(({ agency, sarah, alex, cedar, periods, punches }) => {
     if (localStorage.getItem("complyrer.hr.v1")) return;
@@ -49,7 +49,7 @@ async function openHub(page: Page, width: number, section: string) {
       staffingSeeded: true, demoHubSeeded: true, demoAccountabilitySeeded: true, demoReadinessSeeded: true,
       demoBinderSeeded: true, demoPerformanceSeeded: true,
     } } }));
-  }, { agency: AGENCY, sarah: SARAH, alex: ALEX, cedar: CEDAR, periods: PERIODS, punches: [...workedDay(ALEX), ...workedDay(SARAH)] });
+  }, { agency: AGENCY, sarah: SARAH, alex: ALEX, cedar: CEDAR, periods, punches: [...workedDay(ALEX), ...workedDay(SARAH)] });
   await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("sarah.mitchell");
@@ -163,5 +163,45 @@ for (const width of [320, 360, 390]) {
       .toContainText("Edited Sep 11, 2026 · 9:15 AM by Sarah Mitchell");
     expect(await lastControlIsClear(page, "My timecard"), "the last control is clear of the bottom bar").toBe(true);
     await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/phone-my-timecard-${width}.png`, fullPage: true });
+  });
+
+  test(`Payroll warns about days no pay period covers, and a period for them clears it, at ${width}px`, async ({ page }) => {
+    // Aug 27 – Sep 9 is missing: the longest text the warning carries here.
+    await openHub(page, width, "Payroll", PERIODS.filter((p) => p.id !== "pp-locked"));
+    const payroll = page.getByRole("region", { name: "Payroll", exact: true });
+    const gap = payroll.getByTestId("payroll-gap");
+    await expect(gap).toHaveCount(1);
+    await expect(gap).toHaveText(
+      "No pay period covers Aug 27 – Sep 9, 2026. Hours worked then are not on a timecard. If anyone worked, create a period for those days.",
+    );
+    const row = payroll.locator(".payroll-period").filter({ has: page.getByTestId("payroll-gap") });
+    await expect(row).toContainText("Sep 10, 2026");
+
+    const seen = await gap.evaluate((el) => {
+      const card = el.closest("li")!.getBoundingClientRect(), box = el.getBoundingClientRect();
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      const text = words.getBoundingClientRect();
+      return {
+        inCard: box.left >= card.left && box.right <= card.right && box.bottom <= card.bottom,
+        whole: text.left >= box.left && text.right <= box.right && text.bottom <= box.bottom,
+        apart: [...el.parentElement!.children].every((o) => {
+          const b = o.getBoundingClientRect();
+          return o === el || b.bottom <= box.top + 1 || box.bottom <= b.top + 1;
+        }),
+        page: document.documentElement.scrollWidth,
+      };
+    });
+    expect(seen).toMatchObject({ inCard: true, whole: true, apart: true });
+    expect(seen.page, "sideways scroll").toBeLessThanOrEqual(width);
+    await gap.evaluate((el) => el.closest("li")!.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/phone-payroll-gap-${width}.png` });
+
+    // A gap never blocks: the missing period is created, and the warning goes.
+    await payroll.getByLabel("Starts on").fill("2026-08-27");
+    await payroll.getByLabel("Ends on").fill("2026-09-09");
+    await payroll.getByRole("button", { name: "Create period" }).click();
+    await expect(payroll.locator(".payroll-period")).toHaveCount(3);
+    await expect(gap).toHaveCount(0);
   });
 }

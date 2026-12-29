@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(24);
+select plan(23);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- Two agencies. Carla runs pay settings in A; Dee is a DSP in A; Omar is an
@@ -61,17 +61,12 @@ select ok(not has_function_privilege('authenticated', 'public.username_taken(uui
 select ok(has_function_privilege('service_role', 'public.flag_late_checklists()', 'execute'), 'the checklist job still runs');
 select ok(has_function_privilege('service_role', 'public.sweep_delegation_ack_overdue()', 'execute'), 'the delegation job still runs');
 
--- 5. Year-end carryover.
-set local role authenticated;
-select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000002"}',true);
-select throws_ok($$select * from apply_accrual_carryover('a7100000-0000-0000-0000-000000000001', '2026-01-02')$$, '42501', null, 'a DSP cannot run carryover');
-select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000003"}',true);
-select throws_ok($$select * from apply_accrual_carryover('a7100000-0000-0000-0000-000000000001', '2026-01-02')$$, '42501', null, 'another agency''s administrator cannot run carryover here');
-select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000001"}',true);
-select throws_ok($$select * from apply_accrual_carryover('a7100000-0000-0000-0000-000000000001', '2099-01-02')$$, 'P0001', null, 'nobody forfeits leave ahead of the year it ends');
-select results_eq($$select carried, forfeited from apply_accrual_carryover('a7100000-0000-0000-0000-000000000001', '2026-01-02')$$, $$values (40::numeric, 60::numeric)$$, 'pay-settings holders can run carryover');
-reset role;
-select is((select count(*)::int from hr_accrual_ledger where agency_id='a7100000-0000-0000-0000-000000000001' and note like 'carryover%'), 1, 'only the allowed run wrote a row');
+-- 5. Year-end carryover. Signed-in callers go through run_leave_carryover()
+--    (leave_carryover_run.sql); the function that posts is the service role's.
+select ok(not has_function_privilege('authenticated', 'public.apply_accrual_carryover(uuid,date)', 'execute'), 'members cannot post carryover directly');
+select ok(has_function_privilege('service_role', 'public.apply_accrual_carryover(uuid,date)', 'execute'), 'the service role still can');
+select results_eq($$select carried, forfeited from apply_accrual_carryover('a7100000-0000-0000-0000-000000000001', '2026-01-02')$$, $$values (40::numeric, 60::numeric)$$, 'and it applies the cap');
+select is((select count(*)::int from hr_accrual_ledger where agency_id='a7100000-0000-0000-0000-000000000001' and note like 'carryover%'), 1, 'one row per person');
 
 -- 6. The delegation sweep button reaches the caller's own agency only.
 set local role authenticated;

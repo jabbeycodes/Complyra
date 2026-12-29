@@ -60,6 +60,15 @@
   text-overflow: clip;
 }
 
+.idle-timeout-form { display: grid; justify-items: start; gap: 10px; min-width: 0; }
+.idle-timeout-form label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: var(--tap-min, 48px); font-size: 0.9375rem; font-weight: 600; color: var(--text); }
+.idle-timeout-form label:has(input[type="checkbox"]) { flex-wrap: nowrap; }
+.idle-timeout-form input[type="number"] { width: 7rem; min-height: var(--tap-min, 48px); font: inherit; font-size: 1rem; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--white); color: var(--text); }
+.idle-timeout-form input[type="number"]:disabled { color: var(--muted); }
+.idle-timeout-form input[type="checkbox"] { width: 24px; height: 24px; flex: none; margin: 0; accent-color: var(--color-moss-deep); }
+.settings-section .idle-timeout-form .button { min-height: var(--tap-min, 48px); }
+#settings-session .settings-row :is(strong, small) { white-space: normal; }
+
 /* D71 GPS clock-in: the house pin. Warm paper cards, big targets, one house
  * edited at a time. */
 .settings-section .settings-row.house-gps-pin { flex-direction: column; align-items: stretch; gap: 14px; }

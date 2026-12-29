@@ -69,7 +69,7 @@ test("no Med Count tile; a refill count becomes the baseline and Given doses bur
 
   // Move to the next Central day: the countdown still reads the full
   // baseline (nothing recorded since the count). A day without activity
-  // is far past the 15-minute automatic logoff (InactivityGuard, which
+  // is far past the 30-minute automatic logoff (InactivityGuard, which
   // ticks every second), so the old session is signed out \u2014 wait for
   // that rather than racing the tick with a click, then sign in again
   // the way the next shift would. The MAR opens on the new Central day.

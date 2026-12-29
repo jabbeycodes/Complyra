@@ -31,6 +31,14 @@ export function payrollDate(date: string): string {
   return `${monthDay(date)}, ${date.slice(0, 4)}`;
 }
 
+/** A range of days as people read it: "Nov 1 – Nov 14, 2026", or one date. */
+export function payrollDateRange(range: { startsOn: string; endsOn: string }): string {
+  if (range.startsOn === range.endsOn) return payrollDate(range.startsOn);
+  const sameYear = range.startsOn.slice(0, 4) === range.endsOn.slice(0, 4);
+  const start = sameYear ? monthDay(range.startsOn) : payrollDate(range.startsOn);
+  return `${start} – ${payrollDate(range.endsOn)}`;
+}
+
 /**
  * A pay period as people read it: "Nov 1 – Nov 14, 2026 (open)". Same text
  * as private.describe_pay_period, so a refusal reads the same everywhere.
