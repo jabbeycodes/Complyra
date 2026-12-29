@@ -15,7 +15,8 @@
 --
 -- A statement that already writes shift.cancelled or shift.corrected is not
 -- also logged as created/published/updated. Notes, acknowledgement and
--- reason-only edits are not schedule changes and stay unlogged.
+-- reason-only edits are not schedule changes and stay unlogged. An approved
+-- swap logs one change per shift (see approve_shift_swap below).
 --
 -- Open-shift postings live in hr_open_shifts (post_open_shift inserts them),
 -- so a new trigger there writes open_shift.posted.
@@ -50,6 +51,8 @@ set search_path = public, pg_temp
 as $$
 declare
   v_logged boolean := false;
+  v_before_staff uuid;
+  v_swap_requester uuid;
 begin
   if tg_op = 'DELETE' then
     insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
@@ -94,6 +97,25 @@ begin
     return new;
   end if;
 
+  if tg_op = 'UPDATE' then
+    v_before_staff := old.staff_id;
+    -- An exchange releases the offered shift before assigning it, inside
+    -- approve_shift_swap. Nobody ever sees it unassigned, so that step is not
+    -- a change: the assignment is logged, from the person who offered it.
+    if new.staff_id is distinct from old.staff_id
+       and coalesce(current_setting('complyrer.shift_swap', true), '') <> '' then
+      select w.requester_id into v_swap_requester
+        from public.hr_shift_swaps w
+       where w.id::text = current_setting('complyrer.shift_swap', true)
+         and w.agency_id = new.agency_id and w.status = 'pending'
+         and w.offered_shift_id = new.id;
+      if found and new.staff_id is null then
+        return new;
+      end if;
+      v_before_staff := coalesce(old.staff_id, v_swap_requester);
+    end if;
+  end if;
+
   if tg_op = 'INSERT' then
     insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail, metadata)
     values (
@@ -127,7 +149,7 @@ begin
         'staff_id', new.staff_id, 'site_id', new.site_id, 'status', new.status,
         'starts_at', new.starts_at, 'ends_at', new.ends_at,
         'before', jsonb_build_object(
-          'staff_id', old.staff_id, 'site_id', old.site_id, 'status', old.status,
+          'staff_id', v_before_staff, 'site_id', old.site_id, 'status', old.status,
           'starts_at', old.starts_at, 'ends_at', old.ends_at))
     );
   end if;

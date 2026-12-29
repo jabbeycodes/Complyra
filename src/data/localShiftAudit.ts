@@ -189,12 +189,12 @@ export interface LocalShiftAuditLog {
   /** Someone in this agency is signed in on this store. */
   signedInTo(agencyId: string): boolean;
   /**
-   * Appends the entries and persists them, or throws having kept none of
-   * them. Called before the caller keeps its shift change. Returns how to
-   * take them back out (removes them and persists again; throws if that
-   * write is refused).
+   * Appends the entries of one save and persists them in one write, or
+   * throws having kept none of them. Called before the caller keeps its
+   * shift change. Returns how to take them back out (removes them and
+   * persists again; throws if that write is refused).
    */
-  append(change: ShiftAuditChange, fallbackActorId: string): () => void;
+  append(changes: ShiftAuditChange[], fallbackActorId: string): () => void;
 }
 
 const logs: LocalShiftAuditLog[] = [];
@@ -250,12 +250,14 @@ const NOTHING_TO_UNDO = () => {};
  * take the entries back if the schedule write then fails. Without any local
  * audit log for the agency (a bare store in a unit test) nothing is written.
  */
-export function recordLocalShiftAudit(change: ShiftAuditChange, actorId: string): () => void {
-  const agencyId = agencyOf(change);
+export function recordLocalShiftAudit(change: ShiftAuditChange | ShiftAuditChange[], actorId: string): () => void {
+  const changes = Array.isArray(change) ? change : [change];
+  if (!changes.length) return NOTHING_TO_UNDO;
+  const agencyId = agencyOf(changes[0]);
   const log = logs.find((row) => row.signedInTo(agencyId)) ?? logs.find((row) => row.holdsAgency(agencyId));
   if (!log) return NOTHING_TO_UNDO;
   try {
-    return log.append(change, actorId);
+    return log.append(changes, actorId);
   } catch (err) {
     throw err instanceof ShiftAuditWriteError ? err : new ShiftAuditWriteError(err);
   }
@@ -277,9 +279,10 @@ export function scheduleWriteFailed(undoAudit: () => void, cause: unknown): Shif
 /**
  * Runs both steps for one scheduling save: the audit entry, then the
  * schedule write (which must throw when storage refuses it, and must not
- * change any in-memory copy until it has succeeded).
+ * change any in-memory copy until it has succeeded). A save that moves more
+ * than one shift (an approved swap) passes every change; all are for one agency.
  */
-export function saveWithLocalShiftAudit(change: ShiftAuditChange, actorId: string, writeSchedule: () => void): void {
+export function saveWithLocalShiftAudit(change: ShiftAuditChange | ShiftAuditChange[], actorId: string, writeSchedule: () => void): void {
   const undoAudit = recordLocalShiftAudit(change, actorId);
   try {
     writeSchedule();

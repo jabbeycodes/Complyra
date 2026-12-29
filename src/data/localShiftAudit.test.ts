@@ -391,3 +391,52 @@ test("a pick-up or bid approval whose shift cannot be saved is refused, and the 
   assert.equal(scheduling().length, entries + 2);
   assert.equal((await hr.listShifts(at(1, 0), at(28, 0))).length, 2);
 });
+
+test("an approved swap logs one change per shift, in the same save; a denied one logs none", async () => {
+  const { session, seed, site, dsp, scheduling } = await signedInManager();
+  const other = seed.memberships.find((row) => row.roleKey === "dsp" && row.agencyId === session.agencyId && row.userId !== dsp.id)!;
+  const swapHr = createHrStore({
+    agencyId: session.agencyId, userId: session.userId, roleKey: session.roleKey,
+    swapScope: {
+      roleKey: "program_manager", siteId: null, assignmentSiteIds: [site.id],
+      staffDirectory: [dsp.id, other.userId].map((id) => ({ id, siteId: site.id })),
+    },
+  });
+  const shift = (day: number, staffId: string) =>
+    swapHr.createShift({ siteId: site.id, staffId, title: "Coverage", startsAt: at(day, 13), endsAt: at(day, 21), status: "published", notes: null });
+  const offered = await shift(21, dsp.id);
+  const requested = await shift(22, other.userId);
+  const denied = await shift(23, dsp.id);
+  const offer = (offeredShiftId: string, requestedShiftId?: string) =>
+    swapHr.createShiftSwap({ offeredShiftId, targetStaffId: other.userId, requestedShiftId, onBehalfOfStaffId: dsp.id });
+  const exchange = await offer(offered.id, requested.id);
+  const refusal = await offer(denied.id);
+  const entries = scheduling().length;
+  const staffOf = async () => Object.fromEntries((await swapHr.listShifts(at(1, 0), at(28, 0))).map((row) => [row.id, row.staffId]));
+  const before = await staffOf();
+
+  // Either write refused: nobody moves, the swap still waits, nothing is logged.
+  for (const [key, error] of [[HR_KEY, ShiftScheduleWriteError], [META_KEY, ShiftAuditWriteError]] as const) {
+    storage.refuse.add(key);
+    await assert.rejects(() => swapHr.decideShiftSwap(exchange.id, true, session.userId), error);
+    storage.refuse.clear();
+    assert.deepEqual(await staffOf(), before);
+    assert.equal((await swapHr.listShiftSwaps()).find((row) => row.id === exchange.id)?.status, "pending");
+    assert.equal((await afterReload(session.agencyId, session.userId)).audit.length, entries);
+  }
+
+  await swapHr.decideShiftSwap(refusal.id, false, session.userId);
+  assert.equal(scheduling().length, entries, "a denied swap changes no shift");
+
+  assert.equal((await swapHr.decideShiftSwap(exchange.id, true, session.userId)).status, "approved");
+  const added = scheduling().slice(0, scheduling().length - entries);
+  const moves = added.map((row) => [row.action, row.targetId, (row.metadata?.before as { staff_id: string }).staff_id, row.metadata?.staff_id]);
+  assert.deepEqual(
+    moves.sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
+    [["shift.updated", offered.id, dsp.id, other.userId], ["shift.updated", requested.id, other.userId, dsp.id]]
+      .sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
+  );
+  const reloaded = await afterReload(session.agencyId, session.userId);
+  assert.equal(reloaded.audit.length, entries + 2);
+  assert.equal(reloaded.shifts.find((row) => row.id === offered.id)?.staffId, other.userId);
+});

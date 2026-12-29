@@ -16,6 +16,7 @@ import {
   registerLocalShiftAuditLog,
   shiftAuditEntries,
   type LocalShiftAuditLog,
+  type ShiftAuditNames,
 } from "./localShiftAudit";
 import {
   canChangeHousePhoneClock,
@@ -5021,11 +5022,12 @@ function shiftAuditLogFor(store: MemoryStore): LocalShiftAuditLog {
   const handle: LocalShiftAuditLog = {
     holdsAgency: (agencyId) => ready() && store.db.agencies.some((agency) => agency.id === agencyId),
     signedInTo: (agencyId) => ready() && currentSession(store)?.agencyId === agencyId,
-    append(change, fallbackActorId) {
-      const entries = shiftAuditEntries(change, {
+    append(changes, fallbackActorId) {
+      const names: ShiftAuditNames = {
         siteName: (siteId) => store.db.sites.find((site) => site.id === siteId)?.name ?? null,
         staffName: (staffId) => store.db.profiles.find((profile) => profile.id === staffId)?.fullName ?? null,
-      });
+      };
+      const entries = changes.flatMap((change) => shiftAuditEntries(change, names));
       if (!entries.length) return () => {};
       const session = currentSession(store);
       const added: LocalDatabase["audit"] = [];

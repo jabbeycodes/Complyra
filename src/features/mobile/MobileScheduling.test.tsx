@@ -159,12 +159,12 @@ describe("MobileScheduling (X7 c, d)", () => {
     const log: import("../../data/localShiftAudit").LocalShiftAuditLog = {
       holdsAgency: (agencyId) => agencyId === AGENCY,
       signedInTo: (agencyId) => agencyId === AGENCY,
-      append(change) {
+      append(changes) {
         const start = activity.length;
-        for (const entry of shiftAudit.shiftAuditEntries(change, {
+        for (const entry of changes.flatMap((change) => shiftAudit.shiftAuditEntries(change, {
           siteName: (id) => (id === SITE ? "Test house" : null),
           staffName: () => null,
-        })) {
+        }))) {
           activity.push({ action: entry.action, detail: entry.detail });
         }
         const count = activity.length;

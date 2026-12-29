@@ -125,5 +125,9 @@ for (const accepted of [null, "2026-09-12T09:00:00-05:00"]) {
     await list.getByRole("button", { name: "Decide" }).click();
     await list.getByRole("button", { name: "Approve" }).click();
     await expect(list.getByText("No pending swaps")).toBeVisible();
+    // X7 (d): the change of hands is in the Activity log at once, without a reload.
+    await go(page, "#/activity");
+    await expect(page.getByText(/^Shift changed: .+ for Alex Morgan$/)).toHaveCount(1);
+    await shot(page, `activity-${accepted ? "yes" : "none"}`);
   });
 }

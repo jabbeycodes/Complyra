@@ -4894,6 +4894,7 @@ function SwapApprovalList({
   staffList: HubStaffEntry[];
 }) {
   const notifyClient = useNotifyClient();
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const [swaps, setSwaps] = useState<HrShiftSwap[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [loading, setLoading] = useState(true);
@@ -4959,6 +4960,8 @@ function SwapApprovalList({
       setDecidingId(null);
       setDecisionNote("");
       load();
+      // X7 (d): an approved swap is a schedule change, so its entries show at once.
+      if (approve) await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not decide the swap."));
     } finally {

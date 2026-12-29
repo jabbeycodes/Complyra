@@ -115,13 +115,13 @@ describe("SiteCoverageBoard (X7)", () => {
     const log: import("../../data/localShiftAudit").LocalShiftAuditLog = {
       holdsAgency: (agencyId) => agencyId === AGENCY,
       signedInTo: (agencyId) => agencyId === AGENCY,
-      append(change) {
+      append(changes) {
         const start = activity.length;
         if (refuse) throw new Error("audit_events insert refused");
-        for (const entry of shiftAudit.shiftAuditEntries(change, {
+        for (const entry of changes.flatMap((change) => shiftAudit.shiftAuditEntries(change, {
           siteName: (id) => (id === SITE ? "Test house" : null),
           staffName: (id) => (id === "dsp-1" ? "A DSP" : null),
-        })) {
+        }))) {
           activity.push({ action: entry.action, detail: entry.detail, shiftId: entry.targetId });
         }
         const count = activity.length;
