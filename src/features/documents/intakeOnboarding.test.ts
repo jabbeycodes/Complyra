@@ -142,3 +142,27 @@ test("intake chips: review first, then approved items not turned on, then physic
   });
   assert.equal(newer[0].uploadId, "new", "a PCSP waiting for review comes first");
 });
+
+test("intake chips: an approved PCSP acknowledgment replaces the missing PCSP line", () => {
+  const base: IntakeFacts = {
+    uploads: [], itemsWaiting: 0, activeOrders: 0, physicianName: null,
+    // 11:30 PM on Dec 27 at the agency, already Dec 28 in UTC.
+    pcspApproval: { approvedBy: "Test Approver", approvedAt: "2026-12-28T05:30:00Z" },
+  };
+  const upload = (status: IntakeFacts["uploads"][number]["status"]) => ({
+    uploadId: "u", individualId: "i", individualName: "Riley", documentType: "pcsp" as const,
+    fileName: "pcsp.pdf", status, createdAt: "2026-12-01",
+  });
+  const pcspLines = (facts: IntakeFacts) => intakeChips(facts).slice(0, -2).map((c) => c.text);
+  const reviewed = "PCSP reviewed · Approved by Test Approver · Dec 27, 2026, 11:30 PM Central";
+
+  assert.deepEqual(pcspLines(base), [reviewed]);
+  assert.deepEqual(pcspLines({ ...base, pcspApproval: null }), ["No PCSP reviewed yet"]);
+  assert.deepEqual(
+    pcspLines({ ...base, pcspApproval: { approvedBy: null, approvedAt: "2026-12-28T05:30:00Z" } }),
+    ["PCSP reviewed · Approved by former staff member · Dec 27, 2026, 11:30 PM Central"],
+  );
+  // AI extraction is its own step and keeps its own line beside the approval.
+  assert.deepEqual(pcspLines({ ...base, uploads: [upload("ready_for_review")] }), [reviewed, "PCSP ready for review"]);
+  assert.deepEqual(pcspLines({ ...base, uploads: [upload("approved")] }), [reviewed, "PCSP extraction reviewed"]);
+});

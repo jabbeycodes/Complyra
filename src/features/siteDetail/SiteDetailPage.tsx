@@ -38,7 +38,7 @@ import {
 } from "../../data/siteReview";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { SERVICE_LOG_KIND_LABELS } from "../../data/hmChecklist";
-import { openPrintable, printableWithin } from "../../data/openFile";
+import { runPrintable } from "../../data/openFile";
 import { monthKeyOf, monthLabel } from "../../data/mileage";
 import HouseCardPanel from "../houseCard/HouseCardPanel";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
@@ -91,6 +91,7 @@ import {
   individualWorkItems,
   itemsBySubject,
   personInsight,
+  siteDueWorkItems,
 } from "../dashboards/workItems";
 import "./siteDetail.css";
 import { useScoreSet } from "../scores/useScoreSet";
@@ -107,6 +108,7 @@ interface SiteDetailPageProps {
   onOpenIndividual: (name: string) => void;
   /** Open the matching full page so site tabs stay a summary, not a gutted copy. */
   onOpenPage?: (page: string) => void;
+  onOpenControlledCounts?: (siteId: string) => void;
   /** Open the Report Library scoped to this home. */
   onOpenReports?: (siteId: string) => void;
 }
@@ -150,6 +152,7 @@ export function dueItemCtaLabel(
   roleKey: string,
 ): string {
   if (item.kind === "medication") return "Open MAR";
+  if (item.kind === "controlled_count") return "Open count";
   const canAuthor =
     canEnterShiftNotes(roleKey) &&
     (item.shift?.staffUserId === userId ||
@@ -187,6 +190,7 @@ export default function SiteDetailPage({
   backLabel = "Back to sites",
   onOpenIndividual,
   onOpenPage,
+  onOpenControlledCounts,
   onOpenReports,
 }: SiteDetailPageProps) {
   const { api, session, workspace } = useData();
@@ -514,13 +518,21 @@ export default function SiteDetailPage({
   const heroWork = consentUnknown
     ? null
     : itemsBySubject(
-        individualWorkItems({
-          people: siteIndividuals,
-          sites: [site],
-          requirements: siteRequirements,
-          planStacks: workspace.planStacks,
-          today: todayIso(),
-        }),
+        [
+          ...individualWorkItems({
+            people: siteIndividuals,
+            sites: [site],
+            requirements: siteRequirements,
+            planStacks: workspace.planStacks,
+            today: todayIso(),
+          }),
+          // An open controlled count discrepancy flags the person it names.
+          ...siteDueWorkItems(
+            site,
+            { items: (dueItems?.items ?? []).filter((item) => item.kind === "controlled_count" && item.individualId) },
+            siteIndividuals,
+          ),
+        ],
       );
   const heroInsights = heroWork
     ? new Map(siteIndividuals.map((p) => [p.id, personInsight(heroWork.get(p.id) ?? [])] as const))
@@ -587,9 +599,8 @@ export default function SiteDetailPage({
     setExportError("");
     try {
       const scope = { siteId, monthKey: monthKey === "all" ? null : monthKey };
-      const file = await printableWithin(() =>
+      await runPrintable(mode, () =>
         kind === "checklists" ? api.downloadHmChecklists(scope) : api.downloadServiceLogs(scope));
-      await openPrintable(file.name, file.blob, mode);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Could not prepare the document.",
@@ -840,10 +851,13 @@ export default function SiteDetailPage({
                 </p>
               )}
               {dueItemsError && <p role="alert">{dueItemsError}</p>}
+              {dueItems?.controlledCountUnavailable && (
+                <p role="alert">Controlled medication count status is unavailable.</p>
+              )}
               {overviewError && <p role="alert">{overviewError}</p>}
               {qaError && <p role="alert">QA review status is unavailable.</p>}
               {loadingDue && <p role="status">Loading due items…</p>}
-              {!loadingDue && !dueItemsError && !overviewError && !qaError && dueCount === 0 && (
+              {!loadingDue && !dueItemsError && !overviewError && !qaError && !dueItems?.controlledCountUnavailable && dueCount === 0 && (
                 <p className="muted due-items-empty">No open due items.</p>
               )}
               {dueCount > 0 && (
@@ -881,7 +895,11 @@ export default function SiteDetailPage({
                         <button
                           type="button"
                           className="button"
-                          onClick={() => onOpenIndividual(item.individualName)}
+                          onClick={() =>
+                            item.kind === "controlled_count"
+                              ? onOpenControlledCounts?.(site.id)
+                              : onOpenIndividual(item.individualName)
+                          }
                         >
                           {dueItemCtaLabel(item, session.userId, session.roleKey)}
                         </button>
@@ -1519,15 +1537,19 @@ export default function SiteDetailPage({
                     <strong>{medStatus.outCount}</strong>
                     <span>Out</span>
                   </div>
+                  <div>
+                    <strong>{medStatus.needsCount.length}</strong>
+                    <span>Needs a count</span>
+                  </div>
                 </div>
                 <p className="muted site-detail-note">
                   Checked {formatDate(medStatus.checkedOn)}
                   {medStatus.allClear ? " · everything stocked" : " · needs attention"}
                   {medStatus.summary ? ` · ${medStatus.summary}` : ""}
                 </p>
-                {!medStatus.allClear && medStatus.alerts.length > 0 && (
+                {medStatus.alerts.length + medStatus.needsCount.length > 0 && (
                   <ul className="record-list">
-                    {medStatus.alerts.map((alert) => {
+                    {[...medStatus.alerts, ...medStatus.needsCount].map((alert) => {
                       const person =
                         siteIndividuals.find((row) => row.id === alert.individualId)?.name ??
                         "Individual";
@@ -1539,12 +1561,16 @@ export default function SiteDetailPage({
                             </strong>
                             <span className="muted">
                               {" "}
-                              · {alert.strength} · {supplyAlertDetail(alert)}
+                              · {alert.strength} ·{" "}
+                              {alert.status === "unknown" && alert.lastCountedOn !== null
+                                ? "Needs a count · "
+                                : ""}
+                              {supplyAlertDetail(alert)}
                             </span>
                           </div>
                           <Badge
                             status={
-                              alert.status === "out" || alert.status === "critical"
+                              alert.status !== "low"
                                 ? "Needs attention"
                                 : "Due soon"
                             }

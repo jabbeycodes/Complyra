@@ -1,4 +1,17 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind } from "./documentFiling";
 import { agencyDay } from "./agencyDay";
+import {
+  DEFAULT_GEOFENCE_RADIUS_M,
+  GEOFENCE_PIN_REFUSED_MESSAGE,
+  locationRequiredFor,
+  validateHousePin,
+  type ClockLocationRequirement,
+  type GeofenceHouse,
+  type HouseGpsPin,
+  type HouseGpsPinInput,
+} from "./geofence";
+import type { GeocodeMatch } from "./geocode";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
@@ -140,6 +153,12 @@ import {
   type SaveConsultationFormInput,
 } from "./consultationForms";
 import {
+  GROUP_NAME_NEEDS_GROUP,
+  SITE_GROUP_NAME_MESSAGE,
+  canRenameThread,
+  threadRenamedBody,
+  unreadTotal,
+  validateGroupName,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
   assembleThreadView,
@@ -215,10 +234,13 @@ import {
   type PermissionMap,
 } from "./permissions";
 import { activityLogScope, filterActivityRows } from "./activityAccess";
+import { CHART_VIEW_WINDOW_MINUTES, canReadChartViews, type ChartView } from "./chartViews";
+import { nativePlatform } from "../mobile/native";
 import {
   ACTIVITY_LATEST_LIMIT,
   ACTIVITY_SEARCH_LIMIT,
   activityMatchesQuery,
+  activityMatchesTerms,
   activitySearchNamesPerson,
   activitySearchTerms,
   activityWithholdsPerson,
@@ -390,6 +412,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -672,6 +695,7 @@ import {
   canLogDoseException,
   canLogPrnDose,
   canOverseeTraining,
+  CORRECT_UNKNOWN_COUNT_MESSAGE,
   canRecordDelivery,
   canRequestTrainingCorrection,
   canSeeMeds,
@@ -702,6 +726,23 @@ import {
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
+import {
+  canManageControlledCounts,
+  canRemoveFromControlledCount,
+  canSeeControlledCounts,
+  canSignControlledCount,
+  controlledCountDueItems,
+  controlledCountSlots,
+  controlledCountsLink,
+  countDiffers,
+  CountUnexplainedError,
+  openControlledCountSlot,
+  type ControlledCountMedication,
+  type ControlledCountView,
+  type StoredControlledCount,
+  type SubmitControlledCountInput,
+} from "./controlledCounts";
+import { formatPillCount } from "../features/mobile/medcount";
 import { readLocalCoverage, siteHasLocalSchedule } from "./localSchedule";
 import {
   medAdminClearanceMessage,
@@ -760,17 +801,34 @@ import {
   gerDeadlines,
   gerDeadlineStamps,
   canEditGerReportBody,
+  canReadGerReport,
   canViewGerReports,
   gerNeedsFollowUp,
   gerSubmitNotificationTargets,
   sortGerReports,
   validateGerDraft,
   validateGerResolution,
+  GER_OWN_REPORT,
+  gerDecisionRefusal,
+  gerOverdueKinds,
+  isGerReporter,
+  type GerDeadlineKind,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import {
+  canDismissFallPrompt,
+  fallPromptDue,
+  fallPromptOverdue,
+  noteFallParts,
+  reportCoversFall,
+  sameFallDay,
+  FALL_DISMISS_NEEDS_REASON,
+  FALL_DISMISS_REASON_MAX,
+  type FallPrompt,
+} from "./fallPrompts";
 import {
   ADMISSION_OWNER_SECTION,
   admissionOwnerNotice,
@@ -779,8 +837,10 @@ import {
   canOwnGer,
   defaultAdmissionOwner,
   gerAssignedNotice,
+  gerOverdueNotice,
   type AdmissionOwnerView,
   type GerHandoffView,
+  type GerOverdueNotice,
   type OwnerCandidate,
   type OwnershipAssignment,
 } from "./ownership";
@@ -886,7 +946,7 @@ import {
   type SiteReview,
   type SiteReviewLineStatus,
 } from "./siteReview";
-import { agencyStateCode, siteLocationFrom } from "./siteAddress";
+import { agencyStateCode, formatSiteAddressLine, siteLocationFrom } from "./siteAddress";
 import {
   buildPreSurveyPdf,
   buildSiteReviewPdf,
@@ -998,6 +1058,8 @@ export interface ComplyraApi {
   sendMessage(threadId: string, body: string): Promise<import("./messaging").MessageView>;
   markThreadRead(threadId: string): Promise<void>;
   addThreadParticipant(threadId: string, userId: string): Promise<void>;
+  /** T783: name a staff-started group (blank = show people's names). */
+  renameMessageThread(threadId: string, name: string): Promise<void>;
   hideMessageThread(threadId: string): Promise<void>;
   listMessageContacts(): Promise<import("./messaging").MessageContact[]>;
   listIndividualMessageThreads(
@@ -1056,6 +1118,8 @@ export interface ComplyraApi {
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
+  getIdleTimeout(agencyId: string): Promise<number | null>;
+  setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   /**
@@ -1070,6 +1134,10 @@ export interface ComplyraApi {
    * always under the caller's Activity-log scope.
    */
   listActivity?(session: SessionUser, query?: ActivityQuery): Promise<Activity[]>;
+  /** Records that the signed-in person opened this chart (at most once per 15 minutes). */
+  recordChartView?(individualId: string): Promise<void>;
+  /** Who opened which chart, newest first; administrators and auditors only. */
+  listChartViews?(session: SessionUser, text?: string): Promise<ChartView[]>;
   createRequirementDraft(input: {
     individualId: string;
     title: string;
@@ -1081,6 +1149,7 @@ export interface ComplyraApi {
     frequency: string;
   }): Promise<void>;
   approveRequirement(id: string): Promise<void>;
+  getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null>;
   completeRequirement(id: string, evidence: string): Promise<void>;
   reassignRequirement(id: string, ownerUserId: string): Promise<void>;
   updateRequirement(
@@ -1512,6 +1581,8 @@ export interface ComplyraApi {
     /** Required when the count differs from the expected on-hand figure. */
     varianceReason?: string;
   }): Promise<void>;
+  /** The count cannot be relied on; the next recorded count clears this. */
+  markMedCountUnknown(input: { medicationId: string; reason: string }): Promise<void>;
   logPrnDose(
     medicationId: string,
     input: { pills?: number; reason: string; followUp?: string },
@@ -1614,6 +1685,16 @@ export interface ComplyraApi {
   /** House phone clock switches, for Settings → Homes. */
   listHousePhoneClock(): Promise<HousePhoneClock[]>;
   setHousePhoneClock(siteId: string, enabled: boolean): Promise<void>;
+  /**
+   * D71 GPS clock-in: does the signed-in person's next phone punch need a
+   * location (every house they work at is pinned and locked)?
+   */
+  clockLocationRequirement(): Promise<ClockLocationRequirement>;
+  /** D71: house pins for Settings → Homes (timeclock.manage_remote_punch). */
+  listHouseGpsPins(): Promise<HouseGpsPin[]>;
+  setHouseGpsPin(siteId: string, input: HouseGpsPinInput): Promise<void>;
+  /** D71: look an address up (free US Census geocoder); null when no match. */
+  geocodeHouseAddress(addressLine: string): Promise<GeocodeMatch | null>;
   saveSiteReview(input: {
     id: string;
     reviewerName: string;
@@ -1941,8 +2022,18 @@ export interface ComplyraApi {
     note?: string,
   ): Promise<GerReport>;
   updateGerResolution(id: string, patch: GerResolutionPatch): Promise<GerReport>;
+  /** T791: falls with an injury found in shift notes that still need an event report. */
+  listFallPrompts(): Promise<FallPrompt[]>;
+  /** One of them, open or closed; null when it is gone or not this person's to see. */
+  getFallPrompt(id: string): Promise<FallPrompt | null>;
+  /** Set one aside. A reason is required and kept. */
+  dismissFallPrompt(id: string, reason: string): Promise<void>;
   /** T777: who can own the follow-up, who was told and when, and the admission owner. */
   getGerHandoff(id: string): Promise<GerHandoffView>;
+  /** Overdue notices already sent about these reports; ones the caller cannot read are left out. */
+  getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]>;
+  /** Send the overdue notices for one report now. Nobody is told twice. */
+  notifyGerOverdue(id: string): Promise<GerHandoffView>;
   /** T777: the Individual's named ISP admission owner, and who may be chosen. */
   getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView>;
   /** T777: name the owner (program manager or administrator). Notified and logged. */
@@ -2045,6 +2136,15 @@ export interface ComplyraApi {
   exportWeeklyServiceLogPdf(
     checklistId: string,
   ): Promise<{ blob: Blob; name: string }>;
+  // ===== Controlled medication count at shift change =====
+  /** The home's count: what is due now, open discrepancies, missed and recent counts. */
+  getControlledCount(siteId: string): Promise<import("./controlledCounts").ControlledCountView>;
+  /** First signature. Needs a fresh password check (ReauthRequiredError otherwise). */
+  submitControlledCount(input: import("./controlledCounts").SubmitControlledCountInput): Promise<void>;
+  /** Second signature, by a different person. */
+  signControlledCount(countId: string): Promise<void>;
+  resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void>;
+  setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void>;
   // ===== LIFEPATH-P6 API (med inventory) =====
   getMedInventory(
     individualId: string,
@@ -4053,6 +4153,8 @@ function mapPlan(store: MemoryStore, version: DocumentVersion): Plan {
     individualId: individual.id,
     uploadedAt: version.createdAt ?? null,
     hasFile: Boolean(version.storagePath),
+    kind: document.kind,
+    ...planExpiry(version, document.kind, individual.profile),
   };
 }
 
@@ -4085,6 +4187,13 @@ export function ispProgramOrphaned(
       Boolean(other.discardedAt) &&
       String(other.discardedAt) > program.createdAt,
   );
+}
+
+/** A real count answers "unknown". Hosted twin: the medication_deliveries trigger. */
+function clearCountUnknown(med: Medication) {
+  med.countUnknownAt = null;
+  med.countUnknownBy = null;
+  med.countUnknownReason = null;
 }
 
 function log(
@@ -6113,6 +6222,36 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = assertSession(this.store);
+    assertMessaging(session);
+    this.ensureMessaging();
+    await this.syncMessagingForSession(session);
+    const { thread } = this.requireParticipant(threadId, session);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_NAME_MESSAGE);
+    if (!canRenameThread({ ...thread, participants: this.threadParticipants(threadId) })) {
+      throw new Error(GROUP_NAME_NEEDS_GROUP);
+    }
+    const next = validateGroupName(name);
+    if (next === thread.subject) return;
+    thread.subject = next;
+    this.pushSystemNote(thread, threadRenamedBody(session.fullName, next));
+    // The names stay in the conversation: the log is read by people who are
+    // not in it (mirrors rename_message_thread).
+    this.store.db.audit.unshift({
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      actorId: session.userId,
+      action: "message_group.renamed",
+      targetType: "message_thread",
+      targetId: thread.id,
+      detail: `${session.fullName} renamed a staff group conversation.`,
+      createdAt: new Date().toISOString(),
+      metadata: { thread_id: thread.id, actor: "staff", source: "member_rename" },
+    });
+    await persistMeta(this.store);
+  }
+
   async hideMessageThread(threadId: string) {
     const session = assertSession(this.store);
     assertMessaging(session);
@@ -6150,8 +6289,7 @@ export class LocalApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
-    const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    return unreadTotal(await this.listMessageThreads());
   }
 
   async searchMessages(query: string) {
@@ -7250,6 +7388,25 @@ export class LocalApi implements ComplyraApi {
       }));
   }
 
+  async getIdleTimeout(agencyId: string) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId) throw new Error("Agency not found.");
+    const minutes = this.store.db.agencies.find((row) => row.id === agencyId)?.idleTimeoutMinutes;
+    return minutes === undefined || !validIdleTimeout(minutes) ? DEFAULT_IDLE_TIMEOUT_MINUTES : minutes;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId || session.roleKey !== "administrator") {
+      throw new Error("Only an agency administrator can change the idle timeout.");
+    }
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const agency = this.store.db.agencies.find((row) => row.id === agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    agency.idleTimeoutMinutes = minutes;
+    await persistMeta(this.store);
+  }
+
   async updateAgencyIdentity(identity: AgencyIdentity) {
     const session = assertSession(this.store);
     if (session.role !== "administrator" && session.roleKey !== "compliance_admin") {
@@ -7311,6 +7468,49 @@ export class LocalApi implements ComplyraApi {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, query.limit ?? ACTIVITY_LATEST_LIMIT)
       .map((event) => localActivity(event, readableIndividualName(this.store, session)));
+  }
+
+  /** Mirrors public.record_chart_view. */
+  async recordChartView(individualId: string): Promise<void> {
+    await hydrate();
+    const session = assertSession(this.store);
+    const { individuals, assignments } = this.store.db;
+    const person = individuals.find((row) => row.id === individualId && row.agencyId === session.agencyId);
+    if (!person || !canReadIndividual(session, person, assignments, individuals)) {
+      throw new Error("That person was not found in your access.");
+    }
+    const views = (this.store.db.chartViews ??= []);
+    const since = new Date(Date.now() - CHART_VIEW_WINDOW_MINUTES * 60_000).toISOString();
+    if (views.some((row) => row.viewerId === session.userId && row.individualId === individualId && row.viewedAt > since)) {
+      return;
+    }
+    views.push({
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      viewerId: session.userId,
+      individualId,
+      viewedAt: new Date().toISOString(),
+      surface: nativePlatform(),
+    });
+    await persistMeta(this.store);
+  }
+
+  /** Mirrors public.list_chart_views. */
+  async listChartViews(session: SessionUser, text = ""): Promise<ChartView[]> {
+    await hydrate();
+    if (!canReadChartViews(session)) throw new Error("Only administrators and auditors can see who viewed a chart.");
+    const terms = activitySearchTerms(text);
+    const nameOf = readableIndividualName(this.store, session);
+    return (this.store.db.chartViews ?? [])
+      .filter((row) => row.agencyId === session.agencyId)
+      .flatMap((row) => {
+        const individualName = nameOf(row.individualId);
+        const viewerName = this.store.db.profiles.find((user) => user.id === row.viewerId)?.fullName ?? "A staff member";
+        return individualName ? [{ id: row.id, viewedAt: row.viewedAt, viewerName, individualName, surface: row.surface }] : [];
+      })
+      .filter((row) => activityMatchesTerms({ action: row.viewerName, detail: row.individualName }, terms))
+      .sort((a, b) => b.viewedAt.localeCompare(a.viewedAt))
+      .slice(0, text ? ACTIVITY_SEARCH_LIMIT : ACTIVITY_LATEST_LIMIT);
   }
 
   async loadWorkspace(session: SessionUser) {
@@ -7406,6 +7606,34 @@ export class LocalApi implements ComplyraApi {
       item.id,
     );
     await persistMeta(this.store);
+  }
+
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    if (!hasPermission(session, "documents.upload") && !hasPermission(session, "documents.review")) {
+      return null;
+    }
+
+    const { documents, versions, requirements, audit, profiles } = this.store.db;
+    const pcspDocuments = new Set(documents.filter((document) =>
+      document.individualId === individualId && document.kind === "pcsp"
+    ).map((document) => document.id));
+    const pcspVersions = new Set(versions.filter((version) =>
+      pcspDocuments.has(version.documentId) && version.status !== "archived"
+    ).map((version) => version.id));
+    const acknowledged = new Set(requirements.filter((item) =>
+      item.individualId === individualId && item.category === "PCSP acknowledgments" &&
+      item.status !== "Pending review" && item.documentVersionId && pcspVersions.has(item.documentVersionId)
+    ).map((item) => item.id));
+    const approval = audit.find((event) =>
+      event.agencyId === session.agencyId && event.action === "requirement.approved" &&
+      event.targetType === "requirement" && event.targetId && acknowledged.has(event.targetId)
+    );
+    return approval ? {
+      approvedBy: profiles.find((profile) => profile.id === approval.actorId)?.fullName ?? null,
+      approvedAt: approval.createdAt,
+    } : null;
   }
 
   async completeRequirement(id: string, evidence: string) {
@@ -7509,7 +7737,8 @@ export class LocalApi implements ComplyraApi {
     const individual = this.store.db.individuals.find((p) => p.id === input.individualId);
     if (!individual) throw new Error("Individual not found.");
     accessibleIndividual(this.store, session, individual.id);
-    const title = input.title || `${individual.fullName} · PCSP 2026`;
+    const { title, kind } = filedDocumentAs(input, individual.fullName);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let document = this.store.db.documents.find(
       (d) => d.individualId === individual.id && d.title === title,
     );
@@ -7519,10 +7748,10 @@ export class LocalApi implements ComplyraApi {
         agencyId: session.agencyId,
         individualId: individual.id,
         title,
-        kind: input.kind ?? "pcsp",
+        kind,
       };
       this.store.db.documents.unshift(document);
-    }
+    } else assertSameKind(document, kind);
     const nextNumber =
       Math.max(
         0,
@@ -8306,6 +8535,7 @@ export class LocalApi implements ComplyraApi {
     }
     const now = new Date().toISOString();
     let note: ShiftNote;
+    let fallPartsBefore: string[] = [];
     if (input.noteId) {
       const existing = this.store.db.shiftNotes.find(
         (row) => row.id === input.noteId && row.agencyId === session.agencyId && !row.deletedAt,
@@ -8342,6 +8572,7 @@ export class LocalApi implements ComplyraApi {
           "Adopt your signature before saving a progress note. A printed name is not a signature.",
         );
       }
+      fallPartsBefore = this.noteFallPartsOf(existing);
       existing.noteDate = input.noteDate;
       existing.shift = shift;
       existing.beginTime = beginTime;
@@ -8436,6 +8667,7 @@ export class LocalApi implements ComplyraApi {
       noteDate: input.noteDate,
       shift,
     });
+    this.checkNoteForFall(session, note, fallPartsBefore);
     await persistMeta(this.store);
     return note.id;
   }
@@ -8886,7 +9118,11 @@ export class LocalApi implements ComplyraApi {
       });
     }
 
-    const items = buildSiteDueItems(shiftNoteItems, medItems);
+    const items = buildSiteDueItems(
+      shiftNoteItems,
+      medItems,
+      canSeeControlledCounts(session.roleKey) ? controlledCountDueItems(await this.getControlledCount(siteId)) : [],
+    );
     return {
       items,
       shiftNoteCount: shiftNoteItems.length,
@@ -9780,6 +10016,7 @@ export class LocalApi implements ComplyraApi {
       const med = this.store.db.medications.find((row) => row.id === medicationId)!;
       const countedOn = todayIso();
       med.remainingPills = initialCount;
+      clearCountUnknown(med);
       med.lastDeliveryOn = countedOn;
       med.lastCountdownOn = countedOn;
       this.store.db.medicationDeliveries.push({
@@ -10566,6 +10803,7 @@ export class LocalApi implements ComplyraApi {
       expected !== null &&
       Math.round(expected * 100) !== Math.round(input.remainingPills * 100);
     med.remainingPills = input.remainingPills;
+    clearCountUnknown(med);
     med.pillsPerDay = med.kind === "prn" ? 0 : input.pillsPerDay;
     med.lastDeliveryOn = countedOn;
     med.lastCountdownOn = countedOn;
@@ -10585,6 +10823,27 @@ export class LocalApi implements ComplyraApi {
       session,
       "medication.delivery",
       `${session.fullName} counted ${med.name} at ${med.remainingPills} pills`,
+      "medication",
+      med.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async markMedCountUnknown(input: { medicationId: string; reason: string }) {
+    const { session, med } = this.p6medicationOrThrow(input.medicationId);
+    if (!canRecordDelivery(session.roleKey)) {
+      throw new Error("House manager, RN, or PM marks a medication count unknown.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Say why the count is unknown.");
+    med.countUnknownAt = new Date().toISOString();
+    med.countUnknownBy = session.userId;
+    med.countUnknownReason = reason;
+    log(
+      this.store,
+      session,
+      "medication.count_unknown",
+      `${session.fullName} marked the ${med.name} count unknown: ${reason}`,
       "medication",
       med.id,
     );
@@ -11404,6 +11663,82 @@ export class LocalApi implements ComplyraApi {
       site.id,
     );
     await persistMeta(this.store);
+  }
+
+  async clockLocationRequirement(): Promise<ClockLocationRequirement> {
+    const session = assertSession(this.store);
+    // Local mirror of private.clock_geofence_houses: the demo store keeps a
+    // home house only (no house-level assignment table).
+    const houses: GeofenceHouse[] = this.store.db.sites
+      .filter((row) => row.id === session.siteId && row.agencyId === session.agencyId)
+      .map((row) => ({
+        siteId: row.id,
+        name: row.name,
+        latitude: row.latitude ?? null,
+        longitude: row.longitude ?? null,
+        radiusM: row.geofenceRadiusM ?? DEFAULT_GEOFENCE_RADIUS_M,
+        gpsRequired: row.gpsRequired !== false,
+      }));
+    return { required: locationRequiredFor(houses), houses };
+  }
+
+  async listHouseGpsPins(): Promise<HouseGpsPin[]> {
+    const session = assertSession(this.store);
+    if (!seesHousePhoneClock(session)) return [];
+    const state = agencyState(this.store, session.agencyId);
+    return this.store.db.sites
+      .filter((row) => row.agencyId === session.agencyId)
+      .map((row) => ({
+        siteId: row.id,
+        name: row.name,
+        addressLine: formatSiteAddressLine({ address: row.address, city: row.city, zip: row.zip, stateCode: state }),
+        latitude: row.latitude ?? null,
+        longitude: row.longitude ?? null,
+        radiusM: row.geofenceRadiusM ?? DEFAULT_GEOFENCE_RADIUS_M,
+        gpsRequired: row.gpsRequired !== false,
+        pinSource: row.pinSource ?? null,
+        pinSetAt: row.pinSetAt ?? null,
+        canChange: canChangeHousePhoneClock(session, row.id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async setHouseGpsPin(siteId: string, input: HouseGpsPinInput) {
+    const session = assertSession(this.store);
+    const site = this.store.db.sites.find(
+      (row) => row.id === siteId && row.agencyId === session.agencyId,
+    );
+    if (!site) throw new Error("Home not found.");
+    if (!canChangeHousePhoneClock(session, site.id)) throw new Error(GEOFENCE_PIN_REFUSED_MESSAGE);
+    validateHousePin(input);
+    const hadPin = site.latitude != null;
+    site.latitude = input.latitude;
+    site.longitude = input.longitude;
+    site.geofenceRadiusM = input.radiusM;
+    site.gpsRequired = input.gpsRequired;
+    site.pinSource = input.latitude == null ? null : input.source;
+    site.pinSetAt = new Date().toISOString();
+    const detail =
+      input.latitude == null
+        ? hadPin
+          ? `House pin cleared for ${site.name}`
+          : `GPS clock-in settings changed for ${site.name}`
+        : `${hadPin ? "House pin changed" : "House pin set"} for ${site.name} (${input.radiusM} m)`;
+    log(
+      this.store,
+      session,
+      "site.gps_pin_changed",
+      detail + (input.gpsRequired ? "" : " — GPS lock is off"),
+      "site",
+      site.id,
+    );
+    await persistMeta(this.store);
+  }
+
+  async geocodeHouseAddress(_addressLine: string): Promise<GeocodeMatch | null> {
+    // The address lookup runs on the server (geocode-address). The local
+    // demo has no server: use "Use my current location" or type the numbers.
+    return null;
   }
 
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {
@@ -15718,6 +16053,11 @@ export class LocalApi implements ComplyraApi {
     if (!this.canAccessGerSite(session, report.siteId)) {
       throw new Error("Event report not found.");
     }
+    // Reporter-only read for DSPs: a report they did not author is
+    // indistinguishable from one that does not exist.
+    if (!canReadGerReport(report, session)) {
+      throw new Error("Event report not found.");
+    }
     return report;
   }
 
@@ -15755,29 +16095,41 @@ export class LocalApi implements ComplyraApi {
     );
   }
 
-  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline. */
+  private agencyTimezone(agencyId: string): string | undefined {
+    return this.store.db.agencies.find((row) => row.id === agencyId)?.timezone;
+  }
+
+  /** Demo mirror of private.sweep_event_deadlines: one notice per missed deadline per person. */
   private queueGerDeadlineNotifications(session: SessionUser, report: GerReport) {
     for (const deadline of gerDeadlines(report)) {
-      if (deadline.state !== "overdue") continue;
-      const title =
-        deadline.kind === "approve"
-          ? "Event approval overdue"
-          : deadline.kind === "followUp"
-            ? "Event follow-up overdue"
-            : "Event not closed on time";
-      for (const roleKey of ["program_manager", "administrator"]) {
-        this.queueFollowupAlert({
-          agencyId: session.agencyId,
-          userId: null,
-          roleKey,
-          title,
-          body: `${this.individualName(report.individualId)}: the ${report.severity} event report (${report.eventType}) was due ${formatGerDue(deadline.dueAt)}.`,
-          deepLink: `/plans/${report.individualId}`,
-          entityType: "ger_report",
-          entityId: report.id,
-          dedupeKey: `incident.deadline:${report.id}:${deadline.kind}:${roleKey}`,
-        });
-      }
+      if (deadline.state === "overdue") this.notifyGerDeadline(session, report, deadline.kind, formatGerDue(deadline.dueAt, this.agencyTimezone(report.agencyId)), `incident.deadline:${report.id}:${deadline.kind}:`);
+    }
+  }
+
+  /** Mirror of private.notify_ger_deadline: who is told, and what it says when nobody else can act. */
+  private notifyGerDeadline(session: SessionUser, report: GerReport, kind: GerDeadlineKind, due: string, keyPrefix: string) {
+    const permission = kind === "approve" ? "ger.review" : "ger.resolve";
+    const canAct = this.gerPeople(session, report.siteId, permission);
+    const allowed = kind === "followUp" ? canAct : canAct.filter((p) => p.userId !== report.createdByUserId);
+    const members = this.activeMembers(session.agencyId);
+    const placed = allowed.filter((p) => {
+      const member = members.find((m) => m.userId === p.userId);
+      return !member?.siteId || member.siteId === report.siteId || p.roleKey === "house_manager" || p.userId === report.assignedManagerUserId;
+    });
+    const stuck = allowed.length === 0;
+    const people = placed.length > 0 ? placed : stuck ? members.filter((m) => m.roleKey === "administrator") : allowed;
+    const notice = gerOverdueNotice(this.individualName(report.individualId), report, kind, due, stuck);
+    for (const { userId } of people) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        ...notice,
+        deepLink: `/plans/${report.individualId}`,
+        entityType: "ger_report",
+        entityId: report.id,
+        dedupeKey: keyPrefix + userId,
+      });
     }
   }
 
@@ -15809,13 +16161,168 @@ export class LocalApi implements ComplyraApi {
     }
   }
 
+  // ----- T791: a fall with an injury in a shift note asks for a report -----
+  // Demo mirror of 20261225180000_t791_fall_report_prompts.sql and
+  // 20261226100000_t791_fall_prompt_followups.sql.
+
+  private fallPromptsOf() {
+    return (this.store.db.fallPrompts ??= []);
+  }
+
+  private noteFallPartsOf(note: Pick<ShiftNote, "id" | "summary">): string[] {
+    return noteFallParts(note.summary, this.store.db.shiftNoteScores.filter((s) => s.noteId === note.id));
+  }
+
+  /** private.forget_unsaid_falls, then private.check_note_for_fall */
+  private checkNoteForFall(session: SessionUser, note: ShiftNote, partsBefore: string[]) {
+    const prompts = this.fallPromptsOf();
+    const parts = this.noteFallPartsOf(note);
+    const own = prompts.filter((p) => p.noteId === note.id);
+    // Set aside by an older version of the demo: it answered what was there.
+    for (const p of own) {
+      if (p.status === "dismissed") p.saidWhenDismissed = (p.saidWhenDismissed ?? partsBefore).filter((part) => partsBefore.includes(part));
+    }
+    if (parts.length === 0 || own.some((p) => p.status !== "dismissed")) return;
+    const answered = own.flatMap((p) => p.saidWhenDismissed ?? []);
+    if (parts.every((part) => answered.includes(part))) return;
+    const waiting = prompts.some(
+      (p) => p.individualId === note.individualId && p.status === "open" && sameFallDay(p.noteDate, note.noteDate),
+    );
+    if (waiting || this.gerReportsOf().some((r) => r.agencyId === note.agencyId && reportCoversFall(r, note.individualId, note.noteDate))) {
+      if (!this.store.db.audit.some((e) => e.action === "fall_prompt.same_fall" && e.targetId === note.id)) {
+        log(this.store, session, "fall_prompt.same_fall",
+          waiting
+            ? "A shift note mentions a fall that is already waiting for an event report"
+            : "A shift note mentions a fall that already has an event report",
+          "shift_note", note.id);
+      }
+      return;
+    }
+    const now = new Date();
+    const prompt: FallPrompt = {
+      id: crypto.randomUUID(),
+      agencyId: note.agencyId,
+      individualId: note.individualId,
+      noteId: note.id,
+      noteDate: note.noteDate,
+      authorUserId: note.staffUserId,
+      authorName: note.staffName,
+      status: "open",
+      dueAt: new Date(now.getTime() + this.rulesForAgency(note.agencyId).eventDeadlines.high.approveHours * 3_600_000).toISOString(),
+      gerReportId: null,
+      dismissedByName: "",
+      dismissReason: "",
+      createdAt: now.toISOString(),
+    };
+    prompts.push(prompt);
+    log(this.store, session, "fall_prompt.opened",
+      "A shift note says someone fell and was hurt: event report asked for", "fall_prompt", prompt.id);
+    this.notifyFallPrompt(session, prompt, "needed");
+  }
+
+  /** private.notify_fall_prompt */
+  private notifyFallPrompt(session: SessionUser, prompt: FallPrompt, kind: "needed" | "overdue" | "dismissed") {
+    const members = this.activeMembers(session.agencyId);
+    const author = members.find(
+      (m) => m.userId === prompt.authorUserId && permissionsFor(this.store, m.agencyId, m.roleKey)["ger.create"] === true,
+    );
+    const siteId = this.store.db.individuals.find((row) => row.id === prompt.individualId)?.siteId ?? "";
+    const managers = this.gerPeople(session, siteId, "ger.resolve").filter((p) => {
+      const member = members.find((m) => m.userId === p.userId);
+      return !member?.siteId || member.siteId === siteId || p.roleKey === "house_manager";
+    });
+    const people = kind === "needed" && author
+      ? [author.userId]
+      : [
+          ...(managers.length > 0 ? managers : members.filter((m) => m.roleKey === "administrator")).map((p) => p.userId),
+          ...(kind === "overdue" && author ? [author.userId] : []),
+        ];
+    const day = new Date(`${prompt.noteDate.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const timezone = this.store.db.agencies.find((row) => row.id === prompt.agencyId)?.timezone;
+    const [title, body] = {
+      needed: ["Event report needed: a fall with an injury",
+        `a shift note for ${day} says this person fell and was hurt. File an event report by ${fallPromptDue(prompt.dueAt, timezone)}, or say why one is not needed.`],
+      overdue: ["Event report overdue: a fall with an injury",
+        `a shift note for ${day} says this person fell and was hurt. No event report has been submitted.`],
+      dismissed: ["A fall was marked as not needing an event report",
+        `the shift note is from ${day}. ${prompt.dismissedByName || "A staff member"} said no report is needed. Open this to check the reason.`],
+    }[kind];
+    for (const userId of new Set(people)) {
+      this.queueFollowupAlert({
+        agencyId: session.agencyId,
+        userId,
+        roleKey: null,
+        title,
+        body: `${this.individualName(prompt.individualId)}: ${body}`,
+        deepLink: shiftNoteDeepLink(prompt.individualId),
+        entityType: "fall_prompt",
+        entityId: prompt.id,
+        dedupeKey: `fall_prompt:${prompt.id}:${kind}:${userId}`,
+      });
+    }
+  }
+
+  /** private.ger_reports_answer_fall_prompt */
+  private answerFallPrompts(session: SessionUser, report: GerReport) {
+    for (const prompt of this.fallPromptsOf()) {
+      if (prompt.status !== "open" || prompt.agencyId !== report.agencyId || !reportCoversFall(report, prompt.individualId, prompt.noteDate)) continue;
+      prompt.status = "reported";
+      prompt.gerReportId = report.id;
+      log(this.store, session, "fall_prompt.reported",
+        "The event report a shift note asked for was submitted", "fall_prompt", prompt.id);
+    }
+  }
+
+  /** The select policy on fall_report_prompts. */
+  private canSeeFallPrompt(session: SessionUser, prompt: FallPrompt): boolean {
+    const siteId = this.store.db.individuals.find((row) => row.id === prompt.individualId)?.siteId;
+    return prompt.agencyId === session.agencyId && !!siteId && this.canAccessGerSite(session, siteId) &&
+      (prompt.authorUserId === session.userId || session.permissions["ger.resolve"] === true || session.roleKey === "auditor");
+  }
+
+  async listFallPrompts(): Promise<FallPrompt[]> {
+    const session = assertSession(this.store);
+    const open = this.fallPromptsOf().filter((p) => p.status === "open" && this.canSeeFallPrompt(session, p));
+    // The database's sweep does this every 15 minutes; the demo has no clock.
+    for (const prompt of open) if (fallPromptOverdue(prompt)) this.notifyFallPrompt(session, prompt, "overdue");
+    return open.sort((a, b) => a.dueAt.localeCompare(b.dueAt)).map((p) => ({ ...p }));
+  }
+
+  async getFallPrompt(id: string): Promise<FallPrompt | null> {
+    const session = assertSession(this.store);
+    const prompt = this.fallPromptsOf().find((p) => p.id === id);
+    return prompt && this.canSeeFallPrompt(session, prompt) ? { ...prompt } : null;
+  }
+
+  async dismissFallPrompt(id: string, reason: string): Promise<void> {
+    const session = assertSession(this.store);
+    const prompt = this.fallPromptsOf().find((p) => p.id === id);
+    if (!prompt || !this.canSeeFallPrompt(session, prompt) || !canDismissFallPrompt(prompt, session)) {
+      throw new Error("This reminder was not found, or it is not yours to close.");
+    }
+    if (prompt.status !== "open") throw new Error("This reminder is already closed.");
+    const text = reason.trim();
+    if (!text) throw new Error(FALL_DISMISS_NEEDS_REASON);
+    if (text.length > FALL_DISMISS_REASON_MAX) throw new Error(`Reasons are limited to ${FALL_DISMISS_REASON_MAX} characters.`);
+    const note = this.store.db.shiftNotes.find((row) => row.id === prompt.noteId);
+    Object.assign(prompt, {
+      status: "dismissed", dismissReason: text, dismissedByName: session.fullName,
+      saidWhenDismissed: note ? this.noteFallPartsOf(note) : [],
+    });
+    log(this.store, session, "fall_prompt.dismissed",
+      "A fall in a shift note was marked as not needing an event report. The reason is on the reminder.",
+      "fall_prompt", prompt.id);
+    if (session.permissions["ger.resolve"] !== true) this.notifyFallPrompt(session, prompt, "dismissed");
+    await persistMeta(this.store);
+  }
+
   async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
     const session = assertSession(this.store);
     if (!canViewGerReports(session)) return [];
     if (!this.canAccessGerSite(session, input.siteId)) return [];
     const rows = this.gerReportsOf().filter(
       (row) =>
-        row.agencyId === session.agencyId && row.siteId === input.siteId &&
+        row.agencyId === session.agencyId && row.siteId === input.siteId && canReadGerReport(row, session) &&
         (!input.individualId || row.individualId === input.individualId || row.linkedIndividualIds.includes(input.individualId)) &&
         (!input.from || row.eventDate >= input.from) && (!input.to || row.eventDate <= input.to),
     );
@@ -15841,7 +16348,8 @@ export class LocalApi implements ComplyraApi {
       (row) =>
         row.agencyId === session.agencyId &&
         (row.status === "submitted" || row.status === "approved") &&
-        this.canAccessGerSite(session, row.siteId),
+        this.canAccessGerSite(session, row.siteId) &&
+        canReadGerReport(row, session),
     );
     for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);
@@ -15988,6 +16496,7 @@ export class LocalApi implements ComplyraApi {
     }
     report.updatedAt = new Date().toISOString();
     this.queueGerSubmitNotifications(session, report);
+    this.answerFallPrompts(session, report);
     log(
       this.store,
       session,
@@ -16011,6 +16520,8 @@ export class LocalApi implements ComplyraApi {
     if (!canDecideGerReport(report, session)) {
       throw new Error("Only a submitted report can be reviewed.");
     }
+    const refusal = gerDecisionRefusal(report, session, decision, note ?? "");
+    if (refusal) throw new Error(refusal);
     report.status = decision;
     report.reviewNote = (note ?? "").trim();
     report.reviewedByUserId = session.userId;
@@ -16037,6 +16548,9 @@ export class LocalApi implements ComplyraApi {
     const report = this.findGerReport(session, id);
     if (report.status !== "submitted" && report.status !== "approved") {
       throw new Error("Follow-up starts once a report is submitted.");
+    }
+    if (isGerReporter(report, session) && (patch.resolutionStatus ?? report.resolutionStatus) === "resolved") {
+      throw new Error(GER_OWN_REPORT.close);
     }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
@@ -16099,9 +16613,14 @@ export class LocalApi implements ComplyraApi {
   }
 
   private gerOwnerCandidates(session: SessionUser, siteId: string): OwnerCandidate[] {
+    return this.gerPeople(session, siteId, "ger.resolve");
+  }
+
+  /** Mirror of private.can_act_on_ger: who holds this permission for reports at this home. */
+  private gerPeople(session: SessionUser, siteId: string, permission: "ger.review" | "ger.resolve"): OwnerCandidate[] {
     return this.activeMembers(session.agencyId)
       .filter((m) =>
-        canOwnGer(m, siteId, permissionsFor(this.store, m.agencyId, m.roleKey)["ger.resolve"] === true,
+        canOwnGer(m, siteId, permissionsFor(this.store, m.agencyId, m.roleKey)[permission] === true,
           this.store.db.assignments, centralTodayIso()))
       .map((m) => ({ userId: m.userId, name: m.name, roleKey: m.roleKey }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -16252,13 +16771,74 @@ export class LocalApi implements ComplyraApi {
     return this.getAdmissionOwner(individualId);
   }
 
-  async getGerHandoff(id: string): Promise<GerHandoffView> {
-    const session = assertSession(this.store);
+  /** The report, if this person may read its handoff. A DSP reads only their own. */
+  private readableGerHandoff(session: SessionUser, id: string): GerReport {
     if (!canViewGerReports(session)) throw new Error("Event report not found.");
     const report = this.findGerReport(session, id);
     if (session.roleKey === "dsp" && report.createdByUserId !== session.userId) {
       throw new Error("Event report not found.");
     }
+    return report;
+  }
+
+  /** Mirror of private.ger_notices. */
+  private gerNotices(id: string): GerHandoffView["notices"] {
+    return (this.store.db.notifications ?? [])
+      .filter((n) => n.entityType === "ger_report" && n.entityId === id &&
+        /^incident\.(followup:ger|deadline):/.test(n.dedupeKey))
+      .map((n) => {
+        const [prefix, , kind] = n.dedupeKey.split(":");
+        const picked = /:overdue:/.test(n.dedupeKey);
+        const clock = prefix === "incident.deadline";
+        return {
+          reason: picked || clock ? ("overdue" as const) : ("submitted" as const),
+          kind: picked ? ("followUp" as const) : clock ? (kind as GerDeadlineKind) : null,
+          roleKey: n.roleKey,
+          name: this.store.db.profiles.find((p) => p.id === n.userId)?.fullName ?? null,
+          sentAt: n.createdAt,
+        };
+      });
+  }
+
+  async getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]> {
+    const session = assertSession(this.store);
+    return ids.flatMap((gerId) => {
+      try {
+        this.readableGerHandoff(session, gerId);
+      } catch {
+        return [];
+      }
+      return this.gerNotices(gerId)
+        .filter((n) => n.reason === "overdue")
+        .map(({ reason: _reason, ...n }) => ({ ...n, gerId }));
+    });
+  }
+
+  async notifyGerOverdue(id: string): Promise<GerHandoffView> {
+    const session = assertSession(this.store);
+    const report = this.readableGerHandoff(session, id);
+    if (session.permissions["ger.resolve"] !== true && session.permissions["ger.review"] !== true) {
+      throw new Error("Only a manager or nurse can send overdue notices.");
+    }
+    const before = this.gerNotices(id).length;
+    this.queueGerDeadlineNotifications(session, report);
+    if (report.resolutionDueOn && report.resolutionDueOn < centralTodayIso() && gerOverdueKinds(report).includes("followUp")) {
+      this.notifyGerDeadline(session, report, "followUp", report.resolutionDueOn,
+        `incident.followup:ger:${report.id}:overdue:${report.resolutionDueOn}:hm:`);
+    }
+    const sent = this.gerNotices(id).length - before;
+    if (sent > 0) {
+      log(this.store, session, "ger.overdue_notified", "Overdue event report: notices sent", "ger_report", id);
+      await persistMeta(this.store);
+    }
+    return this.getGerHandoff(id);
+  }
+
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    const session = assertSession(this.store);
+    const report = this.readableGerHandoff(session, id);
+    const others = (permission: "ger.review" | "ger.resolve") =>
+      this.gerPeople(session, report.siteId, permission).filter((p) => p.userId !== report.createdByUserId);
     const owner = this.currentAdmissionOwner(report.individualId);
     return {
       candidates: session.permissions["ger.resolve"] === true ? this.gerOwnerCandidates(session, report.siteId) : [],
@@ -16271,15 +16851,10 @@ export class LocalApi implements ComplyraApi {
           userId: row.ownerUserId, name: row.ownerName, assignedByName: row.assignedByName,
           assignedAt: row.createdAt, notifiedAt: row.notifiedAt,
         })),
-      notices: (this.store.db.notifications ?? [])
-        .filter((n) => n.entityType === "ger_report" && n.entityId === id &&
-          /^incident\.(followup:ger|deadline):/.test(n.dedupeKey))
-        .map((n) => ({
-          reason: /:overdue:|^incident\.deadline:/.test(n.dedupeKey) ? ("overdue" as const) : ("submitted" as const),
-          roleKey: n.roleKey,
-          name: this.store.db.profiles.find((p) => p.id === n.userId)?.fullName ?? null,
-          sentAt: n.createdAt,
-        })),
+      notices: this.gerNotices(id),
+      approvers: others("ger.review"),
+      closers: others("ger.resolve"),
+      canNotify: session.permissions["ger.resolve"] === true || session.permissions["ger.review"] === true,
     };
   }
 
@@ -17258,7 +17833,10 @@ export class LocalApi implements ComplyraApi {
       )
       .map((med) =>
         projectMedInventory({
-          med,
+          med: {
+            ...med,
+            countUnknownByName: nameByUserId.get(med.countUnknownBy ?? "") ?? null,
+          },
           inventory: rows.find((row) => row.medicationId === med.id) ?? null,
           deliveries: this.store.db.medicationDeliveries
             .filter((delivery) => delivery.medicationId === med.id)
@@ -17279,6 +17857,295 @@ export class LocalApi implements ComplyraApi {
         }),
       )
       .sort(compareMedInventory);
+  }
+
+  // ===== Controlled medication count at shift change =====
+  private controlledCountRows(): StoredControlledCount[] {
+    return (this.store.db.controlledMedCounts ??= []);
+  }
+
+  private controlledCountSite(siteId: string) {
+    const session = assertSession(this.store);
+    const site = this.store.db.sites.find((row) => row.id === siteId && row.agencyId === session.agencyId);
+    if (!site || !canAccessSite(session, siteId) || !canSeeControlledCounts(session.roleKey)) {
+      throw new Error("Home not found or outside your assigned access.");
+    }
+    return { session, site };
+  }
+
+  /** When the person came to live in this home, if the store saw it happen. */
+  private controlledCountArrival(individualId: string, siteId: string): string {
+    const moves = this.store.db.audit
+      .filter((row) => row.action === "individual.transferred" && row.targetId === individualId && row.metadata?.to_site_id === siteId)
+      .map((row) => row.createdAt);
+    const returns = (this.store.db.individualDischarges ?? [])
+      .filter((row) => row.kind === "readmitted" && row.individualId === individualId && row.siteId === siteId)
+      .map((row) => row.createdAt);
+    return [...moves, ...returns].sort().at(-1) ?? "";
+  }
+
+  /** With the expected figure and the start of the obligation, which the page is not given. */
+  private async controlledCountMedications(site: { id: string; agencyId: string }): Promise<{
+    med: ControlledCountMedication; expected: number | null; owedSince: string;
+  }[]> {
+    const { expectedCountNow } = await this.p6lib();
+    const today = todayIso();
+    const orders = this.store.db.medicationOrders ?? [];
+    const rows: { med: ControlledCountMedication; expected: number | null; owedSince: string }[] = [];
+    for (const person of this.store.db.individuals) {
+      if (person.siteId !== site.id || person.agencyId !== site.agencyId || isDischarged(person)) continue;
+      for (const med of this.store.db.medications) {
+        if (med.individualId !== person.id || !med.controlled) continue;
+        const marks = this.medDoseMarkRows().filter((mark) => mark.medicationId === med.id);
+        const expected = expectedCountNow(await this.p6viewForMed(med, today), marks, today);
+        const discontinued = !medicationStaysOnMar(med, orders);
+        if (discontinued && !expected) continue;
+        rows.push({
+          med: {
+            medicationId: med.id, individualId: person.id, individualName: person.fullName,
+            name: med.name, strength: med.strength, kind: med.kind, discontinued,
+          },
+          expected,
+          owedSince: med.controlledSince ? [med.controlledSince, this.controlledCountArrival(person.id, site.id)].sort()[1] : "",
+        });
+      }
+    }
+    return rows.sort(({ med: a }, { med: b }) =>
+      a.individualName.localeCompare(b.individualName) || a.name.localeCompare(b.name) || a.medicationId.localeCompare(b.medicationId));
+  }
+
+  async getControlledCount(siteId: string): Promise<ControlledCountView> {
+    const { session, site } = this.controlledCountSite(siteId);
+    const now = Date.now();
+    const facts = siteFactsFrom(site);
+    const staffed = (slot: { changeAt: string; endsAt: string }) =>
+      site.staffed24h !== false ||
+      [agencyDay(slot.changeAt), agencyDay(slot.endsAt)].some((day) =>
+        readLocalCoverage(session.agencyId, siteId, day).some((shift) =>
+          shift.staffUserId && Date.parse(shift.startsAt) < Date.parse(slot.endsAt) && Date.parse(shift.endsAt) > Date.parse(slot.changeAt)));
+    const open = openControlledCountSlot(facts, now);
+    const medications = await this.controlledCountMedications(site);
+    const counts = this.controlledCountRows().filter((row) => row.siteId === siteId);
+    const at = (slot: { countDate: string; shiftBlock: string }, status: string) =>
+      counts.some((row) => row.countDate === slot.countDate && row.shiftBlock === slot.shiftBlock && row.status === status);
+    const since = medications.map((row) => row.owedSince).filter(Boolean).sort()[0];
+    const missed = since
+      ? controlledCountSlots(facts, Math.max(Date.parse(since), now - 7 * 86_400_000), Date.parse(open.changeAt) - 1000)
+          .filter((slot) => staffed(slot) && !at(slot, "complete"))
+          .map(({ countDate, shiftBlock, changeAt }) => ({ countDate, shiftBlock, changeAt, oneSignature: at({ countDate, shiftBlock }, "awaiting_second") }))
+          .reverse()
+      : [];
+    return structuredClone({
+      siteId,
+      siteName: site.name,
+      slot: { ...open, staffed: staffed(open) },
+      medications: medications.map((row) => row.med),
+      count: counts.find((row) =>
+        row.countDate === open.countDate && row.shiftBlock === open.shiftBlock && row.status !== "replaced") ?? null,
+      openDiscrepancies: counts.flatMap((row) => row.lines)
+        .filter((line) => line.isDiscrepancy && !line.resolvedAt && !line.supersededAt),
+      missed,
+      recent: counts
+        .filter((row) => row.status === "complete" && Date.parse(row.changeAt) > now - 14 * 86_400_000)
+        .sort((a, b) => b.countedAt.localeCompare(a.countedAt)),
+    });
+  }
+
+  private controlledCountSigner(siteId: string) {
+    const found = this.controlledCountSite(siteId);
+    if (!canSignControlledCount(found.session.roleKey)) {
+      throw new Error("You cannot sign the controlled count for this home.");
+    }
+    this.assertFreshReauth(found.session);
+    return found;
+  }
+
+  async submitControlledCount(input: SubmitControlledCountInput): Promise<void> {
+    const { session, site } = this.controlledCountSigner(input.siteId);
+    const view = await this.getControlledCount(site.id);
+    if (input.countDate !== view.slot.countDate || input.shiftBlock !== view.slot.shiftBlock) {
+      throw new Error("This shift's count has closed. Reload to see the count that is due now.");
+    }
+    if (view.count?.status === "complete") throw new Error("This shift's count is already signed by two people.");
+    if (view.medications.length === 0) throw new Error("This home has no controlled medications to count.");
+    const entries = new Map(input.lines.map((line) => [line.medicationId, line]));
+    const expectedBy = new Map(
+      (await this.controlledCountMedications(site)).map((row) => [row.med.medicationId, row.expected]),
+    );
+    if (input.lines.length !== view.medications.length || view.medications.some((med) => !entries.has(med.medicationId))) {
+      throw new Error("Count every controlled medication on the list before signing.");
+    }
+    for (const med of view.medications) {
+      const { counted } = entries.get(med.medicationId)!;
+      if (!Number.isFinite(counted) || counted < 0 || counted > 100000) {
+        throw new Error(`Enter a valid count for ${med.name}.`);
+      }
+    }
+    const unexplained = view.medications.filter((med) => {
+      const entry = entries.get(med.medicationId)!;
+      return countDiffers(expectedBy.get(med.medicationId) ?? null, entry.counted) && !entry.explanation?.trim();
+    });
+    if (unexplained.length > 0) {
+      throw new CountUnexplainedError(
+        `The count does not match the records: ${unexplained.map((med) => med.name).join(", ")}. Count again. If it is still off, write what you know.`,
+        unexplained.map((med) => med.medicationId),
+      );
+    }
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const lines: StoredControlledCount["lines"] = view.medications.map((med) => {
+      const { counted, explanation } = entries.get(med.medicationId)!;
+      const expected = expectedBy.get(med.medicationId) ?? null;
+      const isDiscrepancy = countDiffers(expected, counted);
+      const note = explanation?.trim() || null;
+      return {
+        id: crypto.randomUUID(), countId: id, medicationId: med.medicationId, individualId: med.individualId,
+        individualName: med.individualName, medicationName: med.name, strength: med.strength,
+        expected, counted, isDiscrepancy, explanation: isDiscrepancy ? note : null,
+        resolvedAt: null, resolvedByName: null, finding: null, countedAt: now,
+        shiftBlock: view.slot.shiftBlock, countDate: view.slot.countDate,
+        outgoingUserId: session.userId, outgoingName: session.fullName, oncomingUserId: null, oncomingName: null,
+      };
+    });
+
+    // Nothing below can refuse, so a refused count leaves no trace.
+    const previous = this.controlledCountRows().find((row) => row.id === view.count?.id);
+    if (previous) {
+      previous.status = "replaced";
+      log(this.store, session, "controlled_count.replaced",
+        `${session.fullName} recounted at ${site.name} before the second signature. The first count is kept.`,
+        "controlled_med_count", previous.id);
+    }
+    for (const line of lines) {
+      if (!line.isDiscrepancy) continue;
+      for (const row of this.controlledCountRows()) {
+        if (row.status === "complete" || row.siteId !== site.id) continue;
+        for (const old of row.lines) {
+          if (old.medicationId === line.medicationId && old.isDiscrepancy && !old.resolvedAt) old.supersededAt ??= now;
+        }
+      }
+      const what = `${formatPillCount(line.expected!)} expected, ${formatPillCount(line.counted)} counted. ${session.fullName} wrote: ${line.explanation}`;
+      log(this.store, session, "controlled_count.discrepancy", `${line.medicationName} at ${site.name}: ${what}`, "medication", line.medicationId);
+      for (const userId of this.controlledCountAudience(session, site.id)) {
+        this.pushRecognitionNotification({
+          agencyId: session.agencyId, userId, roleKey: null, type: "med.count_discrepancy",
+          title: "Controlled count is off",
+          body: `${site.name}: ${line.individualName}, ${`${line.medicationName} ${line.strength}`.trim()}. ${what}`,
+          deepLink: controlledCountsLink(site.id), entityType: "medication", entityId: line.medicationId,
+          dedupeKey: `med.count_discrepancy:${id}:${line.medicationId}:${userId}`,
+        });
+      }
+    }
+    this.controlledCountRows().push({
+      id, agencyId: session.agencyId, siteId: site.id, status: "awaiting_second",
+      countDate: view.slot.countDate, shiftBlock: view.slot.shiftBlock, changeAt: view.slot.changeAt, countedAt: now,
+      outgoingUserId: session.userId, outgoingName: session.fullName,
+      oncomingUserId: null, oncomingName: null, oncomingSignedAt: null, lines,
+    });
+    log(this.store, session, "controlled_count.signed",
+      `${session.fullName} signed the ${view.slot.shiftBlock} controlled count at ${site.name}: ${lines.length} counted, ${lines.filter((line) => line.isDiscrepancy).length} off. Waiting for a second signature.`,
+      "controlled_med_count", id);
+    this.pushSignatureAudit(session, "sign_applied", { documentType: "controlled_med_count", documentId: id, fieldName: "outgoing" });
+    await persistMeta(this.store);
+  }
+
+  /** House managers and nurses of the home and the program managers; administrators when there is nobody else. */
+  private controlledCountAudience(session: SessionUser, siteId: string): string[] {
+    const others = (roles: string[]) => this.reminderRecipientIds(siteId, roles).filter((id) => id !== session.userId);
+    const home = others(["house_manager", "nurse", "program_manager"]);
+    return home.length > 0 ? home : others(["administrator"]);
+  }
+
+  async signControlledCount(countId: string): Promise<void> {
+    const count = this.controlledCountRows().find((row) => row.id === countId);
+    const { session, site } = this.controlledCountSigner(count?.siteId ?? "");
+    if (!count) throw new Error("Home not found or outside your assigned access.");
+    if (count.status === "complete") throw new Error("This shift's count is already signed by two people.");
+    if (count.status === "replaced") throw new Error("This count was replaced by a recount. Reload to sign the new one.");
+    if (count.outgoingUserId === session.userId) {
+      throw new Error("A second person has to sign. You already signed this count.");
+    }
+    const slot = openControlledCountSlot(siteFactsFrom(site), Date.now());
+    if (count.countDate !== slot.countDate || count.shiftBlock !== slot.shiftBlock) {
+      throw new Error("This shift's count has closed. Reload to see the count that is due now.");
+    }
+    count.status = "complete";
+    count.oncomingUserId = session.userId;
+    count.oncomingName = session.fullName;
+    count.oncomingSignedAt = new Date().toISOString();
+    for (const line of count.lines) {
+      line.oncomingUserId = session.userId;
+      line.oncomingName = session.fullName;
+      const med = this.store.db.medications.find((row) => row.id === line.medicationId);
+      // Before the skips below: a matching count adds no supply row but is still a count.
+      if (med && (med.countUnknownAt ?? "") <= count.countedAt) clearCountUnknown(med);
+      const deliveries = this.store.db.medicationDeliveries.filter((row) => row.medicationId === line.medicationId);
+      if (!med || deliveries.some((row) => (row.countedAt ?? "") > count.countedAt)) continue;
+      if (!line.isDiscrepancy && line.expected !== null && deliveries.length > 0) continue;
+      const countedOn = agencyDay(count.countedAt);
+      // A PRN dose logged between the two signatures already came off the row.
+      const usedSince = med.kind === "prn" && line.expected !== null ? Math.max(0, line.expected - med.remainingPills) : 0;
+      med.remainingPills = Math.max(0, line.counted - usedSince);
+      med.lastDeliveryOn = countedOn;
+      med.lastCountdownOn = countedOn;
+      this.store.db.medicationDeliveries.push({
+        id: crypto.randomUUID(), medicationId: med.id, countedOn, countedAt: count.countedAt,
+        remainingPills: line.counted, pillsPerDay: med.kind === "prn" ? 0 : med.pillsPerDay,
+        recordedBy: count.outgoingUserId, expectedPills: line.expected, varianceReason: line.explanation,
+      });
+    }
+    log(this.store, session, "controlled_count.second_signed",
+      `${session.fullName} gave the second signature on the ${count.shiftBlock} controlled count at ${site.name}, counted by ${count.outgoingName}.`,
+      "controlled_med_count", count.id);
+    this.pushSignatureAudit(session, "sign_applied", { documentType: "controlled_med_count", documentId: count.id, fieldName: "oncoming" });
+    await persistMeta(this.store);
+  }
+
+  async resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void> {
+    const count = this.controlledCountRows().find((row) => row.lines.some((line) => line.id === lineId));
+    const { session } = this.controlledCountSite(count?.siteId ?? "");
+    const line = count?.lines.find((row) => row.id === lineId);
+    if (!count || !line || !canManageControlledCounts(session.roleKey)) {
+      throw new Error("A house manager, RN, program manager or administrator closes a count discrepancy.");
+    }
+    if (session.userId === count.outgoingUserId || session.userId === count.oncomingUserId) {
+      throw new Error("You signed this count, so someone else has to close it.");
+    }
+    if (!line.isDiscrepancy || line.resolvedAt || line.supersededAt) throw new Error("This discrepancy is already closed.");
+    if (!finding.trim()) throw new Error("Write what you found.");
+    line.resolvedAt = new Date().toISOString();
+    line.resolvedByName = session.fullName;
+    line.finding = finding.trim();
+    log(this.store, session, "controlled_count.discrepancy_closed",
+      `${session.fullName} closed the count discrepancy for ${line.medicationName} (${formatPillCount(line.expected!)} expected, ${formatPillCount(line.counted)} counted). Finding: ${line.finding}`,
+      "medication", line.medicationId);
+    await persistMeta(this.store);
+  }
+
+  async setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void> {
+    const { session, med } = this.p6medicationOrThrow(medicationId);
+    if (med.controlled === controlled) return;
+    if (controlled) {
+      if (!canManageControlledCounts(session.roleKey)) {
+        throw new Error("Only an RN, house manager, program manager or administrator can mark a medication controlled.");
+      }
+    } else {
+      if (!canRemoveFromControlledCount(session.roleKey)) {
+        throw new Error("Only an RN, program manager or administrator can take a medication off the controlled count.");
+      }
+      if (!reason?.trim()) throw new Error("Say why this medication no longer needs a count.");
+      const open = this.controlledCountRows().some((row) =>
+        row.lines.some((line) => line.medicationId === med.id && line.isDiscrepancy && !line.resolvedAt && !line.supersededAt));
+      if (open) throw new Error("Close the open count discrepancy first.");
+    }
+    med.controlled = controlled;
+    med.controlledSince = controlled ? new Date().toISOString() : null;
+    log(this.store, session, "medication.controlled_changed",
+      controlled
+        ? `${med.name} marked controlled. It is counted at every shift change.`
+        : `${med.name} is no longer counted as controlled. Reason: ${reason!.trim()}`,
+      "medication", med.id);
+    await persistMeta(this.store);
   }
 
   async getMedicationSupplyStatus(
@@ -17331,6 +18198,7 @@ export class LocalApi implements ComplyraApi {
     if (!canRecordDelivery(session.roleKey)) {
       throw new Error("House manager, RN, or PM adjusts medication inventory.");
     }
+    if (med.countUnknownAt) throw new Error(CORRECT_UNKNOWN_COUNT_MESSAGE);
     const reason = input.reason.trim();
     if (!reason) throw new Error("Give a reason for the count correction.");
     if (!Number.isFinite(input.quantityDelta) || input.quantityDelta === 0) {
@@ -18735,7 +19603,7 @@ export class LocalApi implements ComplyraApi {
     session: SessionUser,
     action: string,
     extra: {
-      documentType?: SignableDocumentType;
+      documentType?: SignableDocumentType | "controlled_med_count";
       documentId?: string;
       fieldName?: string;
       details?: Record<string, unknown>;
@@ -19350,7 +20218,7 @@ export class LocalApi implements ComplyraApi {
     if (!result.added) return;
     this.saveLatenessBook(agencyId, book);
     const dispute =
-      rules.disputeWindowDays > 0 ? ` You can dispute it until ${formatPointDate(result.disputeUntil)}.` : "";
+      rules.disputeWindowDays > 0 ? ` You can dispute it until ${formatPointDate(result.disputeUntil, this.agencyTimezone(agencyId))}.` : "";
     this.notifyLateness(
       agencyId,
       input.userId,

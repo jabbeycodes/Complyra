@@ -1,3 +1,4 @@
+import { softBreaks } from "../../components/softBreaks";
 import InviteMemberForm, { InviteCreatedView, type CreatedInvitation } from "../InviteMemberForm";
 import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
@@ -428,7 +429,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
         {status && StatusIcon && <p className={`candidate-chip ${status}`}><StatusIcon size={16} aria-hidden="true" /> {filingStatusLabels[status]}</p>}
         {files.length ? <ul className="candidate-doc-files">
           {files.map((file, index) => <li key={`${file.name}-${index}`}>
-            <span>{file.name} <span className="candidate-doc-type">{typeLabel(file.contentType)}</span></span>
+            <span>{softBreaks(file.name)} <span className="candidate-doc-type">{typeLabel(file.contentType)}</span></span>
             <span className="candidate-actions">
               <button type="button" className="candidate-action" disabled={busy}
                 onClick={() => openPreview(row, key, file.name, index)}>
@@ -450,7 +451,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
     return <li key={key} className="candidate-doc">
       <p className="candidate-doc-name">
         <FileText size={18} aria-hidden="true" /> {label}
-        {meta?.fileName && <span className="candidate-doc-file">{meta.fileName}</span>}
+        {meta?.fileName && <span className="candidate-doc-file">{softBreaks(meta.fileName)}</span>}
         <span className="candidate-doc-type">{typeLabel(meta?.contentType)}</span>
       </p>
       {status && StatusIcon && <p className={`candidate-chip ${status}`}><StatusIcon size={16} aria-hidden="true" /> {filingStatusLabels[status]}</p>}
@@ -610,7 +611,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
         return <article key={row.id}>
           <strong>{row.candidate_name || (row.status ? "Candidate" : "Application link")}</strong>
           {row.position && <p>{row.position}</p>}
-          {row.email && <p className="candidate-email">{row.email}</p>}
+          {row.email && <p className="candidate-email">{softBreaks(row.email)}</p>}
           {row.status ? <StatusLine status={row.status} />
             : stage in recordStateLabels ? <RecordStateChip state={stage as RecordState} />
             : <StatusLine status="submitted" />}
@@ -636,6 +637,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
                 key === "signature" && detail.answers[key]?.startsWith("data:image/png;base64,")
                   ? <img className="candidate-signature" src={detail.answers[key]} alt="Drawn declaration signature" />
                   : key === "i9_documents" ? i9ChoiceSummary(detail.answers[key])
+                  : key === "email" ? softBreaks(detail.answers[key] ?? "")
                   : detail.answers[key]
               }</dd></div>)}</dl>
             {detail.answers.consent === "accepted" && detail.consent_text && <details>

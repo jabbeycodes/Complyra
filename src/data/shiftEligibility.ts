@@ -4,9 +4,8 @@
  * billing account, and anyone who needs a written reason says so before they
  * are picked.
  */
-import { chicagoWallClock } from "../features/coverage/coverageWeek";
 import type { HrShift, HrTimeOffRequest } from "./hr";
-import { findShiftOverlaps, shiftWhen, type OverlapShift } from "./shiftSafeguards";
+import { approvedTimeOffDuring, findShiftOverlaps, shiftWhen, type OverlapShift } from "./shiftSafeguards";
 
 /** The roles the database counts as a house's care staff (isp_configuration_readiness). */
 const DIRECT_CARE_ROLES = new Set(["dsp", "house_manager", "nurse"]);
@@ -59,9 +58,6 @@ export function shiftCandidates(input: {
   correction?: boolean;
 }): ShiftCandidate[] {
   const { id, siteId, startsAt, endsAt } = input.shift;
-  const firstDay = chicagoWallClock(startsAt).date;
-  // A shift ending at midnight does not touch the next day.
-  const lastDay = chicagoWallClock(new Date(Date.parse(endsAt) - 60_000).toISOString()).date;
   return input.staff
     .filter(
       (person) =>
@@ -76,14 +72,7 @@ export function shiftCandidates(input: {
         const draft = clash.status === "scheduled" ? " (a draft)" : "";
         return row("unavailable", `Already on ${shiftWhen(clash.startsAt, clash.endsAt)}${where}${draft}.`);
       }
-      const off = input.timeOff.some(
-        (request) =>
-          request.staffId === person.id &&
-          request.status === "approved" &&
-          request.startsOn <= lastDay &&
-          request.endsOn >= firstDay,
-      );
-      if (off && !input.correction) return row("unavailable", "On approved time off.");
+      if (!input.correction && approvedTimeOffDuring(input.timeOff, person.id, { startsAt, endsAt })) return row("unavailable", "On approved time off.");
       const outside = outsideHouseNote(person, siteId);
       return row(outside ? "outside" : "here", outside);
     })

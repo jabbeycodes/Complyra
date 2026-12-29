@@ -60,21 +60,18 @@
 .cw-form-actions, .cx-form-actions, .cx-version-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .cw-spacer { flex: 1; }
 
-@media (max-width: 1180px) and (min-width: 761px) { .cw-col-renewal { display: none; } }
+@media (max-width: 1180px) and (min-width: 761px) { .app-shell:not(.mobile-context) .cw-col-renewal { display: none; } }
 
-/* Phone and narrow tablet: each row becomes a labelled block. */
+/* Phone: rows stack through the shared table[data-stack] rules (layout.css),
+   which also cover the mobile view's column on a wide window. */
+.cw-table-wrap { --stack-inline: 14px; }
 @media (max-width: 760px) {
   .cw-search { margin-left: 0; flex: 1 1 100%; }
   .cw-search input { width: 100%; }
-  .cw-table, .cw-table tbody, .cw-table tr, .cw-table th, .cw-table td { display: block; }
-  .cw-table thead, .cw-table thead th { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .cw-table tbody tr { border-bottom: 1px solid var(--color-line); padding: 12px 14px; position: relative; }
-  .cw-table tbody tr:last-child { border-bottom: 0; }
-  .cw-table tbody th, .cw-table tbody td { border: 0; padding: 4px 0; }
-  .cw-table tbody td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--color-muted); margin-bottom: 3px; }
-  .cw-table tbody th { padding-right: 28px; }
-  .cw-chevron { position: absolute; top: 16px; right: 12px; }
 }
+/* The name's finger-sized area (layout.css, 720px) in that column too. */
+.app-shell.mobile-context .cw-name { position: relative; }
+.app-shell.mobile-context .cw-name::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, var(--tap-min)); height: max(100%, var(--tap-min)); transform: translate(-50%, -50%); }
 
 /* ---------- Side panel (Modal side) ---------- */
 .modal.side[data-slot="dialog-content"] { inset: 0 0 0 auto; margin: 0; height: 100dvh; max-height: 100dvh; width: min(760px, 100vw); max-width: 100vw; border-radius: 0; border-width: 0 0 0 1px; background: var(--color-paper-3); }
@@ -124,6 +121,11 @@
 .cx-req { color: var(--color-muted); font-weight: 500; font-size: 13px; }
 .cx-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; min-width: 170px; }
 .cx-actions details { flex-basis: 100%; }
+/* Rows stack through the shared table[data-stack] rules (layout.css). The
+   versions are paragraphs, so the actions take the card's full width there:
+   the buttons name themselves and need no column label beside them. */
+.consent-table table[data-stack] > tbody > tr > .cx-actions { display: flex; }
+.consent-table table[data-stack] > tbody > tr > .cx-actions::before { content: none; }
 .consents summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--color-accent); padding: 4px 0; }
 .consent-version { margin: 8px 0; padding: 10px 12px; border-left: 3px solid var(--color-line); background: var(--color-sheet-soft); border-radius: 0 8px 8px 0; overflow-wrap: anywhere; font-size: 13.5px; display: grid; gap: 4px; }
 .consent-version p { margin: 0; }
@@ -156,13 +158,13 @@
 .cx-request-state.is-late { color: var(--color-status-missing); }
 .cx-link { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--color-status-good-bg); margin: 12px 0; }
 .cx-link p { margin: 0; font-size: 13.5px; }
+.cx-link .cx-buttons { margin-top: 0; }
+/* The box is also on the phone chart, outside .consents. */
+.cx-link .button { min-height: var(--tap-min); }
+.cx-link a.button { color: var(--color-ink); text-decoration: none; }
+.cx-link .button.ghost { border-color: var(--color-line); text-decoration: none; background: transparent; }
 @media (max-width: 560px) {
   .cx-steps li { font-size: 13px; }
-  .consent-table table, .consent-table tbody, .consent-table tr, .consent-table tbody th, .consent-table tbody td { display: block; }
-  .consent-table thead, .consent-table thead th { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .consent-table tbody tr { padding: 10px 0; border-bottom: 1px solid var(--color-line); }
-  .consent-table tbody th, .consent-table tbody td { border: 0; padding: 3px 0; }
-  .consent-table tbody td[data-label="Decision"]::before, .consent-table tbody td[data-label="Expiry/review"]::before { content: attr(data-label) ": "; color: var(--color-muted); font-size: 13px; }
 }
 
 /* Next step callout at the top of an Individual's panel */

@@ -1,5 +1,5 @@
 import { jsPDF } from "jspdf";
-import { test, expect, type Locator, type Page } from "./fixtures";
+import { test, expect, reloadWithDemoEdit, type Locator, type Page } from "./fixtures";
 
 /**
  * F-541-1: on a phone the PCSP review, the signature sheet and the document
@@ -195,6 +195,7 @@ test("the PCSP behind a sheet previews full screen on the phone, clear of the na
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
   const pdf = new jsPDF();
   pdf.text("Person centered plan", 20, 20);
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog.getByLabel("Choose sample PDF").setInputFiles({ name: "plan.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf.output("arraybuffer")) });
   await dialog.getByLabel("Requirement", { exact: true }).fill("Review sample plan");
   await dialog.getByLabel("Document page count").fill("1");
@@ -202,26 +203,21 @@ test("the PCSP behind a sheet previews full screen on the phone, clear of the na
   await dialog.getByRole("button", { name: "Save draft for review" }).click();
   await expect(dialog).toHaveCount(0);
   // The demo's sheets were made without files. Give the sheet's version the one just stored, as hosted has.
-  expect(await page.evaluate(() => {
-    let linked = 0;
-    for (const key of Object.keys(localStorage)) {
-      const saved = localStorage.getItem(key)!;
-      if (!saved.includes('"packets"')) continue;
-      const meta = JSON.parse(saved);
-      const stored = meta.db.versions.find((row: { storagePath?: string | null }) => row.storagePath);
-      for (const sheet of meta.db.packets) {
-        const version = meta.db.versions.find((row: { id: string }) => row.id === sheet.documentVersionId);
-        if (stored && version && sheet.status === "open") { version.storagePath = stored.storagePath; linked += 1; }
-      }
-      localStorage.setItem(key, JSON.stringify(meta));
-    }
+  await page.evaluate(() => {
     localStorage.removeItem("complyrer.viewMode");
     sessionStorage.setItem("f541", "phone");
-    return linked;
-  })).toBeGreaterThan(0);
+  });
   await page.setViewportSize(PHONE);
   await page.goto("/#/acknowledgments");
-  await page.reload();
+  expect(await reloadWithDemoEdit(page, (db) => {
+    let linked = 0;
+    const stored = db.versions.find((row: { storagePath?: string | null }) => row.storagePath);
+    for (const sheet of db.packets) {
+      const version = db.versions.find((row: { id: string }) => row.id === sheet.documentVersionId);
+      if (stored && version && sheet.status === "open") { version.storagePath = stored.storagePath; linked += 1; }
+    }
+    return linked;
+  })).toBeGreaterThan(0);
   await page.locator(".ack-list tbody tr", { hasText: "Ellis Hart" }).getByRole("button").first().click();
   const actions = page.locator(".ack-sheet .document-file-actions");
   await tall(actions.getByRole("button"));
@@ -229,7 +225,7 @@ test("the PCSP behind a sheet previews full screen on the phone, clear of the na
   await uncovered(preview);
   await preview.click();
   const viewer = page.locator(".candidate-preview");
-  await expect(viewer.locator("iframe")).toBeVisible({ timeout: 20_000 });
+  await expect(viewer.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 20_000 });
   await tall(viewer.getByRole("button"));
   await uncovered(viewer.getByRole("button").last());
   await noSideways(page);
@@ -240,17 +236,10 @@ test("the sheet and Staff readiness say the same sentence, before and after the 
   await page.setViewportSize({ width: 1440, height: 1050 });
   await signIn(page);
   // The demo's published ISP data predates staff confirmation; ask for it, as a published PCSP does.
-  await page.evaluate(() => {
-    for (const key of Object.keys(localStorage)) {
-      const saved = localStorage.getItem(key)!;
-      if (!saved.includes('"ispPrograms"')) continue;
-      const meta = JSON.parse(saved);
-      for (const program of meta.db.ispPrograms) program.requiresAcknowledgement = true;
-      localStorage.setItem(key, JSON.stringify(meta));
-    }
-    location.hash = "#/acknowledgments";
+  await page.evaluate(() => void (location.hash = "#/acknowledgments"));
+  await reloadWithDemoEdit(page, (db) => {
+    for (const program of db.ispPrograms) program.requiresAcknowledgement = true;
   });
-  await page.reload();
   await page.locator(".ack-list tbody tr", { hasText: "Ellis Hart" }).getByRole("button").first().click();
   const line = page.locator(".ack-count-line");
   await expect(line).toBeVisible();

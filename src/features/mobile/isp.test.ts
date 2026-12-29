@@ -76,13 +76,13 @@ test("approved plans outside their period are not selectable and say why", () =>
     TODAY,
   );
   assert.equal(future.selectable, false);
-  assert.match(future.text, /^Starts /);
+  assert.equal(future.text, "Starts Oct 1, 2026");
   const ended = planStatus(
     program({ effectiveOn: "2025-01-01", expiresOn: "2025-12-31" }),
     TODAY,
   );
   assert.equal(ended.selectable, false);
-  assert.match(ended.text, /^Ended /);
+  assert.equal(ended.text, "Ended Dec 31, 2025");
   const superseded = planStatus(program({ status: "superseded" }), TODAY);
   assert.equal(superseded.selectable, false);
 });

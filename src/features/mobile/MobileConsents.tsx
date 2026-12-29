@@ -25,10 +25,12 @@ import {
 } from "../../data/consentPackets";
 import { buildConsentPacketPdf } from "../../pdf/consentPacketPdf";
 import { buildRightsPacketPdf } from "../../pdf/rightsPacketPdf";
-import { downloadBlob, openPrintable } from "../../data/openFile";
+import { downloadBlob } from "../../data/openFile";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import MobileSheet from "./MobileSheet";
 import { todayStamp } from "../../data/status";
 import PacketForm from "../consents/PacketForm";
+import SigningLinkBox from "../consents/SigningLinkBox";
 import { PacketSigners, blankPaperSigner } from "../consents/PacketSections";
 import RightsPacketForm from "../consents/RightsPacketForm";
 import {
@@ -47,6 +49,7 @@ import {
   rightsHistoryLine,
   rightsPacketSummary,
 } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
 
 const emptyRightsCompletion = (): RightsPacketCompletion => ({
@@ -127,6 +130,7 @@ export default function MobileConsents({
   const [rightsSignerName, setRightsSignerName] = useState("");
 
   const visible = canSeeConsents(session.roleKey);
+  useRecordChartView(api, person.id, visible);
   const manage = canManageConsents(session.roleKey);
   const packetsVisible = visible && session.roleKey !== "dsp";
 
@@ -233,43 +237,14 @@ export default function MobileConsents({
                 ))}
                 <span className="msh-row-actions">
                   {rightsPrintable && (
-                    <>
-                      <button
-                        type="button"
-                        className="msh-chip-button"
-                        onClick={() =>
-                          downloadBlob(
-                            "Rights packet.pdf",
-                            buildRightsPacketPdf(
-                              rightsPrintable,
-                              person.name,
-                              session.agencyName,
-                              { logoDataUrl: logoDataUrl ?? null },
-                            ).output("blob") as Blob,
-                          )
-                        }
-                      >
-                        Download packet
-                      </button>
-                      <button
-                        type="button"
-                        className="msh-chip-button"
-                        onClick={() =>
-                          void openPrintable(
-                            "Rights packet.pdf",
-                            buildRightsPacketPdf(
-                              rightsPrintable,
-                              person.name,
-                              session.agencyName,
-                              { logoDataUrl: logoDataUrl ?? null },
-                            ).output("blob") as Blob,
-                            "print",
-                          )
-                        }
-                      >
-                        Print packet
-                      </button>
-                    </>
+                    <PrintDownloadButtons
+                      what="packet"
+                      className="msh-chip-button"
+                      load={async () => ({
+                        name: "Rights packet.pdf",
+                        blob: buildRightsPacketPdf(rightsPrintable, person.name, session.agencyName, { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
+                      })}
+                    />
                   )}
                   {rightsSummary.latest?.status === "filed" && (
                     <button
@@ -483,39 +458,7 @@ export default function MobileConsents({
             signed paper copy. Issuing a replacement link closes the
             previous link. New packets are prepared on the desktop chart.
           </p>
-          {link && (
-            <div className="msh-record-card" role="status">
-              <p>
-                Signing link issued. Share it only with the intended
-                signer; anyone holding it can sign this packet until it
-                expires.
-              </p>
-              <label className="msh-field">
-                <span>Secure signing link</span>
-                <input readOnly value={link} />
-              </label>
-              <div className="msh-form-actions">
-                <button
-                  type="button"
-                  className="msh-button secondary"
-                  onClick={() =>
-                    void navigator.clipboard
-                      .writeText(link)
-                      .catch(() => setError("Copy the signing link from the field."))
-                  }
-                >
-                  Copy signing link
-                </button>
-                <button
-                  type="button"
-                  className="msh-button secondary"
-                  onClick={() => setLink("")}
-                >
-                  Hide link
-                </button>
-              </div>
-            </div>
-          )}
+          {link && <SigningLinkBox key={link} link={link} onHide={() => setLink("")} />}
           {packets.length === 0 && (
             <p className="msh-empty">No packets for {person.name} yet.</p>
           )}
@@ -532,11 +475,11 @@ export default function MobileConsents({
                     after {packet.outstandingAfterDays} days.
                   </small>
                   <small>
-                    Generated {packet.generatedAt?.slice(0, 10) ?? "—"}; sent{" "}
-                    {packet.sentAt?.slice(0, 10) ?? "—"}; opened{" "}
-                    {packet.openedAt?.slice(0, 10) ?? "—"}; signed{" "}
-                    {packet.signedAt?.slice(0, 10) ?? "—"}; filed{" "}
-                    {packet.filedAt?.slice(0, 10) ?? "—"}
+                    Generated {packet.generatedAt ? agencyDay(packet.generatedAt) : "—"}; sent{" "}
+                    {packet.sentAt ? agencyDay(packet.sentAt) : "—"}; opened{" "}
+                    {packet.openedAt ? agencyDay(packet.openedAt) : "—"}; signed{" "}
+                    {packet.signedAt ? agencyDay(packet.signedAt) : "—"}; filed{" "}
+                    {packet.filedAt ? agencyDay(packet.filedAt) : "—"}
                   </small>
                   {packet.signer && (
                     <PacketSigners snapshot={packet.snapshot} signer={packet.signer} />
@@ -577,43 +520,14 @@ export default function MobileConsents({
                       </button>
                     )}
                     {packet.generatedAt && (
-                      <>
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          onClick={() =>
-                            downloadBlob(
-                              "Consent packet.pdf",
-                              buildConsentPacketPdf(
-                                packet.snapshot,
-                                packet.choices,
-                                packet.signer,
-                                { logoDataUrl: logoDataUrl ?? null },
-                              ).output("blob") as Blob,
-                            )
-                          }
-                        >
-                          Download packet
-                        </button>
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          onClick={() =>
-                            void openPrintable(
-                              "Consent packet.pdf",
-                              buildConsentPacketPdf(
-                                packet.snapshot,
-                                packet.choices,
-                                packet.signer,
-                                { logoDataUrl: logoDataUrl ?? null },
-                              ).output("blob") as Blob,
-                              "print",
-                            )
-                          }
-                        >
-                          Print packet
-                        </button>
-                      </>
+                      <PrintDownloadButtons
+                        what="packet"
+                        className="msh-chip-button"
+                        load={async () => ({
+                          name: "Consent packet.pdf",
+                          blob: buildConsentPacketPdf(packet.snapshot, packet.choices, packet.signer, { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
+                        })}
+                      />
                     )}
                     {manage && packet.generatedAt && !packet.signedAt && (
                       <>

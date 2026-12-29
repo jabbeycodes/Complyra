@@ -13,7 +13,7 @@ import {
   type ConsentScoreInput,
 } from "./features/overview/consentCompliance";
 import { watchLayout } from "./narrowLayout";
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -144,17 +144,23 @@ import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
 import { ToastHost, showToast } from "./components/AppToast";
 import BrandLoader from "./components/BrandLoader";
+import { lazyPage } from "./navigation/pageImport";
 import AgencyLogoSettings, { AgencyMark } from "./features/AgencyLogoSettings";
 import ProfileSignatureSection from "./features/signatures/ProfileSignatureSection";
 import SignatureSettingsSection from "./features/signatures/SignatureSettingsSection";
 import HousePhoneClockSettings from "./features/settings/HousePhoneClockSettings";
+import HouseGpsPinSettings from "./features/settings/HouseGpsPinSettings";
 import { seesHousePhoneClock } from "./data/housePhoneClock";
 import { DeleteAccountSection } from "./features/settings/DeleteAccountSection";
 import OperatorAiSettings from "./features/operator/OperatorAiSettings";
 import DocumentUploadCard from "./features/documents/DocumentUploadCard";
 import ExtractionReviewPage from "./features/documents/ExtractionReviewPage";
-import { documentDateLabel, versionsOf } from "./features/documents/documentRecords";
-import DocumentFileActions, { EarlierNameNote } from "./features/documents/DocumentFileActions";
+import ExpiryNote from "./features/documents/ExpiryNote";
+import { readContentWarning } from "./features/documents/documentContent";
+import { FILED_DOCUMENT_KINDS } from "./data/documentFiling";
+import type { DocumentKind } from "./data/types";
+import { documentDateLabel, documentMatches, versionsOf } from "./features/documents/documentRecords";
+import DocumentFileActions, { ContentWarning, EarlierNameNote } from "./features/documents/DocumentFileActions";
 import PipelineGrantsControl from "./features/roles/PipelineGrantsControl";
 import { DISCHARGE_GRANT_KEYS, INTAKE_GRANT_KEYS, PAYROLL_GRANT_KEYS, PROTECTED_VALUE_GRANT_KEYS, STAFF_ASSIGNMENT_GRANT_KEYS, TIME_EXCEPTION_GRANT_KEYS, TIMECLOCK_GRANT_KEYS, TRANSFER_GRANT_KEYS } from "./data/ispConfiguration";
 import {
@@ -169,22 +175,25 @@ import {
 import StaffCompliancePage from "./features/training/StaffCompliancePage";
 // LIFEPATH-P3-IMPORT (delegation forms)
 import DelegationsPage from "./features/delegations/DelegationsPage";
-const QaAuditsPage = lazy(() => import("./features/qa/QaAuditsPage"));
-const RoleDashboardPage = lazy(() => import("./features/dashboards/RoleDashboardPage"));
-const ScoresGuidePage = lazy(() => import("./features/scoresGuide/ScoresGuidePage"));
+const QaAuditsPage = lazyPage(() => import("./features/qa/QaAuditsPage"));
+const RoleDashboardPage = lazyPage(() => import("./features/dashboards/RoleDashboardPage"));
+const ScoresGuidePage = lazyPage(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award, ShieldAlert } from "lucide-react";
 import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
+import ActivityTabs from "./features/ActivityTabs";
 import CertificateManager from "./features/certificates/CertificateManager";
-const CommandCenter = lazy(() => import("./components/CommandCenter"));
+const CommandCenter = lazyPage(() => import("./components/CommandCenter"));
 import StaffCertificatesModal from "./features/certificates/StaffCertificatesModal";
 // LIFEPATH-P5-IMPORT (HM weekly checklist)
 import HmWeeklyChecklistPage from "./features/hmChecklist/HmWeeklyChecklistPage";
 import ChecklistAssigner from "./features/hmChecklist/ChecklistAssigner";
 // LIFEPATH-P6-IMPORT (med inventory)
+import { ClipboardList as ControlledCountNavIcon } from "lucide-react";
 import { Pill as MedInventoryNavIcon } from "lucide-react";
 import { ClipboardPlus as MedOrdersNavIcon } from "lucide-react";
+import ControlledCountsPage from "./features/controlledCounts/ControlledCountsPage";
 import MedInventoryPage from "./features/medInventory/MedInventoryPage";
 import MedicationOrdersPage from "./features/medicationOrders/MedicationOrdersPage";
 // LIFEPATH-P7-IMPORT (mileage tracking)
@@ -201,11 +210,12 @@ import SchedulingPage from "./features/scheduling/SchedulingPage";
 // MESSAGING: staff-to-staff internal messaging (auditors excluded by design).
 import { MessageSquare } from "lucide-react";
 import MessagesPage from "./features/messaging/MessagesPage";
-import { messageNoticeThreadId } from "./features/notifications/notify";
+import { messageNoticeThreadId, unreadBadgeText } from "./features/notifications/notify";
 import { useMessageUnread } from "./features/messaging/useMessageUnread";
 import SiteDetailPage from "./features/siteDetail/SiteDetailPage";
 import SitesList, { programSiteCountLabel } from "./features/sites/SitesList";
-import InactivityGuard from "./security/InactivityGuard";
+import IdleSession from "./security/IdleSession";
+import IdleTimeoutSettings from "./features/settings/IdleTimeoutSettings";
 import HelpPage from "./features/help/HelpPage";
 import QaAuditorGrantControl from "./features/QaAuditorGrantControl";
 import { canManageQaAuditorGrants } from "./data/qaAuditorGrant";
@@ -269,14 +279,14 @@ function download(name: string, body: string, type = "text/csv;charset=utf-8") {
  * as the "Could not open the workspace" error card, so a wedged session
  * restore or workspace request is escapable instead of an endless
  * spinner.
+ *
+ * F-621-1: Try again loads the page afresh. Asking again in the same page
+ * cannot recover: when the sign-in client never finished starting, every call
+ * waits on it, and when only the first load hung, `loading` stays set because
+ * that load is what clears it. Nothing is open yet, so a fresh page loses
+ * nothing, and the address keeps the screen.
  */
-function WorkspaceStallCard({
-  onRetry,
-  onSignOut,
-}: {
-  onRetry: () => void;
-  onSignOut: () => void;
-}) {
+function WorkspaceStallCard({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div className="login-shell">
       <div className="login-card">
@@ -287,7 +297,7 @@ function WorkspaceStallCard({
         <p role="alert">
           This is taking longer than usual. Your connection or session may be stuck.
         </p>
-        <button className="button primary full" type="button" onClick={onRetry}>
+        <button className="button primary full" type="button" onClick={() => window.location.reload()}>
           <RotateCcw size={16} /> Try again
         </button>
         <div className="login-demo">
@@ -300,7 +310,7 @@ function WorkspaceStallCard({
   );
 }
 export default function App() {
-  const { session } = useData();
+  const { session, api, restored, signOut } = useData();
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const sync = () => setHash(window.location.hash);
@@ -334,7 +344,20 @@ export default function App() {
   // staff Sign in page.
   const consentRoute = consentSigningRoute(hash);
   if (consentRoute) return <PublicConsentSigning key={consentRoute.token} route={consentRoute} />;
-  return <WorkspaceApp key={session?.userId ?? "signed-out"} />;
+  // The idle clock wraps the workspace only: a signer on a page above keeps
+  // what they have entered when the staff session behind it ends (T499).
+  if (!session) return <WorkspaceApp key="signed-out" />;
+  return (
+    <IdleSession
+      key={`${session.agencyId}:${session.userId}`}
+      api={api}
+      agencyId={session.agencyId}
+      restored={restored ?? true}
+      onSignOut={signOut}
+    >
+      <WorkspaceApp />
+    </IdleSession>
+  );
 }
 
 function WorkspaceApp() {
@@ -395,6 +418,8 @@ function WorkspaceApp() {
   const [messageThreadId, setMessageThreadId] = useState<string | null>(
     () => parseRouteHash(window.location.hash)?.threadId ?? null,
   );
+  // The home the Controlled counts page is on (#/controlled-counts/<siteId>).
+  const [countSiteId, setCountSiteId] = useState<string | null>(null);
   // PERSONAL-COMPLIANCE: deep-link into the Employee Hub's My Compliance
   // tab from the dashboards' personal compliance card/strip.
   // T171 tab leg: a reload or a link naming a hub tab (#/hub/payroll)
@@ -567,6 +592,8 @@ function WorkspaceApp() {
             ? "people"
             : "home",
     });
+    // Like a More row: the page keeps its own entry, so Back returns to it.
+    window.history.pushState(null, "", window.location.hash);
     giveAddressToShell();
     if (viewMode === "desktop") pickViewMode("mobile");
     else setForceDesktop(false);
@@ -900,6 +927,7 @@ function WorkspaceApp() {
       if (route.hubTab) setHubFocusTab(route.hubTab);
       if (route.page === "Messages") setMessageThreadId(route.threadId ?? null);
       if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
+      if (route.page === "Controlled counts") setCountSiteId(route.siteId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
@@ -1023,7 +1051,6 @@ function WorkspaceApp() {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
@@ -1069,7 +1096,6 @@ function WorkspaceApp() {
     if (loadStalled) {
       return (
         <WorkspaceStallCard
-          onRetry={() => void refresh().catch(() => {})}
           onSignOut={() => void signOut()}
         />
       );
@@ -1148,8 +1174,7 @@ function WorkspaceApp() {
     (p) =>
       (site === "All sites" || p.site === site) &&
       (status === "All statuses" || p.status === status) &&
-      // T572: the box says "Search documents or individuals", so both match.
-      `${p.name} ${p.person}`.toLowerCase().includes(query.toLowerCase()),
+      documentMatches(p, query, centralTodayIso()),
   );
   const selected = selectedId
     ? (data.requirements.find((r) => r.id === selectedId) ?? null)
@@ -1333,6 +1358,7 @@ function WorkspaceApp() {
     if (next === "Scheduling" && inMobileContext && !session!.platformAdmin) setForceDesktop(false);
     // Opening the page lands on the list, not on the review last opened.
     if (next === "Extraction review") setExtractionUploadId(null);
+    if (next === "Controlled counts") setCountSiteId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -1386,6 +1412,14 @@ function WorkspaceApp() {
     if (window.location.hash === hash) return;
     if (options.replace) window.history.replaceState(null, "", hash);
     else window.history.pushState(null, "", hash);
+  }
+  // One home's controlled count, with its own address. Opening it is one
+  // history entry; picking another home on the page replaces it.
+  function openControlledCounts(siteId: string) {
+    if (!pageVisible(session!, "Controlled counts")) return;
+    if (page !== "Controlled counts") navigate("Controlled counts");
+    setCountSiteId(siteId);
+    window.history.replaceState(window.history.state, "", routeHash({ page: "Controlled counts", siteId }));
   }
   // PCSP-DOCUMENTS-MOUNT (2026-11-12): upload completion hands off to the
   // extraction review page with the new upload selected — for roles that
@@ -1726,6 +1760,7 @@ function WorkspaceApp() {
         ["Checklist assignments", ClipboardList],
         // LIFEPATH-P6-NAV (med supply forecast)
         ["Supply forecast", MedInventoryNavIcon],
+        ["Controlled counts", ControlledCountNavIcon],
         // Medication orders worklist + expiring review report
         ["Medication orders", MedOrdersNavIcon],
         // LIFEPATH-P7-NAV (mileage tracking)
@@ -1756,7 +1791,7 @@ function WorkspaceApp() {
     : agencyNavItems;
   if (mobileActive) {
     return (
-      <InactivityGuard onSignOut={() => void signOut()}>
+      <>
         <ConfirmDialogHost />
         <ToastHost />
         <MobileShell
@@ -1766,6 +1801,7 @@ function WorkspaceApp() {
           queueItems={personalItems}
           priorities={alertItems}
           notifications={notifications}
+          messageUnread={messageUnread}
           onSignOut={() => void signOut()}
           onDesktopView={({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
@@ -1837,6 +1873,10 @@ function WorkspaceApp() {
               setForceDesktop(true);
               openSiteDetail(siteId);
             },
+            openControlledCounts: (siteId) => {
+              setForceDesktop(true);
+              openControlledCounts(siteId);
+            },
             openEventReport: (reportId) => {
               setForceDesktop(true);
               openEventReport(reportId);
@@ -1852,11 +1892,11 @@ function WorkspaceApp() {
             },
           }}
         />
-      </InactivityGuard>
+      </>
     );
   }
   return (
-    <InactivityGuard onSignOut={() => void signOut()}>
+    <>
     <ConfirmDialogHost />
     <ToastHost />
     <div className={`app-shell${inMobileContext ? " mobile-context" : ""}`}>
@@ -1915,7 +1955,10 @@ function WorkspaceApp() {
                       </span>
                     )}
                   {name === "Messages" && messageUnread > 0 && (
-                    <span className="nav-count">{messageUnread}</span>
+                    <span className="nav-count nav-count-unread">
+                      {unreadBadgeText(messageUnread)}
+                      <span className="sr-only"> unread</span>
+                    </span>
                   )}
                   {name === "Acknowledgments" &&
                     visiblePackets.some((p) =>
@@ -2428,6 +2471,7 @@ function WorkspaceApp() {
                   consentScore={consentScore}
                   onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
                   onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenPerson={(name, section) => openPersonChart(name, section)}
                   onOpenRequirement={(id) => {
                     const row = visibleRequirements.find((r) => r.id === id);
@@ -2465,6 +2509,7 @@ function WorkspaceApp() {
                   }
                   onOpenIndividual={(name) => openPersonChart(name)}
                   onOpenPage={(next) => navigate(next)}
+                  onOpenControlledCounts={openControlledCounts}
                   onOpenReports={(siteId) => {
                     rememberPrint(session, { siteId }, workspace?.individuals ?? []);
                     navigate("Report Library");
@@ -3039,7 +3084,7 @@ function WorkspaceApp() {
                         <Search size={17} />
                         <input
                           aria-label="Search documents"
-                          placeholder="Search documents or individuals…"
+                          placeholder="Search name, individual or expiry…"
                           value={query}
                           onChange={(e) => setQuery(e.target.value)}
                         />
@@ -3051,7 +3096,9 @@ function WorkspaceApp() {
                     {visiblePlans.length === 0 ? (
                       <Empty
                         title="No documents match your search"
-                        text="Try a different search, or clear the search and status filter to see every document."
+                        text={/expir/i.test(query)
+                          ? "Only documents with a recorded expiry date can be found this way. Clear the filters to see every document."
+                          : "Try a different search, or clear the search and status filter to see every document."}
                         mark="quiet"
                         actions={
                           <button
@@ -3077,6 +3124,7 @@ function WorkspaceApp() {
                             <th>Site</th>
                             <th>Version</th>
                             <th>Effective date</th>
+                            <th>Expiry date</th>
                             <th>Uploaded</th>
                             <th>Status</th>
                             <th />
@@ -3109,6 +3157,7 @@ function WorkspaceApp() {
                                   <span className="version">{p.version}</span>
                                 </td>
                                 <td>{documentDateLabel(p.effective)}</td>
+                                <td><ExpiryNote plan={p} /></td>
                                 <td>{documentDateLabel(p.uploadedAt)}</td>
                                 <td>
                                   <Badge status={p.status} />
@@ -3378,6 +3427,7 @@ function WorkspaceApp() {
               {page === "Activity log" && (
                 <>
                   <PageHeading title="Activity" />
+                  <ActivityTabs>
                   <ActivityLog
                     activity={data.activity}
                     search={activitySearch}
@@ -3389,6 +3439,7 @@ function WorkspaceApp() {
                     changed, and when. Entries are append-only and cannot be
                     edited from this page.
                   </p>
+                  </ActivityTabs>
                 </>
               )}
               {page === "Platform" && (
@@ -3430,6 +3481,12 @@ function WorkspaceApp() {
               {page === "Checklist assignments" && <ChecklistAssigner />}
               {/* LIFEPATH-P6-PAGE (med supply forecast) */}
               {page === "Supply forecast" && <MedInventoryPage />}
+              {page === "Controlled counts" && (
+                <ControlledCountsPage
+                  initialSiteId={countSiteId ?? workspace?.sites.find((row) => row.name === site)?.id}
+                  onSiteChange={openControlledCounts}
+                />
+              )}
               {page === "Medication orders" && (
                 <MedicationOrdersPage onOpenPerson={openPersonChart} />
               )}
@@ -3523,6 +3580,7 @@ function WorkspaceApp() {
                         <AgencyLogoSettings onSaved={notify} />
                       </>
                     ),
+                    session: <IdleTimeoutSettings canEdit={session.roleKey === "administrator"} onSaved={notify} />,
                     access: (
                     <div className="settings-row">
                       <span>
@@ -3594,6 +3652,8 @@ function WorkspaceApp() {
                         )}
                         {/* D64 ripple: offered only to holders of timeclock.manage_remote_punch. */}
                         {seesHousePhoneClock(session) && <HousePhoneClockSettings onSaved={notify} />}
+                        {/* D71 GPS clock-in: the house pin, same permission as the phone clock switch. */}
+                        {seesHousePhoneClock(session) && <HouseGpsPinSettings onSaved={notify} />}
                       </>
                     ),
                     personal: (
@@ -3956,6 +4016,7 @@ function WorkspaceApp() {
             {plan.person} · {plan.site} · {plan.pages} {plan.pages === 1 ? "page" : "pages"} · Effective{" "}
             {documentDateLabel(plan.effective)} · Uploaded {documentDateLabel(plan.uploadedAt)}
           </p>
+          <ExpiryNote plan={plan} />
           <EarlierNameNote plan={plan} />
           <DocumentFileActions key={plan.id} plan={plan} />
           {demoMode && !plan.hasFile && (
@@ -3978,7 +4039,10 @@ function WorkspaceApp() {
                 <div key={p.id}>
                   <span>
                     <strong>{p.version}</strong>
-                    <small>Effective {documentDateLabel(p.effective)}</small>
+                    <small>
+                      Effective {documentDateLabel(p.effective)}
+                      {p.expires ? ` · Expiry date ${documentDateLabel(p.expires)}` : ""}
+                    </small>
                   </span>
                   <Badge status={p.status} />
                 </div>
@@ -4051,6 +4115,9 @@ function WorkspaceApp() {
               await api.uploadDocument({
                 individualId: payload.individualId,
                 file: payload.file,
+                kind: payload.documentKind,
+                title: payload.documentTitle,
+                expiresOn: payload.expiresOn,
                 pageCount: payload.pageCount,
                 effectiveOn: payload.dueOn,
                 requirementTitle: payload.title,
@@ -4236,6 +4303,10 @@ function WorkspaceApp() {
                 if (hash) scrollWhenPresent(hash);
                 return;
               }
+              if (target.page === "Controlled counts" && target.siteId) {
+                openControlledCounts(target.siteId);
+                return;
+              }
               if (target.page === "Employee Hub") {
                 // D72: shift notices open My Schedule on that shift
                 // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
@@ -4327,23 +4398,25 @@ function WorkspaceApp() {
             may sign.
           </p>
           <ProfileSignatureSection />
-          <button
-            className="button full"
-            onClick={() => {
-              setModal(null);
-              navigate("Settings");
-            }}
-          >
-            <Settings size={16} /> Workspace settings
-          </button>
-          <button
-            className="button full"
-            onClick={async () => {
-              await signOut();
-            }}
-          >
-            <LogOut size={16} /> Sign out
-          </button>
+          <div className="profile-actions">
+            <button
+              className="button full"
+              onClick={() => {
+                setModal(null);
+                navigate("Settings");
+              }}
+            >
+              <Settings size={16} /> Workspace settings
+            </button>
+            <button
+              className="button full"
+              onClick={async () => {
+                await signOut();
+              }}
+            >
+              <LogOut size={16} /> Sign out
+            </button>
+          </div>
         </Modal>
       )}
       {modal === "invite" && (
@@ -4423,9 +4496,11 @@ function WorkspaceApp() {
         packet === null &&
         certStaff === null &&
         !tourOpen && (
+          <WhileDrawerClosed>
           <PlatformBottomNav
             session={session}
             queueCount={personalItems.length}
+            messageCount={messageUnread}
             activeId={activeBottomNavForPage(page)}
             onDestination={goShellDestination}
             fromTasks={taskPage === page}
@@ -4436,9 +4511,10 @@ function WorkspaceApp() {
             onDesktopView={() => pickViewMode("desktop")}
             onSignOut={() => void signOut()}
           />
+          </WhileDrawerClosed>
         )}
     </div>
-    </InactivityGuard>
+    </>
   );
 }
 function CreateForm({
@@ -4468,6 +4544,9 @@ function CreateForm({
     dueOn: string;
     frequency: string;
     file?: File;
+    documentKind: DocumentKind;
+    documentTitle?: string;
+    expiresOn?: string;
     pageCount: number;
   }) => Promise<void>;
 }) {
@@ -4491,6 +4570,18 @@ function CreateForm({
   const [category, setCategory] = useState<Requirement["category"]>(
     "PCSP acknowledgments",
   );
+  // T785: every upload used to be filed as a PCSP whatever it was. The person says what it is.
+  const [documentKind, setDocumentKind] = useState<DocumentKind | "">("");
+  const [warning, setWarning] = useState<string | null>(null);
+  useEffect(() => {
+    setWarning(null);
+    if (!file || documentKind !== "pcsp") return;
+    let live = true;
+    void file.arrayBuffer()
+      .then((bytes) => readContentWarning({ kind: documentKind, name: "" }, new Uint8Array(bytes)))
+      .then((found) => { if (live) setWarning(found); });
+    return () => { live = false; };
+  }, [file, documentKind]);
   useEffect(() => {
     if (personId && !people.some((row) => row.id === personId)) {
       setPersonId(people[0]?.id ?? "");
@@ -4498,7 +4589,7 @@ function CreateForm({
   }, [personId, people]);
   return (
     <Modal
-      title={upload ? "Upload a PCSP" : "Create a requirement draft"}
+      title={upload ? "Add a document" : "Create a requirement draft"}
       onClose={onClose}
     >
       <p className="form-help">
@@ -4516,7 +4607,7 @@ function CreateForm({
           }
           const title = String(f.get("title")).trim();
           const source = upload
-            ? `${person?.name ?? ""} · PCSP upload`
+            ? `${person?.name ?? ""} · document upload`
             : String(f.get("source"));
           if (!siteName || !person) {
             setError("Choose a program site and an individual.");
@@ -4544,6 +4635,9 @@ function CreateForm({
               dueOn: String(f.get("due")),
               frequency: String(f.get("frequency")),
               file: file ?? undefined,
+              documentKind: documentKind || "other",
+              documentTitle: String(f.get("documentTitle") ?? "").trim() || undefined,
+              expiresOn: String(f.get("expires") ?? "") || undefined,
               pageCount,
             });
           } catch (err) {
@@ -4579,6 +4673,39 @@ function CreateForm({
               }}
             />
           </label>
+        )}
+        {upload && (
+          <label className="form-label">
+            What is this document?
+            <select
+              value={documentKind}
+              onChange={(e) => {
+                const kind = e.target.value as DocumentKind;
+                setDocumentKind(kind);
+                setCategory(kind === "pcsp" ? "PCSP acknowledgments" : "Required forms");
+              }}
+              required
+            >
+              <option value="">Choose…</option>
+              {FILED_DOCUMENT_KINDS.map((row) => (
+                <option key={row.value} value={row.value}>{row.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {upload && documentKind && documentKind !== "pcsp" && (
+          <label className="form-label">
+            Document name
+            <input name="documentTitle" required maxLength={180} placeholder="e.g. Photo consent" />
+          </label>
+        )}
+        {upload && warning && (
+          <>
+            <ContentWarning text={warning} />
+            <label className="document-content-confirm">
+              <input type="checkbox" required /> I checked. This file is the PCSP.
+            </label>
+          </>
         )}
         <div className="form-two">
           <label className="form-label">
@@ -4688,6 +4815,12 @@ function CreateForm({
             </select>
           </label>
         </div>
+        {upload && (
+          <label className="form-label">
+            Expiry date (leave blank if it has none)
+            <input type="date" name="expires" />
+          </label>
+        )}
         <div className="form-two">
           <label className="form-label">
             Source page

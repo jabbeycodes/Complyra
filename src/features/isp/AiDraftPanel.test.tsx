@@ -2,9 +2,11 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import type { ComplyraApi } from "../../data/localApi";
+import type { SessionUser } from "../../data/types";
 import type { IspProgramView } from "../../data/shiftNotes";
 import type { IspChartData } from "./useIspData";
 import type { ShiftNoteDraft } from "../../data/aiShiftNote";
+import { todayIso } from "../../data/chart";
 
 /**
  * AI Phase 2 slice 1 in the real shift-note form: the DSP's words become a
@@ -89,6 +91,9 @@ describe("AI draft panel in the shift-note form", () => {
     setGlobal("HTMLCanvasElement", dom.window.HTMLCanvasElement);
     setGlobal("Element", dom.window.Element);
     setGlobal("Node", dom.window.Node);
+    // The form now sits under the plan's collapsible goal list.
+    setGlobal("HTMLFieldSetElement", dom.window.HTMLFieldSetElement);
+    dom.window.Element.prototype.getAnimations = () => [];
     setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     React = await import("react");
     ({ createRoot } = await import("react-dom/client"));
@@ -98,7 +103,7 @@ describe("AI draft panel in the shift-note form", () => {
   after(() => dom.window.close());
 
   function program(): IspProgramView {
-    const year = new Date().getFullYear();
+    const year = Number(todayIso().slice(0, 4)); // the agency's year, not the test machine's
     const levels = [
       { id: "lvl-yes", caption: "Yes", shortLabel: "Y", reportable: true, sortOrder: 0 },
       { id: "lvl-no", caption: "No", shortLabel: "N", reportable: true, sortOrder: 1 },
@@ -123,8 +128,10 @@ describe("AI draft panel in the shift-note form", () => {
     const saves: Array<Record<string, unknown>> = [];
     const drafts: Array<Record<string, unknown>> = [];
     const api = {
+      listFallPrompts: async () => [],
       getMySignature: async () => ({ signaturePath: "u/s.png", initialsPath: "u/i.png", adoptedAt: "", consentAt: "", consentTextVersion: "v1" }),
       getSignatureImageUrl: async () => PNG_1X1,
+      listAloneTime: async () => [],
       saveShiftNote: async (input: Record<string, unknown>) => {
         saves.push(input);
         return "note-1";
@@ -144,7 +151,7 @@ describe("AI draft panel in the shift-note form", () => {
       root.render(
         React.createElement(ShiftNoteSection, {
           individualId: "ind-1", data, api, runIsp: async (a: () => Promise<unknown>) => { await a(); return true; },
-          sessionUserId: "user-1", roleKey: "dsp", canEnter: true, canConfigure: false, defaultLocation: "Maple House",
+          session: { userId: "user-1", roleKey: "dsp", fullName: "Dee Staffer", agencyId: "agency-1" } as SessionUser, canEnter: true, canConfigure: false, defaultLocation: "Maple House",
           staffTitle: "DSP", staffName: "Dee Staffer", legalName: "Indy Sample", dateOfBirth: "1990-01-01",
           defaultWaiverService: "Individualized Supported Living",
         }),

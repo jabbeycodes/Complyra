@@ -18,6 +18,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, CircleAlert, FileText } from "lucide-react";
 import type { Activity } from "../domain";
+import { formatAgencyDateTime } from "../data/agencyTime";
 import { Empty } from "../components";
 
 export const ACTIVITY_SEARCH_MIN = 2;
@@ -53,6 +54,10 @@ export function ActivityLog({
   activity,
   search,
   load,
+  searchLabel = "Search activity",
+  searchHint = "Search by action or detail, e.g. timecard",
+  emptyText = "Completed work, documents and alerts appear here.",
+  loadError,
 }: {
   /** The workspace snapshot's latest entries (shown until the page's own read lands). */
   activity: Activity[];
@@ -60,12 +65,18 @@ export function ActivityLog({
   search?: (text: string) => Promise<Activity[]>;
   /** Reads the latest entries; absent when the API cannot (snapshot only). */
   load?: () => Promise<Activity[]>;
+  searchLabel?: string;
+  searchHint?: string;
+  emptyText?: string;
+  /** Shown when the entries cannot be read, for a list with no snapshot to fall back on. */
+  loadError?: string;
 }) {
   const [query, setQuery] = useState("");
   const [latest, setLatest] = useState<Activity[]>(activity);
   const [results, setResults] = useState<Activity[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const text = query.trim();
   const returnTick = useReturnTick();
 
@@ -81,10 +92,13 @@ export function ActivityLog({
     let cancelled = false;
     load()
       .then((rows) => {
-        if (!cancelled) setLatest(rows);
+        if (cancelled) return;
+        setLatest(rows);
+        setLoadFailed(false);
       })
       .catch(() => {
         // Keep the entries already shown; the next trigger retries.
+        if (!cancelled) setLoadFailed(true);
       });
     return () => {
       cancelled = true;
@@ -122,16 +136,17 @@ export function ActivityLog({
   }, [search, text, returnTick]);
 
   const rows = results ?? latest;
+  const unread = Boolean(loadError) && loadFailed && !results;
   return (
     <>
       {search && (
         <label className="activity-search">
-          Search activity
+          {searchLabel}
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by action or detail, e.g. timecard"
+            placeholder={searchHint}
             aria-describedby="activity-search-help"
           />
           <span className="quiet-note" id="activity-search-help" aria-live="polite">
@@ -144,12 +159,13 @@ export function ActivityLog({
         </label>
       )}
       {error && <p className="inline-error" role="alert">{error}</p>}
+      {unread && <p className="inline-error" role="alert">{loadError}</p>}
       <section className="panel timeline-panel">
-        {rows.length === 0 &&
+        {rows.length === 0 && !unread &&
           (results ? (
             <Empty title="No matching activity" text="Try another word." mark="quiet" />
           ) : (
-            <Empty title="No activity yet" text="Completed work, documents and alerts appear here." mark="quiet" />
+            <Empty title="No activity yet" text={emptyText} mark="quiet" />
           ))}
         {rows.map((a) => (
           <div className="timeline-row" key={a.id}>
@@ -168,14 +184,8 @@ export function ActivityLog({
               <h3>{a.text}</h3>
               <p>{a.detail}</p>
             </div>
-            <time>
-              {new Date(a.time).toLocaleString("en-US", {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-            </time>
+            {/* The clock the detail text is written in, so the two never disagree. */}
+            <time dateTime={a.time}>{formatAgencyDateTime(a.time)}</time>
           </div>
         ))}
       </section>

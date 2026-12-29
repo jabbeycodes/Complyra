@@ -143,7 +143,7 @@ export default function AdmissionOwnerCard({
                   owner.source === "default"
                     ? "Set at admission as the only program manager for this home."
                     : owner.assignedByName && owner.assignedByUserId !== owner.userId ? `Chosen by ${owner.assignedByName}.` : ""
-                } ${toldText(owner)}`}
+                } ${toldText(owner, session?.agencyIdentity?.timezone)}`}
               </p>
             </>
           ) : (

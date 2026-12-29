@@ -105,6 +105,7 @@ export interface CommandCenterData {
   readinessSources?: ReadinessSources;
   /** Missed shift notes as named facts for the attention feed (batch 9). */
   missingShiftNotes?: import("../data/attentionFeed").MissingShiftNoteFact[];
+  controlledCounts?: import("../data/attentionFeed").AttentionInput["controlledCounts"];
   medications?: MedInventoryView[];
   planStacks?: WorkspaceView["planStacks"];
   rightsPackets?: import("../data/rightsPackets").RightsPacket[];
@@ -324,14 +325,14 @@ export function CommandCenterView({
       // (batch 86: Audit Me declared a never-counted med out of stock
       // at a home where the same-named counted med read 28 pills).
       // Only counted meds make stock claims — the same rule the
-      // supply tallies use. Rows name the Individual: med names repeat
+      // supply tallies use; the rest are listed as needing a count. Rows name the Individual: med names repeat
       // across people, so a site-only label is not identifiable.
-      medications: (data.medications ?? []).filter((med) => med.status !== "ok" && medHasCountOnFile(med)).map((med) => {
+      medications: (data.medications ?? []).filter((med) => med.status !== "ok").map((med) => {
         const person = data.individuals.find((row) => row.id === med.individualId);
         return { id: med.medicationId, medName: med.medicationName,
           personName: person?.name,
           siteId: person?.siteId ?? "", siteName: person?.site ?? "Unknown site",
-          daysRemaining: med.daysRemaining, status: med.status as "low" | "critical" | "out" };
+          daysRemaining: med.daysRemaining, status: medHasCountOnFile(med) ? (med.status as "low" | "critical" | "out" | "unknown") : "unknown" };
       }),
       requirements: data.requirements
         .filter((req) => req.status === "Overdue" || req.status === "Expired")
@@ -442,8 +443,9 @@ export function CommandCenterView({
         riskContext,
         timelineFacts,
         missingShiftNotes: data.missingShiftNotes ?? [],
+        controlledCounts: data.controlledCounts,
       }),
-    [riskContext, timelineFacts, data.missingShiftNotes],
+    [riskContext, timelineFacts, data.missingShiftNotes, data.controlledCounts],
   );
 
   /* ---------------- DMH readiness (honest evidence) ---------------- */
@@ -1107,6 +1109,7 @@ export default function CommandCenter() {
               staffName: item.shift!.staffName,
             })),
         );
+      if (dueItemGroups.some((group) => group.controlledCountUnavailable)) unavailable.push("Controlled counts");
       if (request !== loadSequence.current) return;
       setData({
         actions: sortCorrectiveActions(actions, new Date()),
@@ -1123,6 +1126,13 @@ export default function CommandCenter() {
         planStacks: workspace?.planStacks ?? [],
         rightsPackets,
         missingShiftNotes,
+        controlledCounts: dueItemGroups.flatMap((group, index) =>
+          group.items
+            .filter((item) => item.kind === "controlled_count" && item.severity === "overdue")
+            .map((item) => ({
+              item, siteId: workspace?.sites[index]?.id ?? "", siteName: workspace?.sites[index]?.name ?? "",
+            })),
+        ),
         physicianOrderLetters,
         readinessSources,
       });

@@ -484,7 +484,9 @@ test("shift note print window stays on the last 14 days, then falls back to note
   assert.equal(saved.notes.length, 2);
 });
 
-test("quick log identity: a note saved through the shared API is the chart's record and today's ISP collection", async () => {
+test("quick log identity: a note saved through the shared API is the chart's record and today's ISP collection", async (t) => {
+  // Inside the seeded 2026 plan year; an ended plan expects no notes.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   const impl = api();
   const admin = await signInAs(impl, DEMO_ADMIN_USERNAME);
   const ellisId = await individualId(impl, admin, "Ellis Hart");

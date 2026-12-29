@@ -1,35 +1,46 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, Printer, Plus } from "lucide-react";
+import { CircleAlert, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
-import { Badge, Empty, formatDate } from "../../components";
+import { Badge, Empty, formatDate, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { centralTodayIso } from "../../data/menuRecords";
-import { openPrintable } from "../../data/openFile";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import { brandedPrintHtml, type PrintHtmlBrand } from "../../data/printHtml";
 import {
   GER_EVENT_TYPES,
   GER_SEVERITIES,
   canEditGerReportBody,
+  canReadAllGerReports,
   deriveGerResolutionDisplay,
   formatGerDue,
+  gerEventTime,
+  gerDeadlineNames,
   gerDeadlines,
+  gerMissingDetails,
   gerNeedsFollowUp,
-  gerOverdueText,
+  gerOverdueKinds,
+  isGerReporter,
   GER_DEADLINE_STATE,
+  GER_OWN_REPORT,
   type GerReport,
   type GerReportDraft,
   type GerSeverity,
 } from "../../data/ger";
 import {
-  ADMISSION_OWNER_SECTION,
   gerNoticeLines,
   gerOwnerText,
+  gerSomeoneElseText,
+  gerToldText,
+  gerWhoCanText,
   ownerOptionLabel,
   type GerHandoffView,
 } from "../../data/ownership";
 import { everyStaff } from "../../data/staffDeactivation";
-import { routeHash } from "../../navigation/routes";
 import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
+import GerRowNotes from "./GerRowNotes";
+import FallPromptList from "./FallPromptList";
+import ReportChartLink from "./ReportChartLink";
+import { useGerOverdueNotices } from "./useGerOverdueNotices";
 import "../ownership/ownership.css";
 
 /**
@@ -104,13 +115,13 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
     bodyHtml: `<h1>Event report (GER)</h1>
 <p><strong>${esc(individualName)}</strong> · ${esc(report.eventType)} · Severity: ${esc(report.severity)}</p>
 <table>
-<tr><th>Event date / time</th><td>${esc(report.eventDate)} ${esc(report.eventTime)}</td></tr>
+<tr><th>Event date / time</th><td>${esc(`${formatDateLong(report.eventDate)}${report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}`)}</td></tr>
 <tr><th>Location</th><td>${esc(report.location)}</td></tr>
 <tr><th>What happened</th><td>${esc(report.description)}</td></tr>
 <tr><th>Immediate actions</th><td>${esc(report.immediateActions)}</td></tr>
 <tr><th>Notifications made</th><td>${notifications}</td></tr>
 <tr><th>Witnesses</th><td>${esc(report.witnesses)}</td></tr>
-<tr><th>Reported by</th><td>${esc(report.reporterName)} — signed ${esc(report.reporterSignature)} on ${esc(report.reporterDate)}</td></tr>
+<tr><th>Reported by</th><td>${esc(report.reporterName)} — signed ${esc(report.reporterSignature)} on ${esc(report.reporterDate && formatDateLong(report.reporterDate))}</td></tr>
 <tr><th>Status</th><td>${esc(GER_STATUS_LABELS[report.status])}</td></tr>
 <tr><th>Follow-up</th><td>${esc(RESOLUTION_LABELS[deriveGerResolutionDisplay(report)] ?? report.resolutionStatus)}${report.closureNote ? ` — ${esc(report.closureNote)}` : ""}</td></tr>
 </table>`,
@@ -128,22 +139,26 @@ export default function GerTab({
   individuals,
   reportId = null,
   onReportGone,
+  startWith = null,
 }: {
   siteId: string;
   siteName: string;
   individuals: SitePerson[];
   /** T663: show only this report, without the home's list (EventReportPage). */
   reportId?: string | null;
+  /** T791: open on the form, filled in with this. Cancel leaves through onReportGone. */
+  startWith?: GerReportDraft | null;
   /** The shown report was deleted. */
   onReportGone?: () => void;
 }) {
   const { api, session, workspace } = useData();
+  const agencyTimezone = session?.agencyIdentity?.timezone;
   const [reports, setReports] = useState<GerReport[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState<"all" | "review" | "followup" | "unassigned" | "resolved">("all");
+  const [filter, setFilter] = useState<"all" | "overdue" | "review" | "followup" | "unassigned" | "resolved">("all");
   const [selectedId, setSelectedId] = useState<string | null>(reportId);
-  const [draft, setDraft] = useState<GerReportDraft | null>(null);
+  const [draft, setDraft] = useState<GerReportDraft | null>(startWith);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState("");
   const [resolution, setResolution] = useState({
@@ -158,6 +173,9 @@ export default function GerTab({
   const canCreate = session?.permissions["ger.create"] === true;
   const canReview = session?.permissions["ger.review"] === true;
   const canResolve = session?.permissions["ger.resolve"] === true;
+  // Reporter-only readers (DSPs) see just their own filed reports here;
+  // the API list already arrives scoped that way.
+  const reporterOnly = !canReadAllGerReports(session);
 
   const load = useCallback(async () => {
     try {
@@ -171,13 +189,14 @@ export default function GerTab({
     void load();
   }, [load]);
 
-  const nameOf = useCallback(
+  const personOf = useCallback(
     (id: string) =>
       // A discharged person's report is still worked until it is closed.
       [...individuals, ...(workspace?.individuals ?? []), ...(workspace?.dischargedIndividuals ?? [])]
-        .find((p) => p.id === id)?.name ?? "An Individual",
+        .find((p) => p.id === id),
     [individuals, workspace],
   );
+  const nameOf = useCallback((id: string) => personOf(id)?.name ?? "An Individual", [personOf]);
 
   const selected = useMemo(
     () => reports?.find((r) => r.id === selectedId) ?? null,
@@ -213,7 +232,8 @@ export default function GerTab({
   }, [api, selected, reports]);
   const handoffView = handoff && handoff.id === selected?.id ? handoff.view : null;
   const handoffFailed = handoff !== null && handoff.id === selected?.id && !handoff.view;
-  const appNotices = handoffView ? gerNoticeLines(handoffView) : [];
+  const toldAbout = useGerOverdueNotices(reports);
+  const appNotices = handoffView ? gerNoticeLines(handoffView, agencyTimezone) : [];
 
   // T663: opened from a notice or a link, the report itself takes focus, so
   // a screen reader starts at the event instead of the top of the app.
@@ -226,6 +246,8 @@ export default function GerTab({
   const visible = useMemo(() => {
     if (!reports) return [];
     switch (filter) {
+      case "overdue":
+        return reports.filter((r) => gerOverdueKinds(r).length > 0);
       case "review":
         return reports.filter((r) => r.status === "submitted");
       case "followup":
@@ -271,10 +293,12 @@ export default function GerTab({
 
   if (!session) return null;
 
-  const overdueText = selected
-    ? gerOverdueText(selected).replace(/^ · /, "") ||
-      (deriveGerResolutionDisplay(selected) === "overdue" ? "Overdue: follow-up" : "")
-    : "";
+  const overdue = selected ? gerOverdueKinds(selected) : [];
+  const told = handoffView ? gerToldText(overdue, handoffView.notices, agencyTimezone) : null;
+  const missing = selected && selected.status !== "approved" ? gerMissingDetails(selected) : [];
+  // Whoever reported an event cannot approve or close it.
+  const isReporter = selected !== null && isGerReporter(selected, session);
+  const draftMissing = draft ? gerMissingDetails({ ...draft, witnesses: draft.witnesses ?? "" }) : [];
   const reviewer = selected?.reviewedByUserId
     ? workspace?.staff.find((member) => member.id === selected.reviewedByUserId)?.name
     : undefined;
@@ -309,8 +333,9 @@ export default function GerTab({
           )}
         </div>
         <p className="muted">
-          Significant events for the people at this home — what happened, who was
-          told, and the follow-up until it is resolved.
+          {reporterOnly
+            ? "Significant events you have reported at this home — what happened, who was told, and the follow-up until it is resolved. Reports filed by other staff are reviewed by managers."
+            : "Significant events for the people at this home — what happened, who was told, and the follow-up until it is resolved."}
         </p>
         {error && (
           <p className="form-error" role="alert">
@@ -320,6 +345,7 @@ export default function GerTab({
 
         {!draft && (
           <>
+            <FallPromptList api={api} session={session} people={individuals} refreshKey={reports} />
             <ToggleGroup
               className="ger-filters"
               aria-label="Filter reports"
@@ -333,6 +359,7 @@ export default function GerTab({
               {(
                 [
                   ["all", "All"],
+                  ["overdue", "Overdue"],
                   ["review", "Awaiting review"],
                   ["followup", "Follow-up open"],
                   ["unassigned", "Not assigned"],
@@ -371,17 +398,20 @@ export default function GerTab({
                         </strong>
                         <span className="muted">
                           {" "}
-                          · {formatDate(report.eventDate)}
-                          {report.eventTime ? ` ${report.eventTime}` : ""}
+                          ·{" "}
+                          <span className="ger-when">
+                            {formatDate(report.eventDate)}
+                            {report.eventTime ? `, ${gerEventTime(report.eventTime)}` : ""}
+                          </span>
                         </span>
                         <span className="muted">
                           {" "}
                           · Follow-up: {RESOLUTION_LABELS[display]}
-                          {gerOverdueText(report)}
                         </span>
                         {gerNeedsFollowUp(report) && (
                           <span className="muted">{` · ${gerOwnerText(report, workspace).text}`}</span>
                         )}
+                        <GerRowNotes report={report} told={toldAbout(report).text} />
                       </button>
                       <Badge status={`Severity: ${report.severity}`} />
                       <Badge status={GER_STATUS_LABELS[report.status]} />
@@ -570,6 +600,11 @@ export default function GerTab({
                 />
               </label>
             </div>
+            {draftMissing.length > 0 && (
+              <p className="ger-overdue">
+                <CircleAlert size={16} aria-hidden /> {`A Critical report needs ${draftMissing.join(" and ")} before it is approved. Write "None" if there were none.`}
+              </p>
+            )}
             <div className="form-actions">
               <button type="submit" className="button" disabled={busy}>
                 Save draft
@@ -588,6 +623,7 @@ export default function GerTab({
                 onClick={() => {
                   setDraft(null);
                   setEditingId(null);
+                  if (startWith && !editingId) onReportGone?.();
                 }}
               >
                 Cancel
@@ -604,28 +640,22 @@ export default function GerTab({
             <h3 ref={headingRef} tabIndex={-1}>
               {selected.eventType} — {nameOf(selected.individualId)}
             </h3>
-            <button
-              type="button"
-              className="button"
-              onClick={() =>
-                void openPrintable(
-                  `event-report-${selected.id}.html`,
-                  new Blob([gerPrintHtml(selected, nameOf(selected.individualId), { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null }, appNotices)], {
-                    type: "text/html",
-                  }),
-                  "print",
-                )
-              }
-            >
-              <Printer size={15} aria-hidden /> Print
-            </button>
+            <PrintDownloadButtons
+              key={selected.id}
+              what="event report"
+              printOnly
+              load={async () => ({
+                name: `event-report-${selected.id}.html`,
+                blob: new Blob([gerPrintHtml(selected, nameOf(selected.individualId), { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null }, appNotices)], { type: "text/html" }),
+              })}
+            />
           </div>
           <p className="ger-status-line">
             <Badge status={GER_STATUS_LABELS[selected.status]} />
             <Badge status={`Severity: ${selected.severity}`} />
-            {overdueText && (
+            {missing.length > 0 && (
               <span className="ger-overdue">
-                <CircleAlert size={16} aria-hidden /> {overdueText}
+                <CircleAlert size={16} aria-hidden /> {`Incomplete: no ${missing.join(" or ")}`}
               </span>
             )}
             {gerNeedsFollowUp(selected) && !gerOwnerText(selected, workspace).assigned && (
@@ -634,6 +664,26 @@ export default function GerTab({
               </span>
             )}
           </p>
+          {overdue.length > 0 && (
+            <div className="ger-escalation" role="status">
+              <p>
+                <span className="ger-overdue">
+                  <CircleAlert size={16} aria-hidden /> {`Overdue: ${gerDeadlineNames(overdue)}`}
+                </span>
+                <span>{told ? `${told.text}.` : handoffFailed ? "Who was notified could not be loaded." : "Checking who was notified…"}</span>
+              </p>
+              {told && !told.complete && handoffView?.canNotify && (
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={busy}
+                  onClick={() => void run(async () => { await api.notifyGerOverdue(selected.id); })}
+                >
+                  Notify them now
+                </button>
+              )}
+            </div>
+          )}
           <div className="ger-handoff">
             <p>
               {handoffView && (
@@ -642,12 +692,7 @@ export default function GerTab({
                 </>
               )}
             </p>
-            <a
-              className="button"
-              href={routeHash({ page: "Individual chart", individualId: selected.individualId, anchor: ADMISSION_OWNER_SECTION })}
-            >
-              {`Open chart: ${nameOf(selected.individualId)}`}
-            </a>
+            <ReportChartLink className="button" person={personOf(selected.individualId)} roleKey={session.roleKey} />
           </div>
           <dl className="ger-fields">
             <dt>Severity</dt>
@@ -655,7 +700,7 @@ export default function GerTab({
             <dt>When</dt>
             <dd>
               {formatDate(selected.eventDate)}
-              {selected.eventTime ? ` at ${selected.eventTime}` : ""} · {selected.location || "—"}
+              {selected.eventTime ? ` at ${gerEventTime(selected.eventTime)}` : ""} · {selected.location || "—"}
             </dd>
             <dt>What happened</dt>
             <dd>{selected.description}</dd>
@@ -692,7 +737,7 @@ export default function GerTab({
             <dd>
               {GER_STATUS_LABELS[selected.status]}
               {selected.reviewedAt
-                ? `${reviewer ? ` by ${reviewer}` : ""}, ${formatGerDue(selected.reviewedAt)}`
+                ? `${reviewer ? ` by ${reviewer}` : ""}, ${formatGerDue(selected.reviewedAt, agencyTimezone)}`
                 : ""}
               {selected.reviewNote ? ` — ${selected.reviewNote}` : ""}
             </dd>
@@ -700,7 +745,7 @@ export default function GerTab({
               <Fragment key={deadline.kind}>
                 <dt>{deadline.label} due</dt>
                 <dd>
-                  {formatGerDue(deadline.dueAt)} · {GER_DEADLINE_STATE[deadline.state]}
+                  {formatGerDue(deadline.dueAt, agencyTimezone)} · {GER_DEADLINE_STATE[deadline.state]}
                 </dd>
               </Fragment>
             ))}
@@ -752,19 +797,31 @@ export default function GerTab({
             </div>
           )}
 
+          {selected.status === "submitted" && !canReview && handoffView && (
+            <p>{`Waiting for approval. ${isReporter ? gerSomeoneElseText(handoffView.approvers, "approve") : gerWhoCanText(handoffView.approvers, "approve")}`}</p>
+          )}
+
           {selected.status === "submitted" && canReview && (
             <div className="ger-review">
               <h4>Review</h4>
+              {isReporter && (
+                <p>{handoffView ? gerSomeoneElseText(handoffView.approvers, "approve") : GER_OWN_REPORT.approve}</p>
+              )}
+              {!isReporter && missing.length > 0 && (
+                <p className="ger-overdue">
+                  <CircleAlert size={16} aria-hidden /> {`This Critical report has no ${missing.join(" or ")}. Return it to be completed, or say in the review note why it can be approved.`}
+                </p>
+              )}
               <label>
                 Review note
                 <input
                   value={reviewNote}
                   onChange={(e) => setReviewNote(e.target.value)}
-                  placeholder="Required context for a return; optional on approval"
+                  placeholder={isReporter ? "What you will correct" : missing.length > 0 ? "Required for this report" : "Required context for a return; optional on approval"}
                 />
               </label>
               <div className="form-actions">
-                <button
+                {!isReporter && <button
                   type="button"
                   className="button primary"
                   disabled={busy}
@@ -776,7 +833,7 @@ export default function GerTab({
                   }
                 >
                   Approve
-                </button>
+                </button>}
                 <button
                   type="button"
                   className="button"
@@ -788,7 +845,7 @@ export default function GerTab({
                     })
                   }
                 >
-                  Return for corrections
+                  {isReporter ? "Take back to correct" : "Return for corrections"}
                 </button>
               </div>
             </div>
@@ -829,7 +886,7 @@ export default function GerTab({
                       >
                         <option value="unaddressed">Unaddressed</option>
                         <option value="in_progress">In progress</option>
-                        <option value="resolved">Resolved</option>
+                        <option value="resolved" disabled={isReporter}>Resolved</option>
                       </select>
                     </label>
                     <label>
@@ -898,7 +955,11 @@ export default function GerTab({
                       />
                     </label>
                   )}
-                  <label>
+                  {isReporter && (
+                    <p>{handoffView ? gerSomeoneElseText(handoffView.closers, "close") : GER_OWN_REPORT.close}</p>
+                  )}
+                  {isReporter && selected.closureNote && <p>{`Closure note: ${selected.closureNote}`}</p>}
+                  {!isReporter && <label>
                     Closure note (required to resolve)
                     <textarea
                       value={resolution.closureNote}
@@ -907,9 +968,9 @@ export default function GerTab({
                       }
                       rows={2}
                     />
-                  </label>
+                  </label>}
                   <div className="form-actions">
-                    <button type="submit" className="button primary" disabled={busy}>
+                    <button type="submit" className="button primary" disabled={busy || (isReporter && resolution.resolutionStatus === "resolved")}>
                       Save follow-up
                     </button>
                   </div>

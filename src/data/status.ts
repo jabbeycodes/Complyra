@@ -15,6 +15,7 @@ import {
 } from "./permissions";
 import { canSeeAppointments } from "./appointments";
 import { canViewGerReports } from "./ger";
+import { canSeeControlledCounts } from "./controlledCounts";
 import { centralTodayIso } from "./menuRecords";
 import { roleDashboardKind } from "./dashboard";
 
@@ -182,6 +183,7 @@ export function pageVisible(session: SessionUser, page: string) {
   }
   // LIFEPATH-P6-PAGEVIS (med supply forecast)
   if (page === "Supply forecast") return can(session, "individuals.view");
+  if (page === "Controlled counts") return canSeeControlledCounts(session.roleKey);
   // Medication orders worklist + expiring report (orders / reconciliation).
   if (page === "Medication orders") return canViewMedicationOrders(session.roleKey);
   // LIFEPATH-P8-PAGEVIS (recognition): every role sees the winners surface.
@@ -267,6 +269,7 @@ export const CANONICAL_PAGE_ORDER = [
   "Weekly checklist",
   "Checklist assignments",
   "Supply forecast",
+  "Controlled counts",
   "Medication orders",
   "Mileage",
   "QA Review",

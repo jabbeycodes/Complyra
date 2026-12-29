@@ -48,11 +48,11 @@ export default function ProfileSignatureSection() {
   }, []);
 
   return (
-    <section className="profile-signature" aria-label="Electronic signature">
+    <section className="profile-signature" aria-label="Electronic signature" aria-busy={loading}>
       <h3>Electronic signature</h3>
       {error && <p className="form-error">{error}</p>}
       {loading ? (
-        <p className="muted">Loading…</p>
+        <p className="muted" role="status">Loading your signature…</p>
       ) : !adopted ? (
         <>
           <p className="muted">

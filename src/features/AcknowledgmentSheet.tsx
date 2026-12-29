@@ -26,6 +26,7 @@ import { agencyStateCode, siteLocationFrom } from "../data/siteAddress";
 import DocumentFileActions from "./documents/DocumentFileActions";
 import SignaturePad from "./SignaturePad";
 import ComplyrerRecordMark from "../components/ComplyrerRecordMark";
+import { formatAgencyDateTime } from "../data/agencyTime";
 
 export default function AcknowledgmentSheet({
   detail,
@@ -132,7 +133,7 @@ export default function AcknowledgmentSheet({
                 <td data-label="Signature">{row.signedAt ? row.signatureName : "Pending"}</td>
                 <td data-label="Date">
                   {row.signedAt
-                    ? new Date(row.signedAt).toLocaleString()
+                    ? formatAgencyDateTime(row.signedAt, { year: true })
                     : "—"}
                 </td>
               </tr>
@@ -186,7 +187,7 @@ export default function AcknowledgmentSheet({
           <Check size={20} />
           <div>
             <strong>You signed this sheet</strong>
-            <p>{new Date(myRow.signedAt).toLocaleString()}</p>
+            <p>{formatAgencyDateTime(myRow.signedAt, { year: true })}</p>
           </div>
         </div>
       )}

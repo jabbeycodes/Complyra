@@ -5,6 +5,7 @@ import type { SessionUser } from "../../data/types";
 import { metrics } from "../../domain";
 import { pcspTaskSummary } from "../../data/chart";
 import { centralTodayIso } from "../../data/menuRecords";
+import { planScaleNames } from "../../data/ispConfiguration";
 import { clinicianScheduleLabel, progressNoteName } from "../../data/shiftNotes";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import { imageDataUrlForPdf } from "../../data/pdfImage";
@@ -411,7 +412,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
         : "",
       scheduleLabel: program ? clinicianScheduleLabel(program.schedule) : "",
       frequency: program?.maxEntriesPerDay ?? null,
-      scoringMethodName: program?.scoringMethod?.name ?? notes[0]?.scoringMethodName ?? "",
+      scoringMethodName: (program ? planScaleNames(program, isp.scoringMethods) : "") || (notes[0]?.scoringMethodName ?? ""),
       goalService: program?.goalService,
       completionCriteria: program?.completionCriteria,
       scheduleComment: program?.scheduleComment,

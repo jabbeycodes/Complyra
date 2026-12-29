@@ -9,8 +9,7 @@ import { consentDeclinedText, consentProblemsText, individualConsentStanding } f
 import { todayStamp } from '../../data/status';
 import { formatDateLong } from '../../components';
 import { startBrandedDoc, stampRecordMark, type ReportBrand } from '../../pdf/brandHeader';
-import { openPrintable } from '../../data/openFile';
-import { Printer } from 'lucide-react';
+import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import StatusBadge from '../../components/StatusBadge';
 import { consentBadge } from './consentsView';
 import { ConsentTypesForm } from './ConsentTypesForm';
@@ -40,7 +39,7 @@ export function consentVersionNumbers(register: ConsentRegister) {
     }
     return numbers;
 }
-function printSummary(register: ConsentRegister, individualId: string, brand: ReportBrand) {
+function summaryFile(register: ConsentRegister, individualId: string, brand: ReportBrand) {
     const person = consentRegisterPerson(register, individualId);
     const versionNumbers = consentVersionNumbers(register);
     const { doc: pdf, margin, y: titleBottom } = startBrandedDoc(`Consent summary: ${person?.fullName ?? 'Individual'}`, brand);
@@ -76,7 +75,7 @@ function printSummary(register: ConsentRegister, individualId: string, brand: Re
         }
     }
     stampRecordMark(pdf);
-    void openPrintable('Consent summary.pdf', pdf.output('blob'), 'print');
+    return { name: 'Consent summary.pdf', blob: pdf.output('blob') };
 }
 export default function Consents({ individualId, attentionOnly = false, siteId, embedded = false, onChanged }: {
     individualId?: string;
@@ -217,17 +216,17 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         <div className="cx-person-head">
           {!individualId && <h3>{person.fullName}</h3>}
           <p role="status" className={`cx-standing ${standing.ok ? 'is-ok' : 'is-gap'}`}>{standing.text}</p>
-          <button className="button ghost cx-print" onClick={() => printSummary(data, person.id, { agencyName: session?.agencyName ?? 'Agency', agencyIdentity: session?.agencyIdentity, logoDataUrl: workspace?.branding.logoUrl ?? null })}><Printer size={16} aria-hidden="true"/>Print consent summary</button>
+          <PrintDownloadButtons what="consent summary" printOnly printLabel="Print consent summary" className="button ghost cx-print" load={async () => summaryFile(data, person.id, { agencyName: session?.agencyName ?? 'Agency', agencyIdentity: session?.agencyIdentity, logoDataUrl: workspace?.branding.logoUrl ?? null })}/>
         </div>
         {draftFor(person.id) && draftForm}
         {revokingFor(person.id) && revokeForm}
-        <div className="consent-table"><table><caption className="sr-only">Consent status for {plainText(person.fullName)}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/review</th><th scope="col">Actions and history</th></tr></thead><tbody>
+        <div className="consent-table table-scroll"><table data-stack=""><caption className="sr-only">Consent status for {plainText(person.fullName)}</caption><thead><tr><th scope="col">Consent type</th><th scope="col">Status</th><th scope="col">Decision</th><th scope="col">Expiry/<wbr/>review</th><th scope="col">Actions and history</th></tr></thead><tbody>
         {data.types.map(type => {
                     const status = consentStatusFor(data, person.id, type.id);
                     const badge = consentBadge(status, role);
                     const row = status.row;
                     const history = data.records.filter(r => r.individualId === person.id && r.typeId === type.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-                    return <tr key={type.id}><th scope="row" data-label="Consent type"><span className="cx-type">{type.label}</span>{type.required ? <span className="cx-req"> (required)</span> : ''}</th><td data-label="Status">{badge ? <StatusBadge size="sm" status={badge.status} label={badge.label} description={badge.description}/> : null}<span className="sr-only">{consentDisplayText(status, role)}</span></td><td data-label="Decision">{row ? consentOutcomeLabel(row.outcome) : <span className="cx-muted">No active permission on file</span>}</td><td data-label="Expiry/review">{row?.reviewOn ? formatDateLong(row.reviewOn) : '—'}</td><td data-label="Actions" className="cx-actions">
+                    return <tr key={type.id}><th scope="row"><span className="cx-type">{type.label}</span>{type.required ? <span className="cx-req"> (required)</span> : ''}</th><td data-label="Status">{badge ? <StatusBadge size="sm" status={badge.status} label={badge.label} description={badge.description}/> : null}<span className="sr-only">{consentDisplayText(status, role)}</span></td><td data-label="Decision">{row ? consentOutcomeLabel(row.outcome) : <span className="cx-muted">No active permission on file</span>}</td><td data-label="Expiry/review">{row?.reviewOn ? formatDateLong(row.reviewOn) : '—'}</td><td data-label="Actions and history" className="cx-actions">
             {manage && <button className={`button ${status.kind === 'current' || status.kind === 'declined' ? 'ghost' : ''}`} disabled={busy} onClick={() => start(person.id, type.id, row && row.activatedAt ? row : undefined)}>{row?.activatedAt ? 'Renew' : 'New draft'}</button>}
             <details><summary>{role === 'dsp' ? (status.kind === 'declined' ? 'Consent details' : 'Active consent details') : `Version history (${history.length})`}</summary>{history.map(r => <div className="consent-version" key={r.id}>
               <p><strong>{consentStatus(r, data.records, data.revocations)}</strong> · Version {versionNumbers.get(r.id) ?? 1}</p><p>{r.covers}</p>{r.outcome && <p><strong>Recorded choice: {r.outcome}</strong>{["no", "none"].includes(r.outcome) ? " — Permission not given" : ""}</p>}<p>Given by {r.giverName} — {r.giver}; {r.relationship}</p>

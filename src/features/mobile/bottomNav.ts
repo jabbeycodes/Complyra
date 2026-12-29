@@ -88,6 +88,7 @@ const ACTIVE_BY_VIEW: Record<string, BottomNavId> = {
   // Health belongs to People. House-level logs ride More.
   mar: "people",
   quicklog: "more",
+  eventreports: "more",
   housecard: "more",
 };
 
@@ -120,6 +121,7 @@ const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
   Acknowledgments: "more", // F-541-1
   "QA Review": "more",
   Messages: "more",
+  "Event report": "more", // T789
 };
 
 /** The pill destination a full page belongs to; null when it has none. */
@@ -132,6 +134,7 @@ const TILE_BY_VIEW: Record<string, MobileTileId> = {
   health: "health",
   mar: "health",
   quicklog: "quickLog",
+  eventreports: "eventReports",
   messages: "messages",
   scheduling: "scheduling",
   hub: "myHub",
@@ -146,6 +149,20 @@ export function currentTileFor(view: string): MobileTileId | null {
   return TILE_BY_VIEW[view] ?? null;
 }
 
+/** On every phone, so no tile offers them. */
+const ALWAYS_OFFERED = new Set(["tasks", "notifications"]);
+/** Screens about the person or the agency, or with a home choice of their own (Scheduling). */
+const NOT_ABOUT_ONE_HOME = new Set([...ALWAYS_OFFERED, "messages", "hub", "timeclock", "scheduling", "reports"]);
+
+/**
+ * True when the phone shell can start on this screen before a home is
+ * picked: it is not about one home, and the person's own tiles offer it.
+ */
+export function startsWithoutHome(view: string, tiles: readonly { id: MobileTileId }[]): boolean {
+  if (!NOT_ABOUT_ONE_HOME.has(view)) return false;
+  return ALWAYS_OFFERED.has(view) || tiles.some((tile) => tile.id === currentTileFor(view));
+}
+
 /**
  * Where a More row leads when it is tapped on a full page (Appointments, the
  * Employee Hub, …) instead of inside the phone shell: another full page, or
@@ -158,6 +175,7 @@ const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
   ispData: { view: "isp" },
   health: { view: "health" },
   quickLog: { view: "quicklog" },
+  eventReports: { view: "eventreports" },
   messages: { view: "messages" },
   scheduling: { view: "scheduling" },
   timeClock: { view: "timeclock" },
@@ -191,6 +209,7 @@ const TILE_BY_PAGE: Record<string, MobileTileId | "settings"> = {
   "Report Library": "reports",
   "QA Review": "qaReview",
   Messages: "messages",
+  "Event report": "eventReports",
   Staff: "staff",
   // T661: Settings is a row of its own in the sheet, not a tile.
   Settings: "settings",

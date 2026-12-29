@@ -7,6 +7,7 @@ import {
   accountabilityLine,
   approvedTimeOffCovering,
   noOpenShiftsText,
+  offeredSummary,
   openWeek,
   pickYourShift,
   shiftCentralDateSpan,
@@ -435,4 +436,54 @@ test("with none open the line says so, and never claims it when postings were no
   const unread = week({ hours: HOURS, postings: null });
   assert.deepEqual(unread.notCovered, []);
   assert.match(say(unread, false), /could not check every open shift/);
+});
+
+test("open but never offered is told apart from open and claimable", () => {
+  assert.equal(offeredSummary(week({})), null);
+  assert.equal(
+    offeredSummary(week({ shifts: [shift({ id: "row" })] })),
+    "1 shift has not been offered to staff, so nobody can claim it yet.",
+  );
+  assert.equal(offeredSummary(week({ postings: [posting({})] })), "1 shift is offered to staff in Open Shifts.");
+  assert.equal(
+    offeredSummary(week({ shifts: [shift({ id: "a" }), shift({ id: "b" })], postings: [posting({})] })),
+    "1 shift is offered to staff in Open Shifts. 2 shifts have not been offered to staff, so nobody can claim them yet.",
+  );
+});
+
+test("offering uncovered hours moves them from not covered to a posting", () => {
+  const before = week({ hours: HOURS, shifts: [shift({ staffId: "p1" })] });
+  const gap = before.notCovered[0];
+  const after = week({
+    hours: HOURS,
+    shifts: [shift({ staffId: "p1" })],
+    postings: [posting({ startsAt: gap.startsAt, endsAt: gap.endsAt })],
+  });
+  assert.equal(before.items.length, 0);
+  assert.equal(after.items.length, 1);
+  assert.equal(after.notCovered.length, before.notCovered.length - 1);
+});
+
+test("a shift already under way is not counted as waiting to be offered", () => {
+  const started = shift({ id: "started", startsAt: "2026-10-30T12:00:00.000Z", endsAt: "2026-10-30T20:00:00.000Z" });
+  const result = week({ shifts: [started, shift({ id: "ahead" })] });
+  // Someone can still be put on it, so it stays listed.
+  assert.deepEqual(result.items.map((item) => item.id), ["started", "ahead"]);
+  assert.equal(result.startedUnfilled, 1);
+  assert.equal(
+    offeredSummary(result),
+    "1 shift has not been offered to staff, so nobody can claim it yet. 1 shift has already started, so it can no longer be offered to staff.",
+  );
+  assert.equal(
+    offeredSummary(week({ shifts: [started] })),
+    "1 shift has already started, so it can no longer be offered to staff.",
+  );
+});
+
+test("a week that is over has nothing to offer", () => {
+  const over = week({ hours: HOURS, shifts: [shift({})], now: new Date("2026-11-02T12:00:00.000Z") });
+  assert.deepEqual(over.notCovered, []);
+  assert.deepEqual(over.items, []);
+  assert.equal(over.endedUnfilled, 1);
+  assert.equal(offeredSummary(over), null);
 });

@@ -113,8 +113,14 @@
 
 /* ---- T579: the phone form — SectionPicker in the sticky bar ---- */
 .chart-section-nav.is-compact {
-  padding: 13px 5px 5px;
+  padding: 13px 5px 13px;
+  margin-bottom: 6px;
   gap: 0;
+}
+/* 8px of page colour under the bar's card as well. A card passing under used
+   to be cut flush against it, and the two read as one clipped card. */
+.chart-section-nav.is-compact::before {
+  bottom: 8px;
 }
 
 /* The shells crop sideways overflow with overflow-x: hidden, which also
@@ -142,6 +148,23 @@ body:has(.individual-chart),
      named in it changes, so there is always room for one more. */
   scroll-margin-top: calc(var(--chart-nav-top, 0px) + max(112px, var(--chart-nav-height, 0px) + 40px));
 }
+/* On a phone the section starts 8px under the bar: less than the 16px between
+   cards, so nothing of the one before shows. A link that scrolls here names
+   the section only on arrival, and under 360px a long name adds up to 50px to
+   the bar, so links leave room for it. A jump from the bar has already named
+   it and sets the 8px itself (ChartSectionNav). */
+.individual-chart:has(.chart-section-nav.is-compact) {
+  --chart-nav-gap: 8px;
+}
+@media (max-width: 359px) {
+  .individual-chart:has(.chart-section-nav.is-compact) {
+    --chart-nav-gap: 58px;
+  }
+}
+.individual-chart:has(.chart-section-nav.is-compact)
+  :is(.chart-widget, .chart-anchor, .consents, .plan-stack, #chart-meds, #chart-shift-notes, #chart-appointments) {
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 72px) + var(--chart-nav-gap));
+}
 .individual-chart h2[tabindex="-1"]:focus {
   outline: none;
 }
@@ -155,6 +178,10 @@ body:has(.individual-chart),
   }
   .individual-chart .chart-archive-body :is(a, button, input, select, textarea, summary) {
     scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 12px);
+  }
+  /* A field's label sits above it, and stays in view with it. */
+  .individual-chart .chart-archive-body :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 36px);
   }
 }
 

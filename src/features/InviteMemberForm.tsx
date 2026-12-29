@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { AlertCircle, Check, Copy } from "lucide-react";
+import { selectText } from "../components/selectText";
 import { useData } from "../data/DataProvider";
 import { LocalApi } from "../data/localApi";
 import { createSupabaseBrowserClient } from "../data";
@@ -17,22 +19,31 @@ const toMinutes = (value: string) => {
 export function InviteCreatedView({ link, emailSent, emailRequested, username, agencyCode }: {
   link: string; emailSent: boolean; emailRequested: boolean; username: string; agencyCode: string;
 }) {
-  const [notice, setNotice] = useState("");
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const linkRef = useRef<HTMLElement>(null);
+  // The whole address as wrapping text, like the other one-time links
+  // (ShareLinkBox): a one-line field hid the end of the code, so a link read
+  // off the screen was a dead link. Not clickable: it is for the new employee.
   return <div className="candidate-intake">
     <p>{emailSent ? "Activation invitation emailed." : emailRequested
       ? "Email delivery could not be confirmed. Share the activation link directly."
       : "Share this activation link securely. It expires in three days."}</p>
     <p>Provider code <strong>{agencyCode}</strong> · Username <strong>{username}</strong></p>
-    <label>Activation link <input readOnly value={link} onFocus={(event) => event.target.select()} /></label>
+    <p className="candidate-share-label"><strong>Activation link</strong></p>
+    <code className="candidate-share-url" ref={linkRef}>{link}</code>
     <button type="button" className="button" onClick={async () => {
       try {
         await navigator.clipboard.writeText(link);
-        setNotice("Activation link copied.");
+        setCopy("copied");
       } catch {
-        setNotice("Select the link and copy it manually.");
+        selectText(linkRef.current);
+        setCopy("failed");
       }
-    }}>Copy activation link</button>
-    {notice && <p role="status">{notice}</p>}
+    }}><Copy size={18} aria-hidden="true" /> Copy activation link</button>
+    <p role="status" className="onetime-copy-status">
+      {copy === "copied" && <><Check size={18} aria-hidden="true" /> Activation link copied.</>}
+      {copy === "failed" && <><AlertCircle size={18} aria-hidden="true" /> This browser did not allow copying. The whole link is selected, so you can copy it yourself.</>}
+    </p>
   </div>;
 }
 
@@ -124,7 +135,7 @@ export default function InviteMemberForm({ onCreated, candidate }: {
       <label>Shift period <input name="shift" maxLength={80} placeholder="Day shift" required /></label>
       <label>Shift starts <input name="shiftStart" type="time" required /></label>
       <label>Shift ends <input name="shiftEnd" type="time" required /></label>
-      <div>{weekdays.map((day, index) => <label className="candidate-intake-check" key={day}>
+      <div className="candidate-intake-days">{weekdays.map((day, index) => <label className="candidate-intake-check" key={day}>
         <input type="checkbox" name="days" value={index} /> {day}
       </label>)}</div>
     </fieldset>}

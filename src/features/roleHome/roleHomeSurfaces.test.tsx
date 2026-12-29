@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { Requirement } from "../../domain";
+import { todayIso } from "../../data/chart";
 
 /**
  * Role homes rendered through the REAL pages. Since the 2026-12-07
@@ -24,7 +25,7 @@ import type { Requirement } from "../../domain";
  */
 
 const AGENCY = "agency-role-home";
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = todayIso(); // the agency's day, as the page reads it
 
 function requirement(id: string, site: string, status: Requirement["status"]): Requirement {
   return {
@@ -154,6 +155,7 @@ function apiFixture(): ComplyraApi {
       criticalCount: 0,
       outCount: 0,
       allClear: false,
+      needsCount: [],
       alerts: [],
       summary: "",
     }),
@@ -168,8 +170,8 @@ function apiFixture(): ComplyraApi {
     listHealthTrackEntries: async () => [],
     getConsents: async () => ({ types: [], individuals: [], records: [] }),
     listAgencyGerReports: async () => [
-      { id: "g1", siteId: "site-mine", individualId: "ind-a", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
-      { id: "g2", siteId: "site-other", individualId: "ind-b", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
+      { id: "g1", siteId: "site-mine", individualId: "ind-a", eventDate: "2026-11-02", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
+      { id: "g2", siteId: "site-other", individualId: "ind-b", eventDate: "2026-11-02", status: "submitted", resolutionStatus: "open", resolutionDueOn: null, linkedIndividualIds: [] },
     ],
   };
   return new Proxy({} as ComplyraApi, {

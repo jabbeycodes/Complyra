@@ -7,7 +7,7 @@ import { confirmDialog } from "../components/ConfirmDialog";
 import { useData } from "../data/DataProvider";
 import { can } from "../data/status";
 import { canSignTrainingAsHm, todayIso } from "../data/chart";
-import { openPrintable, printableWithin } from "../data/openFile";
+import { runPrintable, storedFile } from "../data/openFile";
 import {
   canEditCover,
   canEditExtraction,
@@ -520,9 +520,12 @@ export default function AssignedDocsPanel({
           onOpenTraining={async (mode) => {
             if (!stack.myTraining) return;
             const { id } = stack.myTraining.checklist;
-            const file = await printableWithin(() => api.getChartFile({ type: "training", id }));
-            if (!file) throw new Error("That file is not stored yet.");
-            await openPrintable(file.name, file.blob, mode);
+            setError("");
+            try {
+              await runPrintable(mode, () => api.getChartFile({ type: "training", id }).then((file) => storedFile(file)), { toast: true });
+            } catch (err) {
+              setError((err as Error).message);
+            }
           }}
           canCheckTraining={
             Boolean(stack.myTraining) &&
