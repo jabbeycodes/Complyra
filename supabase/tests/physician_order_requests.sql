@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(26);
+select plan(32);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -89,6 +89,9 @@ update clinical_renewals set file_id='f1000000-0000-0000-0000-0000000000b1' wher
 set local role authenticated;
 select throws_ok($$select record_physician_order_signed((select id from t_req),'2026-09-22')$$,'P0001',null,'A copy filed before the letter was printed is refused');
 
+select is((select next_due_on from clinical_renewals where id='f0000000-0000-0000-0000-0000000000b1'),'2027-01-01'::date,'A refused close leaves the renewal due date alone');
+select is((select last_uploaded_on from clinical_renewals where id='f0000000-0000-0000-0000-0000000000b1'),null::date,'A refused close records no completed date');
+
 -- Exact evidence: this Individual's copy, filed on this renewal after
 -- the letter was printed. The letter closes and links that exact file.
 set local role service_role;
@@ -105,6 +108,11 @@ select is((select status from physician_order_requests where id=(select id from 
 select is((select signed_file_id from physician_order_requests where id=(select id from t_req)),'f1000000-0000-0000-0000-0000000000b3'::uuid,'The letter links the exact filed copy');
 select is((select count(*)::int from individual_physician_orders where individual_id='e0000000-0000-0000-0000-0000000000b1' and status='active' and source='annual_order' and last_signed_on='2026-09-22'),3,'Every signed line is on the order list with its signed date');
 
+-- The renewal moves in the same transaction as the letter, once.
+select is((select last_uploaded_on from clinical_renewals where id='f0000000-0000-0000-0000-0000000000b1'),'2026-09-22'::date,'Closing the letter dates the renewal from the signature');
+select is((select next_due_on from clinical_renewals where id='f0000000-0000-0000-0000-0000000000b1'),'2027-09-22'::date,'Closing the letter moves the next due date a year on');
+select is((select count(*)::int from audit_events where action='renewal.renewed' and target_id='f0000000-0000-0000-0000-0000000000b1'),1,'The renewal is in Activity once');
+
 -- A second letter closes against an explicitly passed file, without the
 -- renewal pointer being moved to it first.
 create temp table t_req2 as
@@ -119,6 +127,7 @@ insert into chart_files(id,agency_id,individual_id,kind,name,storage_path,renewa
 set local role authenticated;
 select lives_ok($$select record_physician_order_signed((select id from t_req2),'2026-09-23',null,'f1000000-0000-0000-0000-0000000000b4')$$,'Explicit exact file closes the second letter');
 select is((select signed_file_id from physician_order_requests where id=(select id from t_req2)),'f1000000-0000-0000-0000-0000000000b4'::uuid,'Second letter links the explicitly passed copy');
+select is((select file_id from clinical_renewals where id='f0000000-0000-0000-0000-0000000000b1'),'f1000000-0000-0000-0000-0000000000b4'::uuid,'The renewal points at the copy that closed the letter');
 
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d0000000-0000-0000-0000-0000000000b3"}',true);
 select throws_ok($$select save_physician_order_request(null,'e0000000-0000-0000-0000-0000000000b1','{}','{}','[{"description":"Wipes"}]')$$,'P0001',null,'DSP cannot write letters');

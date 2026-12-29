@@ -24332,7 +24332,7 @@ export class LocalApi implements ComplyraApi {
     // requires the copy to postdate the printing; the demo store keeps
     // no upload timestamp, so that one check is hosted-only.)
     const fileId = renewal?.fileId ?? null;
-    if (!fileId) {
+    if (!renewal || !fileId) {
       throw new Error("File the signed copy on the physician orders renewal before recording the letter as signed.");
     }
     const file = (this.store.db.chartFiles ?? []).find((f) => f.id === fileId);
@@ -24360,6 +24360,21 @@ export class LocalApi implements ComplyraApi {
     row.signedFileId = fileId;
     row.signedByPhysician = (signedBy ?? row.physician.name).trim().slice(0, 200) || null;
     row.updatedAt = new Date().toISOString();
+    // The signed letter is what renews the annual orders, so the dates move
+    // with it and not when the scan is filed.
+    const documentTitle = file.title ?? file.name;
+    const renewed = applyRenewalUpload(renewal, { uploadedOn: signedOn, documentTitle, evidenceKind: "physician_orders", fileId });
+    this.store.db.clinicalRenewals = this.store.db.clinicalRenewals.map((r) => (r.id === renewal.id ? renewed : r));
+    if (renewed.lastUploadedOn !== renewal.lastUploadedOn || renewed.nextDueOn !== renewal.nextDueOn) {
+      log(
+        this.store,
+        session,
+        "renewal.renewed",
+        `${session.fullName} renewed ${renewal.title} (completed ${signedOn}) with ${documentTitle}`,
+        "clinical_renewal",
+        renewal.id,
+      );
+    }
     logDocumentAudit(this.store, {
       agencyId: session.agencyId,
       uploadId: null,

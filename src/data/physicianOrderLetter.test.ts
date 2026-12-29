@@ -184,20 +184,27 @@ test("letter lifecycle: draft -> printed -> edited -> reprinted -> signed", asyn
   assert.equal(edited.status, "draft", "editing a printed letter returns it to draft");
   await api.markPhysicianOrderRequestPrinted(draft.id);
 
-  // The UI files the scan on the renewal first, then closes the letter.
+  // The screen files the scan as evidence first, then closes the letter.
+  // Only the close may move the renewal's dates.
+  const datesBefore = { last: renewal.lastUploadedOn, next: renewal.nextDueOn };
+  const renewalDates = () => {
+    const row = s.db.clinicalRenewals.find((r) => r.id === renewal.id)!;
+    return { last: row.lastUploadedOn, next: row.nextDueOn };
+  };
   await api.uploadRenewalEvidence({
     renewalId: renewal.id,
     evidenceKind: "physician_orders",
     documentTitle: "Signed physician orders 2026-11-20",
     uploadedOn: "2026-11-20",
     file: new File(["%PDF-1.4"], "signed.pdf", { type: "application/pdf" }),
-    mode: "renewal",
+    mode: "evidence",
   });
   await assert.rejects(api.recordPhysicianOrderSigned(draft.id, "2999-01-01"), /future/);
   const filedRenewal = s.db.clinicalRenewals.find((r) => r.id === renewal.id)!;
   const filed = s.db.chartFiles.find((file) => file.id === filedRenewal.fileId)!;
   filed.evidenceKind = null;
   await assert.rejects(api.recordPhysicianOrderSigned(draft.id, "2026-11-20"), /not filed as physician order evidence/);
+  assert.deepEqual(renewalDates(), datesBefore, "a letter that did not close leaves the renewal due");
   filed.evidenceKind = "physician_orders";
   const signed = await api.recordPhysicianOrderSigned(draft.id, "2026-11-20");
   assert.equal(signed.status, "signed");
@@ -215,6 +222,7 @@ test("letter lifecycle: draft -> printed -> edited -> reprinted -> signed", asyn
   const movedRenewal = s.db.clinicalRenewals.find((r) => r.id === renewal.id)!;
   assert.equal(movedRenewal.lastUploadedOn, "2026-11-20");
   assert.equal(movedRenewal.nextDueOn, "2027-11-20");
+  assert.equal(s.db.audit.filter((row) => row.action === "renewal.renewed" && row.targetId === renewal.id).length, 1);
 
   await assert.rejects(api.voidPhysicianOrderRequest(draft.id), /Only an open letter/);
   const text = await api.latestPhysicianOrderLetterText();

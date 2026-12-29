@@ -18,6 +18,13 @@
 --    letter was printed (a prior cycle's scan cannot close a new
 --    letter). Callers may pass the exact file via p_signed_file_id; the
 --    old 3-argument overload is dropped so no unverified path remains.
+--
+-- 3. Closing the letter now also moves the renewal's dates, in the same
+--    transaction. The app used to move them while filing the scan, before
+--    the letter closed, so a refused or failed close left the renewal
+--    reading as renewed. The app now files the scan as evidence only, so
+--    this migration must be live before that app version. The older app is
+--    unaffected: it has already set the same dates, and nothing changes.
 
 begin;
 
@@ -159,6 +166,7 @@ declare
   v_renewal public.clinical_renewals%rowtype;
   v_file public.chart_files%rowtype;
   v_file_id uuid;
+  v_next_due date;
 begin
   select * into v_row from public.physician_order_requests where id = p_request_id;
   if v_row.id is null then
@@ -220,6 +228,23 @@ begin
       signed_by_physician = nullif(left(btrim(coalesce(p_signed_by_physician, physician ->> 'name', '')), 200), '')
   where id = v_row.id
   returning * into v_row;
+
+  -- The signed letter is what renews the annual orders.
+  v_next_due := (p_signed_on + make_interval(months => v_renewal.interval_months))::date;
+  update public.clinical_renewals
+  set last_uploaded_on = p_signed_on,
+      next_due_on = v_next_due,
+      last_document_title = coalesce(v_file.title, v_file.name),
+      last_evidence_kind = 'physician_orders',
+      file_id = v_file_id
+  where id = v_renewal.id;
+  if (v_renewal.last_uploaded_on, v_renewal.next_due_on) is distinct from (p_signed_on, v_next_due) then
+    insert into public.audit_events (agency_id, actor_id, action, target_type, target_id, detail)
+    values (v_row.agency_id, auth.uid(), 'renewal.renewed', 'clinical_renewal', v_renewal.id,
+            format('%s renewed %s (completed %s) with %s',
+                   coalesce((select nullif(btrim(full_name), '') from public.profiles where id = auth.uid()), 'A staff member'),
+                   v_renewal.title, p_signed_on, coalesce(v_file.title, v_file.name)));
+  end if;
 
   insert into public.document_audit_log (agency_id, upload_id, actor, action, detail)
   values (v_row.agency_id, null, auth.uid(), 'physician_order_letter_signed',
