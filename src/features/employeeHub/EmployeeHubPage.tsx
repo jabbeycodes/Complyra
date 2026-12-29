@@ -85,6 +85,7 @@ import type { SessionUser } from "../../data/types";
 import type { HrStaffingPattern } from "../../data/hr";
 import { emitHrEvent } from "../notifications/useNotifications";
 import {
+  dedupeKeyFor,
   swapDecidedPayload,
   swapRequestedPayload,
   timeOffCancelledPayload,
@@ -578,10 +579,10 @@ export function describeOvertimeRules(
  * until a manager decides it.)
  */
 export function swapClaimable(
-  swap: { status: string; requesterId: string; targetStaffId: string | null },
+  swap: { status: string; requesterId: string; targetStaffId: string | null; acceptedAt?: string | null },
   userId: string,
 ): boolean {
-  if (swap.status !== "pending") return false;
+  if (swap.status !== "pending" || swap.acceptedAt) return false;
   if (swap.requesterId === userId) return false;
   return swap.targetStaffId === null || swap.targetStaffId === userId;
 }
@@ -1682,7 +1683,22 @@ function SwapBoard({
       // and throws user-facing errors, shown inline below.
       const created = await store.createShiftSwap(input);
       // For someone else, the server tells that person and the target.
-      if (!forStaff) notifyManagers(created.id, shiftById.get(created.offeredShiftId));
+      if (!forStaff) {
+        const offered = shiftById.get(created.offeredShiftId);
+        notifyManagers(created.id, offered);
+        if (notifyClient && created.targetStaffId) {
+          void emitHrEvent(
+            notifyClient,
+            swapRequestedPayload({
+              agencyId: session.agencyId,
+              userId: created.targetStaffId,
+              swapId: created.id,
+              title: "You were asked to take a shift",
+              body: `${staffName(staffList, session.userId)} asked you to take ${describeShift(offered)}. Accept it on the swap board in My Schedule. It is not yours until a manager approves.`,
+            }),
+          );
+        }
+      }
       setNotice(
         forStaff
           ? `Posted for ${staffName(staffList, posterId)}. They still work the shift until the swap is approved in Team Schedule.`
@@ -1728,14 +1744,17 @@ function SwapBoard({
       if (notifyClient) {
         void emitHrEvent(
           notifyClient,
-          swapDecidedPayload({
-            agencyId: session.agencyId,
-            userId: swap.requesterId,
-            swapId: updated.id,
-            approved: true,
-            title: "Your shift swap was claimed",
-            body: `${staffName(staffList, session.userId)} claimed your swap offer (${describeShift(shiftById.get(updated.offeredShiftId))}).`,
-          }),
+          // Not an approval, and not under its key: that would swallow the real one.
+          {
+            ...swapRequestedPayload({
+              agencyId: session.agencyId,
+              userId: swap.requesterId,
+              swapId: updated.id,
+              title: "Your shift swap was accepted",
+              body: `${staffName(staffList, session.userId)} said yes to ${describeShift(shiftById.get(updated.offeredShiftId))}. You still work it until a manager approves.`,
+            }),
+            dedupeKey: dedupeKeyFor("hr.swap_requested", updated.id, "accepted", updated.acceptedAt ?? ""),
+          },
         );
       }
       load();
@@ -1860,7 +1879,8 @@ function SwapBoard({
       ) : (
         <ul className="hub-list">
           {openSwaps.map((s) => {
-            const blocker = readOnlyAuditor ? null : swapClaimBlocker({ swap: s, shifts, userId: session.userId });
+            const accepted = Boolean(s.acceptedAt) && s.targetStaffId === session.userId;
+            const blocker = readOnlyAuditor || accepted ? null : swapClaimBlocker({ swap: s, shifts, userId: session.userId });
             return (
             <li className="hub-list-item" key={s.id}>
               <div className="hub-item-main">
@@ -1877,12 +1897,15 @@ function SwapBoard({
                 {blocker && (
                   <span className="open-shift-why"><Info size={18} aria-hidden="true" /> {blocker}</span>
                 )}
+                {accepted && (
+                  <span className="open-shift-why"><Check size={18} aria-hidden="true" /> You accepted. It is not your shift until a manager approves the swap.</span>
+                )}
               </div>
               <div className="hub-row">
                 <span className={statusClass(s.status)}>{s.status}</span>
                 {!readOnlyAuditor && !blocker && swapClaimable(s, session.userId) && (
                   <button className="hub-btn primary" disabled={busy} onClick={() => claim(s)}>
-                    <Check size={16} /> Claim
+                    <Check size={16} /> {s.targetStaffId ? "Accept" : "Claim"}
                   </button>
                 )}
               </div>
@@ -4950,6 +4973,14 @@ function SwapApprovalList({
                 </span>
                 {s.status === "pending" && !s.targetStaffId && (
                   <span className="open-shift-why"><Info size={18} aria-hidden="true" /> Waiting for someone to claim it. You can approve after that.</span>
+                )}
+                {s.targetStaffId && (
+                  <span className="open-shift-why">
+                    {s.acceptedAt ? <Check size={18} aria-hidden="true" /> : <Info size={18} aria-hidden="true" />}{" "}
+                    {s.acceptedAt
+                      ? `${staffName(staffList, s.targetStaffId)} accepted.`
+                      : `No yes on record from ${staffName(staffList, s.targetStaffId)}. Check with them before you approve.`}
+                  </span>
                 )}
                 {decidingId === s.id ? (
                   <div className="hub-inline-form" style={{ marginTop: 8 }}>
