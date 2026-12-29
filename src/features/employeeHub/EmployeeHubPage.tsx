@@ -4045,6 +4045,8 @@ function TeamScheduleTab({
   // T585: every house's shifts around this week, for the overlap check.
   // Null = could not be read; the database still refuses an overlap.
   const [agencyShifts, setAgencyShifts] = useState<HrShift[] | null>(null);
+  // The week's read failed: the page shows that error, not a publish state.
+  const [weekUnread, setWeekUnread] = useState(false);
   // Approved time off, plus any the database refused a save for because
   // this person may not read it (another house's request).
   const [timeOff, setTimeOff] = useState<TimeOffSpan[]>([]);
@@ -4110,10 +4112,12 @@ function TeamScheduleTab({
         setShifts(rows.filter((shift) =>
           shift.status !== "cancelled" && days.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
         ));
+        setWeekUnread(false);
         setLoading(false);
       })
       .catch((err) => {
         if (seq !== loadSeq.current) return;
+        setWeekUnread(true);
         setError(errMessage(err, "Could not load shifts."));
         setLoading(false);
       });
@@ -4127,6 +4131,9 @@ function TeamScheduleTab({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, weekStart, days, siteFilter]);
+
+  // A notice speaks about the week and site it was given on.
+  useEffect(() => setSaved(""), [weekStart, siteFilter]);
 
   // The person filter: everyone this viewer can schedule, with their home
   // as the second line; the most-scheduled people this week are pinned.
@@ -4769,7 +4776,7 @@ function TeamScheduleTab({
           />
         </label>
       </div>
-      {!loading && (
+      {!loading && !weekUnread && (
         <WeekPublishBanner
           state={weekState}
           busy={busy}

@@ -39,13 +39,13 @@ test("local: a house manager's shift save appears in the Activity log", async ()
   const { api, session } = await signedInAs("house_manager");
   await api.recordScheduleActivity({
     action: "shift.created",
-    detail: "A DSP · Test house · Mon, Dec 7 06:00–14:00",
+    detail: "A DSP · Test house · Mon, Dec 7, 6:00 AM to 2:00 PM",
     shiftId: "shift-1",
   });
   const view = await api.loadWorkspace(session);
   const entry = view.activity.find((row) => row.text === "shift created");
   assert.ok(entry, "the entry is in the workspace activity");
-  assert.equal(entry!.detail, "A DSP · Test house · Mon, Dec 7 06:00–14:00");
+  assert.equal(entry!.detail, "A DSP · Test house · Mon, Dec 7, 6:00 AM to 2:00 PM");
 });
 
 test("local: publishing a week is logged too", async () => {

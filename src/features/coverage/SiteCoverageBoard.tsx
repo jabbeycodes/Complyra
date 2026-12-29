@@ -365,6 +365,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, siteId, weekStart]);
 
+  // A notice speaks about the house and week it was given on.
+  useEffect(() => setNotice(""), [siteId, weekStart]);
+
   if (!canEdit) return null;
 
   /** Reads the week again after a check could not be read; an open draft stays as typed. */
@@ -924,6 +927,11 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
    */
   async function openPublishWeek() {
     if (!session || !siteId || busy) return;
+    // An unread week is not an empty one. A failed read already says so above.
+    if (!weekLoaded) {
+      setError((shown) => shown || "This week's shifts are still loading. Try again in a moment.");
+      return;
+    }
     setError("");
     const drafts = draftShiftsToPublish(shifts, dates);
     if (drafts.length === 0) {
@@ -931,7 +939,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       return;
     }
     // Nothing publishes past a check that could not be read.
-    if (!weekLoaded || bulkUnread || agencyShifts === null) {
+    if (bulkUnread || agencyShifts === null) {
       setError(bulkUnread ?? "This week's shifts are still loading. Try again in a moment.");
       return;
     }

@@ -1792,6 +1792,35 @@ describe("schedule reads after a reload (T168)", () => {
     assert.match(text, /DSP day shift/);
   });
 
+  it("X7 (a): a Team Schedule week that did not load says so, never that it is empty or published", async () => {
+    await withDom(async () => {
+      const { createRoot } = await import("react-dom/client");
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      const store: HrStore = {
+        ...makeStubStore(),
+        listShifts: async () => {
+          throw new Error("The schedule could not be read.");
+        },
+      };
+      await React.act(async () => {
+        root.render(
+          <EmployeeHubShell session={pmSession} store={store} staffList={staffList} sites={sites} initialTab="team-schedule" />,
+        );
+        await wait(200);
+      });
+      const section = container.querySelector('section[aria-label="Team schedule"]')!;
+      const publish = Array.from(section.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Publish week");
+      if (publish) await React.act(async () => publish.click());
+      const text = section.textContent ?? "";
+      assert.match(text, /The schedule could not be read/, "the failed read stays on screen");
+      assert.doesNotMatch(text, /nothing to publish/i);
+      await React.act(async () => root.unmount());
+      container.remove();
+    });
+  });
+
   it("a fresh mount over the same records (a reload) shows the same week", async () => {
     const read = () =>
       withDom(async () => {

@@ -8,28 +8,20 @@
  * turns the save into an error: the caller's save stays a success.
  */
 import type { ScheduleActivityInput } from "../../data/scheduleActivity";
-import { chicagoWallClock, dayHeading } from "./coverageWeek";
+import { shiftWhen } from "../../data/shiftSafeguards";
 
 type ActivityApi = {
   recordScheduleActivity?: (input: ScheduleActivityInput) => Promise<void>;
 };
 
-/** "Mon, Dec 7 06:00–14:00" in Central; an end past midnight says so. */
-export function shiftWhenLabel(startsAt: string, endsAt: string): string {
-  const start = chicagoWallClock(startsAt);
-  const end = chicagoWallClock(endsAt);
-  const nextDay = end.date !== start.date ? " next day" : "";
-  return `${dayHeading(start.date)} ${start.hhmm}–${end.hhmm}${nextDay}`;
-}
-
-/** "A DSP · Test house · Mon, Dec 7 06:00–14:00". */
+/** The words the database trigger and the save notices use: "A DSP · Test house · Mon, Dec 7, 6:00 AM to 2:00 PM". */
 export function shiftActivityDetail(input: {
   who: string | null;
   siteName: string | null | undefined;
   startsAt: string;
   endsAt: string;
 }): string {
-  return [input.who ?? "Open shift", input.siteName || null, shiftWhenLabel(input.startsAt, input.endsAt)]
+  return [input.who ?? "Open shift", input.siteName || null, shiftWhen(input.startsAt, input.endsAt)]
     .filter(Boolean)
     .join(" · ");
 }

@@ -259,7 +259,30 @@ describe("SiteCoverageBoard (X7)", () => {
       const status = document.querySelector(".coverage-notice")?.textContent ?? "";
       assert.match(status, /nothing to publish/i);
       assert.equal(activity.length, 0, "no change, no entry");
+      await click(buttonByText(document, "Next week"));
+      assert.equal(document.querySelector(".coverage-notice"), null, "the answer was about the week it was asked on");
     } finally {
+      await board.cleanup();
+    }
+  });
+
+  it("(a) a week that did not load is never called empty by Publish week", async () => {
+    const { api } = recordingApi();
+    const board = await mount(api);
+    const store = Object.getPrototypeOf(createHrStore({ agencyId: AGENCY, userId: MANAGER.userId })) as { listShifts: unknown };
+    const working = store.listShifts;
+    try {
+      // The next week's read fails, as a dropped connection would.
+      store.listShifts = async () => {
+        throw new Error("The schedule could not be read.");
+      };
+      await click(buttonByText(document, "Next week"));
+      assert.match(document.body.textContent ?? "", /The schedule could not be read/);
+      await click(buttonByText(document, "Publish week"));
+      assert.doesNotMatch(document.body.textContent ?? "", /nothing to publish/i, "an unread week is not an empty one");
+      assert.match(document.body.textContent ?? "", /The schedule could not be read/, "the failed read stays on screen");
+    } finally {
+      store.listShifts = working;
       await board.cleanup();
     }
   });

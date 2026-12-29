@@ -35,11 +35,11 @@ test("X7 (d): the activity detail names who, where and when in Central time", ()
       startsAt: "2026-12-07T12:00:00Z",
       endsAt: "2026-12-07T20:00:00Z",
     }),
-    "A DSP · Test house · Mon, Dec 7 06:00–14:00",
+    "A DSP · Test house · Mon, Dec 7, 6:00 AM to 2:00 PM",
   );
-  assert.match(
+  assert.equal(
     shiftActivityDetail({ who: null, siteName: null, startsAt: "2026-12-08T04:00:00Z", endsAt: "2026-12-08T12:00:00Z" }),
-    /^Open shift · .* next day$/,
+    "Open shift · Mon, Dec 7, 10:00 PM to 6:00 AM",
   );
 });
 
