@@ -12,7 +12,7 @@ import { plainText } from "../../data/plainText";
  * push-notification API for these, so the counts live on the tabs themselves.
  */
 import { downloadBlob } from "../../data/openFile";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
@@ -62,7 +62,7 @@ import {
   requirementInputFromDraft,
   type RequirementDraft,
 } from "./readinessRequirementDraft";
-import { useData } from "../../data/DataProvider";
+import { DataContext, useData } from "../../data/DataProvider";
 import { addDaysIso, centralTodayIso } from "../../data/menuRecords";
 import {
   agencyDaysRange,
@@ -184,6 +184,8 @@ import { useWeekOffset, weeksFromNow } from "../coverage/useWeekOffset";
 import { useEntryState } from "../../navigation/entryState";
 import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
+import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
+import { publishWeekNotice } from "../coverage/publishWeek";
 import {
   TimecardDecisionRecord,
   amendmentNotice,
@@ -4050,6 +4052,10 @@ function TeamScheduleTab({
 }) {
   const assignableStaff = formStaffList ?? staffList;
   const formSiteOptions = formSites ?? sites;
+  // X7 (d): the database (or local store) writes each change's Activity
+  // entry with the save; reload the workspace so the log shows it. Absent
+  // outside the DataProvider (tests).
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const [weekOffset, setWeekOffset] = useWeekOffset("teamSchedule");
   const [keptSite, setSiteFilter] = useEntryState("teamSchedule.site", "");
   const siteFilter = formSiteOptions.some((s) => s.id === keptSite) ? keptSite : "";
@@ -4061,6 +4067,8 @@ function TeamScheduleTab({
   // T585: every house's shifts around this week, for the overlap check.
   // Null = could not be read; the database still refuses an overlap.
   const [agencyShifts, setAgencyShifts] = useState<HrShift[] | null>(null);
+  // The week's read failed: the page shows that error, not a publish state.
+  const [weekUnread, setWeekUnread] = useState(false);
   // Approved time off, plus any the database refused a save for because
   // this person may not read it (another house's request).
   const [timeOff, setTimeOff] = useState<TimeOffSpan[]>([]);
@@ -4126,10 +4134,12 @@ function TeamScheduleTab({
         setShifts(rows.filter((shift) =>
           shift.status !== "cancelled" && days.some((date) => shiftTouchesDate(shift.startsAt, shift.endsAt, date)),
         ));
+        setWeekUnread(false);
         setLoading(false);
       })
       .catch((err) => {
         if (seq !== loadSeq.current) return;
+        setWeekUnread(true);
         setError(errMessage(err, "Could not load shifts."));
         setLoading(false);
       });
@@ -4143,6 +4153,9 @@ function TeamScheduleTab({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, weekStart, days, siteFilter]);
+
+  // A notice speaks about the week and site it was given on.
+  useEffect(() => setSaved(""), [weekStart, siteFilter]);
 
   // The person filter: everyone this viewer can schedule, with their home
   // as the second line; the most-scheduled people this week are pinned.
@@ -4428,6 +4441,7 @@ function TeamScheduleTab({
       setShowForm(false);
       setEditing(null);
       load();
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) {
         setTimeOff((rows) => [...rows, timeOffForShift(form.staffId, span)]);
@@ -4458,6 +4472,7 @@ function TeamScheduleTab({
       );
       setRemoving(null);
       load();
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not cancel the shift."));
     } finally {
@@ -4520,6 +4535,7 @@ function TeamScheduleTab({
     );
     if (failures.length) setError(failures.join(" "));
     load();
+    if (published > 0) await refreshScheduleActivity(refreshWorkspace);
   };
 
   const statusWords = (status: HrShift["status"]) =>
@@ -4740,11 +4756,20 @@ function TeamScheduleTab({
           />
         </label>
       </div>
-      {!loading && (
+      {!loading && !weekUnread && (
         <WeekPublishBanner
           state={weekState}
           busy={busy}
-          onPublish={drafts.length > 0 ? () => { setSaved(""); setReviewOpen(true); } : undefined}
+          onPublish={() => {
+            setError("");
+            if (drafts.length > 0) {
+              setSaved("");
+              setReviewOpen(true);
+            } else {
+              // X7 (a): nothing to publish is said, never a dead button.
+              setSaved(publishWeekNotice({ published: 0, weekHasShifts: weekState.total > 0 }));
+            }
+          }}
         />
       )}
       <h3 style={{ margin: "20px 0 8px" }}>Recurring coverage this week</h3>
@@ -4869,6 +4894,7 @@ function SwapApprovalList({
   staffList: HubStaffEntry[];
 }) {
   const notifyClient = useNotifyClient();
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const [swaps, setSwaps] = useState<HrShiftSwap[]>([]);
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [loading, setLoading] = useState(true);
@@ -4934,6 +4960,8 @@ function SwapApprovalList({
       setDecidingId(null);
       setDecisionNote("");
       load();
+      // X7 (d): an approved swap is a schedule change, so its entries show at once.
+      if (approve) await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not decide the swap."));
     } finally {

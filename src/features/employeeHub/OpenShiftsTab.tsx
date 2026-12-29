@@ -5,12 +5,13 @@
  * database functions in 20260925150000_open_shifts.sql.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Check, CircleSlash, Plus, Send, Users, X } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { AppSelect } from "../../components/AppSelect";
+import { DataContext } from "../../data/DataProvider";
 import type { SessionUser } from "../../data/types";
 import { centralTodayIso } from "../../data/menuRecords";
 import {
@@ -45,6 +46,7 @@ import {
   type OvertimeLines,
 } from "../../data/rules";
 import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
+import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
 import { useOvertimeLines } from "./useOvertimeLines";
 
 /** The button that opens the form, where focus returns when it closes. */
@@ -131,6 +133,7 @@ export function OpenShiftsTab({
   /** Tests pass lines directly; the live tab loads the agency's settings. */
   overtimeLines?: OvertimeLines;
 }) {
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const loadedLines = useOvertimeLines(session);
   const lines = overtimeLines ?? loadedLines;
   const flagHours = overtimeFlagHours(lines);
@@ -214,6 +217,8 @@ export function OpenShiftsTab({
       const message = await fn();
       if (message) setNotice(message);
       load();
+      // X7 (d): a posting or a filled shift has a new Activity entry.
+      await refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Something went wrong. Try again."));
     } finally {
