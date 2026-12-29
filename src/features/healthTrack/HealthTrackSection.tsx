@@ -6,7 +6,7 @@ import {
 } from "@ui-sdk/react/collapsible";
 import { CheckCircle2, History, Pencil, XCircle } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { Badge, Empty, formatDate } from "../../components";
+import { Badge, Empty, formatDate, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { formatHealthDateTime } from "../../data/appointments";
 import { centralTodayIso } from "../../data/menuRecords";
@@ -22,10 +22,12 @@ import {
   isImmunizationOverdue,
   isRefusedMeal,
   vitalsConcerns,
+  weightReadings,
   type HealthTrackAudit,
   type HealthTrackEntry,
   type HealthTrackKind,
   type HealthTrackVersionView,
+  type WeightReading,
 } from "../../data/healthTrack";
 import { initialHealthDetails } from "../mobile/health";
 import {
@@ -133,6 +135,18 @@ function DetailList({ entry }: { entry: Pick<HealthTrackEntry, "kind" | "details
   );
 }
 
+/** "154.5 lb · up 2.5 lb since Dec 1, 2026 · recorded with vitals" */
+function weightLine(reading: WeightReading): string {
+  const { changeLb, previousOn } = reading;
+  const change =
+    changeLb === null || !previousOn
+      ? ""
+      : changeLb === 0
+        ? ` · no change since ${formatDateLong(previousOn)}`
+        : ` · ${changeLb > 0 ? "up" : "down"} ${Math.abs(changeLb)} lb since ${formatDateLong(previousOn)}`;
+  return `${reading.weightLb} lb${change}${reading.withVitals ? " · recorded with vitals" : ""}`;
+}
+
 function VersionLine({ version }: { version: HealthTrackVersionView }) {
   const lines = cardDetailLines(version);
   return (
@@ -160,6 +174,8 @@ export default function HealthTrackSection({
   const { api, session, workspace } = useData();
   const [kind, setKind] = useState<HealthTrackKind>("immunization");
   const [entries, setEntries] = useState<HealthTrackEntry[]>([]);
+  // Weight tab only: vitals checks, whose weights belong in the same trend.
+  const [vitals, setVitals] = useState<HealthTrackEntry[]>([]);
   const [audit, setAudit] = useState<HealthTrackAudit>({ versions: [], voided: [] });
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -191,7 +207,14 @@ export default function HealthTrackSection({
   const load = useCallback(async () => {
     if (!visible) return;
     try {
-      setEntries(await api.listHealthTrackEntries({ individualId, kind }));
+      const [rows, vitalsRows] = await Promise.all([
+        api.listHealthTrackEntries({ individualId, kind }),
+        kind === "weight"
+          ? api.listHealthTrackEntries({ individualId, kind: "vitals" })
+          : [],
+      ]);
+      setEntries(rows);
+      setVitals(vitalsRows);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load health records.");
     } finally {
@@ -218,6 +241,8 @@ export default function HealthTrackSection({
   }, [load]);
 
   if (!visible) return null;
+
+  const weights = kind === "weight" ? weightReadings([...entries, ...vitals]) : [];
 
   const versionsByEntry = new Map<string, HealthTrackVersionView[]>();
   for (const version of audit.versions) {
@@ -263,11 +288,16 @@ export default function HealthTrackSection({
           )}</td></tr>`,
       )
       .join("");
+    const weightHtml = weights.length
+      ? `<h2>Weight over time</h2><table><tr><th>Date</th><th>Weight</th></tr>${weights
+          .map((r) => `<tr><td>${esc(formatDateLong(r.occurredOn))}</td><td>${esc(weightLine(r))}</td></tr>`)
+          .join("")}</table>`
+      : "";
     const html = brandedPrintHtml({
       brand: { agencyName: session?.agencyName ?? "Agency", logoDataUrl: workspace?.branding.logoUrl ?? null },
       title: `${HEALTH_TRACK_KIND_LABELS[kind]} — ${individualName}`,
       styles: `table{border-collapse:collapse;width:100%}td,th{border:1px solid #444;padding:5px 7px;text-align:left}`,
-      bodyHtml: `<h1>${HEALTH_TRACK_KIND_LABELS[kind]} — ${esc(individualName)}</h1><table><tr><th>Date</th><th>Record</th><th>Details</th><th>Flag</th><th>Note</th><th>Recorded by</th></tr>${rows}</table>`,
+      bodyHtml: `<h1>${HEALTH_TRACK_KIND_LABELS[kind]} — ${esc(individualName)}</h1><table><tr><th>Date</th><th>Record</th><th>Details</th><th>Flag</th><th>Note</th><th>Recorded by</th></tr>${rows}</table>${weightHtml}`,
     });
     return { name: `health-${kind}-${individualId}.html`, blob: new Blob([html], { type: "text/html" }) };
   };
@@ -549,10 +579,22 @@ export default function HealthTrackSection({
           </div>
         </form>
       )}
+      {loaded && weights.length > 0 && (
+        <div className="health-daily-totals" role="group" aria-label="Weight over time">
+          <h3>Weight over time</h3>
+          {weights.map((reading) => (
+            <p key={reading.id} className="muted">
+              {formatDateLong(reading.occurredOn)} — {weightLine(reading)}
+            </p>
+          ))}
+        </div>
+      )}
       {!loaded ? (
         <p className="muted">Loading…</p>
       ) : entries.length === 0 ? (
-        <Empty title={`No ${HEALTH_TRACK_KIND_LABELS[kind].toLowerCase()} recorded yet.`} mark="quiet" />
+        weights.length === 0 && (
+          <Empty title={`No ${HEALTH_TRACK_KIND_LABELS[kind].toLowerCase()} recorded yet.`} mark="quiet" />
+        )
       ) : (
         <>
           {kind === "intake" && (

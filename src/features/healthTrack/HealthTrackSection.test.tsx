@@ -251,6 +251,20 @@ describe("HealthTrackSection (X8)", () => {
     await view.cleanup();
   });
 
+  it("the Weight tab counts a weight taken with vitals and shows the change", async () => {
+    const view = await setup();
+    await click(view.container.querySelector("#health-track-tab-weight")!);
+    const trend = () => view.container.querySelector('[aria-label="Weight over time"]')?.textContent ?? "";
+    assert.match(trend(), /Oct 26, 2026 — 152 lb · recorded with vitals/);
+    assert.doesNotMatch(view.container.textContent ?? "", /No weight recorded yet/);
+
+    const form = view.container.querySelector("form.health-track-form")!;
+    await type(form, "Weight (lb)", "154.5");
+    await submit(form);
+    assert.match(trend(), /154\.5 lb · up 2\.5 lb since Oct 26, 2026/);
+    await view.cleanup();
+  });
+
   it("seizure log: 'no activity' hides the seizure fields and saves without a description", async () => {
     const view = await setup();
     await click(view.container.querySelector("#health-track-tab-seizure")!);

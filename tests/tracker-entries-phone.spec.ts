@@ -57,6 +57,7 @@ for (const width of [320, 360, 390]) {
     await shot(page, `${width}-weight-form`);
     await widget.getByRole("button", { name: "Add record" }).click();
     await expect(widget.locator(".health-entry").first()).toContainText("Weight 154.5 lb");
+    await expect(widget.getByRole("group", { name: "Weight over time" })).toContainText("154.5 lb");
     await widget.locator(".health-entry").first().scrollIntoViewIfNeeded();
     await fits(page, widget);
     await shot(page, `${width}-weight-saved`);
@@ -126,3 +127,29 @@ for (const width of [320, 360, 390]) {
     await shot(page, `${width}-spending-saved`);
   });
 }
+
+test("the Weight tab shows the change from a weight taken with vitals at 320px", async ({ page }) => {
+  await signIn(page, 320);
+  const chart = await openChart(page);
+  const tabs = chart.getByRole("tablist", { name: "Health trackers" });
+  const widget = chart.locator(".health-track-widget");
+  await tabs.getByRole("tab", { name: "Vitals" }).click();
+  await widget.getByLabel("Weight (lb)").fill("152");
+  await widget.getByLabel("Time", { exact: true }).fill("07:00");
+  await widget.getByRole("button", { name: "Add record" }).click();
+  await expect(widget.getByRole("status")).toContainText("Saved:");
+  await tabs.getByRole("tab", { name: "Weight" }).click();
+  const trend = widget.getByRole("group", { name: "Weight over time" });
+  await expect(trend).toContainText("152 lb · recorded with vitals");
+  await widget.getByLabel("Weight (lb)").fill("154.5");
+  await widget.getByLabel("Time", { exact: true }).fill("08:00");
+  await widget.getByRole("button", { name: "Add record" }).click();
+  await expect(trend).toContainText(/154\.5 lb · up 2\.5 lb since/);
+  for (const name of ["Edit", "Void"]) {
+    const box = await widget.locator(".health-entry").first().getByRole("button", { name, exact: true }).boundingBox();
+    expect(Math.min(box!.width, box!.height), `${name} is a full-size target`).toBeGreaterThanOrEqual(48);
+  }
+  await trend.scrollIntoViewIfNeeded();
+  await fits(page, widget);
+  await shot(page, "320-weight-trend");
+});

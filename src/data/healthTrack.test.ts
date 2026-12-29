@@ -20,6 +20,7 @@ import {
   seizureEntryType,
   validateHealthTrackDraft,
   vitalsConcerns,
+  weightReadings,
   type HealthTrackEntry,
 } from "./healthTrack";
 
@@ -467,4 +468,26 @@ test("X8: seizure log uses the shared entry-type model (seizure or no activity)"
     healthEntryNeedsAlert(entry({ kind: "seizure", details: { entryType: "no activity" } })),
     false,
   );
+});
+
+test("weight readings join weigh-ins and vitals, newest first, with the change since the one before", () => {
+  const rows = [
+    entry({ id: "w1", kind: "weight", occurredOn: "2026-12-01", details: { weightLb: "152" } }),
+    entry({ id: "v1", kind: "vitals", occurredOn: "2026-12-10", details: { pulse: "70", weightLb: "150.4" } }),
+    entry({ id: "v2", kind: "vitals", occurredOn: "2026-12-11", details: { pulse: "70", weightLb: "" } }),
+    entry({ id: "w3", kind: "weight", occurredOn: "2026-12-20", details: { weightLb: "154.5", timeOfDay: "18:00" } }),
+    entry({ id: "w2", kind: "weight", occurredOn: "2026-12-20", details: { weightLb: "154.5", timeOfDay: "07:00" } }),
+    entry({ id: "x", kind: "glucose", occurredOn: "2026-12-21", details: { weightLb: "9" } }),
+    entry({ id: "gone", kind: "weight", occurredOn: "2026-12-22", details: { weightLb: "15" }, voidedAt: "2026-12-22T00:00:00Z" }),
+  ];
+  assert.deepEqual(
+    weightReadings(rows).map((r) => [r.id, r.weightLb, r.withVitals, r.changeLb, r.previousOn]),
+    [
+      ["w3", 154.5, false, 0, "2026-12-20"],
+      ["w2", 154.5, false, 4.1, "2026-12-10"],
+      ["v1", 150.4, true, -1.6, "2026-12-01"],
+      ["w1", 152, false, null, null],
+    ],
+  );
+  assert.deepEqual(weightReadings([]), []);
 });

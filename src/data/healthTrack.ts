@@ -860,8 +860,9 @@ export function isRefusedMeal(details: Record<string, string>): boolean {
 /**
  * Whether recording this entry should alert the responsible managers right
  * away: a staff abnormal flag on any kind, a confirmed infection, every
- * seizure (not a "no seizure activity" observation), a refused meal, blood in the stool, out-of-range vitals or
- * glucose, and skin breakdown or a skin area getting worse.
+ * seizure (not a "no seizure activity" observation), a refused meal, blood
+ * in the stool, out-of-range vitals or glucose, and skin breakdown or a skin
+ * area getting worse.
  * (Time-based alerts — immunization overdue, very-low daily fluid intake —
  * are handled by the sweeps in the API layer.)
  */
@@ -892,6 +893,56 @@ export function healthEntryNeedsAlert(entry: {
     default:
       return false;
   }
+}
+
+// ───────────────────────────── Weight over time ─────────────────────────────
+
+export interface WeightReading {
+  id: string;
+  occurredOn: string;
+  weightLb: number;
+  /** Taken as part of a vitals check rather than as its own weigh-in. */
+  withVitals: boolean;
+  /** Pounds since the reading before it; null on the first one. */
+  changeLb: number | null;
+  previousOn: string | null;
+}
+
+/**
+ * Every weight on record, newest first: weigh-ins plus the weight field of a
+ * vitals check, so the trend is whole wherever the weight was entered. The
+ * change is stated as a fact; no threshold is applied to it.
+ */
+export function weightReadings(
+  entries: readonly HealthTrackEntry[],
+): WeightReading[] {
+  const when = (entry: HealthTrackEntry) =>
+    `${entry.occurredOn} ${entry.details.timeOfDay?.trim() ?? ""}`;
+  const taken = entries
+    .filter(
+      (entry) =>
+        (entry.kind === "weight" || entry.kind === "vitals") &&
+        !entry.voidedAt &&
+        detailNumber(entry.details.weightLb) !== null,
+    )
+    .sort(
+      (a, b) =>
+        when(b).localeCompare(when(a)) || b.createdAt.localeCompare(a.createdAt),
+    );
+  return taken.map((entry, index) => {
+    const weightLb = Number(entry.details.weightLb);
+    const previous = taken[index + 1];
+    return {
+      id: entry.id,
+      occurredOn: entry.occurredOn,
+      weightLb,
+      withVitals: entry.kind === "vitals",
+      changeLb: previous
+        ? Math.round((weightLb - Number(previous.details.weightLb)) * 10) / 10
+        : null,
+      previousOn: previous?.occurredOn ?? null,
+    };
+  });
 }
 
 // ───────────────────────────── Daily intake totals ─────────────────────────────

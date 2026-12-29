@@ -9689,7 +9689,12 @@ button.qa-row:hover {
 }
 .health-entry-actions {
   display: inline-flex;
-  gap: 10px;
+  gap: 4px;
+}
+/* Edit and Void sit side by side, so each is its own full-size target. */
+.health-entry-actions .text-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
 }
 .health-history-list,
 .health-voided-list {
