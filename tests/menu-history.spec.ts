@@ -70,7 +70,7 @@ test("a correction's earlier version and a voided entry stay readable on the cha
 
   await menu.getByRole("button", { name: /History \(1\)/ }).click();
   await expect(menu).toContainText("Earlier version: Oatmeal with berries (Most)");
-  await expect(menu).toContainText("Replaced by Alex Morgan");
+  await expect(menu).toContainText(/Replaced [A-Z][a-z]+ \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M by Alex Morgan/);
 
   // Record and void a snack: it leaves the grid but stays on the record.
   await recordFood(page, menu, "Yogurt cup", "all");
@@ -93,7 +93,7 @@ test("a correction's earlier version and a voided entry stay readable on the cha
   await menu.getByRole("button", { name: /Voided this week \(1\)/ }).click();
   await expect(menu).toContainText("Yogurt cup");
   await expect(menu).toContainText(
-    "Voided by Alex Morgan: Recorded against the wrong day",
+    /Voided [A-Z][a-z]+ \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M by Alex Morgan: Recorded against the wrong day/,
   );
 });
 

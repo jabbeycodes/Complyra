@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from './fixtures';
+import { shownSigningLink } from './one-time-link';
 async function signIn(page: Page) {
     await page.goto('/');
     await page.getByLabel('Provider code').fill('EVERGREEN-MO');
@@ -47,7 +48,7 @@ test('manager packet -> account-free signing -> filed register outcomes and clos
     await signIn(page);
     const packets = await createPacket(page);
     await packets.getByRole('button', { name: 'Issue secure link for sharing', exact: true }).click();
-    const link = await packets.getByLabel('Secure signing link', { exact: true }).inputValue();
+    const link = await shownSigningLink(packets);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page.getByLabel('Provider code')).toBeVisible();
@@ -62,7 +63,7 @@ test('manager packet -> account-free signing -> filed register outcomes and clos
     await page.getByRole('button', { name: 'Download your signed copy', exact: true }).click();
     expect((await copy).suggestedFilename()).toBe('Signed consent packet.pdf');
     await page.reload();
-    await expect(page.getByRole('alert')).toContainText('unavailable or expired');
+    await expect(page.getByRole('alert')).toContainText('no longer available');
     await signIn(page);
     await openPerson(page, packets.person);
     await expect(page.getByRole('heading', { name: /— filed$/ })).toBeVisible();

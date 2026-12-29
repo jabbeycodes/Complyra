@@ -27,7 +27,7 @@ import {
   type ConsultationFormStatus,
 } from "../../data/consultationForms";
 import { centralTodayIso } from "../../data/menuRecords";
-import { openPrintable } from "../../data/openFile";
+import { runPrintable } from "../../data/openFile";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import SignaturePad from "../signatures/SignaturePad";
 import { formatHealthDateTime } from "../../data/appointments";
@@ -62,7 +62,7 @@ export default function ConsultationFormPanel({
   onComplete,
   onClose,
 }: ConsultationPanelProps) {
-  const { api, session } = useData();
+  const { api, session, refresh } = useData();
   const rules = useOperatingRules(session);
   const [form, setForm] = useState<ConsultationForm | null>(null);
   const [fields, setFields] = useState<ConsultationFormFields>(() =>
@@ -122,6 +122,9 @@ export default function ConsultationFormPanel({
           );
           setNotice("Signed. The filled packet is saved to the chart and the appointment is completed.");
         } else {
+          // Nothing else reloads the workspace here: refresh so the chart
+          // and the deadline timeline pick up a follow-up just recorded.
+          await refresh?.().catch(() => undefined);
           setNotice("Signed and saved to the appointment.");
         }
       } else {
@@ -141,8 +144,10 @@ export default function ConsultationFormPanel({
         form && signed
           ? form
           : ({ ...(form ?? {}), ...fields, status: "draft" } as ConsultationForm);
-      const file = await buildPacketFile(appointment, visit);
-      await openPrintable(file.name, file, mode);
+      await runPrintable(mode, async () => {
+        const file = await buildPacketFile(appointment, visit);
+        return { name: file.name, blob: file };
+      }, { toast: true });
     } catch (err) {
       setError((err as Error).message);
     }

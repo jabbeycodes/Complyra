@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SHIFT_BLOCKS, shiftBlocksFromStarts } from "../../data/dueItems";
 import { chicagoShiftInstants } from "./coverageWeek";
-import { owedLinesForDay, rowsToCopy, rowsToFill } from "./coveragePlan";
+import { openBlocksForDay, owedLinesForDay, rowsToCopy, rowsToFill } from "./coveragePlan";
 
 const writers = [
   { userId: "alex", name: "Alex Morgan" },
@@ -10,16 +10,19 @@ const writers = [
 ];
 
 describe("house coverage plan", () => {
-  it("names every assigned DSP when the week is still empty", () => {
+  it("T558: a day nobody is scheduled names no one as owing the note", () => {
     const lines = owedLinesForDay({
       date: "2026-10-25",
       blocks: SHIFT_BLOCKS,
       shifts: [],
       writers,
       graceMinutes: 5,
-      weekHasSchedule: false,
     });
-    assert.match(lines[0]?.text ?? "", /Alex Morgan and Taylor Reed/);
+    for (const line of lines) {
+      assert.match(line.text, /Not covered · no one is scheduled$/);
+      assert.doesNotMatch(line.text, /owes?|owe the note/);
+      assert.doesNotMatch(line.text, /Alex Morgan|Taylor Reed/);
+    }
   });
 
   it("names the person on the shift; an open block reads not covered and names the usual DSP as owing the note", () => {
@@ -30,7 +33,6 @@ describe("house coverage plan", () => {
       shifts: [{ id: "day", staffId: "casey", staffName: "Casey Adams", ...day }],
       writers,
       graceMinutes: 5,
-      weekHasSchedule: true,
     });
     assert.match(lines.find((line) => line.blockId === "day")?.text ?? "", /Casey Adams, note due 2:05 p.m./);
     const evening = lines.find((line) => line.blockId === "evening")?.text ?? "";
@@ -62,7 +64,6 @@ describe("house coverage plan", () => {
       ],
       writers: juniperWriters,
       graceMinutes: 5,
-      weekHasSchedule: true,
     });
     const overnight = lines.find((line) => line.blockId === "overnight")?.text ?? "";
     assert.match(overnight, /Not covered · no one is scheduled/);
@@ -86,7 +87,6 @@ describe("house coverage plan", () => {
       shifts,
       writers: juniperWriters,
       graceMinutes: 5,
-      weekHasSchedule: true,
       unclearedStaffIds: new Set(["quinn"]),
     });
     assert.match(
@@ -99,7 +99,6 @@ describe("house coverage plan", () => {
       shifts,
       writers: juniperWriters,
       graceMinutes: 5,
-      weekHasSchedule: true,
     });
     assert.doesNotMatch(
       unflagged.find((line) => line.blockId === "overnight")?.text ?? "",
@@ -115,7 +114,6 @@ describe("house coverage plan", () => {
       shifts: [{ id: "open", staffId: null, staffName: "Open", ...evening }],
       writers,
       graceMinutes: 5,
-      weekHasSchedule: true,
     });
     assert.match(lines.find((line) => line.blockId === "evening")?.text ?? "", /Open for a PRN/);
     assert.match(lines.find((line) => line.blockId === "evening")?.text ?? "", /Taylor Reed/);
@@ -147,5 +145,26 @@ describe("house coverage plan", () => {
     assert.equal(rows[0]?.staffId, "casey");
     assert.equal(rows[0]?.startsAt, expected.startsAt);
     assert.equal(rows[0]?.endsAt, expected.endsAt);
+  });
+});
+
+describe("T650: hours a manager can offer to staff", () => {
+  const date = "2026-10-25";
+  const before = new Date("2026-10-24T12:00:00Z");
+
+  it("lists the blocks nobody covers and nobody was offered", () => {
+    const day = chicagoShiftInstants(date, "06:00", "14:00");
+    const open = (existing: Parameters<typeof openBlocksForDay>[0]["existing"], now = before) =>
+      openBlocksForDay({ date, blocks: SHIFT_BLOCKS, existing, now }).map((row) => row.blockId);
+    assert.deepEqual(open([]), ["day", "evening", "overnight"]);
+    assert.deepEqual(open([{ id: "d", staffId: "alex", staffName: "Alex", ...day }]), ["evening", "overnight"]);
+    // A posting already offers those hours.
+    assert.deepEqual(open([{ id: "o", staffId: null, staffName: "Open", ...day }]), ["evening", "overnight"]);
+  });
+
+  it("drops blocks that have already started", () => {
+    const start = chicagoShiftInstants(date, "06:00", "14:00").startsAt;
+    const rows = openBlocksForDay({ date, blocks: SHIFT_BLOCKS, existing: [], now: new Date(start) });
+    assert.ok(!rows.some((row) => row.blockId === "day"));
   });
 });

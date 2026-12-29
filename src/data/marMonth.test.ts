@@ -216,6 +216,177 @@ describe("buildMarMonth", () => {
     assert.equal(month.rows[0].dueCount, 3);
   });
 
+  it("T490: a med discontinued and re-added on the same medication stays on order from the re-added start date", () => {
+    const discontinued = {
+      id: "o1",
+      medicationId: "med-1",
+      medicationName: "Simulamine",
+      dose: "10 mg",
+      isPrn: false,
+      status: "discontinued",
+      startDate: "2026-11-07",
+      discontinuedAt: "2026-11-07T16:00:00.000Z",
+    } as MedicationOrder;
+    const readded = {
+      ...discontinued,
+      id: "o2",
+      status: "active",
+      startDate: "2026-11-06",
+      discontinuedAt: null,
+    } as MedicationOrder;
+    const month = buildMarMonth(
+      base({
+        inventory: [view({ doseTimes: ["08:00"], firstDoseDate: "2026-11-06", firstDoseTime: "08:00" })],
+        orders: [discontinued, readded],
+        nowMinutes: 10 * 60,
+      }),
+    );
+    const cells = month.rows[0].cells;
+    assert.equal(cells[4].status, "not_ordered", "Nov 5: before the re-added start date");
+    assert.equal(cells[5].status, "no_record", "Nov 6: the re-added start date is owed");
+    assert.equal(cells[7].status, "no_record", "Nov 8: past the old order's discontinue day, the re-added order still covers it");
+    assert.equal(cells[9].status, "no_record", "Nov 10 (today, window closed): owed today");
+    assert.equal(cells[10].status, "not_due");
+  });
+
+  describe("T490: the DSP seat (no order access) keys the first day to the order start date", () => {
+    // DSPs cannot read medication_orders, so their grid gets no orders.
+    // The inventory row carries the activation stamp (first dose = the
+    // order's start date); the delivery count lands on the activation day.
+    const december = (overrides: Partial<BuildMarMonthInput>) =>
+      base({ month: "2026-12", todayIso: "2026-12-18", nowMinutes: 10 * 60, ...overrides });
+    const order = (startDate: string, extra: Partial<MedicationOrder> = {}) =>
+      ({
+        id: `o-${startDate}`,
+        medicationId: "med-1",
+        medicationName: "Simulamine",
+        dose: "10 mg",
+        isPrn: false,
+        status: "active",
+        startDate,
+        discontinuedAt: null,
+        ...extra,
+      }) as MedicationOrder;
+    const activated = (startDate: string, activatedOn: string) =>
+      view({
+        doseTimes: ["08:00"],
+        firstDoseDate: startDate,
+        firstDoseTime: "08:00",
+        deliveredOn: activatedOn,
+        deliveries: [{ countedOn: `${activatedOn}T15:00:00.000Z` } as never],
+      });
+    const day = (n: number) => n - 1;
+
+    it("back-dated order (started Dec 16, activated Dec 17): DSP Month owes Dec 16 like admin Month", () => {
+      const inventory = [activated("2026-12-16", "2026-12-17")];
+      const dsp = buildMarMonth(december({ inventory }));
+      const admin = buildMarMonth(december({ inventory, orders: [order("2026-12-16")] }));
+      const cells = dsp.rows[0].cells;
+      assert.equal(cells[day(15)].status, "not_ordered", "Dec 15: before the start date");
+      assert.equal(cells[day(15)].detail, "Not on order this day");
+      assert.equal(cells[day(16)].status, "no_record", "Dec 16: the start date is owed and selectable");
+      assert.equal(cells[day(17)].status, "no_record", "Dec 17: activation day is owed");
+      assert.deepEqual(
+        cells.map((cell) => cell.status),
+        admin.rows[0].cells.map((cell) => cell.status),
+        "admin and DSP Month agree day by day",
+      );
+    });
+
+    it("start-today-at-activation order (started Dec 17, activated Dec 18): DSP Dec 17 is on order and shows its record", () => {
+      const inventory = [activated("2026-12-17", "2026-12-18")];
+      const unrecorded = buildMarMonth(december({ inventory }));
+      assert.equal(unrecorded.rows[0].cells[day(17)].status, "no_record");
+      assert.notEqual(unrecorded.rows[0].cells[day(17)].detail, "Not on order this day");
+      const recorded = buildMarMonth(
+        december({ inventory, marks: [mark({ doseDate: "2026-12-17", doseTime: "08:00" })] }),
+      );
+      assert.equal(recorded.rows[0].cells[day(17)].status, "given");
+      const admin = buildMarMonth(
+        december({
+          inventory,
+          orders: [order("2026-12-17")],
+          marks: [mark({ doseDate: "2026-12-17", doseTime: "08:00" })],
+        }),
+      );
+      assert.deepEqual(
+        recorded.rows[0].cells.map((cell) => cell.status),
+        admin.rows[0].cells.map((cell) => cell.status),
+      );
+    });
+
+    it("an order starting today is owed today on the DSP Month", () => {
+      const inventory = [activated("2026-12-18", "2026-12-18")];
+      const open = buildMarMonth(december({ inventory, nowMinutes: 8 * 60 + 30 }));
+      assert.equal(open.rows[0].cells[day(17)].status, "not_ordered");
+      assert.equal(open.rows[0].cells[day(18)].status, "not_due", "inside the window: not due yet, not off-order");
+      const closed = buildMarMonth(december({ inventory, nowMinutes: 10 * 60 }));
+      assert.equal(closed.rows[0].cells[day(18)].status, "no_record");
+    });
+
+    it("a future start is still not markable early, for either seat", () => {
+      const inventory = [activated("2026-12-21", "2026-12-18")];
+      const dsp = buildMarMonth(december({ inventory }));
+      const admin = buildMarMonth(december({ inventory, orders: [order("2026-12-21")] }));
+      const cells = dsp.rows[0].cells;
+      assert.equal(cells[day(18)].status, "not_ordered", "today, before the start date");
+      assert.equal(cells[day(20)].status, "not_ordered");
+      assert.equal(cells[day(21)].status, "not_due", "start date: future, not due");
+      assert.equal(dsp.rows[0].noRecordCount, 0);
+      assert.deepEqual(
+        cells.map((cell) => cell.status),
+        admin.rows[0].cells.map((cell) => cell.status),
+      );
+    });
+
+    it("an off-order med with no activation stamp keeps the inferred start", () => {
+      const month = buildMarMonth(
+        december({
+          inventory: [view({ doseTimes: ["08:00"], deliveredOn: "2026-12-10", deliveries: [] })],
+        }),
+      );
+      assert.equal(month.rows[0].cells[day(9)].status, "not_ordered");
+      assert.equal(month.rows[0].cells[day(10)].status, "no_record");
+    });
+
+    it("the discontinue boundary is unchanged when orders are readable", () => {
+      const inventory = [activated("2026-12-05", "2026-12-05")];
+      const month = buildMarMonth(
+        december({
+          inventory,
+          orders: [order("2026-12-05", { status: "discontinued", discontinuedAt: "2026-12-08T18:00:00.000Z" } as Partial<MedicationOrder>)],
+        }),
+      );
+      const cells = month.rows[0].cells;
+      assert.equal(cells[day(8)].status, "no_record", "Dec 8: Central discontinue day still on order");
+      assert.equal(cells[day(9)].status, "not_ordered", "Dec 9: after discontinuation");
+    });
+  });
+
+  it("ends an order span on the Central discontinue day, not the next UTC day", () => {
+    const earlier = {
+      id: "o1",
+      medicationId: "med-1",
+      medicationName: "Simulamine",
+      dose: "10 mg",
+      isPrn: false,
+      status: "discontinued",
+      startDate: "2026-11-02",
+      discontinuedAt: "2026-11-03T18:00:00.000Z",
+    } as MedicationOrder;
+    const later = {
+      ...earlier,
+      id: "o2",
+      startDate: "2026-11-05",
+      // 7:30 PM CST on Nov 7 is already Nov 8 in UTC.
+      discontinuedAt: "2026-11-08T01:30:00.000Z",
+    } as MedicationOrder;
+    const month = buildMarMonth(base({ orders: [earlier, later] }));
+    const cells = month.rows[0].cells;
+    assert.equal(cells[6].status, "no_record", "Nov 7: Central discontinue day is still on order");
+    assert.equal(cells[7].status, "not_ordered", "Nov 8: next Central day is not on order");
+  });
+
   it("counts PRN doses per day on the PRN row", () => {
     const month = buildMarMonth(
       base({

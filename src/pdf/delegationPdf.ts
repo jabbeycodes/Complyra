@@ -1,3 +1,4 @@
+import { printedSignatureStamp } from "../data/agencyTime";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   blankDelegationForm,
@@ -7,6 +8,7 @@ import {
   type DelegationRosterRow,
 } from "../data/types";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 
 const PAGE_BOTTOM = 740;
 
@@ -27,14 +29,6 @@ function heading(doc: ReturnType<typeof startBrandedDoc>["doc"], y: number, text
   return y + 16;
 }
 
-/** Format an ISO timestamp as "M/D/YY h:mm AM/PM" for signature lines. */
-function formatSignatureTimestamp(iso: string): string {
-  const d = new Date(iso);
-  const date = d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" });
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${date} ${time}`;
-}
-
 function fieldLine(
   doc: ReturnType<typeof startBrandedDoc>["doc"],
   y: number,
@@ -47,7 +41,7 @@ function fieldLine(
   doc.setFontSize(9);
   doc.text(`${label}:`, margin, y);
   doc.setFont("helvetica", "normal");
-  const shown = value || "—";
+  const shown = plainDates(value) || "—";
   doc.text(shown, margin, y + 12, { maxWidth: width });
   const lines = doc.splitTextToSize(shown, width);
   return y + 12 + lines.length * 11 + 6;
@@ -97,11 +91,11 @@ function rosterTable(
     const name = row.printName ? `${row.printName}${row.title ? ` — ${row.title}` : ""}` : "";
     // The time stays in the Training date column. Putting it inside the
     // signature made that cell two lines tall while the row stayed one line.
-    const signed = row.signedAt ? formatSignatureTimestamp(row.signedAt) : "";
+    const signed = row.signedAt ? printedSignatureStamp(row.signedAt) : "";
     const training = row.rescindedDate
       ? signed
-        ? `${signed}\nEnded ${row.rescindedDate}`
-        : `Ended ${row.rescindedDate}`
+        ? `${signed}\nEnded ${plainDates(row.rescindedDate)}`
+        : `Ended ${plainDates(row.rescindedDate)}`
       : signed;
     const cells = [
       name,
@@ -130,7 +124,7 @@ function rosterTable(
     doc.line(margin, y + rowH - 2, margin + width, y + rowH - 2);
     y += rowH;
   }
-  return y + 6;
+  return y + 18;
 }
 
 export function buildDelegationPdf(input: {

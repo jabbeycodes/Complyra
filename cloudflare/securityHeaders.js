@@ -19,7 +19,11 @@ export const COMMON_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "strict-origin-when-cross-origin",
-  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  // (self) lets our own pages ask; the person still decides, and an embedded
+  // page cannot. Location is for clocking in at the house (D71), the
+  // microphone for on-device dictation of a shift note. An empty list here
+  // refuses both before the person is ever asked.
+  "Permissions-Policy": "camera=(), microphone=(self), geolocation=(self), payment=(), usb=()",
   "Cross-Origin-Opener-Policy": "same-origin",
 };
 

@@ -1,5 +1,5 @@
-// The app host, secure.complyrer.com. Matches the live complyrer-app Worker
-// (version c13eee1b, deployed 2026-11-23). Deploy after `npm run build`.
+// The app host, secure.complyrer.com. GitHub Actions deploys the
+// complyrer-app Worker after tests and a production build on main.
 {
   "name": "complyrer-app",
   "main": "cloudflare/app-worker.js",
@@ -8,7 +8,12 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-      "run_worker_first": ["/api", "/api/*", "/site", "/privacy", "/terms", "/security"]
+    // Page loads are answered from the static files unless listed here, so an
+    // /api address opened in a browser would get the app instead of a 404.
+    // Leave /site, /privacy, /terms and /security out: they are served from
+    // their own files, and sending them to the Worker first loops forever
+    // (the Worker asks for /privacy.html, which redirects to /privacy).
+    "run_worker_first": ["/api", "/api/*"]
   },
   "routes": [{ "pattern": "secure.complyrer.com", "custom_domain": true }],
   // Used only to build the app's Content-Security-Policy for responses the

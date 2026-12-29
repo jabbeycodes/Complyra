@@ -89,15 +89,21 @@ test.describe("app host copies", () => {
   test("login footer opens Privacy, Terms, and Security", async ({ page }) => {
     await page.goto(app);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Privacy" }).click();
-    await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    // The sign-in footer opens legal pages in a new tab (in-app browser on the phone).
+    const [privacy] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Privacy" }).click(),
+    ]);
+    await expect(privacy).toHaveURL(`${app}/privacy`);
+    await expect(privacy.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await page.goto(`${app}/terms`);
     await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
     await page.goto(`${app}/security`);
     await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
   });
 
-  test("Book a demo on legal pages and login goes to /site#contact, not SPA /#contact", async ({
+  test("Book a demo: legal pages go to /site#contact, the login footer to the marketing contact form", async ({
     page,
   }) => {
     await page.goto(`${app}/privacy`);
@@ -111,7 +117,7 @@ test.describe("app host copies", () => {
     await page.goto(app);
     await expect(
       page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Book a demo" }),
-    ).toHaveAttribute("href", "/site#contact");
+    ).toHaveAttribute("href", "https://complyrer.com/#contact");
   });
 
   test("app host /site#contact prepares the same demo email", async ({ page }) => {
@@ -140,7 +146,21 @@ test.describe("homepage content and layout", () => {
   });
 
   test("everything essential works without JavaScript", async ({ browser }) => {
-    const context = await browser.newContext({ javaScriptEnabled: false });
+    // This test checks the no-JS content and the native <details>
+    // disclosure, not motion (the reduced-motion and scroll tests below
+    // cover that). On a loaded CI runner the page's infinite CSS
+    // animations under the backdrop-filtered sticky nav, plus
+    // scroll-behavior:smooth, starved the renderer: Playwright's click
+    // loop logged "element is not stable" / "outside of the viewport" and
+    // then made no progress for ~29s. Reduced motion turns those off via
+    // the page's own prefers-reduced-motion rule. The Google Fonts request
+    // is stubbed so a slow CDN cannot reflow the page under the click
+    // (display=swap); the fallback font is what a no-JS visitor on a
+    // blocked network sees anyway.
+    const context = await browser.newContext({ javaScriptEnabled: false, reducedMotion: "reduce" });
+    await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+      route.fulfill({ status: 200, contentType: "text/css", body: "" }),
+    );
     const p = await context.newPage();
     await p.goto(`${marketing}/`);
     await expect(p.getByRole("heading", { level: 1 })).toBeVisible();
@@ -254,8 +274,44 @@ test.describe("homepage content and layout", () => {
   test("sections come in the agreed order", async ({ page }) => {
     await page.goto(`${marketing}/`);
     expect(await page.locator("main > section").evaluateAll((s) => s.map((e) => e.id))).toEqual([
-      "top", "readiness", "paperless", "missouri", "platform", "film", "contact",
+      "top", "readiness", "accountability", "intelligence", "paperless", "missouri", "platform", "film", "contact",
     ]);
+  });
+
+  test("missing ISP notes name the Individual, the shift and who owes the note", async ({ page }) => {
+    await page.goto(`${marketing}/`);
+    const notes = page.locator("#accountability");
+    const rows = notes.locator(".gap-row");
+    await expect(rows).toHaveCount(3);
+    for (const row of await rows.all()) {
+      await expect(row).toContainText("Missing Shift note");
+      await expect(row).toContainText("Note owed by");
+    }
+    await expect(notes).toContainText("clears itself when the note is written");
+  });
+
+  test("the agency score donut says its score in words, not color alone", async ({ page }) => {
+    await page.goto(`${marketing}/`);
+    const score = page.locator("#accountability .score-card");
+    await expect(score.getByRole("img", { name: /Agency score 84% current/ })).toBeVisible();
+    for (const status of ["Compliant", "Due soon", "Overdue or expired", "Pending review", "Upcoming"]) {
+      await expect(score.locator(".score-legend")).toContainText(status);
+    }
+    await expect(score.locator(".house-score")).toHaveCount(3);
+  });
+
+  test("intelligence shows AI document reading with human review and the five action lanes", async ({ page }) => {
+    await page.goto(`${marketing}/`);
+    const ai = page.locator("#intelligence");
+    await expect(ai.getByRole("heading", { level: 2 })).toBeVisible();
+    await expect(ai).toContainText("PCSP");
+    await expect(ai).toContainText("physician order");
+    await expect(ai).toContainText("before anything becomes active");
+    for (const lane of ["Urgent", "Due today", "Upcoming", "Recommended reviews", "Awaiting follow-up"]) {
+      await expect(ai.locator(".lane-name", { hasText: lane })).toHaveCount(1);
+    }
+    await expect(ai).toContainText("Recurring gap");
+    await expect(page.locator(".nav-links").getByRole("link", { name: "Intelligence" })).toHaveAttribute("href", "#intelligence");
   });
 
   test("the full feature list opens from one button", async ({ page }) => {
@@ -288,7 +344,7 @@ test.describe("homepage content and layout", () => {
     expect(await vtt.text()).toMatch(/^WEBVTT/);
   });
 
-  for (const [width, height, max] of [[390, 844, 9.5], [1440, 900, 7.5]]) {
+  for (const [width, height, max] of [[390, 844, 12.5], [1440, 900, 9.5]]) {
     test(`page is at most ${max} screens at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto(`${marketing}/`);

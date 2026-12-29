@@ -102,6 +102,19 @@ function ValueField({ def, value, onChange }: { def: RuleDefinition; value: Rule
       </div>
     );
   }
+  if (def.valueType === "text" || def.valueType === "date")
+    return (
+      <label className="rule-field">
+        <span className="rule-field-label">New value</span>
+        <input
+          type={def.valueType === "date" ? "date" : "text"}
+          maxLength={def.valueType === "text" ? def.max : undefined}
+          value={String(value)}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {def.valueType === "date" && <small>Leave empty for not set.</small>}
+      </label>
+    );
   return (
     <label className="rule-field">
       <span className="rule-field-label">New value</span>
@@ -228,6 +241,7 @@ export function RuleEditor({
           {def.help && <> · {def.help}</>}
         </p>
         {RULE_EFFECT_NOTES[def.key] && <p className="rule-effect">{RULE_EFFECT_NOTES[def.key]}</p>}
+        {def.waitsFor && <p className="rule-waits"><strong>Not in use yet</strong> · waits for {def.waitsFor}. A value saved now takes effect then.</p>}
         <dl className="rule-facts">
           <div><dt>Now</dt><dd>{formatRuleValue(def, current)}</dd></div>
           <div><dt>Platform default</dt><dd>{formatRuleValue(def, def.platformDefault)}</dd></div>

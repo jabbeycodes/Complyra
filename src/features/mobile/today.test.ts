@@ -152,7 +152,9 @@ test("greeting follows the Central day parts", () => {
   assert.equal(greetingForHour(16), "Afternoon");
   assert.equal(greetingForHour(17), "Evening");
   assert.equal(greetingForHour(23), "Evening");
-  assert.equal(greetingForHour(2), "Evening");
+  // T659: 1:24 AM read "Good evening". After midnight is the morning.
+  assert.equal(greetingForHour(0), "Morning");
+  assert.equal(greetingForHour(2), "Morning");
 });
 
 /* Batch 17: the nurse's phone home showed one house's tasks under the
