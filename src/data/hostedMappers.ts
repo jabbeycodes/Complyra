@@ -264,6 +264,7 @@ export function mapAppointment(row: Row): Appointment {
     visitComments: str(row.visit_comments),
     consultationFileId: strOrNull(row.consultation_file_id),
     reminders: normalizeReminders(row.reminders),
+    followUpForFormId: strOrNull(row.follow_up_for_form_id),
   };
 }
 

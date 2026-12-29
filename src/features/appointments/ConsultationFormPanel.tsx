@@ -62,7 +62,7 @@ export default function ConsultationFormPanel({
   onComplete,
   onClose,
 }: ConsultationPanelProps) {
-  const { api, session } = useData();
+  const { api, session, refresh } = useData();
   const rules = useOperatingRules(session);
   const [form, setForm] = useState<ConsultationForm | null>(null);
   const [fields, setFields] = useState<ConsultationFormFields>(() =>
@@ -122,6 +122,9 @@ export default function ConsultationFormPanel({
           );
           setNotice("Signed. The filled packet is saved to the chart and the appointment is completed.");
         } else {
+          // Nothing else reloads the workspace here: refresh so the chart
+          // and the deadline timeline pick up a follow-up just recorded.
+          await refresh?.().catch(() => undefined);
           setNotice("Signed and saved to the appointment.");
         }
       } else {
