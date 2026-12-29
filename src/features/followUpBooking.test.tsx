@@ -168,3 +168,58 @@ test("Link visit links an appointment already on the calendar", async () => {
   );
   await view.cleanup();
 });
+
+const bookingForm = (root: Element) => root.querySelector("form.appointment-form") as HTMLFormElement;
+const consultantOf = (form: Element) =>
+  (form.querySelector('input[placeholder="Name of the clinician"]') as HTMLInputElement).value;
+
+test("New appointment pressed over an open follow-up booking starts a blank, unlinked visit", async () => {
+  const view = await chart();
+  await click(button(view.container.querySelector(".follow-up-card")!, /Book follow-up/));
+  assert.equal(consultantOf(bookingForm(view.container)), "Neurology clinic");
+
+  await click(button(view.container, /^New appointment$/));
+  const form = bookingForm(view.container);
+  assert.match(form.querySelector("strong")!.textContent ?? "", /New appointment/);
+  assert.equal(consultantOf(form), "", "nothing carried over from the follow-up");
+  assert.doesNotMatch(form.textContent ?? "", /Follow-up for the/, "an ordinary visit must not close the follow-up");
+  await view.cleanup();
+});
+
+test("Booking a second follow-up after leaving the first opens the second one's booking", async () => {
+  const view = await chart();
+  const { id: visitId } = await view.api.createAppointment({
+    individualId: view.person.id, startsOn: todayIso(), startTime: "05:00", endTime: "05:30",
+    timezone: "America/Chicago", consultant: "Dental office", specialty: "Dental",
+  });
+  const dental = await view.api.saveConsultationForm({
+    appointmentId: visitId, status: "signed",
+    reasonForVisit: "Cleaning", findings: "Fine.", ordersAndChanges: "", medicationChanges: "", comments: "",
+    followUpRequired: true, followUpDate: addDaysIso(todayIso(), 100), followUpDetails: "",
+    providerName: "The dentist", providerSignature: "data:image/png;base64,iVBORw0KGgo=", signedOn: todayIso(),
+  });
+  await view.render();
+  const book = (consultant: string) =>
+    view.container.querySelector(`button[aria-label="Book follow-up with ${consultant}"]`) as HTMLButtonElement;
+  await click(book("Neurology clinic"));
+  await click([...view.container.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.trim() === "Overview") as HTMLElement);
+  await click(book("Dental office"));
+  const form = bookingForm(view.container);
+  assert.equal(consultantOf(form), "Dental office");
+  await click(button(form, /Save appointment/));
+  const open = (await view.api.listAppointmentFollowUps(view.person.id)).map((row) => row.id);
+  assert.equal(open.includes(dental.id), false, "the dental follow-up is booked");
+  assert.equal(open.includes(view.form.id), true, "the neurology follow-up is still open");
+  await view.cleanup();
+});
+
+test("Not a follow-up drops the link, and the heading no longer says it books one", async () => {
+  const view = await chart();
+  await click(button(view.container.querySelector(".follow-up-card")!, /Book follow-up/));
+  await click(button(bookingForm(view.container), /Not a follow-up/));
+  const form = bookingForm(view.container);
+  assert.match(form.querySelector("strong")!.textContent ?? "", /New appointment/);
+  await click(button(form, /Save appointment/));
+  assert.equal(await view.isOpen(), true, "an ordinary visit leaves the follow-up open");
+  await view.cleanup();
+});

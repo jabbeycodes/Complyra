@@ -85,6 +85,9 @@ for (const { width, followUpOn, words, pill } of [
     await expect(card).toContainText(DETAILS);
     await expect(card.locator(".kind-pill")).toHaveText(pill);
     await noSidewaysScroll(page);
+    await expect(health.getByRole("tabpanel")).toHaveCount(1);
+    const book = await card.getByRole("button", { name: `Book follow-up with ${CONSULTANT}` }).boundingBox();
+    expect(book!.height).toBeGreaterThanOrEqual(48);
     await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: shot("chart") });
 
@@ -122,6 +125,17 @@ for (const { width, followUpOn, words, pill } of [
     await expect(booking.getByLabel("Date")).toHaveValue(followUpOn);
     await expect(booking.getByLabel("Consultant")).toHaveValue(CONSULTANT);
     await noSidewaysScroll(page);
+    const unlink = await booking.getByRole("button", { name: "Not a follow-up" }).boundingBox();
+    expect(unlink!.height).toBeGreaterThanOrEqual(48);
+    await booking.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: shot("booking") });
+    // New appointment over an open booking is a blank visit, not that booking.
+    await health.getByRole("button", { name: "New appointment", exact: true }).click();
+    await expect(booking.getByLabel("Consultant")).toHaveValue("");
+    await expect(booking).not.toContainText("Follow-up for the");
+    await health.getByRole("tab", { name: "Overview" }).click();
+    await card.getByRole("button", { name: `Book follow-up with ${CONSULTANT}` }).click();
+    await expect(booking.getByLabel("Consultant")).toHaveValue(CONSULTANT);
     await booking.getByRole("button", { name: "Save appointment" }).click();
     const anyway = page.getByRole("button", { name: "Save anyway" });
     if (await anyway.isVisible({ timeout: 1_000 }).catch(() => false)) await anyway.click();

@@ -171,7 +171,8 @@
   margin-top: 6px;
   align-items: flex-end;
 }
-.follow-up-actions .button {
+.health-widget .follow-up-actions .button,
+.health-widget .appointment-follow-up-for .button {
   min-height: var(--tap-min);
 }
 .follow-up-actions label {

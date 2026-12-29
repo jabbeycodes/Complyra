@@ -188,7 +188,11 @@ export default function HealthCard({
       </div>
       {editingId === "new" && (
         <AppointmentForm
-          title={newDraft.followUpForFormId ? "Book follow-up" : "New appointment"}
+          // A booking for another follow-up, or a blank visit, is a new form:
+          // it must not keep the last one's fields or its follow-up link.
+          key={newDraft.followUpForFormId ?? "blank"}
+          title="New appointment"
+          followUpTitle="Book follow-up"
           initial={newDraft}
           followUpLabel={followUpLabel}
           overlapsFor={(draft) => overlapsFor(null, draft)}
@@ -584,6 +588,7 @@ function toDraft(row: Appointment): AppointmentDraft {
 
 function AppointmentForm({
   title,
+  followUpTitle = title,
   initial,
   overlapsFor,
   followUpLabel,
@@ -594,6 +599,8 @@ function AppointmentForm({
   /** X6: names the follow-up a linked visit books. */
   followUpLabel: (formId: string | null | undefined) => string | null;
   title: string;
+  /** The heading while the visit is linked to a follow-up. */
+  followUpTitle?: string;
   initial: AppointmentDraft;
   onSave: (draft: AppointmentDraft) => Promise<void>;
   onCancel: () => void;
@@ -619,7 +626,7 @@ function AppointmentForm({
         }
       }}
     >
-      <strong>{title}</strong>
+      <strong>{draft.followUpForFormId ? followUpTitle : title}</strong>
       {draft.followUpForFormId ? (
         <p className="appointment-follow-up-for">
           {followUpLabel(draft.followUpForFormId)}.{" "}
