@@ -7,6 +7,7 @@ import type {
   IspScoringMethod,
 } from "../../data/shiftNotes";
 import type { IspChartData } from "./useIspData";
+import { todayIso } from "../../data/chart";
 
 /**
  * Fix wave 3, item 3 (flagged by PR #197 and PR #200): IspConfigSection's
@@ -105,7 +106,7 @@ describe("IspConfigSection close-on-failure gating", () => {
   };
 
   function programFixture(): IspProgramView {
-    const year = new Date().getFullYear();
+    const year = Number(todayIso().slice(0, 4)); // the agency's year, not the test machine's
     return {
       id: "prog-1",
       agencyId: "agency-1",

@@ -57,7 +57,7 @@ describe("ShiftNoteSection submit gating", () => {
   });
 
   function programFixture(): IspProgramView {
-    const year = new Date().getFullYear();
+    const year = Number(centralTodayIso().slice(0, 4)); // the agency's year, not the test machine's
     return {
       id: "prog-1",
       agencyId: "agency-1",
