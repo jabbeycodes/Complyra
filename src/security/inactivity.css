@@ -1,0 +1,11 @@
+dialog.idle-warning {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(440px, calc(100% - 32px));
+  color: inherit;
+}
+
+dialog.idle-warning::backdrop {
+  background: rgb(23 22 18 / 55%);
+}

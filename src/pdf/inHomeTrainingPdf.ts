@@ -10,6 +10,7 @@
  * Built from a TrainingSheetSnapshot: the frozen copy for an approved sheet,
  * or a live snapshot for a sheet still in progress (marked as a draft).
  */
+import { printedSignatureStamp } from "../data/agencyTime";
 import { centralTodayIso } from "../data/menuRecords";
 import type { jsPDF } from "jspdf";
 import type { TrainingSheetSnapshot, TrainingSheetRecordLine } from "../data/types";
@@ -24,9 +25,7 @@ export const INDIVIDUALS_PER_PAGE = 4;
 
 function stamp(iso: string | null): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" })} ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+  return printedSignatureStamp(iso);
 }
 
 /** Agency (Central) calendar day of an ISO timestamp. */

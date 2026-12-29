@@ -24,7 +24,7 @@ The website ignores all of this: every native path checks `isNativeApp()` first.
 - **Printing:** the page print buttons (House Card, MAR month, mileage, spending, performance) open the system print dialog through the `PagePrinter` plugin in the native projects.
 - **Back button (Android):** closes an open sheet or dialog, then goes back, then leaves the app.
 - **Links people share** (consent signing, kiosk) use `https://secure.complyrer.com`, not the app's local address.
-- **Automatic logoff:** the 15-minute idle limit also applies after the app was closed. Reopening it later drops the saved sign-in.
+- **Automatic logoff:** the agency's idle limit (30 minutes unless an administrator changes it in Settings → Session security) also applies after the app was closed. Reopening it later ends the saved sign-in.
 - **Android backups are off**, so the saved sign-in is not copied to Google backups.
 
 ## Build

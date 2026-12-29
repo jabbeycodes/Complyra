@@ -10,6 +10,7 @@
  * Gated on `hub.manage_pay_settings`. `initialGrants` seeds the first
  * render (tests / SSR).
  */
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
 import { useEffect, useMemo, useState } from "react";
 import { KeyRound } from "lucide-react";
 import type { HrStore } from "../../data/hrStore";
@@ -27,10 +28,7 @@ function errMessage(err: unknown, fallback: string): string {
 }
 
 function fmtDateTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `${formatAgencyDate(iso, { year: false })} · ${formatAgencyTime(iso)}`;
 }
 
 export function RemotePunchAdmin({

@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { Requirement } from "../../domain";
+import { todayIso } from "../../data/chart";
 
 /**
  * Role homes rendered through the REAL pages. Since the 2026-12-07
@@ -24,7 +25,7 @@ import type { Requirement } from "../../domain";
  */
 
 const AGENCY = "agency-role-home";
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = todayIso(); // the agency's day, as the page reads it
 
 function requirement(id: string, site: string, status: Requirement["status"]): Requirement {
   return {

@@ -24,6 +24,7 @@ insert into busy_fk values
   ('public.menu_entries', 'agency_id'),
   ('public.lateness_writeups', 'agency_id'),
   ('public.hr_documents', 'agency_id'),
+  ('public.hr_pay_periods', 'agency_id'),
   ('public.individual_delegation_assignments', 'agency_id'),
   ('public.individual_health_screenings', 'agency_id'),
   ('public.delegation_acknowledgments', 'agency_id'),

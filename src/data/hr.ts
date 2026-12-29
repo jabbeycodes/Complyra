@@ -8,10 +8,11 @@
  * the UI workstream, the API workstream, and tests all share one contract.
  *
  * Design choices (documented here so callers don't have to guess):
- *  - Timestamps are ISO-8601 strings. Date bucketing uses the calendar date
- *    written in the timestamp by default ("local date parts"), because the
- *    API layer stores punch/shift times as agency wall-clock time. Callers
- *    that store UTC stamps can pass an IANA timeZone to convert instead.
+ *  - Timestamps are ISO-8601 strings. Date bucketing is on the AGENCY
+ *    calendar (agencyDay.ts): zone-qualified instants ("…Z", what the
+ *    stores write) are converted into the agency zone; zone-less wall-clock
+ *    text is read as written. Callers may pass an IANA timeZone to force a
+ *    specific zone.
  *  - A work segment is attributed to the calendar date its CLOCK-IN falls
  *    on (night-shift rule): a 22:00–06:00 shift counts toward the day it
  *    started, so daily totals never split one shift across two days.
@@ -34,6 +35,7 @@
  *    in summarizeTimecard; the exporter only escapes and formats.
  */
 
+import { agencyClockHHMM } from "./agencyTime";
 import { agencyDay } from "./agencyDay";
 import { evidenceNames, looselyNames } from "./evidenceMatch";
 import { DEFAULT_OVERTIME_LINES, type OvertimeLines } from "./rules";
@@ -535,15 +537,18 @@ function addDaysIso(iso: string, days: number): string {
 }
 
 /**
- * Calendar-date key ("YYYY-MM-DD") for a timestamp.
- * Default (no timeZone): uses the date parts written in the ISO string —
- * the API stores punch/shift times as agency wall-clock time, so no
- * conversion is needed or wanted. With timeZone (IANA name): converts the
- * instant into that zone first — use this when timestamps are stored as UTC
- * ("Z") instants rather than wall-clock strings.
+ * Calendar-date key ("YYYY-MM-DD") for a timestamp, on the AGENCY calendar.
+ * Default (no timeZone): agencyDay — a zone-qualified instant ("…Z" /
+ * "…+00:00", which is what both stores actually write) is converted into the
+ * agency zone; zone-less wall-clock text is read as written. The old default
+ * sliced the UTC date off every instant, so an evening punch (after 6 PM
+ * Central the UTC date has rolled over) landed on the NEXT day in Hours by
+ * day / exceptions / missed-punch checks while the timecard (which passed
+ * the zone) put it on the right day (T1). With timeZone (IANA name): always
+ * converts the instant into that zone.
  */
 export function dateKeyOf(iso: string, timeZone?: string): string {
-  if (!timeZone) return iso.slice(0, 10);
+  if (!timeZone) return agencyDay(iso);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -1018,36 +1023,59 @@ export interface DetectExceptionsInput {
   lateClockInMinutes?: number;
 }
 
+/** A clock-in matches the person's own shift from this long before its start. */
+export const SHIFT_MATCH_LEAD_MINUTES = 240;
+/** A published shift still matches a clock-in up to this long after its end. */
+export const SHIFT_MATCH_TAIL_MINUTES = 60;
+
 /**
- * Attributes a punch to a published shift: the shift must be published, the
- * staff must match (or the shift is unassigned and the site matches), and the
- * punch time must fall within [startsAt, endsAt + 60min] so late clock-ins
- * still land on their shift. Most-recently-started candidate wins.
- * Only published shifts anchor exceptions — draft ("scheduled") and
- * cancelled shifts are not commitments the system enforces.
+ * The published shift a clock-in belongs to: the one whose start is nearest.
+ * Only published shifts count; draft ("scheduled") and cancelled shifts are
+ * not commitments the system enforces.
+ *  - The person's own shift matches from SHIFT_MATCH_LEAD_MINUTES before its
+ *    start, the reach private.hr_punches_lateness already gives an early
+ *    clock-in, to SHIFT_MATCH_TAIL_MINUTES after its end.
+ *  - An unassigned shift at the punch's house (or with no house) matches only
+ *    once it has started: an unfilled shift is nobody's to be early for.
+ *  - Time clocked out by the shift's start was never for that shift.
+ * A tie keeps the shift already started, then the lowest id.
+ * SQL mirror: private.match_published_shift.
  */
-function findPublishedShiftForPunch(
+export function findPublishedShiftForPunch(
   punch: HrPunch,
-  shifts: HrShift[],
+  shifts: readonly HrShift[],
+  clockOut: HrPunch | null = null,
 ): HrShift | null {
   const punchTime = parseTime(punch.punchedAt);
-  let best: HrShift | null = null;
+  let best: { shift: HrShift; start: number; distance: number } | null = null;
   for (const shift of shifts) {
     if (shift.status !== "published") continue;
-    const staffMatches =
-      shift.staffId === punch.staffId ||
-      (shift.staffId === null &&
-        (shift.siteId === punch.siteId || shift.siteId === null));
-    if (!staffMatches) continue;
-    const windowEnd = parseTime(shift.endsAt) + 60 * MS_PER_MINUTE;
-    if (punchTime < parseTime(shift.startsAt) || punchTime > windowEnd) continue;
-    if (best === null || shift.startsAt > best.startsAt) best = shift;
+    const own = shift.staffId === punch.staffId;
+    const unassignedHere =
+      shift.staffId === null &&
+      (shift.siteId === punch.siteId || shift.siteId === null);
+    if (!own && !unassignedHere) continue;
+    const start = parseTime(shift.startsAt);
+    const lead = own ? SHIFT_MATCH_LEAD_MINUTES * MS_PER_MINUTE : 0;
+    const windowEnd = parseTime(shift.endsAt) + SHIFT_MATCH_TAIL_MINUTES * MS_PER_MINUTE;
+    if (punchTime < start - lead || punchTime > windowEnd) continue;
+    if (punchTime < start && clockOut !== null && parseTime(clockOut.punchedAt) <= start) continue;
+    const distance = Math.abs(start - punchTime);
+    if (
+      best === null ||
+      distance < best.distance ||
+      (distance === best.distance &&
+        (start < best.start || (start === best.start && shift.id < best.shift.id)))
+    ) {
+      best = { shift, start, distance };
+    }
   }
-  return best;
+  return best?.shift ?? null;
 }
 
+/** "HH:MM" on the agency clock — never the UTC hour of a stored instant. */
 function fmtTime(iso: string): string {
-  return iso.slice(11, 16);
+  return agencyClockHHMM(iso);
 }
 
 /**
@@ -1072,7 +1100,7 @@ export function detectExceptions(input: DetectExceptionsInput): Exception[] {
   const now = parseTime(nowIso);
 
   for (const segment of segments) {
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     const staffId = segment.in.staffId;
     const clockedInLate =
       shift !== null &&
@@ -2881,7 +2909,7 @@ function staffDayScheduleVsActual(
     // clock-out unknown, |actual - scheduled| would punish every missed
     // punch twice (the missed_punch / auto_clockout flags already cover it).
     if (segment.out === null) continue;
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     if (shift !== null) {
       const minutes = Math.max(
         0,
@@ -2889,7 +2917,7 @@ function staffDayScheduleVsActual(
           (parseTime(shift.endsAt) - parseTime(shift.startsAt)) / MS_PER_MINUTE,
         ),
       );
-      cell(`${segment.in.staffId}|${dateKeyOf(shift.startsAt)}`).scheduled += minutes;
+      cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).scheduled += minutes;
     }
     cell(`${segment.in.staffId}|${dateKeyOf(segment.in.punchedAt)}`).actual +=
       minutesBetween(segment.in.punchedAt, segment.out.punchedAt);
@@ -2970,7 +2998,7 @@ export function detectPunchExceptions(
 
   for (const segment of segments) {
     const staffId = segment.in.staffId;
-    const shift = findPublishedShiftForPunch(segment.in, shifts);
+    const shift = findPublishedShiftForPunch(segment.in, shifts, segment.out);
     if (shift !== null) {
       const startMs = parseTime(shift.startsAt);
       const endMs = parseTime(shift.endsAt);

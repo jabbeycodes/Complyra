@@ -1,3 +1,4 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind } from "./documentFiling";
 import { agencyDay } from "./agencyDay";
 import {
@@ -411,6 +412,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -1116,6 +1118,8 @@ export interface ComplyraApi {
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
+  getIdleTimeout(agencyId: string): Promise<number | null>;
+  setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
   setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   /**
@@ -1145,6 +1149,7 @@ export interface ComplyraApi {
     frequency: string;
   }): Promise<void>;
   approveRequirement(id: string): Promise<void>;
+  getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null>;
   completeRequirement(id: string, evidence: string): Promise<void>;
   reassignRequirement(id: string, ownerUserId: string): Promise<void>;
   updateRequirement(
@@ -7383,6 +7388,25 @@ export class LocalApi implements ComplyraApi {
       }));
   }
 
+  async getIdleTimeout(agencyId: string) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId) throw new Error("Agency not found.");
+    const minutes = this.store.db.agencies.find((row) => row.id === agencyId)?.idleTimeoutMinutes;
+    return minutes === undefined || !validIdleTimeout(minutes) ? DEFAULT_IDLE_TIMEOUT_MINUTES : minutes;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    const session = assertSession(this.store);
+    if (session.agencyId !== agencyId || session.roleKey !== "administrator") {
+      throw new Error("Only an agency administrator can change the idle timeout.");
+    }
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const agency = this.store.db.agencies.find((row) => row.id === agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    agency.idleTimeoutMinutes = minutes;
+    await persistMeta(this.store);
+  }
+
   async updateAgencyIdentity(identity: AgencyIdentity) {
     const session = assertSession(this.store);
     if (session.role !== "administrator" && session.roleKey !== "compliance_admin") {
@@ -7582,6 +7606,34 @@ export class LocalApi implements ComplyraApi {
       item.id,
     );
     await persistMeta(this.store);
+  }
+
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const session = assertSession(this.store);
+    accessibleIndividual(this.store, session, individualId);
+    if (!hasPermission(session, "documents.upload") && !hasPermission(session, "documents.review")) {
+      return null;
+    }
+
+    const { documents, versions, requirements, audit, profiles } = this.store.db;
+    const pcspDocuments = new Set(documents.filter((document) =>
+      document.individualId === individualId && document.kind === "pcsp"
+    ).map((document) => document.id));
+    const pcspVersions = new Set(versions.filter((version) =>
+      pcspDocuments.has(version.documentId) && version.status !== "archived"
+    ).map((version) => version.id));
+    const acknowledged = new Set(requirements.filter((item) =>
+      item.individualId === individualId && item.category === "PCSP acknowledgments" &&
+      item.status !== "Pending review" && item.documentVersionId && pcspVersions.has(item.documentVersionId)
+    ).map((item) => item.id));
+    const approval = audit.find((event) =>
+      event.agencyId === session.agencyId && event.action === "requirement.approved" &&
+      event.targetType === "requirement" && event.targetId && acknowledged.has(event.targetId)
+    );
+    return approval ? {
+      approvedBy: profiles.find((profile) => profile.id === approval.actorId)?.fullName ?? null,
+      approvedAt: approval.createdAt,
+    } : null;
   }
 
   async completeRequirement(id: string, evidence: string) {
