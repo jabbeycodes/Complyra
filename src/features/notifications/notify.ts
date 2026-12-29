@@ -1279,7 +1279,8 @@ export function swapRequestedPayload(input: {
     deepLink: "/hub",
     entityType: "hr_shift_swap",
     entityId: input.swapId,
-    dedupeKey: dedupeKeyFor("hr.swap_requested", input.swapId),
+    // Each person or role gets their own; post_shift_swap_for writes the same key.
+    dedupeKey: dedupeKeyFor("hr.swap_requested", input.swapId, input.userId ?? input.roleKey ?? ""),
   };
 }
 

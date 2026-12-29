@@ -36,8 +36,9 @@ const entryRow = {
   replaced_by_entry_id: null,
 };
 
-function stubClient(closed: boolean) {
+function stubClient(closed: boolean, rpcError: { message: string } | null = null) {
   const writes: string[] = [];
+  const calls: Record<string, unknown>[] = [];
   const from = (table: string) => {
     const builder: Record<string, unknown> = {};
     for (const method of ["select", "eq", "order", "in", "limit"]) {
@@ -63,11 +64,16 @@ function stubClient(closed: boolean) {
     };
     return builder;
   };
-  return { client: { from } as unknown as SupabaseClient, writes };
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    writes.push(`rpc ${name}`);
+    calls.push(args);
+    return { data: rpcError ? null : "entry-2", error: rpcError };
+  };
+  return { client: { from, rpc } as unknown as SupabaseClient, writes, calls };
 }
 
-function hostedApi(roleKey: string, closed: boolean) {
-  const { client, writes } = stubClient(closed);
+function hostedApi(roleKey: string, closed: boolean, rpcError: { message: string } | null = null) {
+  const { client, writes, calls } = stubClient(closed, rpcError);
   const api = new HostedApi(client);
   const internals = api as unknown as {
     requireSession(): Promise<SessionUser>;
@@ -83,8 +89,9 @@ function hostedApi(roleKey: string, closed: boolean) {
   });
   internals.personalSpendingViewsFor = async () => [
     { id: "entry-1", kind: "deposit", amountCents: 1000, voided: false },
+    { id: "entry-2", kind: "deposit", amountCents: 500, voided: false },
   ];
-  return { api, writes };
+  return { api, writes, calls };
 }
 
 const draft = {
@@ -136,4 +143,37 @@ test("hosted: a DSP on an open month records and voids their own entry as before
     "insert personal_spending_entries",
     "update personal_spending_entries",
   ]);
+});
+
+test("hosted: a correction records the replacement and voids the original in one request", async () => {
+  const { api, writes, calls } = hostedApi("dsp", false);
+  const result = await api.voidPersonalSpendingEntry("entry-1", " Wrong amount. ", draft);
+  assert.deepEqual(writes, ["rpc replace_personal_spending_entry"]);
+  assert.deepEqual(calls[0], {
+    p_entry_id: "entry-1",
+    p_reason: "Wrong amount.",
+    p_entry_date: MONTH_DATE,
+    p_kind: "deposit",
+    p_location: "Family",
+    p_purpose: "",
+    p_amount_cents: 500,
+    p_note: "",
+    p_receipt_photo: null,
+  });
+  assert.equal(result.voided.id, "entry-1");
+  assert.equal(result.replacement?.id, "entry-2");
+});
+
+test("hosted: a correction says so plainly when the database is not ready for it", async () => {
+  const { api } = hostedApi("dsp", false, { message: "Could not find the function public.replace_personal_spending_entry" });
+  await assert.rejects(
+    () => api.voidPersonalSpendingEntry("entry-1", "Wrong amount.", draft),
+    /Corrections cannot be saved right now\. The entry has not been changed\./,
+  );
+});
+
+test("hosted: a correction that fails writes nothing else and says so", async () => {
+  const { api, writes } = hostedApi("dsp", false, { message: "network down" });
+  await assert.rejects(() => api.voidPersonalSpendingEntry("entry-1", "Wrong amount.", draft));
+  assert.deepEqual(writes, ["rpc replace_personal_spending_entry"]);
 });

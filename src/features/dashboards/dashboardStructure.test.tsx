@@ -6,6 +6,7 @@ import type { SessionUser } from "../../data/types";
 import type { Requirement } from "../../domain";
 import { pageVisible, CANONICAL_PAGE_ORDER, defaultLandingPage } from "../../data/status";
 import { parseRouteHash, routeHash } from "../../navigation/routes";
+import { todayIso } from "../../data/chart";
 import { apiWith, click, installDom, renderWithData } from "./dashboardTestHarness";
 
 /**
@@ -18,7 +19,7 @@ import { apiWith, click, installDom, renderWithData } from "./dashboardTestHarne
  *    insight indicator (overdue / due soon / on track).
  */
 
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = todayIso(); // the agency's day, as the page reads it
 
 function session(roleKey: string, siteId: string | null): SessionUser {
   return {
