@@ -267,17 +267,22 @@ export default function IndividualChart({
   // Follow-ups recorded on this Individual's visits (Health · Overview).
   // Reloads with the workspace, which refreshes when a visit is completed.
   const healthEnabled = session !== null && canSeeAppointments(session.roleKey);
-  const [followUps, setFollowUps] = useState<AppointmentFollowUp[]>([]);
+  // Rows are null when the load failed, and count only for the Individual
+  // they were read for.
+  const [followUpLoad, setFollowUpLoad] = useState<{
+    individualId: string;
+    rows: AppointmentFollowUp[] | null;
+  } | null>(null);
   useEffect(() => {
     if (!healthEnabled) return;
     let live = true;
     api
       .listAppointmentFollowUps(individualId)
       .then((rows) => {
-        if (live) setFollowUps(rows);
+        if (live) setFollowUpLoad({ individualId, rows });
       })
       .catch(() => {
-        if (live) setFollowUps([]);
+        if (live) setFollowUpLoad({ individualId, rows: null });
       });
     return () => {
       live = false;
@@ -1078,7 +1083,11 @@ export default function IndividualChart({
             individualName={person.name}
             defaultVisitAddress={profile.address}
             appointments={stack.appointments}
-            followUps={followUps}
+            followUps={
+              followUpLoad?.individualId === individualId
+                ? followUpLoad.rows ?? "failed"
+                : "loading"
+            }
             profile={profile}
             canManage={manageAppointments}
             canComplete={completeAppointments}

@@ -9113,29 +9113,33 @@ export class HostedApi implements ComplyraApi {
     if (!canSeeAppointments(session.roleKey)) return [];
     // RLS: appointment_consultations_select / appointments follow chart
     // read access, so only Individuals the user can read come back.
-    let formQuery = this.client
-      .from("appointment_consultations")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("follow_up_required", true)
-      .not("follow_up_date", "is", null);
-    if (individualId) formQuery = formQuery.eq("individual_id", individualId);
-    const { data: formRows, error: formError } = await formQuery;
-    throwIf(formError, "Could not load follow-ups.");
-    const forms = (formRows ?? []).map((row) => mapConsultationForm(row as Record<string, unknown>));
+    const formRows = await readAllRows((first, last) => {
+      let query = this.client
+        .from("appointment_consultations")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("follow_up_required", true)
+        .not("follow_up_date", "is", null);
+      if (individualId) query = query.eq("individual_id", individualId);
+      return query.order("id", { ascending: true }).range(first, last);
+    }, "Could not load follow-ups.");
+    const forms = formRows.map(mapConsultationForm);
     if (forms.length === 0) return [];
     // The Individuals' appointments: the visit each follow-up was recorded
-    // on, and any later visit that already books it.
-    const { data: appointmentRows, error: appointmentError } = await this.client
-      .from("appointments")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .in("individual_id", [...new Set(forms.map((form) => form.individualId))]);
-    throwIf(appointmentError, "Could not load follow-ups.");
-    return appointmentFollowUps(
-      forms,
-      (appointmentRows ?? []).map((row) => mapAppointment(row as Record<string, unknown>)),
+    // on, and any later visit that already books it. Every row is read: a
+    // list cut at 1,000 could miss the booking and show it as still open.
+    const individualIds = [...new Set(forms.map((form) => form.individualId))];
+    const appointmentRows = await readAllRows(
+      (first, last) => this.client
+        .from("appointments")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .in("individual_id", individualIds)
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load follow-ups.",
     );
+    return appointmentFollowUps(forms, appointmentRows.map(mapAppointment));
   }
 
   async recordConsultationPacketGenerated(appointmentId: string) {

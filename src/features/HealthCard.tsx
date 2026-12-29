@@ -34,7 +34,7 @@ export default function HealthCard({
   individualName,
   defaultVisitAddress,
   appointments,
-  followUps = [],
+  followUps,
   profile,
   canManage,
   canComplete,
@@ -53,7 +53,7 @@ export default function HealthCard({
   defaultVisitAddress: string;
   appointments: Appointment[];
   /** Follow-ups recorded on this Individual's visits and not booked yet. */
-  followUps?: AppointmentFollowUp[];
+  followUps: FollowUpList;
   profile: IndividualProfile;
   canManage: boolean;
   canComplete: boolean;
@@ -200,10 +200,13 @@ export default function HealthCard({
   );
 }
 
+/** The list, or why there is none: an unread list is never shown as empty. */
+type FollowUpList = AppointmentFollowUp[] | "loading" | "failed";
+
 /** Follow-ups from signed consultation forms, until the visit is booked. */
-function FollowUpsBlock({ followUps }: { followUps: AppointmentFollowUp[] }) {
+function FollowUpsBlock({ followUps }: { followUps: FollowUpList }) {
   const today = centralTodayIso();
-  const overdue = followUps.some((row) => row.followUpOn < today);
+  const overdue = Array.isArray(followUps) && followUps.some((row) => row.followUpOn < today);
   return (
     <article className="obligation-card follow-up-card">
       <header>
@@ -212,7 +215,11 @@ function FollowUpsBlock({ followUps }: { followUps: AppointmentFollowUp[] }) {
         </span>
         <h3>Follow-ups</h3>
       </header>
-      {followUps.length === 0 ? (
+      {followUps === "loading" ? (
+        <p>Loading follow-ups…</p>
+      ) : followUps === "failed" ? (
+        <p role="alert">Follow-ups could not be loaded. Reload the chart to try again.</p>
+      ) : followUps.length === 0 ? (
         <p>No follow-ups waiting to be booked.</p>
       ) : (
         <ul className="allergy-list">

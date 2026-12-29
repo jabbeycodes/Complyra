@@ -19,6 +19,7 @@ import { addDaysIso, centralTodayIso as todayIso } from "./menuRecords";
 import { appointmentFollowUps, type SaveConsultationFormInput } from "./consultationForms";
 import { buildTimeline, type TimelineFacts } from "./deadlineTimeline";
 import type { Appointment } from "./appointments";
+import { auditSourceRecords, selectAuditSources } from "./auditSourceRecords";
 import HealthCard from "../features/HealthCard";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
@@ -62,7 +63,10 @@ function timelineFacts(
   };
 }
 
-function renderHealthCard(appointments: Appointment[], followUps: Awaited<ReturnType<LocalApi["listAppointmentFollowUps"]>>) {
+function renderHealthCard(
+  appointments: Appointment[],
+  followUps: React.ComponentProps<typeof HealthCard>["followUps"],
+) {
   const noop = async () => undefined;
   const saved = async () => true;
   return renderToStaticMarkup(
@@ -144,6 +148,18 @@ test("local: a follow-up recorded at completion reaches the timeline and the cha
   assert.equal(item.personName, person.name);
   assert.equal(item.deepLink, `/plans/${person.id}#chart-appointments`);
 
+  // Opening it there shows its source record, not "source is unavailable".
+  const sources = selectAuditSources(
+    auditSourceRecords({
+      actions: [], certs: [], clearance: [], checklists: [], staff: [], sites: [], requirements: [],
+      individuals: after.individuals,
+      appointmentFollowUps: agencyWide,
+    } as never),
+    [item.id],
+  );
+  assert.equal(sources.length, 1, "Audit Me can open the follow-up's source record");
+  assert.equal(sources[0].scoreFact, false, "a follow-up never moves the score");
+
   // Booking the follow-up visit (after the recorded one) closes it.
   await api.createAppointment({
     individualId: person.id,
@@ -220,6 +236,7 @@ test("open follow-ups: only answered, dated follow-ups on live, recorded visits"
 type Row = Record<string, unknown>;
 const AGENCY = "agency-1";
 const INDIVIDUAL = "individual-1";
+const MAX_ROWS = 1000;
 
 function fakeSupabase() {
   const tables: Record<string, Row[]> = {
@@ -246,6 +263,7 @@ function fakeSupabase() {
     const filters: ((row: Row) => boolean)[] = [];
     let op: "select" | "insert" | "update" = "select";
     let patch: Row = {};
+    let page: [number, number] = [0, MAX_ROWS - 1];
     const run = () => {
       const rows = (tables[table] ??= []);
       if (op === "insert") {
@@ -255,7 +273,10 @@ function fakeSupabase() {
       }
       const hit = rows.filter((row) => filters.every((match) => match(row)));
       if (op === "update") hit.forEach((row) => Object.assign(row, patch));
-      return { data: hit.map((row) => ({ ...row })), error: null };
+      // Like the hosted database: never more than MAX_ROWS, without saying so.
+      const [first, last] = page;
+      const cut = hit.slice(first, Math.min(last + 1, first + MAX_ROWS));
+      return { data: cut.map((row) => ({ ...row })), error: null, count: hit.length };
     };
     const builder: Record<string, unknown> = {
       select: () => builder,
@@ -273,6 +294,10 @@ function fakeSupabase() {
         return builder;
       },
       order: () => builder,
+      range(first: number, last: number) {
+        page = [first, last];
+        return builder;
+      },
       insert(values: Row) {
         op = "insert";
         patch = values;
@@ -334,4 +359,31 @@ test("hosted: a follow-up saved on the consultation form reaches the timeline an
   assert.ok(item, "the hosted follow-up is on the deadline timeline");
   assert.equal(item.dueOn, followUpOn);
   assert.equal(item.siteName, "House A");
+});
+
+test("hosted: a booking past the first 1,000 appointments still closes the follow-up", async () => {
+  const fake = fakeSupabase();
+  const api = new HostedApi(fake.client);
+  (api as unknown as { requireSession(): Promise<SessionUser> }).requireSession = async () =>
+    ({ userId: "user-nurse", agencyId: AGENCY, roleKey: "nurse", fullName: "A nurse" }) as SessionUser;
+  fake.tables.appointment_consultations.push({
+    id: "form-1", agency_id: AGENCY, individual_id: INDIVIDUAL, appointment_id: "appt-1",
+    status: "signed", follow_up_required: true, follow_up_date: "2027-02-20",
+  });
+  const visit = fake.tables.appointments[0];
+  for (let n = 0; n < MAX_ROWS; n += 1) {
+    fake.tables.appointments.push({ ...visit, id: `past-${n}`, starts_on: "2026-01-05" });
+  }
+  assert.equal((await api.listAppointmentFollowUps()).length, 1, "open until it is booked");
+  fake.tables.appointments.push({ ...visit, id: "booked", starts_on: "2027-02-20" });
+  assert.deepEqual(await api.listAppointmentFollowUps(), []);
+});
+
+test("the chart never shows an unread follow-up list as empty", () => {
+  const empty = /No follow-ups waiting to be booked/;
+  assert.match(renderHealthCard([], []), empty);
+  assert.doesNotMatch(renderHealthCard([], "loading"), empty);
+  const failed = renderHealthCard([], "failed");
+  assert.doesNotMatch(failed, empty);
+  assert.match(failed, /Follow-ups could not be loaded/);
 });
