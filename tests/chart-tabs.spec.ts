@@ -2,7 +2,7 @@ import { test, expect, type Page } from "./fixtures";
 import { mkdirSync } from "node:fs";
 
 /**
- * Chart tabs repair (wave 7A). On the Individual chart the 12-tab health
+ * Chart tabs repair (wave 7A). On the Individual chart the 13-tab health
  * tracker strip was an unbounded flex row: it painted across the
  * neighbouring Behavior column and off the page edge, crushing buttons to
  * word-width ribbons and leaving tabs under the spill unclickable; the
@@ -86,7 +86,7 @@ test.describe("chart tracker tabs — desktop", () => {
     const widget = chart.locator(".health-track-widget");
     const tablist = chart.getByRole("tablist", { name: "Health trackers" });
     const tabs = tablist.getByRole("tab");
-    await expect(tabs).toHaveCount(12);
+    await expect(tabs).toHaveCount(13);
 
     // Bounding-box containment: strip and every tab inside the widget box,
     // tabs at natural height (the broken layout crushed them into tall

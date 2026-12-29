@@ -13,6 +13,12 @@ import {
 } from "./geofence";
 import type { GeocodeMatch } from "./geocode";
 import {
+  registerLocalShiftAuditLog,
+  shiftAuditEntries,
+  type LocalShiftAuditLog,
+  type ShiftAuditNames,
+} from "./localShiftAudit";
+import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
@@ -3006,6 +3012,11 @@ const browserStore = new MemoryStore(demoSeed());
 let hydrated = false;
 
 async function persistMeta(store: MemoryStore) {
+  persistMetaNow(store);
+}
+
+/** persistMeta without the promise: throws when the browser refuses the write. */
+function persistMetaNow(store: MemoryStore) {
   if (typeof localStorage === "undefined") return;
   localStorage.setItem(
     META_KEY,
@@ -5004,11 +5015,88 @@ function toWorkspace(store: MemoryStore, session: SessionUser): WorkspaceView {
   };
 }
 
+/**
+ * X7 (d): the local mirror of the hr_shifts_audit / hr_open_shifts_audit
+ * triggers. The local HR and open-shift stores call append() before they
+ * write a shift change; it adds the entries to this store's audit log and
+ * persists them, or throws having kept none of them. It returns how to take
+ * them back when the schedule write then fails (src/data/localShiftAudit.ts
+ * describes the order). One handle per store.
+ */
+const shiftAuditLogs = new WeakMap<MemoryStore, LocalShiftAuditLog>();
+
+function shiftAuditLogFor(store: MemoryStore): LocalShiftAuditLog {
+  const known = shiftAuditLogs.get(store);
+  if (known) return known;
+  // The browser's store must read back what was saved before it is written,
+  // or persisting would overwrite it. hydrate() has no await, so this call
+  // finishes loading before it returns.
+  const ready = () => {
+    if (store === browserStore && !hydrated) void hydrate();
+    return true;
+  };
+  const handle: LocalShiftAuditLog = {
+    holdsAgency: (agencyId) => ready() && store.db.agencies.some((agency) => agency.id === agencyId),
+    signedInTo: (agencyId) => ready() && currentSession(store)?.agencyId === agencyId,
+    append(changes, fallbackActorId) {
+      const names: ShiftAuditNames = {
+        siteName: (siteId) => store.db.sites.find((site) => site.id === siteId)?.name ?? null,
+        staffName: (staffId) => store.db.profiles.find((profile) => profile.id === staffId)?.fullName ?? null,
+      };
+      const entries = changes.flatMap((change) => shiftAuditEntries(change, names));
+      if (!entries.length) return () => {};
+      const session = currentSession(store);
+      const added: LocalDatabase["audit"] = [];
+      const takeOut = () => {
+        for (const row of added) {
+          const at = store.db.audit.indexOf(row);
+          if (at >= 0) store.db.audit.splice(at, 1);
+        }
+      };
+      try {
+        for (const entry of entries) {
+          const row: LocalDatabase["audit"][number] = {
+            id: crypto.randomUUID(),
+            agencyId: entry.agencyId,
+            // auth.uid() in the trigger: whoever is signed in.
+            actorId: session?.agencyId === entry.agencyId ? session.userId : fallbackActorId,
+            action: entry.action,
+            targetType: entry.targetType,
+            targetId: entry.targetId,
+            detail: entry.detail,
+            createdAt: new Date().toISOString(),
+            metadata: entry.metadata,
+          };
+          store.db.audit.unshift(row);
+          added.push(row);
+        }
+        persistMetaNow(store);
+      } catch (err) {
+        takeOut();
+        throw err;
+      }
+      // Out of memory first, so even a refused write below leaves the next
+      // successful save to overwrite the stored entry.
+      return () => {
+        takeOut();
+        persistMetaNow(store);
+      };
+    },
+  };
+  shiftAuditLogs.set(store, handle);
+  return handle;
+}
+
 /** MESSAGING: monotonic clock backing LocalApi.messageNow(). */
 let messageClockMs = 0;
 
 export class LocalApi implements ComplyraApi {
-  constructor(private store: MemoryStore = browserStore) {}
+  constructor(private store: MemoryStore = browserStore) {
+    // X7 (d): the local HR and open-shift stores write their Activity
+    // entries into this store's audit log as part of each scheduling save
+    // (taken back if the schedule write is then refused).
+    registerLocalShiftAuditLog(shiftAuditLogFor(store));
+  }
 
   // ── LIFE EVENTS — per-Individual timeline (local) ─────────────────────
   // Context, not compliance: nothing here queues a notification or a due

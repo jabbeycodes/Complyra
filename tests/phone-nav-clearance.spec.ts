@@ -114,6 +114,9 @@ for (const size of SIZES) {
       await signIn(page);
       await open(page, "#/appointments");
       await page.getByRole("button", { name: "Add appointment" }).click();
+      // The bar steps aside while a field has focus; leave it to measure the row.
+      await expect(page.locator("form.appointment-form :focus")).toBeAttached();
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await expectOnTheBar(page, ".phone-form-actions");
     });
 

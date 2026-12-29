@@ -2149,9 +2149,7 @@ export class HostedApi implements ComplyraApi {
     }
     const voidReason = validatePersonalSpendingVoidReason(reason);
 
-    // Validate + insert the replacement BEFORE voiding, so a failed
-    // replacement never leaves a half-applied correction behind.
-    let replacementRow: PersonalSpendingEntryRow | null = null;
+    let replacementId: string | null = null;
     if (replacement) {
       if (replacement.individualId !== existing.individualId) {
         throw new Error(
@@ -2180,45 +2178,42 @@ export class HostedApi implements ComplyraApi {
         draft,
         existing.id,
       );
-      const { data, error } = await this.client
+      // One transaction records the replacement and voids the original, so
+      // a dropped connection never leaves both counting. The database guard
+      // stamps who and when, and re-checks every rule above.
+      const { data, error } = await this.client.rpc(
+        "replace_personal_spending_entry",
+        {
+          p_entry_id: existing.id,
+          p_reason: voidReason,
+          p_entry_date: draft.entryDate,
+          p_kind: draft.kind,
+          p_location: draft.location,
+          p_purpose: draft.purpose,
+          p_amount_cents: draft.amountCents,
+          p_note: draft.note,
+          p_receipt_photo: draft.receiptPhoto,
+        },
+      );
+      if (isMissingRpc(error)) {
+        throw new Error("Corrections cannot be saved right now. The entry has not been changed.");
+      }
+      throwIf(error, "Could not save the correction.");
+      replacementId = data as string;
+    } else {
+      const { error } = await this.client
         .from("personal_spending_entries")
-        .insert({
-          agency_id: session.agencyId,
-          site_id: existing.siteId,
-          individual_id: existing.individualId,
-          entry_date: draft.entryDate,
-          kind: draft.kind,
-          location: draft.location,
-          purpose: draft.purpose,
-          amount_cents: draft.amountCents,
-          note: draft.note,
-          receipt_photo: draft.receiptPhoto,
-          recorded_by: session.userId,
-          recorded_by_name: session.fullName,
-          recorded_by_role: session.roleKey,
-          replaces_entry_id: existing.id,
+        .update({
+          voided_at: new Date().toISOString(),
+          voided_by: session.userId,
+          void_reason: voidReason,
         })
+        .eq("id", existing.id)
+        .eq("agency_id", session.agencyId)
         .select("*")
         .single();
-      throwIf(error, "Could not save the replacement entry.");
-      replacementRow = this.personalSpendingFromRow(
-        data as Record<string, unknown>,
-      );
+      throwIf(error, "Could not void that entry.");
     }
-
-    const { error } = await this.client
-      .from("personal_spending_entries")
-      .update({
-        voided_at: new Date().toISOString(),
-        voided_by: session.userId,
-        void_reason: voidReason,
-        replaced_by_entry_id: replacementRow?.id ?? null,
-      })
-      .eq("id", existing.id)
-      .eq("agency_id", session.agencyId)
-      .select("*")
-      .single();
-    throwIf(error, "Could not void that entry.");
     const views = await this.personalSpendingViewsFor(
       session,
       existing.individualId,
@@ -2227,9 +2222,7 @@ export class HostedApi implements ComplyraApi {
     if (!voided) throw new Error("Personal spending entry not found.");
     return {
       voided,
-      replacement: replacementRow
-        ? (views.find((view) => view.id === replacementRow!.id) ?? null)
-        : null,
+      replacement: views.find((view) => view.id === replacementId) ?? null,
     };
   }
 

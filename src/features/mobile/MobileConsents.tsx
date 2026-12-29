@@ -8,6 +8,7 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "@ui-sdk/react/collapsible";
+import { useData } from "../../data/DataProvider";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
@@ -34,6 +35,7 @@ import MobileSheet from "./MobileSheet";
 import { todayStamp } from "../../data/status";
 import PacketForm from "../consents/PacketForm";
 import SigningLinkBox from "../consents/SigningLinkBox";
+import { refreshAfterSave } from "../consents/refreshAfterSave";
 import { PacketSigners, blankPaperSigner } from "../consents/PacketSections";
 import RightsPacketForm from "../consents/RightsPacketForm";
 import {
@@ -99,6 +101,7 @@ export default function MobileConsents({
   onOpenChart: (name: string) => void;
   onBack: () => void;
 }) {
+  const { refresh } = useData();
   const [register, setRegister] = useState<ConsentRegister | null>(null);
   const [packets, setPackets] = useState<ConsentPacket[]>([]);
   const [error, setError] = useState("");
@@ -164,11 +167,14 @@ export default function MobileConsents({
     return <p className="msh-empty">Consents are not part of your role.</p>;
   }
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (action: () => Promise<unknown>, { saves = true } = {}) => {
     setBusy(true);
     setError("");
     try {
       await action();
+      // X10: Overview scores and chart readiness are read above this screen,
+      // so they hear about the change too.
+      if (saves) refreshAfterSave(refresh);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update consents.");
@@ -260,7 +266,7 @@ export default function MobileConsents({
                             rightsSummary.latest!.id,
                           );
                           downloadBlob(evidence.name, evidenceBlob(evidence));
-                        })
+                        }, { saves: false })
                       }
                     >
                       Download filed signed evidence
@@ -596,7 +602,7 @@ export default function MobileConsents({
                             const evidence =
                               await api.getConsentPacketReceiptEvidence(packet.id);
                             downloadBlob(evidence.name, evidenceBlob(evidence));
-                          })
+                          }, { saves: false })
                         }
                       >
                         Download signed booklet receipt
@@ -613,7 +619,7 @@ export default function MobileConsents({
                               packet.id,
                             );
                             downloadBlob(evidence.name, evidenceBlob(evidence));
-                          })
+                          }, { saves: false })
                         }
                       >
                         Download filed signed evidence

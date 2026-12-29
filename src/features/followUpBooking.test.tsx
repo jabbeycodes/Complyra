@@ -85,7 +85,11 @@ async function chart() {
             return true;
           },
           onDelete: async () => {},
-          onGenerate: async () => {},
+          // Nothing here makes a packet. Never returning fits any result type
+          // onGenerate has, and a call would fail the test instead of passing quietly.
+          onGenerate: async (): Promise<never> => {
+            throw new Error("This test does not make a packet");
+          },
           onComplete: async () => {},
           onOpenConsultation: async () => {},
           onSaveAllergies: async () => {},
