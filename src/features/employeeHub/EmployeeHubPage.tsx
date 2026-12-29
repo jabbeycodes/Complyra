@@ -318,6 +318,7 @@ import {
 } from "./TimeExceptionQueue";
 import {
   timeExceptionOverrideProblem,
+  recentExceptionRange,
   timeExceptionTileCounts,
   TIMECARD_OVERRIDE_NOTE_REQUIRED,
   type TimeException,
@@ -932,7 +933,7 @@ export function EmployeeHubShell({
   const [performanceFocusId, setPerformanceFocusId] = useState<string | null>(null);
   const [badges, setBadges] = useState<BadgeCounts>({ attendance: 0, timecards: 0, timeoff: 0, documents: 0, exceptions: 0 });
   /** "Fix on the timecard" from the exception queue: whose card to open. */
-  const [timecardFocusId, setTimecardFocusId] = useState<string | null>(null);
+  const [timecardFocus, setTimecardFocus] = useState<{ staffId: string; workDate: string } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((k) => k + 1);
 
@@ -985,11 +986,8 @@ export function EmployeeHubShell({
           }
         }
         if (can("timeclock.manage_exceptions") && store.listTimeExceptions) {
-          const today = centralTodayIso();
-          const from = new Date(`${today}T00:00:00Z`);
-          from.setUTCDate(from.getUTCDate() - 13);
           const rows = await store
-            .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+            .listTimeExceptions(recentExceptionRange(centralTodayIso()))
             .catch(() => [] as TimeException[]);
           counts.exceptions = timeExceptionTileCounts(rows).critical;
         }
@@ -1211,7 +1209,7 @@ export function EmployeeHubShell({
             staffList={staffList}
             sites={sites}
             onChanged={refresh}
-            focusStaffId={timecardFocusId}
+            focus={timecardFocus}
           />
         
         }</TabsPanel>
@@ -1223,8 +1221,8 @@ export function EmployeeHubShell({
             sites={sites}
             onOpenTimecard={
               canReviewTimecards
-                ? (staffId) => {
-                    setTimecardFocusId(staffId);
+                ? (staffId, workDate) => {
+                    setTimecardFocus({ staffId, workDate });
                     setTab("timecards");
                   }
                 : undefined
@@ -5012,11 +5010,8 @@ function AttendanceTab({
   useEffect(() => {
     if (!canSeeExceptions || !store.listTimeExceptions) return;
     let cancelled = false;
-    const today = centralTodayIso();
-    const from = new Date(`${today}T00:00:00Z`);
-    from.setUTCDate(from.getUTCDate() - 13);
     store
-      .listTimeExceptions({ from: from.toISOString().slice(0, 10), to: today })
+      .listTimeExceptions(recentExceptionRange(centralTodayIso()))
       .then((rows) => {
         if (!cancelled) setTileCounts(timeExceptionTileCounts(rows));
       })
@@ -5158,15 +5153,15 @@ function TimecardsTab({
   staffList,
   sites,
   onChanged,
-  focusStaffId = null,
+  focus = null,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   sites: HubSite[];
   onChanged: () => void;
-  /** The exception queue's "Fix on the timecard": open this person's card. */
-  focusStaffId?: string | null;
+  /** The exception queue's "Fix on the timecard": this person's card for the period holding that day. */
+  focus?: { staffId: string; workDate: string } | null;
 }) {
   const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
@@ -5210,7 +5205,7 @@ function TimecardsTab({
       .then((p) => {
         setPeriods(p);
         // T639: open on the current pay period, never a future one.
-        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, agencyToday()));
+        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, focus?.workDate ?? agencyToday()));
       })
       .catch(() => setPeriods([]));
   }, [store]);
@@ -5220,14 +5215,14 @@ function TimecardsTab({
   // existing selection that is still on the roster is left alone.
   useEffect(() => {
     if (!staffList.length) return;
-    if (focusStaffId && staffList.some((s) => s.userId === focusStaffId)) return;
+    if (focus && staffList.some((s) => s.userId === focus.staffId)) return;
     if (staffId && staffList.some((s) => s.userId === staffId)) return;
     setStaffId(defaultTimecardStaffId(session, staffList));
   }, [staffList]);
   // "Fix on the timecard" from the exception queue.
   useEffect(() => {
-    if (focusStaffId) setStaffId(focusStaffId);
-  }, [focusStaffId]);
+    if (focus) setStaffId(focus.staffId);
+  }, [focus]);
 
   const period = periods.find((p) => p.id === periodId);
 
