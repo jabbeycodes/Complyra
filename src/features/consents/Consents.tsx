@@ -1,6 +1,7 @@
 import { plainText } from "../../data/plainText";
 import { everyStaff } from "../../data/staffDeactivation";
 import Packets from "./Packets";
+import { refreshAfterSave } from './refreshAfterSave';
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
 import { useData } from '../../data/DataProvider';
@@ -137,7 +138,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
      */
     function changed() {
         void onChanged?.();
-        void refresh().catch(() => undefined);
+        refreshAfterSave(refresh);
     }
     async function reread() {
         try {
@@ -220,7 +221,7 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
     <RightsPackets individualId={individualId} onChanged={changed}/>
-    <Packets individualId={individualId} onFiled={async () => { void refresh().catch(() => undefined); await reread(); }} onChanged={onChanged}/>
+    <Packets individualId={individualId} onFiled={async () => { refreshAfterSave(refresh); await reread(); }} onChanged={onChanged}/>
     <section className="cx-block" aria-labelledby={`cx-consents-${individualId ?? 'all'}`}>
     <div className="cx-block-head">
       <h2 id={`cx-consents-${individualId ?? 'all'}`}>{individualId ? 'Consents and version history' : 'Consents register'}</h2>

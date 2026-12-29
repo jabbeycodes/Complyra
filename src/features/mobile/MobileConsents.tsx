@@ -32,6 +32,7 @@ import MobileSheet from "./MobileSheet";
 import { todayStamp } from "../../data/status";
 import PacketForm from "../consents/PacketForm";
 import SigningLinkBox from "../consents/SigningLinkBox";
+import { refreshAfterSave } from "../consents/refreshAfterSave";
 import { PacketSigners, blankPaperSigner } from "../consents/PacketSections";
 import RightsPacketForm from "../consents/RightsPacketForm";
 import {
@@ -169,9 +170,8 @@ export default function MobileConsents({
     try {
       await action();
       // X10: Overview scores and chart readiness are read above this screen,
-      // so they hear about the change too. It is already saved: a refresh
-      // that fails is not a failed save.
-      if (saves) void refresh().catch(() => undefined);
+      // so they hear about the change too.
+      if (saves) refreshAfterSave(refresh);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update consents.");

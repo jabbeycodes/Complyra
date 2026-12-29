@@ -105,6 +105,7 @@ describe("consent activation reflects immediately (X10)", () => {
     const { DataContext, stableSession } = await import("../../data/DataProvider");
     const ConsentsWorkspace = (await import("./ConsentsWorkspace")).default;
     const { useConsentRegister } = await import("./useConsentRegister");
+    const { ToastHost } = await import("../../components/AppToast");
     const { consentStatusFor } = await import("../../data/consents");
 
     const api = new LocalApi(new MemoryStore(structuredClone(createEvergreenSeed())));
@@ -163,6 +164,7 @@ describe("consent activation reflects immediately (X10)", () => {
         <DataContext.Provider value={{ api, session, workspace, refresh } as never}>
           <SharedRegisterReader />
           <ConsentsWorkspace />
+          <div data-testid="toasts"><ToastHost /></div>
         </DataContext.Provider>
       );
     }
@@ -236,7 +238,7 @@ describe("consent activation reflects immediately (X10)", () => {
     await close();
   });
 
-  it("a saved change is not reported as failed when the app refresh fails", async () => {
+  it("a failed app refresh is said as such, never as a failed save", async () => {
     const { person, buttons, mediaRowStatus, close } = await openDraft({ refreshFails: true });
     await React.act(async () => {
       [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("All"))!.click();
@@ -252,7 +254,12 @@ describe("consent activation reflects immediately (X10)", () => {
       await settle();
     });
     assert.match(mediaRowStatus() ?? "", /Active|Current/, "the panel row reads current");
-    assert.equal(document.querySelector('#chart-consents [role="alert"]'), null, "no failure is shown");
+    assert.equal(document.querySelectorAll('#chart-consents [role="alert"]').length, 0, "no failure is shown");
+    assert.match(
+      document.querySelector('[data-testid="toasts"]')?.textContent ?? "",
+      /^Saved\. Other pages may show the old status until you reload\.$/,
+      "the person is told the other pages did not hear about it",
+    );
     await close();
   });
 
@@ -298,6 +305,32 @@ describe("consent activation reflects immediately (X10)", () => {
     assert.equal(document.querySelectorAll("#chart-consents form.cx-form textarea").length, 0, "the form does not stay open to be sent twice");
     assert.match(document.querySelector('#chart-consents [role="alert"]')?.textContent ?? "", /^Your change is saved/);
     assert.equal(refreshes(), refreshed + 1, "the rest of the app is still told to refresh");
+    await close();
+  });
+
+  it("downloading filed rights evidence changes nothing, so the app does not reload", async () => {
+    const { api, person, buttons, refreshes, close } = await openDraft();
+    const press = (button: HTMLElement) =>
+      React.act(async () => {
+        button.click();
+        await settle();
+        await settle();
+      });
+    const filed = (await api.listRightsPackets())[0];
+    api.listRightsPackets = async () => [{ ...filed, individualId: person.id, status: "filed" }];
+    let fetched = 0;
+    api.getRightsPacketEvidence = async () => {
+      fetched++;
+      return { name: "signed.pdf", mime: "application/pdf", base64: "JVBERg==" };
+    };
+    URL.createObjectURL = () => "blob:evidence";
+    URL.revokeObjectURL = () => {};
+    dom.window.HTMLAnchorElement.prototype.click = () => {};
+    await press([...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("All"))!);
+    await press(buttons(person.fullName)[0]);
+    await press(buttons("Download filed signed evidence")[0]);
+    assert.equal(fetched, 1, "the evidence is fetched");
+    assert.equal(refreshes(), 0, "the workspace is not loaded again");
     await close();
   });
 });
