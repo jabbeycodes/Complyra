@@ -15,7 +15,7 @@ import { plainText } from "../../data/plainText";
  * This section is separate from the House Card (the home's petty cash):
  * different money, different ledger, no shared entries.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
 import PrintBrandHeader from "../../components/PrintBrandHeader";
@@ -342,6 +342,11 @@ export function PersonalSpendingSection({
   // original stays on the record, voided with the reason; the corrected
   // entry replaces it and links back), with the replacement required.
   const [voidMode, setVoidMode] = useState<"void" | "edit">("void");
+  const [ledgerNotice, setLedgerNotice] = useState("");
+  const [correctionError, setCorrectionError] = useState("");
+  const correctionHeading = useRef<HTMLHeadingElement>(null);
+  const correctionOpener = useRef<HTMLButtonElement | null>(null);
+  const ledgerNoticeRef = useRef<HTMLParagraphElement>(null);
   const [replacementForm, setReplacementForm] = useState<EntryFormState>(() =>
     blankForm(today),
   );
@@ -414,6 +419,7 @@ export function PersonalSpendingSection({
   const submitEntry = async () => {
     setFormError("");
     setNotice("");
+    setLedgerNotice("");
     let draft: PersonalSpendingEntryDraft;
     try {
       draft = formToDraft(form);
@@ -436,21 +442,35 @@ export function PersonalSpendingSection({
     }
   };
 
+  // The Edit/Void form opens below the ledger and its outcome is said back at
+  // the ledger; focus follows both, so on a phone neither happens off screen.
+  useEffect(() => {
+    if (voidTarget) correctionHeading.current?.focus();
+  }, [voidTarget, voidMode]);
+  useEffect(() => {
+    if (ledgerNotice) ledgerNoticeRef.current?.focus();
+  }, [ledgerNotice]);
+
   const openVoid = (
     entry: PersonalSpendingEntryView,
-    mode: "void" | "edit" = "void",
+    mode: "void" | "edit",
+    opener: HTMLButtonElement,
   ) => {
+    correctionOpener.current = opener;
+    setLedgerNotice("");
     setVoidMode(mode);
     setVoidTarget(entry);
     setVoidReason("");
     setWithReplacement(true);
     setReplacementForm(formFromEntry(entry, today));
+    setCorrectionError("");
     setFormError("");
     setNotice("");
   };
 
   const submitVoid = async () => {
     if (!voidTarget) return;
+    setCorrectionError("");
     setFormError("");
     setNotice("");
     setSaving(true);
@@ -472,7 +492,7 @@ export function PersonalSpendingSection({
       }
       await api.voidPersonalSpendingEntry(voidTarget.id, voidReason, replacement);
       setVoidTarget(null);
-      setNotice(
+      setLedgerNotice(
         editing
           ? "Entry updated. The original stays on the record as voided, with your reason."
           : replacement
@@ -481,7 +501,7 @@ export function PersonalSpendingSection({
       );
       await reload();
     } catch (err) {
-      setFormError(
+      setCorrectionError(
         err instanceof Error
           ? err.message
           : editing
@@ -496,6 +516,7 @@ export function PersonalSpendingSection({
   const submitClose = async () => {
     setFormError("");
     setNotice("");
+    setLedgerNotice("");
     if (!signoff) {
       setFormError(
         "Record how the Individual's sign-off was handled before closing the month.",
@@ -711,6 +732,16 @@ export function PersonalSpendingSection({
                   <Printer size={15} aria-hidden="true" /> Print statement
                 </button>
               </div>
+              {ledgerNotice && (
+                <p
+                  className="ps-notice"
+                  role="status"
+                  ref={ledgerNoticeRef}
+                  tabIndex={-1}
+                >
+                  {ledgerNotice}
+                </p>
+              )}
               {monthRows.length === 0 ? (
                 <Empty
                   mark="quiet"
@@ -806,22 +837,26 @@ export function PersonalSpendingSection({
                                 entry,
                                 Boolean(close),
                               ) && (
-                                <>
+                                <span className="ps-row-actions">
                                   <button
                                     type="button"
                                     className="ps-link-button"
-                                    onClick={() => openVoid(entry, "edit")}
+                                    onClick={(event) =>
+                                      openVoid(entry, "edit", event.currentTarget)
+                                    }
                                   >
                                     Edit
-                                  </button>{" "}
+                                  </button>
                                   <button
                                     type="button"
                                     className="ps-link-button"
-                                    onClick={() => openVoid(entry)}
+                                    onClick={(event) =>
+                                      openVoid(entry, "void", event.currentTarget)
+                                    }
                                   >
                                     Void
                                   </button>
-                                </>
+                                </span>
                               )}
                           </td>
                         </tr>
@@ -837,7 +872,7 @@ export function PersonalSpendingSection({
                 className="ps-section"
                 aria-label={voidMode === "edit" ? "Edit entry" : "Void entry"}
               >
-                <h3>
+                <h3 ref={correctionHeading} tabIndex={-1}>
                   {voidMode === "edit" ? "Edit entry" : "Void entry"} —{" "}
                   {formatDate(voidTarget.entryDate)} ·{" "}
                   {voidTarget.location || "Funds received"} ·{" "}
@@ -878,6 +913,11 @@ export function PersonalSpendingSection({
                     userId={session.userId}
                   />
                 )}
+                {correctionError && (
+                  <p className="ps-error" role="alert">
+                    {correctionError}
+                  </p>
+                )}
                 <div className="ps-actions">
                   <button
                     type="button"
@@ -897,7 +937,11 @@ export function PersonalSpendingSection({
                     type="button"
                     className="button"
                     disabled={saving}
-                    onClick={() => setVoidTarget(null)}
+                    onClick={() => {
+                      setVoidTarget(null);
+                      setCorrectionError("");
+                      correctionOpener.current?.focus();
+                    }}
                   >
                     Cancel
                   </button>

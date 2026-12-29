@@ -1,0 +1,128 @@
+import { test, expect, type Locator, type Page } from "./fixtures";
+import { mkdirSync } from "node:fs";
+
+/**
+ * X8 on a phone: the Weight tracker, a "no activity" seizure check, and Edit
+ * on a personal-funds entry, at the three widths staff use.
+ */
+const SHOTS = process.env.WALKTHROUGH_DIR ?? "playwright-report/screenshots";
+
+async function shot(page: Page, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/x8-${name}.png` });
+}
+
+async function signIn(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 780 });
+  await page.goto("/");
+  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const picker = page.getByText("Select your home");
+  await picker.or(page.getByRole("button", { name: "People", exact: true })).first().waitFor({ timeout: 30_000 });
+  if (await picker.isVisible()) await page.getByRole("button", { name: /Cedar House/ }).click();
+}
+
+async function openChart(page: Page) {
+  await page.getByRole("button", { name: "People", exact: true }).click();
+  await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
+  const chart = page.locator(".individual-chart");
+  await expect(chart.getByRole("heading", { name: "Trackers and logs" })).toBeVisible();
+  return chart;
+}
+
+async function fits(page: Page, part: Locator) {
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(wide, "the page does not scroll sideways").toBeLessThanOrEqual(0);
+  const off = await part.locator("input, select, button, label, dd, h3, p").evaluateAll((els) =>
+    els.filter((el) => {
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && !el.closest(".ps-table-wrap, [role=tablist]") && (box.left < -0.5 || box.right > window.innerWidth + 0.5);
+    }).map((el) => `${el.tagName} ${el.textContent?.slice(0, 40)}`));
+  expect(off, "nothing runs off the screen").toEqual([]);
+}
+
+for (const width of [320, 360, 390]) {
+  test(`weight and a no-activity check are recorded at ${width}px`, async ({ page }) => {
+    await signIn(page, width);
+    const chart = await openChart(page);
+    const tabs = chart.getByRole("tablist", { name: "Health trackers" });
+    const widget = chart.locator(".health-track-widget");
+
+    await tabs.getByRole("tab", { name: "Weight" }).click();
+    await widget.getByLabel("Weight (lb)").fill("154.5");
+    await widget.getByLabel(/How weighed/).fill("Standing scale");
+    await fits(page, widget);
+    await shot(page, `${width}-weight-form`);
+    await widget.getByRole("button", { name: "Add record" }).click();
+    await expect(widget.locator(".health-entry").first()).toContainText("Weight 154.5 lb");
+    await widget.locator(".health-entry").first().scrollIntoViewIfNeeded();
+    await fits(page, widget);
+    await shot(page, `${width}-weight-saved`);
+
+    await tabs.getByRole("tab", { name: "Seizures" }).click();
+    await expect(widget.getByLabel("Type / description")).toBeVisible();
+    await widget.getByLabel("Seizure or no activity").selectOption("no activity");
+    await expect(widget.getByLabel("Type / description")).toHaveCount(0);
+    await fits(page, widget);
+    await shot(page, `${width}-seizure-form`);
+    await widget.getByRole("button", { name: "Add record" }).click();
+    await expect(widget.locator(".health-entry").first()).toContainText("No seizure activity observed");
+  });
+
+  test(`the phone Health row keeps the last seizure in view at ${width}px`, async ({ page }) => {
+    await signIn(page, width);
+    await page.getByRole("button", { name: /^Health/ }).first().click();
+    await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
+    const row = page.getByRole("button", { name: /^Log Seizures for/ });
+    await row.click();
+    const sheet = page.locator(".msh-health-sheet");
+    await sheet.getByLabel("Seizure or no activity").click();
+    await page.getByRole("option", { name: "no activity" }).click();
+    await expect(sheet.getByLabel("Type / description")).toHaveCount(0);
+    await fits(page, sheet);
+    await shot(page, `${width}-phone-seizure-sheet`);
+    await sheet.getByRole("button", { name: "Save entry" }).click();
+    await expect(row).toContainText("No seizure activity observed");
+    await expect(row).toContainText(/Last seizure /);
+    await row.scrollIntoViewIfNeeded();
+    const cut = await row.locator(".msh-track-detail").evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(cut, "the line wraps rather than being cut").toBeLessThanOrEqual(1);
+    await fits(page, page.locator(".msh-track-sheet"));
+    await shot(page, `${width}-phone-health-row`);
+  });
+
+  test(`a personal-funds entry is edited at ${width}px`, async ({ page }) => {
+    await signIn(page, width);
+    const chart = await openChart(page);
+    const card = chart.locator(".personal-spending");
+    const edit = card.getByRole("button", { name: "Edit", exact: true }).first();
+    await edit.scrollIntoViewIfNeeded();
+    // Each action owns its own 48px: a tap on Edit must never land on Void.
+    const row = card.locator("tr", { has: page.getByRole("button", { name: "Edit", exact: true }) }).first();
+    const [a, b] = await Promise.all(["Edit", "Void"].map((name) => row.getByRole("button", { name, exact: true }).boundingBox()));
+    for (const box of [a!, b!]) {
+      expect(box.width).toBeGreaterThanOrEqual(48);
+      expect(box.height).toBeGreaterThanOrEqual(48);
+    }
+    expect(a!.x + a!.width <= b!.x + 0.5 || a!.y + a!.height <= b!.y + 0.5, "Edit and Void do not overlap").toBe(true);
+    await shot(page, `${width}-spending-ledger`);
+
+    await edit.click();
+    const form = card.getByRole("region", { name: "Edit entry" });
+    await expect(form.getByRole("heading")).toBeInViewport();
+    await fits(page, form);
+    await shot(page, `${width}-spending-edit`);
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await expect(form.getByRole("alert")).toBeInViewport();
+    await shot(page, `${width}-spending-refused`);
+
+    await form.getByLabel("Note (optional)").fill("Checked against the receipt");
+    await form.getByLabel("Reason for the change").fill("Added a note");
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await expect(card.getByText(/^Entry updated/)).toBeInViewport();
+    await fits(page, card);
+    await shot(page, `${width}-spending-saved`);
+  });
+}

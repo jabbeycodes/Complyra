@@ -16,6 +16,7 @@
  */
 import {
   HEALTH_TRACK_KIND_LABELS,
+  seizureEntryType,
   type HealthTrackEntry,
   type HealthTrackKind,
 } from "../../data/healthTrack";
@@ -67,6 +68,23 @@ function entryHeadline(entry: HealthTrackEntry): string {
   return time ? `${entry.title} · ${formatDoseTime(time)}` : entry.title;
 }
 
+/**
+ * "Last seizure today at 9:00 AM. " when the newest seizure-log entry is a
+ * "no activity" check, so a later check never hides a seizure on record.
+ */
+function lastSeizureLead(
+  sorted: readonly HealthTrackEntry[],
+  todayIso: string,
+): string {
+  const newest = sorted[0];
+  if (newest?.kind !== "seizure" || seizureEntryType(newest.details) === "seizure") return "";
+  const seizure = sorted.find((entry) => seizureEntryType(entry.details) === "seizure");
+  if (!seizure) return "";
+  const day = seizure.occurredOn === todayIso ? "today" : formatIsoDay(seizure.occurredOn);
+  const time = seizure.details.timeOfDay?.trim();
+  return `Last seizure ${day}${time ? ` at ${formatDoseTime(time)}` : ""}. `;
+}
+
 export interface TrackerStatus {
   kind: HealthTrackKind;
   label: string;
@@ -100,6 +118,7 @@ export function trackerStatus(
   const todays = sorted.filter((entry) => entry.occurredOn === todayIso);
   const lastEntry = sorted[0] ?? null;
   const label = healthKindLabel(kind);
+  const lead = lastSeizureLead(sorted, todayIso);
   let text: string;
   if (todays.length > 0) {
     const latest = todays[0];
@@ -132,7 +151,16 @@ export function trackerStatus(
     when = "Nothing logged yet";
     detail = "";
   }
-  return { kind, label, todayCount: todays.length, lastEntry, text, state, when, detail };
+  return {
+    kind,
+    label,
+    todayCount: todays.length,
+    lastEntry,
+    text: lead ? `${text}. ${lead.trim()}` : text,
+    state,
+    when,
+    detail: `${lead}${detail}`,
+  };
 }
 
 /** All seven tracker statuses for one person, in display order. */

@@ -161,7 +161,7 @@ export const HEALTH_KIND_FIELDS: Record<HealthTrackKind, KindField[]> = {
   weight: [
     { key: "timeOfDay", label: "Time", type: "time" },
     { key: "weightLb", label: "Weight (lb)" },
-    { key: "method", label: "How weighed (e.g. standing scale)" },
+    { key: "method", label: "How weighed" },
   ],
   seizure: [
     {

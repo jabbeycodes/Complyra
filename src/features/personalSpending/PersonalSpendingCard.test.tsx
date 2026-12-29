@@ -426,6 +426,38 @@ describe("PersonalSpendingCard close sign-off", () => {
       await view.cleanup();
     });
 
+    it("moves to the edit form, answers inside it, and returns to the ledger", async () => {
+      const view = await renderAsDsp(false);
+      await clickEl(view.editButtons()[0]);
+      const section = view.container.querySelector('section[aria-label="Edit entry"]')!;
+      assert.ok(document.activeElement === section.querySelector("h3"), "focus moves to the form that opened");
+
+      const button = (text: string) =>
+        [...section.querySelectorAll("button")].find((b) => b.textContent === text)!;
+      await clickEl(button("Save changes"));
+      const alerts = [...view.container.querySelectorAll('[role="alert"]')];
+      assert.equal(alerts.length, 1, "the refusal is said once");
+      assert.ok(section.contains(alerts[0]), "beside the button that was pressed");
+      assert.match(alerts[0].textContent ?? "", /Say why this entry is being changed/);
+
+      await clickEl(button("Cancel"));
+      assert.ok(!view.container.querySelector('section[aria-label="Edit entry"]'));
+      assert.equal(document.activeElement?.textContent, "Edit", "Cancel goes back to the row's Edit");
+
+      await clickEl(view.editButtons()[0]);
+      const again = view.container.querySelector('section[aria-label="Edit entry"]')!;
+      const input = (label: string) =>
+        [...again.querySelectorAll("label")].find((l) => l.querySelector("span")?.textContent === label)!.querySelector("input")!;
+      await setValue(input("Amount"), "12.50");
+      await setValue(input("Reason for the change"), "Typo in the amount.");
+      await clickEl([...again.querySelectorAll("button")].find((b) => b.textContent === "Save changes")!);
+      const ledger = view.container.querySelector('section[aria-label="Ledger"]')!;
+      const said = ledger.querySelector('[role="status"]');
+      assert.match(said?.textContent ?? "", /Entry updated/, "the outcome is said at the ledger");
+      assert.ok(document.activeElement === said, "and focus lands on it");
+      await view.cleanup();
+    });
+
     it("a DSP gets no Edit on a signed month, their own entry included", async () => {
       const view = await renderAsDsp(true);
       assert.equal(view.editButtons().length, 0);
