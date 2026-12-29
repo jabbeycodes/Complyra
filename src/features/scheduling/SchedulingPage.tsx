@@ -20,6 +20,7 @@
  * Read-model only: same stores, same helpers, no new data surface, so
  * the local and hosted paths stay in parity by construction.
  */
+import { AGENCY_TIME_ZONE } from "../../data/agencyDay";
 import { useMemo, useState } from "react";
 import { Building2, CalendarDays } from "lucide-react";
 import { useData } from "../../data/DataProvider";
@@ -81,6 +82,7 @@ export default function SchedulingPage({ onNavigate, onOpenHubTab }: Props) {
           <span className="date-label">
             <CalendarDays size={15} />{" "}
             {new Date().toLocaleDateString("en-US", {
+              timeZone: AGENCY_TIME_ZONE,
               month: "long",
               day: "numeric",
               year: "numeric",

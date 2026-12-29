@@ -15,7 +15,8 @@
  * This module is the ONE TypeScript statement of the rules. The local (demo)
  * store calls deriveTimeExceptions directly; the hosted database runs the
  * same rules in private.derive_time_exceptions
- * (supabase/migrations/20261218213000_time_exception_system.sql). Keys,
+ * (supabase/migrations/20261218213000_time_exception_system.sql; the shift
+ * match in 20261228180000_early_clock_in_shift_match.sql). Keys,
  * kinds, severities, windows and comparisons must stay identical in both —
  * src/data/timeExceptions.test.ts pins the SQL side's shape.
  *
@@ -42,11 +43,11 @@
  *                  not publish schedules is never flagged for every day).
  *   - offline_punch  a punch recorded offline, queued for review.
  *   - auto_clockout  a clock-out the system filled in automatically.
- *   Grace = hr_punch_rules.grace_minutes (default 5). Shift matching is the
- *   same rule as hr.ts findPublishedShiftForPunch: a PUBLISHED shift for the
- *   person (or an unassigned shift at the punch's house), with the clock-in
- *   between the shift start and 60 minutes after its end; the latest start
- *   wins.
+ *   Grace = hr_punch_rules.grace_minutes (default 5). Shift matching is hr.ts
+ *   findPublishedShiftForPunch (SQL: private.match_published_shift): the
+ *   PUBLISHED shift with the nearest start, from 4 hours before the start of
+ *   the person's own shift (or from the start of an unassigned shift at the
+ *   punch's house) to 60 minutes after its end.
  *
  * D71 GPS clock-in (20261224200000) adds three NON-CRITICAL location kinds,
  * derived from the flags the database stamps on a phone / web punch
@@ -61,14 +62,12 @@
  * an exception: the database refuses it.
  */
 import { describeDistance, houseWords } from "./geofence";
-import { MAX_HR_SHIFT_MINUTES, MISSED_PUNCH_GRACE_MINUTES } from "./hr";
+import { MAX_HR_SHIFT_MINUTES, MISSED_PUNCH_GRACE_MINUTES, findPublishedShiftForPunch } from "./hr";
 import type { HrMissedPunchReport, HrPunch, HrShift } from "./hr";
 
 export const EXCEPTION_TIME_ZONE = "America/Chicago";
 /** Default grace when the agency has no hr_punch_rules row. */
 export const DEFAULT_EXCEPTION_GRACE_MINUTES = 5;
-/** A published shift still matches a clock-in up to this long after its end. */
-export const SHIFT_MATCH_TAIL_MINUTES = 60;
 
 export type TimeExceptionKind =
   | "missed_out"
@@ -283,28 +282,6 @@ function minutesBetween(fromIso: string, toIso: string): number {
   return Math.max(0, Math.round((ms(toIso) - ms(fromIso)) / MS_PER_MINUTE));
 }
 
-/** hr.ts findPublishedShiftForPunch, with a deterministic tie (start desc, id). */
-export function matchPublishedShift(punch: HrPunch, shifts: readonly HrShift[]): HrShift | null {
-  const at = ms(punch.punchedAt);
-  let best: HrShift | null = null;
-  for (const shift of shifts) {
-    if (shift.status !== "published") continue;
-    const staffMatches =
-      shift.staffId === punch.staffId ||
-      (shift.staffId === null && (shift.siteId === null || shift.siteId === punch.siteId));
-    if (!staffMatches) continue;
-    if (at < ms(shift.startsAt) || at > ms(shift.endsAt) + SHIFT_MATCH_TAIL_MINUTES * MS_PER_MINUTE) continue;
-    if (
-      best === null ||
-      ms(shift.startsAt) > ms(best.startsAt) ||
-      (ms(shift.startsAt) === ms(best.startsAt) && shift.id < best.id)
-    ) {
-      best = shift;
-    }
-  }
-  return best;
-}
-
 export interface DeriveTimeExceptionsInput {
   punches: readonly HrPunch[];
   shifts: readonly HrShift[];
@@ -375,7 +352,7 @@ export function deriveTimeExceptions(input: DeriveTimeExceptionsInput): DerivedT
     let open: HrPunch | null = null;
 
     const closeSession = (inPunch: HrPunch, outPunch: HrPunch | null) => {
-      const shift = matchPublishedShift(inPunch, input.shifts);
+      const shift = findPublishedShiftForPunch(inPunch, input.shifts, outPunch);
       const inDate = centralDate(inPunch.punchedAt);
       if (shift && ms(inPunch.punchedAt) > ms(shift.startsAt) + graceMs) {
         emit({

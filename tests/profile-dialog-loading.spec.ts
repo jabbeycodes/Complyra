@@ -93,9 +93,14 @@ async function openProfile(page: Page) {
   await settled(page);
   return { dialog, opener };
 }
-/** The dialog springs in; its boxes are only true once that has finished. */
+/**
+ * The dialog springs in; its boxes are only true once that has finished. For
+ * its first frames it is held at the start of the spring (data-starting-style)
+ * with no animation yet, so "no animations" alone also means "not begun".
+ */
 const settled = (page: Page) =>
-  expect.poll(() => page.locator(".modal").evaluate((el) => el.getAnimations().length)).toBe(0);
+  expect.poll(() => page.locator(".modal").evaluate((el) =>
+    el.hasAttribute("data-starting-style") ? "not begun" : el.getAnimations().length)).toBe(0);
 
 /** Where each part sits, and what is painted over the loading words. */
 const layout = (page: Page) => page.locator(".modal").evaluate((modal) => {

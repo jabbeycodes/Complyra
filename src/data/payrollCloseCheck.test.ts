@@ -20,6 +20,7 @@ import {
   payDateProblem,
   payPeriodCloseBlockers,
   payPeriodFrequencyLabel,
+  payPeriodGaps,
   payrollHoursText,
   suggestNextPayPeriod,
   workWeekAlignmentNote,
@@ -225,6 +226,31 @@ describe("T639 — pay-period defaults", () => {
     const a = period("a", "2026-12-04", "2026-12-17");
     const b = period("b", "2026-12-10", "2026-12-23");
     assert.deepEqual(overlappingPeriodPairs([b, a]).map(([x, y]) => [x.id, y.id]), [["a", "b"]]);
+  });
+
+  test("days between periods that no period covers are found, under the period after them", () => {
+    const first = period("first", "2026-12-04", "2026-12-17");
+    // Overlapping and nested periods still cover their days: no gap until Dec 23 ends.
+    const over = period("over", "2026-12-10", "2026-12-23");
+    const nested = period("nested", "2026-12-12", "2026-12-13");
+    const after = period("after", "2026-12-28", "2027-01-10");
+    const oneDay = period("one-day", "2027-01-12", "2027-01-25");
+    assert.deepEqual([...payPeriodGaps([oneDay, after, over, first, nested])], [
+      ["after", { startsOn: "2026-12-24", endsOn: "2026-12-27" }],
+      ["one-day", { startsOn: "2027-01-11", endsOn: "2027-01-11" }],
+    ]);
+  });
+
+  test("periods that run on from each other, one period, or none have no gap", () => {
+    // Across a year end and a leap day.
+    const run = [
+      period("a", "2027-12-18", "2027-12-31"),
+      period("b", "2028-01-01", "2028-02-28"),
+      period("c", "2028-02-29", "2028-03-13"),
+    ];
+    assert.equal(payPeriodGaps(run).size, 0);
+    assert.equal(payPeriodGaps(run.slice(0, 1)).size, 0);
+    assert.equal(payPeriodGaps([]).size, 0);
   });
 
   test("frequency, work-week alignment and pay date read plainly", () => {

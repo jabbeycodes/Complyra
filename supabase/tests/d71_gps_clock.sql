@@ -20,7 +20,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(84);
+select plan(87);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -51,6 +51,7 @@ insert into hr_staff_permission_grants(agency_id,staff_id,permission_key,granted
 -- 1-2. No pin: today's behaviour.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000001"}',true);
 set local role authenticated;
+select is((select count(*)::int from list_site_gps_pins('a7100000-0000-0000-0000-000000000001')), 0, 'A DSP lists no pins');
 select is(clock_location_required(), false, 'No pin: the Time Clock does not ask for location');
 select lives_ok($$insert into hr_punches(agency_id,staff_id,kind,source,created_by,verification_method) values ('a7100000-0000-0000-0000-000000000001','d7100000-0000-0000-0000-000000000001','in','hub','d7100000-0000-0000-0000-000000000001','web')$$, 'No pin: a phone clock-in with no location is accepted');
 reset role;
@@ -63,11 +64,13 @@ select is((select geofence_radius_m from sites where id='c7100000-0000-0000-0000
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000003"}',true);
 set local role authenticated;
 select throws_ok($$select set_site_gps_pin('c7100000-0000-0000-0000-000000000001', 38.627, -90.1994, 150, true, 'manual')$$, '42501', null, 'A house manager cannot set the pin by default');
+select is((select count(*)::int from list_site_gps_pins('a7100000-0000-0000-0000-000000000001')), 0, 'A house manager without the permission lists no pins (geocode-address refuses them on this)');
 reset role;
 -- A program manager may write sites (sites_write) but does not hold the pin.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000005"}',true);
 set local role authenticated;
 select throws_ok($$update sites set latitude = 38.627, longitude = -90.1994 where id='c7100000-0000-0000-0000-000000000001'$$, '42501', null, 'A direct sites write is no side door for the pin');
+select is((select count(*)::int from list_site_gps_pins('a7100000-0000-0000-0000-000000000001')), 0, 'A program manager without the permission lists no pins');
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7100000-0000-0000-0000-000000000004"}',true);
 set local role authenticated;

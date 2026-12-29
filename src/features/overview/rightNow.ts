@@ -18,6 +18,7 @@
  * over-broad from a store is dropped here rather than displayed.
  */
 
+import { formatAgencyTime } from "../../data/agencyTime";
 import type {
   HrMissedPunchReport,
   HrPunch,
@@ -208,10 +209,7 @@ export function agencyDateOf(iso: string): string {
 
 /** "7:00 AM" style clock label for a wall-clock stamp. */
 export function clockLabel(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 /** "2:30 PM" style label for an "HH:MM" window bound (open-shift postings). */
