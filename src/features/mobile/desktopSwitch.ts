@@ -102,16 +102,22 @@ export function staysOpenInMobileView(page: string): boolean {
  * has its own address so a reload, a copied link and Desktop view all name
  * the screen being looked at; leaving it gives the landing page's address
  * back. null = leave the address alone.
+ *
+ * Only a screen change AWAY from Scheduling gives it back. The schedule's
+ * address over any other screen is a link that was just followed and has not
+ * been opened yet (one tapped as sign-in finished used to be thrown away).
  */
 export function scheduleAddress(input: {
   view: string;
+  /** The screen before this one; null when the shell has just started. */
+  previousView: string | null;
   currentHash: string;
   scheduleHash: string;
   landingHash: string;
 }): string | null {
-  const { view, currentHash, scheduleHash, landingHash } = input;
+  const { view, previousView, currentHash, scheduleHash, landingHash } = input;
   if (view === "scheduling") return currentHash === scheduleHash ? null : scheduleHash;
-  return currentHash === scheduleHash ? landingHash : null;
+  return previousView === "scheduling" && currentHash === scheduleHash ? landingHash : null;
 }
 
 /**

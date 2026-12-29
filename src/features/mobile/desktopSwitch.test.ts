@@ -122,14 +122,17 @@ test("a reload comes back to the shell screen kept in history state (T171)", () 
 });
 
 test("the phone schedule carries its own address and gives it back on leaving (T653)", () => {
-  const address = (view: string, currentHash: string) =>
-    scheduleAddress({ view, currentHash, scheduleHash: "#/scheduling", landingHash: "#/overview" });
-  assert.equal(address("scheduling", "#/overview"), "#/scheduling");
+  const address = (view: string, currentHash: string, previousView: string | null = null) =>
+    scheduleAddress({ view, previousView, currentHash, scheduleHash: "#/scheduling", landingHash: "#/overview" });
+  assert.equal(address("scheduling", "#/overview", "home"), "#/scheduling");
   assert.equal(address("scheduling", "#/scheduling"), null);
-  assert.equal(address("home", "#/scheduling"), "#/overview");
+  assert.equal(address("home", "#/scheduling", "scheduling"), "#/overview");
   // Any other screen's address is left alone.
-  assert.equal(address("home", "#/overview"), null);
-  assert.equal(address("messages", "#/messages/abc"), null);
+  assert.equal(address("home", "#/overview", "scheduling"), null);
+  assert.equal(address("messages", "#/messages/abc", "scheduling"), null);
+  // A schedule link just followed, not opened yet: Home must not take it.
+  assert.equal(address("home", "#/scheduling"), null);
+  assert.equal(address("home", "#/scheduling", "sites"), null);
 });
 
 test("F-541-1: Mobile view keeps the PCSP pages open, and only pages the phone has no screen for", () => {
