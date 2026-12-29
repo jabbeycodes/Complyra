@@ -45,7 +45,7 @@ test("health trackers section is distinct from the Health card and its tabs swit
   // The tracker section has its own heading and 4-tab list.
   const trackerTabs = chart.getByRole("tablist", { name: "Health trackers" });
   const tabs = trackerTabs.getByRole("tab");
-  await expect(tabs).toHaveCount(12);
+  await expect(tabs).toHaveCount(13);
   await expect(tabs.nth(0)).toHaveText("Immunizations");
   await expect(tabs.nth(1)).toHaveText("Lab results");
   await expect(tabs.nth(2)).toHaveText("Infection tracking");
@@ -53,7 +53,8 @@ test("health trackers section is distinct from the Health card and its tabs swit
   await expect(tabs.nth(4)).toHaveText("Intake — meals & fluids");
   await expect(tabs.nth(5)).toHaveText("Elimination");
   await expect(tabs.nth(6)).toHaveText("Vitals");
-  await expect(tabs.nth(11)).toHaveText("Respiratory");
+  await expect(tabs.nth(7)).toHaveText("Weight");
+  await expect(tabs.nth(12)).toHaveText("Respiratory");
 
   // Switching tabs swaps the panel's record form to that tracker.
   const panel = chart.getByRole("tabpanel");
@@ -92,7 +93,7 @@ test("health trackers section renders at a mobile width", async ({ page }) => {
   const chart = await openEllisChartMobile(page);
 
   const trackerTabs = chart.getByRole("tablist", { name: "Health trackers" });
-  await expect(trackerTabs.getByRole("tab")).toHaveCount(12);
+  await expect(trackerTabs.getByRole("tab")).toHaveCount(13);
   await trackerTabs.getByRole("tab", { name: "Lab results" }).click();
   const panel = chart.getByRole("tabpanel");
   await expect(panel.getByLabel("Test")).toBeVisible();

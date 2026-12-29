@@ -2112,6 +2112,8 @@ export interface HrShiftSwap {
   updatedAt: string;
   /** T651: who posted it, when a manager did so for the requester. */
   postedBy?: string | null;
+  /** When the person in targetStaffId said yes. Null = no yes on record. */
+  acceptedAt?: string | null;
 }
 
 export type ShiftSwapInput = Pick<HrShiftSwap, "offeredShiftId"> &
@@ -2694,6 +2696,8 @@ export function validateShiftSwap(input: ValidateShiftSwapInput): string[] {
     errors.push("You can't claim your own shift-swap posting.");
   }
   for (const shift of input.claimerShifts) {
+    // The shift they give up in exchange is no clash; nor is a cancelled one.
+    if (shift.id === input.claimedShift?.id || shift.status === "cancelled") continue;
     if (shift.id !== input.offeredShift.id && shiftsOverlap(input.offeredShift, shift)) {
       errors.push("The offered shift overlaps a shift the other person is already working.");
       break;
@@ -2701,7 +2705,7 @@ export function validateShiftSwap(input: ValidateShiftSwapInput): string[] {
   }
   if (input.claimedShift) {
     for (const shift of input.requesterShifts) {
-      if (shift.id === input.claimedShift.id || shift.id === input.offeredShift.id) {
+      if (shift.id === input.claimedShift.id || shift.id === input.offeredShift.id || shift.status === "cancelled") {
         continue;
       }
       if (shiftsOverlap(input.claimedShift, shift)) {

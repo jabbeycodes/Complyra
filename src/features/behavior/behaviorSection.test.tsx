@@ -227,7 +227,7 @@ describe("D69: behavior log removed from the chart", () => {
     );
     const health = container.querySelector(".health-track-widget");
     assert.ok(health, "Health section renders");
-    assert.equal(health!.querySelectorAll('[role="tab"]').length, 12, "all 12 health trackers present");
+    assert.equal(health!.querySelectorAll('[role="tab"]').length, 13, "all 13 health trackers present");
     assert.ok(container.querySelector("#health-track-panel"), "tracker panel present");
     await React.act(async () => root.unmount());
     container.remove();

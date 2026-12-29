@@ -26,7 +26,12 @@ export function WeekPublishBanner({
 }: {
   state: WeekPublishState;
   busy?: boolean;
-  /** Shown when there are drafts to publish and the viewer may publish. */
+  /**
+   * Given when the viewer may publish. With drafts it reads "Review and
+   * publish N drafts"; with none it stays as "Publish week" (X7 a: the
+   * control never vanishes or goes dead), and the caller answers the
+   * click with a notice saying there is nothing to publish.
+   */
   onPublish?: () => void;
 }) {
   const tone = state.level === "complete" ? "good" : state.level === "partial" ? "due" : "missing";
@@ -46,12 +51,20 @@ export function WeekPublishBanner({
         <h3>{heading}</h3>
         <p>{weekPublishLine(state)}</p>
         {state.level !== "complete" && state.level !== "empty" && (
-          <p className="sched-week-hint">Staff are notified the moment a shift is published to them.</p>
+          <p className="sched-week-hint">Staff see a shift on their schedule once it is published.</p>
         )}
       </div>
-      {onPublish && state.drafts > 0 && (
-        <button type="button" className="hub-btn primary sched-tap" disabled={busy} onClick={onPublish}>
-          <BellRing size={18} aria-hidden="true" /> Review and publish {state.drafts} draft{state.drafts === 1 ? "" : "s"}
+      {onPublish && (
+        <button
+          type="button"
+          className={`hub-btn sched-tap${state.drafts > 0 ? " primary" : ""}`}
+          disabled={busy}
+          onClick={onPublish}
+        >
+          <BellRing size={18} aria-hidden="true" />{" "}
+          {state.drafts > 0
+            ? `Review and publish ${state.drafts} draft${state.drafts === 1 ? "" : "s"}`
+            : "Publish week"}
         </button>
       )}
     </section>

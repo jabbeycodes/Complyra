@@ -38,6 +38,7 @@ import { scheduledStartIso } from "./lateness";
 import { addDaysIso, centralTodayIso } from "./menuRecords";
 import { agencyDaysRange } from "./agencyTime";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
+import { saveWithLocalShiftAudit } from "./localShiftAudit";
 import {
   ShiftOverlapError,
   findShiftOverlaps,
@@ -1649,6 +1650,7 @@ function mapShiftSwap(r: Record<string, unknown>): HrShiftSwap {
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
     postedBy: r.posted_by == null ? null : String(r.posted_by),
+    acceptedAt: r.accepted_at == null ? null : String(r.accepted_at),
   };
 }
 
@@ -4573,6 +4575,7 @@ export class SupabaseHrStore implements HrStore {
     if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
       throw new Error("This shift was offered to someone else.");
     }
+    if (swap.acceptedAt) throw new Error("You already accepted this swap.");
     const offered = await this.getShiftById(swap.offeredShiftId);
     const claimerShifts = await this.shiftsOverlappingWindow(
       claimerId,
@@ -6651,20 +6654,40 @@ class LocalHrStore implements HrStore {
       if (clashes.length) throw new ShiftOverlapError(clashes);
     }
     const timeOffReason = timeOffReasonFor(input, null, input.timeOffReason, this.agencyTimeOff());
-    return this.mutate((b) => {
-      const shift: HrShift = {
-        ...input,
-        timeOffReason,
-        notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
-        correctionReason,
-        acknowledgedAt: null,
-        id: newId(),
-        agencyId: this.agencyId,
-        createdBy: input.createdBy ?? this.userId,
-      };
-      b.shifts.push(shift);
-      return shift;
-    });
+    const bucket = this.load();
+    const shift: HrShift = {
+      ...input,
+      timeOffReason,
+      notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
+      correctionReason,
+      acknowledgedAt: null,
+      id: newId(),
+      agencyId: this.agencyId,
+      createdBy: input.createdBy ?? this.userId,
+    };
+    // X7 (d): the Activity entry, then the schedule in one storage write;
+    // either failure rejects and leaves both as they were (localShiftAudit.ts).
+    saveWithLocalShiftAudit({ op: "insert", after: shift, correctionReason }, this.userId, () =>
+      this.writeShiftBuckets({ [this.userId]: { ...bucket, shifts: [...bucket.shifts, shift] } }),
+    );
+    return shift;
+  }
+
+  /**
+   * X7 (d): the scheduling saves' storage write. Every changed bucket goes
+   * into ONE localStorage write, which throws when the browser refuses it,
+   * and the in-memory copy changes only after it succeeded, so a refused
+   * write leaves the old schedule everywhere. (save()/saveBucketFor() keep
+   * their keep-in-memory behaviour for every other caller.)
+   */
+  private writeShiftBuckets(next: Record<string, LocalBucket>): void {
+    if (this.storageAvailable()) {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      const root = (raw ? JSON.parse(raw) : {}) as LocalRoot;
+      root[this.agencyId] = { ...(root[this.agencyId] ?? {}), ...next };
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(root));
+    }
+    if (next[this.userId]) this.memory = next[this.userId];
   }
 
   async updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift> {
@@ -6694,23 +6717,40 @@ class LocalHrStore implements HrStore {
     updated.timeOffReason = timeOffReasonFor(updated, current, patch.timeOffReason, this.agencyTimeOff());
     // D72: a new time, house or person needs a fresh "Got it".
     if (moved) updated.acknowledgedAt = null;
+    const rescheduled = updated.startsAt !== current.startsAt || updated.endsAt !== current.endsAt || updated.siteId !== current.siteId;
     // The agency schedule can show rows created in another local user's
-    // bucket. Update the persisted copies and any in-memory pickup fallback.
+    // bucket. Update every persisted copy (in one write, after the Activity
+    // entry; mirrors the hr_shifts_audit trigger), then any in-memory
+    // pickup fallback.
+    const next: Record<string, LocalBucket> = {};
     for (const [owner, bucket] of Object.entries(buckets)) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
-      bucket.shifts = bucket.shifts.map((shift) => shift.id === id ? updated : shift);
-      this.saveBucketFor(owner, bucket);
+      next[owner] = {
+        ...bucket,
+        shifts: bucket.shifts.map((shift) => shift.id === id ? updated : shift),
+        // Likewise a yes to a swap covers the shift as it was (hr_shift_swap_unaccept).
+        // A copy, so a refused write leaves the yes in place too.
+        swaps: !rescheduled ? bucket.swaps : bucket.swaps?.map((swap) =>
+          swap.status === "pending" && [swap.offeredShiftId, swap.requestedShiftId].includes(id) ? { ...swap, acceptedAt: null } : swap),
+      };
     }
+    saveWithLocalShiftAudit({ op: "update", before: current, after: updated, correctionReason }, this.userId, () =>
+      this.writeShiftBuckets(next),
+    );
     if (claimed) rememberClaimedShift(this.agencyId, updated);
     return updated;
   }
 
   async deleteShift(id: string): Promise<void> {
-    if (this.agencyShifts().some((shift) => shift.id === id && shiftHasEnded(shift.endsAt))) throw new PastShiftError();
+    const existing = this.agencyShifts().find((shift) => shift.id === id);
+    if (existing && shiftHasEnded(existing.endsAt)) throw new PastShiftError();
+    const next: Record<string, LocalBucket> = {};
     for (const [owner, bucket] of Object.entries(this.loadAllBuckets())) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
-      bucket.shifts = bucket.shifts.filter((shift) => shift.id !== id);
-      this.saveBucketFor(owner, bucket);
+      next[owner] = { ...bucket, shifts: bucket.shifts.filter((shift) => shift.id !== id) };
+    }
+    if (existing) {
+      saveWithLocalShiftAudit({ op: "delete", before: existing }, this.userId, () => this.writeShiftBuckets(next));
     }
     forgetClaimedShift(this.agencyId, id);
   }
@@ -8852,9 +8892,13 @@ class LocalHrStore implements HrStore {
         if (offered.staffId !== requesterId || offered.status !== "published") {
           throw new Error("Only a published shift on this person's schedule can be swapped.");
         }
-        if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.status === "pending")) {
-          throw new Error("This shift is already offered for swap.");
-        }
+      }
+      // The database holds everyone to these two (hr_shift_swap_guard).
+      if (offered.status !== "published") {
+        throw new Error("Only a published shift that has not started can be swapped.");
+      }
+      if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.requesterId === requesterId && s.status === "pending")) {
+        throw new Error("This shift is already offered for swap.");
       }
       if (targetId !== null && targetId === requesterId) {
         throw new Error(onBehalf ? "Choose a different person to take the shift." : "You can't offer a shift swap to yourself.");
@@ -8899,6 +8943,7 @@ class LocalHrStore implements HrStore {
         createdAt: now,
         updatedAt: now,
         postedBy: this.userId,
+        acceptedAt: null,
       };
       b.swaps.push(swap);
       return swap;
@@ -8922,6 +8967,7 @@ class LocalHrStore implements HrStore {
       if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
         throw new Error("This shift was offered to someone else.");
       }
+      if (swap.acceptedAt) throw new Error("You already accepted this swap.");
       const offered = this.getShiftLocal(b, swap.offeredShiftId);
       let claimedShift: HrShift | null = null;
       if (counterOfferShiftId) {
@@ -8942,8 +8988,12 @@ class LocalHrStore implements HrStore {
         nowIso: nowIso(),
       });
       if (problems.length > 0) throw new Error(problems.join(" "));
+      if (offered.status !== "published" || offered.staffId !== swap.requesterId) {
+        throw new Error("This shift can no longer be swapped. It has started or is off the schedule.");
+      }
       swap.targetStaffId = claimerId;
-      if (counterOfferShiftId) swap.requestedShiftId = counterOfferShiftId;
+      swap.acceptedAt = nowIso();
+      if (counterOfferShiftId) swap.requestedShiftId ??= counterOfferShiftId;
       swap.updatedAt = nowIso();
       return swap;
     });
@@ -8956,60 +9006,70 @@ class LocalHrStore implements HrStore {
     note?: string,
   ): Promise<HrShiftSwap> {
     this.assertSwapWritable();
-    return this.mutate((b) => {
-      const swap = this.getSwapLocal(b, id);
-      if (swap.status !== "pending") {
-        throw new Error("This shift swap has already been decided.");
+    const b = this.load();
+    const swap = this.getSwapLocal(b, id);
+    if (swap.status !== "pending") {
+      throw new Error("This shift swap has already been decided.");
+    }
+    // Both shifts and the swap go into one storage write, after every check
+    // (mirrors the hosted approve_shift_swap transaction).
+    const moved: { before: HrShift; after: HrShift }[] = [];
+    if (approve) {
+      if (!swap.targetStaffId) {
+        throw new Error("This swap has no one to assign the shift to.");
       }
-      if (approve) {
-        // In place within one bucket mutation, so the whole decide is
-        // atomic: every check runs before anything changes (mirrors the
-        // hosted approve_shift_swap transaction).
-        if (!swap.targetStaffId) {
-          throw new Error("This swap has no one to assign the shift to.");
-        }
-        const offered = this.getShiftLocal(b, swap.offeredShiftId);
-        const requested = swap.requestedShiftId ? this.getShiftLocal(b, swap.requestedShiftId) : null;
-        if (offered.staffId !== swap.requesterId || offered.status === "cancelled") {
-          throw new Error("This swap is out of date: the offered shift is no longer on the requester's schedule.");
-        }
-        if (requested && (requested.staffId !== swap.targetStaffId || requested.status === "cancelled")) {
-          throw new Error("This swap is out of date: the requested shift is no longer on the other person's schedule.");
-        }
-        if ([offered, requested].some((shift) => shift && shiftHasEnded(shift.endsAt))) throw new PastShiftError();
-        // T585: neither person may end up on two shifts at once.
-        const traded = new Set([offered.id, requested?.id].filter(Boolean));
-        const others = this.agencyShifts().filter((shift) => !traded.has(shift.id));
-        const targetClash = findShiftOverlaps({ ...offered, staffId: swap.targetStaffId }, others);
-        if (targetClash.length) throw new ShiftOverlapError(targetClash);
-        if (requested) {
-          const requesterClash = findShiftOverlaps({ ...requested, staffId: swap.requesterId }, others);
-          if (requesterClash.length) throw new ShiftOverlapError(requesterClash);
-        }
-        const timeOff = this.agencyTimeOff();
-        if (
-          approvedTimeOffDuring(timeOff, swap.targetStaffId, offered) ||
-          (requested && approvedTimeOffDuring(timeOff, swap.requesterId, requested))
-        ) {
-          throw new TimeOffConflictError(SWAP_ONTO_TIME_OFF);
-        }
-        // A new person on each shift: their own fresh "Got it".
-        offered.staffId = swap.targetStaffId;
-        offered.acknowledgedAt = null;
-        offered.timeOffReason = null;
-        if (requested) {
-          requested.staffId = swap.requesterId;
-          requested.acknowledgedAt = null;
-          requested.timeOffReason = null;
-        }
+      const offered = this.getShiftLocal(b, swap.offeredShiftId);
+      const requested = swap.requestedShiftId ? this.getShiftLocal(b, swap.requestedShiftId) : null;
+      if (offered.staffId !== swap.requesterId || offered.status === "cancelled") {
+        throw new Error("This swap is out of date: the offered shift is no longer on the requester's schedule.");
       }
-      swap.status = approve ? "approved" : "denied";
-      swap.decidedBy = decidedBy;
-      swap.decidedAt = nowIso();
-      swap.decisionNote = note?.trim() ? note.trim() : null;
-      swap.updatedAt = nowIso();
-      return swap;
-    });
+      if (requested && (requested.staffId !== swap.targetStaffId || requested.status === "cancelled")) {
+        throw new Error("This swap is out of date: the requested shift is no longer on the other person's schedule.");
+      }
+      if ([offered, requested].some((shift) => shift && shiftHasEnded(shift.endsAt))) throw new PastShiftError();
+      // T585: neither person may end up on two shifts at once.
+      const traded = new Set([offered.id, requested?.id].filter(Boolean));
+      const others = this.agencyShifts().filter((shift) => !traded.has(shift.id));
+      const targetClash = findShiftOverlaps({ ...offered, staffId: swap.targetStaffId }, others);
+      if (targetClash.length) throw new ShiftOverlapError(targetClash);
+      if (requested) {
+        const requesterClash = findShiftOverlaps({ ...requested, staffId: swap.requesterId }, others);
+        if (requesterClash.length) throw new ShiftOverlapError(requesterClash);
+      }
+      const timeOff = this.agencyTimeOff();
+      if (
+        approvedTimeOffDuring(timeOff, swap.targetStaffId, offered) ||
+        (requested && approvedTimeOffDuring(timeOff, swap.requesterId, requested))
+      ) {
+        throw new TimeOffConflictError(SWAP_ONTO_TIME_OFF);
+      }
+      // A new person on each shift: their own fresh "Got it".
+      const handTo = (shift: HrShift, staffId: string) =>
+        moved.push({ before: shift, after: { ...shift, staffId, acknowledgedAt: null, timeOffReason: null } });
+      if (requested) handTo(requested, swap.requesterId);
+      handTo(offered, swap.targetStaffId);
+    }
+    const at = nowIso();
+    const decided: HrShiftSwap = {
+      ...swap,
+      status: approve ? "approved" : "denied",
+      decidedBy,
+      decidedAt: at,
+      decisionNote: note?.trim() ? note.trim() : null,
+      updatedAt: at,
+    };
+    // X7 (d): one Activity entry per shift that changed hands, as the
+    // hr_shifts_audit trigger writes; a denied swap changes no shift.
+    saveWithLocalShiftAudit(moved.map((change) => ({ op: "update" as const, ...change })), this.userId, () =>
+      this.writeShiftBuckets({
+        [this.userId]: {
+          ...b,
+          shifts: b.shifts.map((shift) => moved.find((change) => change.before.id === shift.id)?.after ?? shift),
+          swaps: b.swaps.map((row) => (row.id === id ? decided : row)),
+        },
+      }),
+    );
+    return decided;
   }
 
   async cancelShiftSwap(id: string): Promise<HrShiftSwap> {

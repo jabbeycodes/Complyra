@@ -30,6 +30,9 @@ type CopyState = "idle" | "copied" | "failed";
  * one-line input that cut it off at the field's edge, so a link read off
  * the screen lost the end of its token. It is now shown whole (wrapping),
  * and Copy says plainly whether it worked — never a silent no-op.
+ *
+ * Give it `key={link.token}`, so a replacement link starts fresh. Do not reset
+ * `copy` in an effect: that can run after a fast tap and undo "Copied".
  */
 function LinkPanel({ link, personName, onDone }: { link: FamilyAccessLink; personName: string; onDone: () => void }) {
   const url = familyActivationUrl(link.token);
@@ -39,9 +42,8 @@ function LinkPanel({ link, personName, onDone }: { link: FamilyAccessLink; perso
 
   // A new link appears where the person is looking, not off-screen.
   useEffect(() => {
-    setCopy("idle");
     panelRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [url]);
+  }, []);
 
   async function copyLink() {
     try {
@@ -100,7 +102,9 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
   const [grants, setGrants] = useState<FamilyAccessGrant[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState(EMPTY);
-  const [link, setLink] = useState<{ link: FamilyAccessLink; personName: string } | null>(null);
+  // `inRow` is settled when the link is issued. Moving the panel once the list
+  // reloads would remount it, losing "Copied" and shifting the button mid-tap.
+  const [link, setLink] = useState<{ link: FamilyAccessLink; personName: string; inRow: boolean } | null>(null);
   const [editing, setEditing] = useState<{ id: string; personName: string; relationshipKind: RelationshipKind } | null>(null);
   const [ending, setEnding] = useState<{ id: string; reason: string } | null>(null);
   const [error, setError] = useState("");
@@ -141,9 +145,9 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
   }
 
   const linkPanel = link ? (
-    <LinkPanel link={link.link} personName={link.personName} onDone={() => setLink(null)} />
+    <LinkPanel key={link.link.token} link={link.link} personName={link.personName} onDone={() => setLink(null)} />
   ) : null;
-  const linkInList = Boolean(link && grants?.some((grant) => grant.id === link.link.relationshipId));
+  const linkInRow = Boolean(link?.inRow && grants?.some((grant) => grant.id === link.link.relationshipId));
 
   return (
     <section className="chart-widget family-access-card" id="chart-family-access" aria-labelledby="family-access-heading">
@@ -161,7 +165,7 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
       </p>
       {error && <p role="alert">{error}</p>}
 
-      {link && !linkInList && linkPanel}
+      {!linkInRow && linkPanel}
 
       {adding && (
         <form
@@ -170,7 +174,7 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
             event.preventDefault();
             void run(async () => {
               const issued = await api.grantFamilyAccess({ individualId, ...draft });
-              setLink({ link: issued, personName: draft.personName.trim() });
+              setLink({ link: issued, personName: draft.personName.trim(), inRow: false });
               setAdding(false);
               setDraft(EMPTY);
             });
@@ -282,7 +286,7 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
                       <button type="button" className="button" disabled={busy !== null}
                         onClick={() => void run(async () => {
                           const issued = await api.renewFamilyAccessLink(grant.id);
-                          setLink({ link: issued, personName: grant.personName });
+                          setLink({ link: issued, personName: grant.personName, inRow: true });
                         }, grant.id, "renew")}>
                         <KeyRound size={16} /> {busy === `${grant.id}:renew` ? "Making a new link…" : "New link"}
                       </button>
@@ -294,7 +298,7 @@ export default function FamilyAccessCard({ individualId, personName }: { individ
                   </div>
                 ) : null}
                 {rowError?.id === grant.id && <p role="alert" className="family-error">{rowError.message}</p>}
-                {link?.link.relationshipId === grant.id && linkPanel}
+                {linkInRow && link?.link.relationshipId === grant.id && linkPanel}
               </li>
             );
           })}
