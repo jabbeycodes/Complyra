@@ -84,7 +84,10 @@ for (const [name, size] of [["390px", PHONE], ["phone view on a wide window", WI
       await page.evaluate(() => {
         window.location.hash = "#/hub/open-shifts";
       });
+      await page.getByRole("button", { name: "Post coverage" }).click();
       await expect(page.getByRole("heading", { name: "Post coverage" })).toBeVisible();
+      // The bar steps aside while a field has focus; leave it to measure both.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await expect(active(page)).toHaveAttribute("aria-label", "More");
       await expect(hubSection(page)).toHaveText("Open Shifts");
       await expectNeverCovered(page, "Post shift");

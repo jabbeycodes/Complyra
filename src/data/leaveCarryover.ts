@@ -2,7 +2,7 @@
  * Year-end leave carryover: who carries what into the new leave year.
  *
  * The database decides on hosted (private.leave_carryover_lines in
- * 20261228170000_leave_carryover_boundary_policy.sql). This is the same rule for the
+ * 20261229060000_leave_carryover_last_policy.sql). This is the same rule for the
  * demo store, plus the shapes both share. Change one, change the other.
  */
 import { applyCarryover, ledgerEntryNet, type HrAccrualLedgerEntry, type HrAccrualPolicy, type LeaveType } from "./hr";
@@ -23,6 +23,10 @@ export interface LeaveCarryoverLine {
   forfeited: number;
   /** Today's balance once the hours over the limit are gone. */
   balanceAfter: number;
+  /** False when the limit is the last policy's and HR has since turned it off. */
+  policyActive?: boolean;
+  /** YYYY-MM-DD that policy started, so HR can tell which one it is. */
+  policyStartsOn?: string;
 }
 
 /** A member of the agency and the last day of their access, if it has one. */
@@ -81,6 +85,30 @@ function elevenMonthsBefore(iso: string): string {
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * The policy that sets a leave type's limit on a boundary: of those that had
+ * started by then, the active one, or else the last to start. If that one had
+ * ended, or is written for the other basis, nothing is taken; an older policy
+ * does not step in.
+ */
+function governingPolicy(
+  policies: readonly HrAccrualPolicy[],
+  leaveType: LeaveType,
+  basis: CarryoverBasis,
+  boundary: string,
+): HrAccrualPolicy | null {
+  const last = policies
+    .filter((p) => p.leaveType === leaveType && p.effectiveFrom <= boundary)
+    .sort(
+      (a, b) =>
+        Number(b.active) - Number(a.active) ||
+        b.effectiveFrom.localeCompare(a.effectiveFrom) ||
+        (b.createdAt ?? "").localeCompare(a.createdAt ?? ""),
+    )[0];
+  if (!last || last.carryoverBasis !== basis || (last.effectiveTo && last.effectiveTo < boundary)) return null;
+  return last;
+}
+
 export function leaveCarryoverLines(input: {
   policies: readonly HrAccrualPolicy[];
   ledger: readonly HrAccrualLedgerEntry[];
@@ -93,11 +121,10 @@ export function leaveCarryoverLines(input: {
   const ended = new Set((input.staffAccess ?? []).filter((s) => accessEnded(s.expiresOn, asOf)).map((s) => s.id));
   const year = Number(asOf.slice(0, 4));
   const out: LeaveCarryoverLine[] = [];
-  for (const policy of input.policies) {
-    if (!policy.active || policy.carryoverBasis !== basis) continue;
+  for (const leaveType of new Set(input.policies.map((p) => p.leaveType))) {
     const byStaff = new Map<string, HrAccrualLedgerEntry[]>();
     for (const entry of input.ledger) {
-      if (entry.leaveType !== policy.leaveType) continue;
+      if (entry.leaveType !== leaveType) continue;
       byStaff.set(entry.staffId, [...(byStaff.get(entry.staffId) ?? []), entry]);
     }
     for (const [staffId, entries] of byStaff) {
@@ -108,7 +135,8 @@ export function leaveCarryoverLines(input: {
         startsOn = sameDayIn(first, year);
         if (startsOn > asOf) startsOn = sameDayIn(first, year - 1);
       }
-      if (policy.effectiveFrom > startsOn || (policy.effectiveTo && policy.effectiveTo < startsOn)) continue;
+      const policy = governingPolicy(input.policies, leaveType, basis, startsOn);
+      if (!policy) continue;
       const since = elevenMonthsBefore(startsOn);
       if (entries.some((e) => e.submissionKey?.startsWith(CARRYOVER_KEY) && e.periodStart > since)) continue;
       const sum = (rows: HrAccrualLedgerEntry[]) => round(rows.reduce((total, e) => total + ledgerEntryNet(e), 0));
@@ -119,12 +147,14 @@ export function leaveCarryoverLines(input: {
       out.push({
         staffId,
         staffName: "",
-        leaveType: policy.leaveType,
+        leaveType,
         startsOn,
         balance,
         carried: round(split.carried),
         forfeited,
         balanceAfter: round(sum(entries) - forfeited),
+        policyActive: policy.active,
+        policyStartsOn: policy.effectiveFrom,
       });
     }
   }
