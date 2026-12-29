@@ -11,12 +11,13 @@
  *  - scoping: a viewer sees only their caseload's houses and people;
  *  - loading: no figure of any kind until every input is in.
  */
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import type { JSDOM } from "jsdom";
 import type { WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { Requirement } from "../../domain";
+import { todayIso } from "../../data/chart";
 import { sitesVisibleTo } from "../../data/dashboard";
 import { buildQaAuditItems, scoreQaItemState, type QaAuditItemState } from "../../data/qaAudit";
 import { isSiteReviewInPlace, normalizeSiteFacts } from "../../data/siteReview";
@@ -25,9 +26,26 @@ import { individualForQuery, scoresFilter } from "./ComplianceScoresPanel";
 import { canSeeQaScores } from "./useScoreSet";
 import { buildScoreSet, scoreOf, type ScoreKind } from "./scoreModel";
 
-const TODAY = new Date().toISOString().slice(0, 10);
+/**
+ * The clocks these scores are checked on. The dashboard scores the agency's
+ * (Central) day, and a monthly item starts to count the day after its due day
+ * (the 28th below). From 6 PM CST the UTC date is already the next day, so
+ * on the evening of the 28th a UTC "today" counted three items the page
+ * rightly did not.
+ */
+const MORNING = "2026-12-28T16:00:00.000Z"; // Dec 28, 10:00 AM CST
+const DUE_DAY_EVENING = "2026-12-29T01:30:00.000Z"; // Dec 28, 7:30 PM CST
+const DAY_AFTER_DUE = "2026-12-29T16:00:00.000Z"; // Dec 29, 10:00 AM CST
+const YEAR_END_EVENING = "2027-01-01T02:00:00.000Z"; // Dec 31, 8:00 PM CST
+
+/** Only Date is pinned: the timers `settle` waits on stay real. */
+function clockAt(iso: string): void {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
+}
+
 const addDays = (n: number) => {
-  const d = new Date(`${TODAY}T00:00:00Z`);
+  const d = new Date(`${todayIso()}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
@@ -57,7 +75,7 @@ function req(id: string, person: string, site: string, category: string, status:
   } as Requirement;
 }
 
-const REQUIREMENTS = [
+const requirements = () => [
   req("ra1", "Individual one", "Home A", "PCSP acknowledgments", "Overdue", addDays(-5)),
   req("ra2", "Individual one", "Home A", "Nursing delegations", "Compliant", addDays(-30)),
   req("ra3", "Individual two", "Home A", "Required forms", "Compliant", addDays(-10)),
@@ -86,7 +104,7 @@ function qaAuditA() {
   const audit = {
     id: "aud-a", agencyId: "agency-scores", siteId: "site-a", year: 2026, quarter: 4 as const, status: "finalized" as const,
     auditorId: "aud", auditorName: "Auditor", auditorSignatureName: "Auditor", auditorSignatureMark: null,
-    signedAt: `${TODAY}T12:00:00Z`, score: null, createdAt: "", updatedAt: "",
+    signedAt: `${todayIso()}T12:00:00Z`, score: null, createdAt: "", updatedAt: "",
   };
   return { audit, items };
 }
@@ -113,7 +131,7 @@ function workspace(viewer: SessionUser): WorkspaceView {
       { id: viewer.userId, name: "Signed-in viewer", siteId: viewer.siteId, roleKey: viewer.roleKey, expiresOn: null, hiredOn: null },
     ],
     roles: [],
-    requirements: REQUIREMENTS,
+    requirements: requirements(),
     plans: [],
     activity: [],
     packets: [],
@@ -132,7 +150,7 @@ function api(opts: { loading?: boolean } = {}) {
   const qa = qaAuditA();
   return apiWith({
     getConsents: opts.loading ? never : async () => ({ types: [], individuals: [], records: [] }),
-    getSiteDueItems: async () => ({ items: [], medCount: 0, shiftNoteCount: 0, basedOnAssignedStaff: true, serviceDate: TODAY, doseDate: TODAY }),
+    getSiteDueItems: async () => ({ items: [], medCount: 0, shiftNoteCount: 0, basedOnAssignedStaff: true, serviceDate: todayIso(), doseDate: todayIso() }),
     listAgencyGerReports: async () => [],
     listMedicationOrderWorklist: async () => [],
     listWeeklyChecklists: opts.loading ? never : async () => [],
@@ -147,7 +165,7 @@ function expectedSet(viewer: SessionUser, siteIds: string[], withQa: boolean) {
   const qa = qaAuditA();
   const sites = ws.sites.filter((s) => siteIds.includes(s.id));
   return buildScoreSet({
-    today: TODAY,
+    today: todayIso(),
     now: new Date(),
     sites: sites.map((s) => ({ id: s.id, name: s.name })),
     individuals: ws.individuals.map((p) => ({ id: p.id, name: p.name, siteId: p.siteId, photoUrl: null, enrolledOn: null })),
@@ -156,7 +174,7 @@ function expectedSet(viewer: SessionUser, siteIds: string[], withQa: boolean) {
     planStacks: [],
     monthly: ws.monthly,
     monthlyDue: ws.monthlyDue,
-    siteReviewInPlace: new Map(sites.map((s) => [s.id, isSiteReviewInPlace(undefined, normalizeSiteFacts(s as never), TODAY)])),
+    siteReviewInPlace: new Map(sites.map((s) => [s.id, isSiteReviewInPlace(undefined, normalizeSiteFacts(s as never), todayIso())])),
     checklists: { state: "ready", value: [] },
     qaAudits: withQa && siteIds.includes("site-a") ? { state: "ready", value: [qa] } : { state: withQa ? "ready" : "excluded", value: [] } as never,
   });
@@ -173,7 +191,7 @@ async function renderDashboard(roleKey: string, siteId: string | null, opts: { l
   const rendered = await renderWithData(
     React.createElement(RoleDashboardPage, {
       sites: visible,
-      requirements: REQUIREMENTS.filter((r) => names.has(r.site)),
+      requirements: requirements().filter((r) => names.has(r.site)),
       consentScore: opts.loading ? ({ kind: "unknown" } as never) : ({ kind: "ready", items: [] } as never),
       onNavigate: () => {},
       onOpenHouse: (id: string) => opened.houses.push(id),
@@ -232,6 +250,8 @@ describe("Dashboard compliance scores, rendered", () => {
     dom = installDom();
   });
   after(() => dom.window.close());
+  beforeEach(() => clockAt(DUE_DAY_EVENING));
+  afterEach(() => mock.timers.reset());
 
   it("shows the three scores exactly as the score model computes them, and no second score section", async () => {
     const r = await renderDashboard("administrator", null);
@@ -253,6 +273,27 @@ describe("Dashboard compliance scores, rendered", () => {
     // The missing list is there at the combined level.
     assert.match(panel.querySelector('section[aria-label="DMH score"] .score-missing summary')?.textContent ?? "", /What's missing or due \(\d+\)/);
     await r.cleanup();
+  });
+
+  it("scores the agency's day: the evening of the due day counts what that morning did, the next day counts more", async () => {
+    const at = async (iso: string) => {
+      clockAt(iso);
+      const r = await renderDashboard("administrator", null);
+      const set = expectedSet(r.viewer, SITES.map((s) => s.id), true);
+      const all = { siteIds: SITES.map((s) => s.id) };
+      const shown = { agency: r.basis("Agency score"), dmh: r.basis("DMH score"), qa: r.basis("Quality Assurance score") };
+      for (const kind of ["agency", "dmh", "qa"] as const) assert.equal(shown[kind], scoreOf(set, kind, all).basis, `${kind} at ${iso}`);
+      await r.cleanup();
+      return shown;
+    };
+    const morning = await at(MORNING);
+    assert.deepEqual(await at(DUE_DAY_EVENING), morning, "6 PM Central is not the next day");
+    const nextDay = await at(DAY_AFTER_DUE);
+    assert.ok(
+      parseBasis(nextDay.agency).total > parseBasis(morning.agency).total,
+      "the monthly items do count once the agency's due day is over",
+    );
+    await at(YEAR_END_EVENING);
   });
 
   it("filter-down: the houses add up to the combined figure, and drilling drives the Dashboard's filters", async () => {
