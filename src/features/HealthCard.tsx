@@ -2,7 +2,7 @@ import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
 import { AppointmentOverlapWarning } from "./appointments/AppointmentOverlapWarning";
 import type { AppointmentOverlaps } from "../data/appointmentSafeguards";
 import { useEffect, useState } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { AlertTriangle, Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   APPOINTMENT_TIMEZONES,
@@ -211,7 +211,7 @@ function FollowUpsBlock({ followUps }: { followUps: FollowUpList }) {
     <article className="obligation-card follow-up-card">
       <header>
         <span className={`kind-pill renewal ${overdue ? "overdue" : "current"}`}>
-          {overdue ? "Overdue" : "Follow-ups"}
+          {overdue ? <><AlertTriangle size={12} aria-hidden="true" /> Overdue</> : "Follow-ups"}
         </span>
         <h3>Follow-ups</h3>
       </header>

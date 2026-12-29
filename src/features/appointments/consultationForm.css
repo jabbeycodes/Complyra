@@ -29,6 +29,8 @@
 }
 .consult-field {
   display: grid;
+  /* minmax(0, …): a field shrinks to its card instead of being cut by it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
   border: 0;
@@ -74,11 +76,6 @@
   border-radius: var(--radius-chip);
   background: var(--color-sheet-soft);
   border: 1px solid var(--color-line);
-}
-/* minmax(0, …): the fields shrink to the card instead of being cut by it. */
-.consult-followup,
-.consult-signoff {
-  grid-template-columns: minmax(0, 1fr);
 }
 /* The checklist's phone rules indent and clip its own answer row; not here. */
 .consult-followup .answer-segment {
