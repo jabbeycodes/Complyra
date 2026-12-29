@@ -255,6 +255,26 @@ describe("WhosHereNow", () => {
     assert.ok(!html.includes("<img"), "no photo thumbnails");
   });
 
+  it("names the shift a clock-in is for, not the person's first shift of the day", () => {
+    const at = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+    const html = renderToStaticMarkup(
+      <WhosHereNow
+        session={makeSession()}
+        store={makeKioskStore()}
+        staffList={staffList}
+        sites={sites}
+        // Early for the second of two shifts: worked the first, back 20 minutes ago.
+        initialOpenPunches={[punch({ id: "op-2", punchedAt: at(-1 / 3), shiftId: null })]}
+        initialShifts={[
+          shift({ id: "first", title: "Morning shift", startsAt: at(-10), endsAt: at(-6) }),
+          shift({ id: "second", title: "Evening shift", startsAt: at(0.5), endsAt: at(8) }),
+        ]}
+      />,
+    );
+    assert.ok(html.includes("Evening shift"), html);
+    assert.ok(!html.includes("Morning shift"));
+  });
+
   it("renders a setup note when the kiosk store surface is missing", () => {
     const store = {} as unknown as HrStore;
     assert.equal(isKioskStoreAvailable(store), false);

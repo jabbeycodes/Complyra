@@ -2,8 +2,8 @@
  * Who's here now — per-site live view of open clock-ins for managers.
  *
  * Reads open punches from the kiosk store surface (`listOpenPunches`,
- * Worker 3) and auto-refreshes every 60 seconds. Today's published shifts
- * supply the shift label per punch. Multi-site managers
+ * Worker 3) and auto-refreshes every 60 seconds. The published shift each
+ * clock-in is for (last night's included) supplies its label. Multi-site managers
  * (hub.manage_staffing) get a site picker; everyone else sees their own
  * site. Renders a "being set up" note until the kiosk store surface lands.
  *
@@ -17,13 +17,14 @@ import { Empty } from "../../components";
 import { AppSelect } from "../../components/AppSelect";
 import { hasPermission } from "../../data/permissions";
 import { centralTodayIso } from "../../data/menuRecords";
-import type { HrPunch, HrShift } from "../../data/hr";
+import { findPublishedShiftForPunch, type HrPunch, type HrShift } from "../../data/hr";
 import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
 import {
   adaptKioskStore,
   isKioskStoreAvailable,
 } from "./kioskContracts";
+import { addIsoDays } from "../coverage/coverageWeek";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
 import { agencyDaysRange, formatAgencyTime } from "../../data/agencyTime";
 
@@ -77,10 +78,12 @@ export function WhosHereNow({
     const load = () => {
       setError("");
       const today = centralTodayIso();
+      // From yesterday: whoever came at 11 PM is still here at 2 AM.
+      const { from, to } = agencyDaysRange(addIsoDays(today, -1), today);
       const siteIds = siteId ? [siteId] : sites.map((s) => s.id);
       Promise.all([
         Promise.all(siteIds.map((id) => kiosk.listOpenPunches(id).catch(() => [] as HrPunch[]))),
-        store.listShifts(agencyDaysRange(today).from, agencyDaysRange(today).to).catch(() => [] as HrShift[]),
+        store.listShifts(from, to).catch(() => [] as HrShift[]),
       ])
         .then(([lists, dayShifts]) => {
           if (cancelled) return;
@@ -107,14 +110,12 @@ export function WhosHereNow({
   const nameFor = (punch: HrPunch): string =>
     staffList.find((s) => s.userId === punch.staffId)?.fullName ?? "Unknown staff";
 
-  /** The punch's own shift, or the staff member's first published shift today. */
+  /** The punch's own shift, or the staff member's published shift it is for. */
   const shiftLabelFor = (punch: HrPunch): string | null => {
     const direct = shifts.find((s) => s.id === punch.shiftId);
     if (direct) return direct.title;
-    const todays = shifts.find(
-      (s) => s.staffId === punch.staffId && s.status === "published",
-    );
-    return todays?.title ?? null;
+    const own = shifts.filter((s) => s.staffId === punch.staffId);
+    return findPublishedShiftForPunch(punch, own)?.title ?? null;
   };
 
   const siteNameFor = (punch: HrPunch): string | null => {

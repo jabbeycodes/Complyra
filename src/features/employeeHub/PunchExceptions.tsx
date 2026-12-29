@@ -177,6 +177,15 @@ export function PunchExceptions({
     setError("");
     // Seven agency days ending on the selected one, as real instants.
     const { from: fromIso, to: toIso } = agencyDaysRange(addDaysIso(date, -6), date);
+    // The last night's clock-out is on the morning after: read on for it, and
+    // keep only what closes a clock-in from these days.
+    const readTo = agencyDaysRange(addDaysIso(date, 1)).to;
+    const closing = (rows: HrPunch[]) => {
+      const inOrder = [...rows].sort((a, b) => Date.parse(a.punchedAt) - Date.parse(b.punchedAt));
+      const after = inOrder.findIndex((p) => Date.parse(p.punchedAt) > Date.parse(toIso));
+      if (after < 0) return inOrder;
+      return inOrder.slice(0, inOrder[after].kind === "out" ? after + 1 : after);
+    };
     const nowIso = new Date().toISOString();
 
     (async () => {
@@ -184,7 +193,7 @@ export function PunchExceptions({
         const [punchLists, dayShifts, punchRules] = await Promise.all([
           Promise.all(
             visibleStaff.map((s) =>
-              store.listPunches(s.userId, fromIso, toIso).catch(() => [] as HrPunch[]),
+              store.listPunches(s.userId, fromIso, readTo).then(closing).catch(() => [] as HrPunch[]),
             ),
           ),
           store.listShifts(fromIso, toIso).catch(() => [] as HrShift[]),

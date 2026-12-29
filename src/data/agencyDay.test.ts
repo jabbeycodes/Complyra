@@ -38,9 +38,9 @@ const nights = [
 test("Friday off releases Friday's overnight, not Thursday's", () => {
   const request = { staffId: "dsp", startsOn: "2026-12-04", endsOn: "2026-12-04", days: [{ date: "2026-12-04", hours: 8 }] };
   assert.deepEqual(shiftsForTimeOffRequest(nights, request).map((s) => s.id), ["fri"]);
-  // The window handed to listShifts (starts >= from, ends <= to) must hold it.
+  // The window handed to listShifts (from <= starts <= to) must hold it.
   const { from, to } = timeOffShiftWindow(request);
-  const loaded = nights.filter((s) => s.startsAt >= from && s.endsAt <= to).map((s) => s.id);
+  const loaded = nights.filter((s) => s.startsAt >= from && s.startsAt <= to).map((s) => s.id);
   assert.ok(loaded.includes("fri"), `window ${from} to ${to} loses the overnight`);
 });
 
