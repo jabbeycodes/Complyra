@@ -178,6 +178,84 @@ describe("family activation link (QA run 2 regression)", () => {
     view.unmount();
   });
 
+  /** Clicks "Copy link" in the same task that puts it on screen, before React runs the panel's effects. */
+  function clickCopyOnAppear() {
+    let clicks = 0;
+    const observer = new dom.window.MutationObserver(() => {
+      const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Copy link");
+      if (!button) return;
+      observer.disconnect();
+      clicks += 1;
+      button.click();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => clicks;
+  }
+
+  function recordClipboard() {
+    const copied: string[] = [];
+    Object.defineProperty(dom.window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => { copied.push(text); } },
+    });
+    return copied;
+  }
+
+  it("a Copy link tap the instant the link appears still ends on Copied", async () => {
+    const { api, setRows } = fakeApi();
+    setRows([grantRow()]);
+    const copied = recordClipboard();
+    const view = rtl.render(withData(api, React.createElement(FamilyAccessCard, { individualId: "person-1", personName: "Test Person" })));
+    const newLink = await view.findByRole("button", { name: /New link/ });
+    const clicks = clickCopyOnAppear();
+    rtl.fireEvent.click(newLink);
+    await rtl.waitFor(() => assert.equal(copied.length, 1));
+    await rtl.act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    assert.equal(clicks(), 1);
+    assert.deepEqual(copied, [familyAccess.familyActivationUrl(TOKEN_B)]);
+    assert.ok(view.queryByRole("button", { name: "Copied" }), "the link was copied, so the button must say so");
+    view.unmount();
+  });
+
+  it("Copied stays when the list finishes reloading after a new person is given access", async () => {
+    const { api, calls } = fakeApi();
+    const copied = recordClipboard();
+    const view = rtl.render(withData(api, React.createElement(FamilyAccessCard, { individualId: "person-1", personName: "Test Person" })));
+    await rtl.waitFor(() => assert.ok(calls.includes("list")));
+    let finishReload = () => {};
+    api.listFamilyAccess = () => new Promise((resolve) => { finishReload = () => resolve([grantRow()]); });
+    rtl.fireEvent.click(view.getByRole("button", { name: /Give family access/ }));
+    rtl.fireEvent.change(view.getByLabelText(/Their name/), { target: { value: "A Relative" } });
+    rtl.fireEvent.change(view.getByLabelText(/Username they will sign in with/), { target: { value: "a.relative" } });
+    rtl.fireEvent.click(view.getByRole("button", { name: "Give access" }));
+    rtl.fireEvent.click(await view.findByRole("button", { name: "Copy link" }));
+    await view.findByRole("button", { name: "Copied" });
+    await rtl.act(async () => { finishReload(); });
+    assert.ok(await view.findByText(/Username a\.relative · given by/), "the new person is now listed");
+    assert.ok(view.queryByRole("button", { name: "Copied" }), "the reload must not take Copied away");
+    assert.equal(copied.length, 1);
+    view.unmount();
+  });
+
+  it("a replacement link starts at Copy link, never the last link's Copied", async () => {
+    const { api, setRows } = fakeApi();
+    setRows([grantRow()]);
+    const copied = recordClipboard();
+    const tokens = [TOKEN_A, TOKEN_B];
+    api.renewFamilyAccessLink = async () => ({
+      relationshipId: "grant-1", token: tokens.shift()!, username: "a.relative", agencyCode: "TEST-MO",
+    });
+    const view = rtl.render(withData(api, React.createElement(FamilyAccessCard, { individualId: "person-1", personName: "Test Person" })));
+    rtl.fireEvent.click(await view.findByRole("button", { name: /New link/ }));
+    rtl.fireEvent.click(await view.findByRole("button", { name: "Copy link" }));
+    await view.findByRole("button", { name: "Copied" });
+    rtl.fireEvent.click(await view.findByRole("button", { name: /New link/ }));
+    await view.findByDisplayValue(familyAccess.familyActivationUrl(TOKEN_B));
+    assert.ok(view.queryByRole("button", { name: "Copy link" }), "the new link has not been copied yet");
+    assert.deepEqual(copied, [familyAccess.familyActivationUrl(TOKEN_A)]);
+    view.unmount();
+  });
+
   it("shows the username format hint at the field (dots, no hyphens)", async () => {
     const { api, calls } = fakeApi();
     const view = rtl.render(withData(api, React.createElement(FamilyAccessCard, { individualId: "person-1", personName: "Test Person" })));

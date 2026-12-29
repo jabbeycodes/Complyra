@@ -3149,6 +3149,16 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+/* Publish, swaps and postings live in the Employee Hub: the ways there. */
+.msh-sched-more {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.msh-sched-more .msh-chip-button {
+  min-height: 48px;
+  white-space: normal;
+}
 /* T724: where this week's shifts are, above the days. */
 .msh-week-houses {
   display: grid;

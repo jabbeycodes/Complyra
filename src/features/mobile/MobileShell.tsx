@@ -1333,6 +1333,7 @@ export default function MobileShell({
             staff={workspace.staff}
             siteId={schedSite?.id ?? null}
             onSiteChange={setSchedPickId}
+            onOpenHubTab={nav.openHubTab}
           />
         )}
 

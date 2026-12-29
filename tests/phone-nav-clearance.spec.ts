@@ -101,7 +101,10 @@ for (const size of SIZES) {
     test("Post shift sits on the navigation, open or slim", async ({ page }) => {
       await signIn(page);
       await open(page, "#/hub/open-shifts");
+      await page.getByRole("button", { name: "Post coverage" }).click();
       await expect(page.getByRole("heading", { name: "Post coverage" })).toBeVisible();
+      // The bar steps aside while a field has focus; leave it to measure both.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       const seen = await expectOnTheBar(page, ".hub-inline-form > .phone-form-actions");
       expect(seen.held.open, "held on the open bar").toBeGreaterThan(0);
       expect(seen.unseen, "caught on its way in").toBeGreaterThan(0);
@@ -157,6 +160,9 @@ for (const size of SIZES) {
     test("a row still coming in takes no taps, and the keyboard brings it into sight", async ({ page }) => {
       await signIn(page);
       await open(page, "#/hub/open-shifts");
+      await page.getByRole("button", { name: "Post coverage" }).click();
+      // The bar steps aside while a field has focus; leave it to measure both.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       const row = page.locator(".hub-inline-form > .phone-form-actions");
       await expect(row).toBeAttached();
       await row.evaluate((el) => el.addEventListener("click", () => el.setAttribute("data-tapped", ""), true));
