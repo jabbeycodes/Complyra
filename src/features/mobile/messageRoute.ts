@@ -14,7 +14,7 @@
  * history.state.mobileView (NAV-AUDIT 2026-12-01); these helpers decide
  * which ADDRESS that entry carries.
  */
-import { parseRouteHash, PHONE_VIEW_SLUGS, routeHash } from "../../navigation/routes";
+import { parseRouteHash, PHONE_PERSON_SLUGS, PHONE_VIEW_SLUGS, routeHash } from "../../navigation/routes";
 import { shellOwnsRoute } from "./desktopSwitch";
 
 /** The address of the phone inbox: the list, or one conversation. */
@@ -27,7 +27,8 @@ export function messagesHash(threadId: string | null | undefined): string {
  * to keep the current one.
  *
  *   - The Messages screen carries the inbox address (#/messages[/<id>]).
- *   - T658: a screen with its own address (PHONE_VIEW_SLUGS) carries it.
+ *   - T658: a screen with its own address (PHONE_VIEW_SLUGS) carries it, and
+ *     one about a person (PHONE_PERSON_SLUGS) carries the person too.
  *   - Leaving Messages or such a screen for one without an address gives the address back to the
  *     shell (the landing page), so a reload on Home is Home, not the inbox.
  *   - Every other move keeps the address: the shell may be standing over a
@@ -36,11 +37,15 @@ export function messagesHash(threadId: string | null | undefined): string {
 export function shellEntryHash(input: {
   view: string;
   threadId: string | null;
+  personId?: string | null;
   currentHash: string;
   homeHash: string;
 }): string | undefined {
-  const { view, threadId, currentHash, homeHash } = input;
+  const { view, threadId, personId, currentHash, homeHash } = input;
   if (view === "messages") return messagesHash(threadId);
+  if (PHONE_PERSON_SLUGS[view] && personId) {
+    return routeHash({ page: "Overview", shellView: view, individualId: personId });
+  }
   if (PHONE_VIEW_SLUGS[view]) return routeHash({ page: "Overview", shellView: view });
   const current = parseRouteHash(currentHash);
   if (current?.shellView || shellOwnsRoute(current?.page)) return homeHash;

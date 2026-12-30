@@ -78,7 +78,8 @@ import EventReportPage from "./features/ger/EventReportPage";
 import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
 import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
-import { startAtTop } from "./navigation/scrollPlace";
+import { landOnSection, movedByHistory, openAtSection, startAtTop } from "./navigation/scrollPlace";
+import { leftBehind, markLeftBehind } from "./navigation/leftBehind";
 import { DrawerMenuButton, NavDrawer, setDrawerOpen, WhileDrawerClosed } from "./navigation/NavDrawer";
 import ShellReturnButton from "./features/mobile/ShellReturnButton";
 import { plainText } from "./data/plainText";
@@ -180,7 +181,7 @@ const RoleDashboardPage = lazyPage(() => import("./features/dashboards/RoleDashb
 const ScoresGuidePage = lazyPage(() => import("./features/scoresGuide/ScoresGuidePage"));
 // LIFEPATH-P4-IMPORT (certificates)
 import { Award, ShieldAlert } from "lucide-react";
-import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, type AccessNotice } from "./features/access/accessNotice";
+import { chartAccessNotice, sheetAccessNotice, siteAccessNotice, staffAccessNotice, type AccessNotice } from "./features/access/accessNotice";
 import { ActivityLog } from "./features/ActivityLog";
 import ActivityTabs from "./features/ActivityTabs";
 import CertificateManager from "./features/certificates/CertificateManager";
@@ -232,6 +233,7 @@ import StaffAccountControl from "./features/StaffAccountControl";
 import StaffStatusBadge from "./features/StaffStatusBadge";
 import {
   canDeactivateStaff,
+  everyStaff,
   noDeactivatedText,
   staffAccountStatus,
   staffForFilter,
@@ -246,6 +248,7 @@ import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsInScope } from "./data/siteCapacity";
 import { individualsAtSite, isAgencyWideViewer, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
+import StaffAssignmentsDialog from "./features/roles/StaffAssignmentsDialog";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { openRequirementCounts } from "./data/openRequirements";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
@@ -311,7 +314,7 @@ function WorkspaceStallCard({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 export default function App() {
-  const { session, api, restored, signOut } = useData();
+  const { session, loading, api, restored, signOut } = useData();
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const sync = () => setHash(window.location.hash);
@@ -330,9 +333,25 @@ export default function App() {
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
         setHash("");
       }
-    }
+      markLeftBehind(true);
+    } else if (current) markLeftBehind(false);
     signedInUserId.current = current;
   }, [session?.userId]);
+  // T822: Back on the sign-in page returned to an address the last person had
+  // open, and the next one to sign in landed there. Those entries lose their
+  // address; a link followed on the sign-in page keeps its own.
+  const signedOut = !loading && !session;
+  useEffect(() => {
+    if (!signedOut) return;
+    const forget = () => {
+      const address = window.location.hash;
+      if (!leftBehind() || !movedByHistory() || !address || isStandaloneHash(address)) return;
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      setHash("");
+    };
+    window.addEventListener("popstate", forget);
+    return () => window.removeEventListener("popstate", forget);
+  }, [signedOut]);
   // T495: every set-password address opens the set-password page — a
   // cut-short or malformed token gets a plain explanation there, never the
   // bare Sign in page.
@@ -433,9 +452,7 @@ function WorkspaceApp() {
   // template editor lives). Set only by the Settings discovery links,
   // alongside hubFocusTab, and consumed/cleared with it on hub mount.
   const [hubFocusSubview, setHubFocusSubview] = useState<string | null>(null);
-  // T571: the Staff page's "View assignments" opens a person's binder
-  // when they own no Individual requirements (a new hire's assignments
-  // are their binder and training, not register rows).
+  // T571: a person's assignments (Staff page) lead to their binder.
   const [hubFocusStaff, setHubFocusStaff] = useState<string | null>(null);
   const openMyCompliance = () => {
     setHubFocusTab("compliance");
@@ -453,6 +470,10 @@ function WorkspaceApp() {
   // Page audit 2026-12-01: role and password controls open per person
   // from the Staff table's Access column instead of sitting in every row.
   const [accessStaffId, setAccessStaffId] = useState<string | null>(null);
+  // T803: whose assignments the address names (#/staff/<id>/assignments).
+  const [assignmentsStaffId, setAssignmentsStaffId] = useState<string | null>(
+    () => parseRouteHash(window.location.hash)?.staffId ?? null,
+  );
   const [staffStatusFilter, setStaffStatusFilter] = useState<StaffStatusFilter>("current");
   const [certStaff, setCertStaff] = useState<{ id: string; name: string } | null>(
     null,
@@ -543,14 +564,22 @@ function WorkspaceApp() {
   const phoneLayout = inMobileContext && !session?.platformAdmin;
   const phoneLayoutRef = useRef(phoneLayout);
   phoneLayoutRef.current = phoneLayout;
-  const settlePhoneAddress = useRef<(shellView: string) => void>(() => {});
-  settlePhoneAddress.current = (shellView) => {
-    if (!session) return;
-    const route = desktopRouteForPhoneView(shellView, {
-      canPage: (next) => pageVisible(session, next),
-      landingPage: defaultLandingPage(session),
-    });
-    setPage(route.page);
+  const settlePhoneAddress = useRef<(address: Route) => void>(() => {});
+  settlePhoneAddress.current = ({ shellView, individualId }) => {
+    if (!session || !shellView) return;
+    const route = desktopRouteForPhoneView(
+      shellView,
+      {
+        canPage: (next) => pageVisible(session, next),
+        landingPage: defaultLandingPage(session),
+      },
+      individualId,
+    );
+    if (route.page === "Individual chart") {
+      // T795: resolved like any chart link, once the workspace has the person.
+      setPage("Individuals");
+      setPendingRoute(route);
+    } else setPage(route.page);
     if (route.hubTab) setHubFocusTab(route.hubTab);
     window.history.replaceState(null, "", routeHash(route));
   };
@@ -730,14 +759,14 @@ function WorkspaceApp() {
   }, [session, page, api, operating.certificationReminderDays]);
   useEffect(() => {
     if (!session) return;
-    const shellView = parseRouteHash(window.location.hash)?.shellView;
-    if (shellView) {
+    const address = parseRouteHash(window.location.hash);
+    if (address?.shellView) {
       // T658: the address names a phone screen. The phone shell reads it
       // itself, so only the page behind the shell settles here; a computer
       // opens the matching desktop page instead.
       if (phoneLayout) {
         if (!pageVisible(session, page)) setPage(defaultLandingPage(session));
-      } else settlePhoneAddress.current(shellView);
+      } else settlePhoneAddress.current(address);
       return;
     }
     if (!pageVisible(session, page)) {
@@ -872,8 +901,8 @@ function WorkspaceApp() {
       if (state?.[PAGE_OVER_SHELL]) setForceDesktop(true);
       if (!state?.mobileView || !forceDesktop) return;
       const restored = restoredShellView(state) as ShellView | null;
-      // A screen that needs a person picked in memory cannot come back.
-      if (!restored) window.history.replaceState({ mobileView: "home" }, "");
+      // A screen with neither its own address nor a restorable state cannot come back.
+      if (!restored && !parseRouteHash(window.location.hash)?.shellView) window.history.replaceState({ mobileView: "home" }, "");
       shellRestorePending.current = restored !== null && restored !== "home";
       setShellStart({ view: restored ?? "home" });
       setForceDesktop(false);
@@ -921,7 +950,7 @@ function WorkspaceApp() {
       setPacket(null);
       setPendingSheetId(route.packetId ?? null);
       if (route.shellView && !phoneLayoutRef.current) {
-        settlePhoneAddress.current(route.shellView);
+        settlePhoneAddress.current(route);
         return;
       }
       setPage(route.page);
@@ -930,12 +959,13 @@ function WorkspaceApp() {
       if (route.page === "Extraction review") setExtractionUploadId(route.uploadId ?? null);
       if (route.page === "Controlled counts") setCountSiteId(route.siteId ?? null);
       if (route.page === "Event report") setEventReportId(route.reportId ?? null);
+      setAssignmentsStaffId(route.staffId ?? null);
       // Old label bookmarks and notification paths settle on the page's slug.
       const canonical = routeHash(route);
       if (!route.anchor && window.location.hash !== canonical) {
         window.history.replaceState(null, "", canonical);
       }
-      if (route.anchor) scrollWhenPresent(`#${route.anchor}`);
+      if (route.anchor) openAtSection(route.anchor);
     };
     applyHash();
     window.addEventListener("hashchange", applyHash);
@@ -994,6 +1024,15 @@ function WorkspaceApp() {
     setAccessNotice(sheetAccessNotice());
     window.history.replaceState(null, "", routeHash({ page: "Acknowledgments" }));
   }, [pendingSheetId, session, workspace]);
+  // T803: only someone in this viewer's own staff list opens.
+  useEffect(() => {
+    if (!assignmentsStaffId || !session || !workspace || page !== "Staff") return;
+    const listed = everyStaff(workspace);
+    if (staffVisibleTo(session, listed, workspace.assignmentSiteIds).some((row) => row.id === assignmentsStaffId)) return;
+    setAssignmentsStaffId(null);
+    setAccessNotice(staffAccessNotice());
+    window.history.replaceState(window.history.state, "", routeHash({ page: "Staff" }));
+  }, [assignmentsStaffId, session, workspace, page]);
   // KIOSK-TIME-CLOCK: keep the standalone kiosk screen in sync with the hash.
   useEffect(() => {
     const syncKioskHash = () => setKioskHash(window.location.hash);
@@ -1153,6 +1192,7 @@ function WorkspaceApp() {
     workspace.assignmentSiteIds,
   );
   const staffInStatus = staffForFilter(staffStatusFilter, staff, deactivatedStaff);
+  const assignmentsStaff = [...staff, ...deactivatedStaff].find((row) => row.id === assignmentsStaffId);
   const visibleStaff = staffInStatus.filter(
     (s) =>
       s.name.toLowerCase().includes(query.toLowerCase()) &&
@@ -1337,18 +1377,6 @@ function WorkspaceApp() {
       setAuditTo(dues[dues.length - 1]);
     }
   }
-  function scrollWhenPresent(hash: string) {
-    const started = Date.now();
-    const tick = () => {
-      const node = document.querySelector(hash);
-      if (node) {
-        node.scrollIntoView({ behavior: "smooth", block: "start" });
-        return;
-      }
-      if (Date.now() - started < 4000) window.setTimeout(tick, 200);
-    };
-    window.setTimeout(tick, 50);
-  }
   function navigate(next: string, nextStatus = "All statuses") {
     if (!pageVisible(session!, next)) return;
     if (next !== "Individual chart") setPerson(null);
@@ -1362,6 +1390,7 @@ function WorkspaceApp() {
     // Opening the page lands on the list, not on the review last opened.
     if (next === "Extraction review") setExtractionUploadId(null);
     if (next === "Controlled counts") setCountSiteId(null);
+    setAssignmentsStaffId(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -1479,6 +1508,18 @@ function WorkspaceApp() {
     setPacket(null);
     if (parseRouteHash(window.location.hash)?.packetId) {
       window.history.replaceState(null, "", routeHash({ page: "Acknowledgments" }));
+    }
+  }
+
+  // T803: one staff member's assignments, addressed like a sheet above.
+  function openAssignments(staffId: string) {
+    setAssignmentsStaffId(staffId);
+    pushRoute(routeHash({ page: "Staff", staffId }));
+  }
+  function closeAssignments() {
+    setAssignmentsStaffId(null);
+    if (parseRouteHash(window.location.hash)?.staffId) {
+      window.history.replaceState(window.history.state, "", routeHash({ page: "Staff" }));
     }
   }
 
@@ -2735,21 +2776,7 @@ function WorkspaceApp() {
                                     className="icon-button"
                                     aria-label={`View assignments for ${s.name}`}
                                     title="View assignments"
-                                    onClick={() => {
-                                      // T571: someone who owns no Individual
-                                      // requirements would land on an empty
-                                      // register; their assignments are their
-                                      // New Hire Binder and training.
-                                      const ownsRequirements = visibleRequirements.some((r) => r.owner === s.name);
-                                      if (!ownsRequirements && pageVisible(session, "Employee Hub")) {
-                                        setHubFocusTab("binder");
-                                        setHubFocusStaff(s.id);
-                                        navigate("Employee Hub");
-                                        return;
-                                      }
-                                      navigate("Requirements");
-                                      setQuery(s.name);
-                                    }}
+                                    onClick={() => openAssignments(s.id)}
                                   >
                                     <ArrowUpRight size={17} />
                                   </button>
@@ -2762,6 +2789,32 @@ function WorkspaceApp() {
                     </>
                     )}
                   </section>
+                  {assignmentsStaff && (
+                    <StaffAssignmentsDialog
+                      member={assignmentsStaff}
+                      canManage={canManageAssignments}
+                      requirementCount={visibleRequirements.filter((r) => r.owner === assignmentsStaff.name).length}
+                      onOpenRequirements={
+                        pageVisible(session, "Requirements")
+                          ? () => {
+                              navigate("Requirements");
+                              setQuery(assignmentsStaff.name);
+                            }
+                          : undefined
+                      }
+                      onOpenBinder={
+                        pageVisible(session, "Employee Hub")
+                          ? () => {
+                              setHubFocusTab("binder");
+                              setHubFocusStaff(assignmentsStaff.id);
+                              navigate("Employee Hub");
+                            }
+                          : undefined
+                      }
+                      onChanged={notify}
+                      onClose={closeAssignments}
+                    />
+                  )}
                   {/* LIFEPATH-P4 (certificates): staff-profile certificates section */}
                   {(() => {
                     const member = accessStaffId
@@ -4301,7 +4354,7 @@ function WorkspaceApp() {
               if (person) {
                 openPersonChart(person.name, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
-                if (hash) scrollWhenPresent(hash);
+                if (hash) landOnSection(hash.slice(1));
                 return;
               }
               if (target.page === "Controlled counts" && target.siteId) {

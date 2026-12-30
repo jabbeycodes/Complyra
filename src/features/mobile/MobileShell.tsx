@@ -78,6 +78,9 @@ import { taskHouseSuffix } from "./taskText";
 import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
 import { homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
 import { canSeeMeds } from "../../data/chart";
+import { canViewCare } from "../../data/careScreening";
+import { canSeeConsents } from "../../data/consents";
+import { canViewPersonalSpending } from "../../data/permissions";
 import { useTodayTracking } from "./useTodayTracking";
 import { personMedStatus } from "./people";
 import MobileToday from "./MobileToday";
@@ -331,11 +334,24 @@ export default function MobileShell({
   // T658: the screen the address names (#/health, #/time-clock, …), when
   // this person's own tiles offer it. Read from the address itself, so a
   // link, a reload, a new tab and Back all open the same screen.
-  const viewer = { tiles: tiles.map((tile) => tile.id), canSeeMeds: canSeeMeds(session.roleKey) };
+  const viewer = {
+    tiles: tiles.map((tile) => tile.id),
+    canSeeMeds: canSeeMeds(session.roleKey),
+    // T795: the rules Health uses for the same rows.
+    personScreens: [
+      ...(canViewPersonalSpending(session.roleKey) ? ["spending"] : []),
+      ...(canViewCare(session.roleKey) ? ["careplans"] : []),
+      ...(canSeeConsents(session.roleKey) ? ["consents"] : []),
+      "lifeevents",
+    ],
+  };
   const readRoutedView = (): ShellView | null => {
     const named = parseRouteHash(window.location.hash)?.shellView;
     return named && phoneViewAllowed(named, viewer) ? (named as ShellView) : null;
   };
+  // T795: the person a screen about one person is on. Whether the viewer may
+  // see them is decided where the screen is drawn (recordPerson).
+  const readRoutedPerson = () => parseRouteHash(window.location.hash)?.individualId ?? null;
   const readRoutedViewRef = useRef(readRoutedView);
   readRoutedViewRef.current = readRoutedView;
   // The screen the address names right now, its own ones included, when this
@@ -368,12 +384,15 @@ export default function MobileShell({
             : (startView ?? "home"))),
   );
   const [ispPersonId, setIspPersonId] = useState<string | null>(null);
-  const [spendingPersonId, setSpendingPersonId] = useState<string | null>(
-    null,
-  );
-  // The person whose chart sections (Care Plans / Consents / Life
-  // Events) are open — set from the Health person view's rows.
-  const [chartPersonId, setChartPersonId] = useState<string | null>(null);
+  // The person whose Personal spending, Care plans, Consents or Life events
+  // are open: set from their row, or read from the address (T795).
+  const [recordPersonId, setRecordPersonId] = useState<string | null>(readRoutedPerson);
+  const recordPersonRef = useRef(recordPersonId);
+  recordPersonRef.current = recordPersonId;
+  const openRecordFor = (next: "spending" | "careplans" | "consents" | "lifeevents", personId: string) => {
+    setRecordPersonId(personId);
+    setView(next);
+  };
   // Where the next hub entry should land: the home compliance band
   // deep-links to My Compliance; the hub tile starts at the hub home.
   const [hubStartSection, setHubStartSection] = useState<HubSection>("home");
@@ -423,6 +442,15 @@ export default function MobileShell({
           )
         : [],
     [workspace.individuals, workspace.assignedIndividualIds, sites, scopedSite],
+  );
+  // T795: an address may name anyone, so the person must be one this viewer's
+  // own lists hold (the rule a chart link follows).
+  const recordPerson = useMemo(
+    () =>
+      individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds).find(
+        (person) => person.id === recordPersonId,
+      ),
+    [workspace.individuals, workspace.assignedIndividualIds, sites, recordPersonId],
   );
   // T538: discharged people whose last home is this one (archive readers only;
   // the workspace carries none for anyone else).
@@ -475,6 +503,7 @@ export default function MobileShell({
     const address = shellEntryHash({
       view,
       threadId: messageThreadRef.current,
+      personId: recordPersonRef.current,
       currentHash: window.location.hash,
       homeHash: homeHashRef.current ?? window.location.hash,
     });
@@ -496,6 +525,7 @@ export default function MobileShell({
       const next = (event.state as { mobileView?: ShellView } | null)?.mobileView;
       if (!next) return;
       setMenuOpen(false);
+      setRecordPersonId(readRoutedPerson());
       // Back between two inbox entries (a thread and its list) keeps the
       // screen; only the address (App's thread id) changes. Flagging it
       // anyway would swallow the NEXT real screen change's history entry.
@@ -517,6 +547,7 @@ export default function MobileShell({
       if (!named && hash !== homeHashRef.current) return;
       const next = readRoutedViewRef.current() ?? "home";
       setMenuOpen(false);
+      setRecordPersonId(readRoutedPerson());
       if (next === viewRef.current) {
         const address = next === "home" ? homeHashRef.current : hash;
         window.history.replaceState({ mobileView: next }, "", address);
@@ -1212,30 +1243,16 @@ export default function MobileShell({
                 ? () => nav.openPage("Controlled counts")
                 : undefined
             }
-            onOpenSpending={(person) => {
-              setSpendingPersonId(person.id);
-              setView("spending");
-            }}
-            onOpenCarePlans={(person) => {
-              setChartPersonId(person.id);
-              setView("careplans");
-            }}
-            onOpenConsents={(person) => {
-              setChartPersonId(person.id);
-              setView("consents");
-            }}
-            onOpenLifeEvents={(person) => {
-              setChartPersonId(person.id);
-              setView("lifeevents");
-            }}
+            onOpenSpending={(person) => openRecordFor("spending", person.id)}
+            onOpenCarePlans={(person) => openRecordFor("careplans", person.id)}
+            onOpenConsents={(person) => openRecordFor("consents", person.id)}
+            onOpenLifeEvents={(person) => openRecordFor("lifeevents", person.id)}
           />
         )}
 
         {(view === "careplans" || view === "consents" || view === "lifeevents") &&
           (() => {
-            const person = workspace.individuals.find(
-              (row) => row.id === chartPersonId,
-            );
+            const person = recordPerson;
             if (!person) {
               return (
                 <p className="msh-empty">
@@ -1293,10 +1310,7 @@ export default function MobileShell({
             onOpenChart={nav.openPersonChart}
             onOpenMedications={() => setView("mar")}
             onOpenHouseCard={() => setView("housecard")}
-            onOpenSpending={(person) => {
-              setSpendingPersonId(person.id);
-              setView("spending");
-            }}
+            onOpenSpending={(person) => openRecordFor("spending", person.id)}
           />
         )}
 
@@ -1385,9 +1399,7 @@ export default function MobileShell({
 
         {view === "spending" &&
           (() => {
-            const person = workspace.individuals.find(
-              (row) => row.id === spendingPersonId,
-            );
+            const person = recordPerson;
             if (!person) {
               return (
                 <p className="msh-empty">

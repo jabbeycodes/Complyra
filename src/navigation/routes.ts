@@ -86,16 +86,31 @@ export const PHONE_VIEW_SLUGS: Record<string, string> = {
   eventreports: "event-reports",
   isp: "isp-data",
   housecard: "house-card",
+  // T795: the desktop pages are #/reports and #/qa.
+  reports: "report-library",
+  qa: "qa-review",
+};
+
+/** T795: the phone screens about one person: `#/people/<id>/spending`. */
+export const PHONE_PERSON_SLUGS: Record<string, string> = {
+  spending: "spending",
+  careplans: "care-plans",
+  consents: "consents",
+  lifeevents: "life-events",
 };
 
 const PHONE_VIEW_BY_SLUG: Record<string, string> = Object.fromEntries(
   Object.entries(PHONE_VIEW_SLUGS).map(([view, slug]) => [slug, view]),
 );
+const PHONE_PERSON_VIEW_BY_SLUG: Record<string, string> = Object.fromEntries(
+  Object.entries(PHONE_PERSON_SLUGS).map(([view, slug]) => [slug, view]),
+);
 
 export type Route = {
   page: string;
-  /** T658: the phone shell screen the address names (PHONE_VIEW_SLUGS). */
+  /** T658: the phone shell screen the address names (PHONE_VIEW_SLUGS, PHONE_PERSON_SLUGS). */
   shellView?: string;
+  /** The person on "Individual chart", or on a phone screen about one person. */
   individualId?: string;
   /** The house on "Site detail", or the home whose count "Controlled counts" opens. */
   siteId?: string;
@@ -119,6 +134,8 @@ export type Route = {
   packetId?: string;
   /** T663: the event report on the "Event report" page (`#/event-reports/<id>`). */
   reportId?: string;
+  /** T803: whose assignments are open on the Staff page (`#/staff/<id>/assignments`). */
+  staffId?: string;
 };
 
 /** The Employee Hub's address segment shape for a tab id. */
@@ -149,6 +166,12 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Event report" && route.reportId) {
     return `#/event-reports/${encodeURIComponent(route.reportId)}`;
+  }
+  if (route.page === "Staff" && route.staffId) {
+    return `#/${PAGE_SLUGS.Staff}/${encodeURIComponent(route.staffId)}/assignments`;
+  }
+  if (route.shellView && route.individualId && PHONE_PERSON_SLUGS[route.shellView]) {
+    return `#/people/${encodeURIComponent(route.individualId)}/${PHONE_PERSON_SLUGS[route.shellView]}`;
   }
   if (route.shellView && PHONE_VIEW_SLUGS[route.shellView]) {
     return `#/${PHONE_VIEW_SLUGS[route.shellView]}`;
@@ -236,6 +259,17 @@ export function parseRouteHash(hash: string): Route | null {
     if (count) {
       const id = decode(count[1]);
       return id ? { page: "Controlled counts", siteId: id } : null;
+    }
+    const assignments = /^\/staff\/([^/]+)\/assignments$/.exec(path);
+    if (assignments) {
+      const id = decode(assignments[1]);
+      return id ? { page: "Staff", staffId: id } : null;
+    }
+    const about = /^\/people\/([^/]+)\/([^/]+)$/.exec(path);
+    if (about) {
+      const id = decode(about[1]);
+      const view = PHONE_PERSON_VIEW_BY_SLUG[about[2]];
+      return id && view ? { page: "Overview", shellView: view, individualId: id } : null;
     }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };

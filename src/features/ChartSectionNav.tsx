@@ -14,7 +14,7 @@
  *
  * T778: the name on that button is always the card lying under the bar,
  * including cards with no row of their own, however the page was scrolled.
- * A phone jump goes straight there, like opening a screen, and leaves a
+ * A jump goes straight there, like opening a screen; on a phone it leaves a
  * Back button that returns to the exact place the reader came from. (CSS
  * scroll-target-group would do the tracking natively, but Safari has not
  * shipped it.)
@@ -23,6 +23,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import SectionPicker, { usePhoneLayout } from "../components/SectionPicker";
+import { landOnSection } from "../navigation/scrollPlace";
 import {
   activeSectionKey,
   CHART_SECTIONS,
@@ -41,8 +42,6 @@ import {
 const REACH = 64;
 /** A phone jump's gap under the bar, less than the 16px between cards. */
 const JUMP_GAP = "8px";
-/** No scroll event for this long: a jump has landed. */
-const LANDED_MS = 150;
 
 function prefersReducedMotion() {
   return typeof window !== "undefined" &&
@@ -66,14 +65,11 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
   // a top, so the picked one stays marked until the page moves on from where
   // the jump landed, whatever moved it (T778: only wheel, touch and keys
   // used to count, so a scrollbar or a screen reader left the name stale).
+  // T817: null while the page is still being kept on it (landOnSection): cards
+  // loading above move the page then, and that is not the reader leaving.
   const picked = useRef<{ key: string; landedAt: number | null } | null>(null);
-  const landing = useRef(0);
-  const awaitLanding = () => {
-    window.clearTimeout(landing.current);
-    landing.current = window.setTimeout(() => {
-      if (picked.current) picked.current.landedAt = window.scrollY;
-    }, LANDED_MS);
-  };
+  const letGo = useRef<(() => void) | null>(null);
+  useEffect(() => () => letGo.current?.(), []);
   // T578: on a phone the bar is one sideways row. Chips past the edge used
   // to show cut mid-word ("Medicat") with nothing saying more were there.
   // Labelled step buttons now appear on whichever side has more sections.
@@ -179,7 +175,6 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
       setActive(picked.current?.key ?? activeSectionKey(spots, line));
     };
     const onScroll = () => {
-      if (picked.current?.landedAt === null) awaitLanding();
       if (!frame.current) frame.current = requestAnimationFrame(update);
     };
     // The reader scrolling on their own ends the pick.
@@ -200,7 +195,6 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     sizes?.observe(root);
     return () => {
       sizes?.disconnect();
-      window.clearTimeout(landing.current);
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("wheel", release);
@@ -275,15 +269,20 @@ export default function ChartSectionNav({ rootRef }: { rootRef: RefObject<HTMLEl
     // The observer reports the new height only after this scroll: at 320px the
     // first jump cleared the old, taller bar and stopped 50px short.
     if (root) writeBarHeight(root);
-    // The chart is some 50,000px tall on a phone; gliding across it only blurs.
-    const instant = compact || prefersReducedMotion();
     // The bar already has its height for this name, so no room to grow is kept.
     if (compact) root?.style.setProperty("--chart-nav-gap", JUMP_GAP);
-    target.el.scrollIntoView({ behavior: instant ? "instant" : "smooth", block: "start" });
-    root?.style.removeProperty("--chart-nav-gap");
+    // Straight there: the chart is tens of thousands of pixels tall, a glide
+    // only blurs, and one under way misses when a card above fills in (T817).
+    const pick: { key: string; landedAt: number | null } = { key, landedAt: null };
+    picked.current = pick;
+    letGo.current = landOnSection(
+      () => root && chartCards(root, present).find((card) => card.key === key)?.el,
+      (top) => {
+        pick.landedAt = top;
+        root?.style.removeProperty("--chart-nav-gap");
+      },
+    );
     focusHeading(target.el);
-    picked.current = { key, landedAt: instant ? window.scrollY : null };
-    if (!instant) awaitLanding();
   }
 
   function goBack() {

@@ -562,6 +562,7 @@ export function PersonalSpendingSection({
 
   return (
     <section
+      id="chart-spending"
       className="chart-widget personal-spending"
       aria-labelledby="personal-spending-heading"
     >

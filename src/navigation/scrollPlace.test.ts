@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keyEntries, movedByPerson, readPlaces, rememberPlace, stateEntryKey, watchOpenedByLink } from "./scrollPlace";
+import {
+  installScrollPlace,
+  keyEntries,
+  landOnSection,
+  movedByPerson,
+  openAtSection,
+  readPlaces,
+  rememberPlace,
+  returningToPlace,
+  stateEntryKey,
+  watchOpenedByLink,
+} from "./scrollPlace";
 
 test("T727: a place is kept per entry, newest last, and the oldest drop off", () => {
   const places = new Map<string, number>();
@@ -87,4 +98,63 @@ test("T727: without the Navigation API, a link's entry is new once and a return 
   assert.equal(openedByLink(), false, "Back");
   state = linked;
   assert.equal(openedByLink(), false, "Forward to the link's screen");
+});
+
+/** A page Back has just returned to, still kept at its place. MAR is at 4000. */
+function returnedPage(t: { after: (fn: () => void) => void }) {
+  const page = Object.assign(new EventTarget(), {
+    scrollY: 0,
+    innerHeight: 900,
+    history: { scrollRestoration: "auto" },
+    navigation: Object.assign(new EventTarget(), { currentEntry: { key: "chart" } }),
+    scrollTo: ({ top }: { top: number }) => void (page.scrollY = top),
+  });
+  const mar = { scrollIntoView: () => void (page.scrollY = 4000) };
+  const fakes: Record<string, unknown> = {
+    window: page,
+    document: Object.assign(new EventTarget(), {
+      documentElement: { style: {}, scrollHeight: 20000 },
+      body: {},
+      getElementById: (id: string) => (id === "chart-mar" ? mar : null),
+    }),
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  };
+  for (const [name, value] of Object.entries(fakes)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, name, before);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  // Runs before the globals go back: the hold is the module's own.
+  const letGo = () => page.dispatchEvent(new Event("click"));
+  installScrollPlace();
+  page.dispatchEvent(new Event("popstate"));
+  assert.equal(returningToPlace(), true);
+  return { page, letGo };
+}
+
+test("T817: a jump the reader asked for wins over the place Back returned to", (t) => {
+  const { page, letGo } = returnedPage(t);
+  const released: number[] = [];
+  landOnSection("chart-mar", (top) => released.push(top));
+  assert.equal(page.scrollY, 4000, "the page is on the section");
+  assert.equal(returningToPlace(), false, "and no longer kept at the old place");
+  letGo();
+  assert.deepEqual(released, [4000], "the caller hears where it landed, once");
+});
+
+test("T817: a section in the address does not move a page Back returned to", (t) => {
+  const { page, letGo } = returnedPage(t);
+  openAtSection("chart-mar");
+  assert.equal(page.scrollY, 0);
+  assert.equal(returningToPlace(), true);
+  letGo();
+  openAtSection("chart-mar");
+  assert.equal(page.scrollY, 4000, "opened, not returned to: the section wins");
+  letGo();
 });

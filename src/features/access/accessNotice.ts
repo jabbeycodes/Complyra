@@ -52,6 +52,15 @@ export function sheetAccessNotice(): AccessNotice {
   };
 }
 
+/** Why a staff member's assignments did not open. */
+export function staffAccessNotice(): AccessNotice {
+  return {
+    page: "Staff",
+    title: "That staff member is not in your access",
+    message: "They are not in the staff you can see. The staff you can open are listed here.",
+  };
+}
+
 /** Why a site address did not open, for this seat. */
 export function siteAccessNotice(roleKey: string, page: string): AccessNotice {
   return {

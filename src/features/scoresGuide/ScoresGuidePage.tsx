@@ -28,7 +28,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { PageHeading } from "../../components";
-import { scrollToSectionId, sectionClickHandler } from "../sectionLinks";
+import { openAtSection } from "../../navigation/scrollPlace";
+import { sectionClickHandler } from "../sectionLinks";
 import {
   PART_HEADINGS,
   SCORES_GUIDE_DESCRIPTION,
@@ -155,7 +156,7 @@ export function ScoresGuideView({
 }) {
   const sections = scoresGuideSections(facts);
   useEffect(() => {
-    if (initialAnchor) scrollToSectionId(initialAnchor);
+    if (initialAnchor) openAtSection(initialAnchor);
   }, [initialAnchor]);
   const contents = sections.flatMap((s) => [s, ...(s.children ?? [])]);
   return (

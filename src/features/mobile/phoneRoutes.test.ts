@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initialPageForHash, PAGE_SLUGS, parseRouteHash, PHONE_VIEW_SLUGS, routeHash } from "../../navigation/routes";
+import { initialPageForHash, PAGE_SLUGS, parseRouteHash, PHONE_PERSON_SLUGS, PHONE_VIEW_SLUGS, routeHash } from "../../navigation/routes";
 import { shellEntryHash } from "./messageRoute";
 import { opensPageFromPhone, restoredShellView } from "./desktopSwitch";
 import { desktopRouteForPhoneView, homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
@@ -41,7 +41,7 @@ test("T658: opening a screen writes its address; Home gives the address back", (
   assert.equal(at("mar", "#/health"), "#/medications");
   assert.equal(at("tasks", "#/messages/t-1"), "#/tasks");
   assert.equal(at("home", "#/health"), "#/overview");
-  assert.equal(at("reports", "#/health"), "#/overview", "a screen with no address of its own");
+  assert.equal(at("yourshift", "#/health"), "#/overview", "a screen with no address of its own");
   assert.equal(at("home", "#/requirements"), undefined, "standing over a desktop page: untouched");
 });
 
@@ -76,15 +76,63 @@ test("each house-scoped screen asks for its home in its own words; the others ne
     assert.equal(homeAskFor(view), null, view);
   }
   // Every screen with an address is one or the other on purpose.
-  const free = new Set(["tasks", "notifications", "timeclock", "hub"]);
+  const free = new Set(["tasks", "notifications", "timeclock", "hub", "reports"]);
   for (const view of Object.keys(PHONE_VIEW_SLUGS)) assert.equal(homeAskFor(view) === null, free.has(view), view);
 });
 
-test("QA Review has no address of its own, and is offered only with its tile", () => {
-  const qa = { tiles: ["qaReview"], canSeeMeds: false };
-  assert.equal(phoneViewOffered("qa", qa), true);
-  assert.equal(phoneViewOffered("qa", { tiles: ["health"], canSeeMeds: true }), false);
-  assert.equal(phoneViewAllowed("qa", qa), false);
+test("T795: Report Library and QA Review have addresses, offered only with their tiles", () => {
+  assert.equal(shellEntryHash({ view: "reports", threadId: null, currentHash: "#/overview", homeHash: "#/overview" }), "#/report-library");
+  assert.equal(shellEntryHash({ view: "qa", threadId: null, currentHash: "#/overview", homeHash: "#/overview" }), "#/qa-review");
+  assert.equal(phoneViewAllowed("reports", { tiles: ["reports"], canSeeMeds: false }), true);
+  assert.equal(phoneViewAllowed("reports", { tiles: ["health"], canSeeMeds: true }), false);
+  assert.equal(phoneViewAllowed("qa", { tiles: ["qaReview"], canSeeMeds: false }), true);
+  assert.equal(phoneViewAllowed("qa", { tiles: ["health"], canSeeMeds: true }), false);
+  const all = { canPage: () => true, landingPage: "Overview" };
+  assert.deepEqual(desktopRouteForPhoneView("reports", all), { page: "Report Library" });
+  assert.deepEqual(desktopRouteForPhoneView("qa", all), { page: "QA Review" });
+});
+
+test("T795: one person's screens carry the person in the address", () => {
+  const addresses = {
+    spending: "#/people/p-1/spending",
+    careplans: "#/people/p-1/care-plans",
+    consents: "#/people/p-1/consents",
+    lifeevents: "#/people/p-1/life-events",
+  };
+  assert.deepEqual(Object.keys(PHONE_PERSON_SLUGS), Object.keys(addresses));
+  for (const [view, hash] of Object.entries(addresses)) {
+    const at = (personId: string | null, currentHash: string) =>
+      shellEntryHash({ view, threadId: null, personId, currentHash, homeHash: "#/overview" });
+    assert.equal(at("p-1", "#/quick-log"), hash);
+    assert.equal(at(null, "#/quick-log"), "#/overview", "no person, no address");
+    assert.deepEqual(parseRouteHash(hash), { page: "Overview", shellView: view, individualId: "p-1" });
+    assert.equal(routeHash(parseRouteHash(hash)!), hash);
+    assert.equal(initialPageForHash(hash), "Overview");
+  }
+  assert.equal(parseRouteHash("#/people")?.shellView, "people");
+  assert.equal(parseRouteHash("#/people/p-1/nowhere"), null);
+  assert.equal(parseRouteHash("#/people/%E0%A4%A/spending"), null, "an unreadable id is not a route");
+});
+
+test("T795: a person's screen opens only for someone whose own screens offer it", () => {
+  const dsp = { tiles: ["health", "quickLog"], canSeeMeds: true, personScreens: ["spending", "lifeevents"] };
+  assert.equal(phoneViewAllowed("spending", dsp), true);
+  assert.equal(phoneViewAllowed("lifeevents", dsp), true);
+  assert.equal(phoneViewAllowed("consents", dsp), false, "the role does not include it");
+  assert.equal(phoneViewAllowed("spending", { ...dsp, tiles: ["quickLog"] }), true, "Quick log opens it too");
+  assert.equal(phoneViewAllowed("lifeevents", { ...dsp, tiles: ["quickLog"] }), false);
+  assert.equal(phoneViewAllowed("spending", { ...dsp, tiles: [] }), false);
+  assert.equal(phoneViewAllowed("spending", { tiles: ["health"], canSeeMeds: true }), false);
+});
+
+test("T795: a person's phone link opens that section of their chart on a computer", () => {
+  const all = { canPage: () => true, landingPage: "Overview" };
+  const to = (view: string) => desktopRouteForPhoneView(view, all, "p-1");
+  assert.deepEqual(to("spending"), { page: "Individual chart", individualId: "p-1", anchor: "chart-spending" });
+  assert.deepEqual(to("careplans"), { page: "Individual chart", individualId: "p-1", anchor: "chart-care-plans" });
+  assert.deepEqual(to("consents"), { page: "Individual chart", individualId: "p-1", anchor: "chart-consents" });
+  assert.deepEqual(to("lifeevents"), { page: "Individual chart", individualId: "p-1", anchor: "chart-life-events" });
+  assert.deepEqual(desktopRouteForPhoneView("spending", { canPage: () => false, landingPage: "Dashboard" }, "p-1"), { page: "Dashboard" });
 });
 
 test("T658: the same link on a computer opens the matching desktop page", () => {
