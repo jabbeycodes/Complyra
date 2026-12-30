@@ -431,6 +431,21 @@ export function unreadBadgeText(unread: number): string {
   return n > 99 ? "99+" : String(n);
 }
 
+/** T818: "ready" only when a count is known; otherwise 0 means "not read yet". */
+export type UnreadState = "loading" | "failed" | "ready";
+
+/** What every bell says and shows, so an unknown count never reads as zero. */
+export function bellUnread(
+  unread: number,
+  state: UnreadState,
+  zeroLabel: string,
+): { label: string; badge: string; known: boolean } {
+  if (state === "loading") return { label: "Notifications, checking for unread", badge: "…", known: false };
+  if (state === "failed") return { label: "Notifications, unread count could not be loaded", badge: "?", known: false };
+  const n = Number.isFinite(unread) ? Math.max(0, Math.floor(unread)) : 0;
+  return { label: n > 0 ? `Notifications, ${n} unread` : zeroLabel, badge: unreadBadgeText(n), known: true };
+}
+
 export type NotificationStatus = "compliant" | "expiring" | "expired" | "missing" | "late" | "pending";
 
 /**

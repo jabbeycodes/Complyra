@@ -3,7 +3,7 @@ import { Bell } from "lucide-react";
 import { ComplyRerMark } from "../../brand/ComplyrerBrand";
 import BrandLoader from "../../components/BrandLoader";
 import { routeHash } from "../../navigation/routes";
-import { unreadBadgeText } from "../notifications/notify";
+import { bellUnread, type UnreadState } from "../notifications/notify";
 import "./mobile.css";
 
 const NOTICES_HASH = routeHash({ page: "Overview", shellView: "notifications" });
@@ -14,7 +14,16 @@ const NOTICES_HASH = routeHash({ page: "Overview", shellView: "notifications" })
  * settled on. Tapping it sets the notices address, which the shell opens
  * as soon as it is ready.
  */
-export default function MobileLoading({ agencyName, unread }: { agencyName: string; unread: number }) {
+export default function MobileLoading({
+  agencyName,
+  unread,
+  unreadState = "ready",
+}: {
+  agencyName: string;
+  unread: number;
+  unreadState?: UnreadState;
+}) {
+  const bell = bellUnread(unread, unreadState, "Notifications");
   const [opening, setOpening] = useState(() => window.location.hash === NOTICES_HASH);
   useEffect(() => {
     const sync = () => setOpening(window.location.hash === NOTICES_HASH);
@@ -34,12 +43,12 @@ export default function MobileLoading({ agencyName, unread }: { agencyName: stri
           <a
             className="msh-bell"
             href={NOTICES_HASH}
-            aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+            aria-label={bell.label}
           >
             <Bell size={21} aria-hidden="true" />
-            {unread > 0 && (
-              <span className="msh-bell-badge" aria-hidden="true">
-                {unreadBadgeText(unread)}
+            {bell.badge && (
+              <span className={`msh-bell-badge${bell.known ? "" : " is-unknown"}`} aria-hidden="true">
+                {bell.badge}
               </span>
             )}
           </a>

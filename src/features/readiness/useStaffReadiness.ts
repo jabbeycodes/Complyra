@@ -181,7 +181,13 @@ export function useStaffReadiness(
     let cancelled = false;
     // Keep the previous verdicts on screen while re-deriving, so a
     // verification flips the badge in place instead of flashing "Loading".
-    setState((prev) => ({ ...prev, loading: prev.byStaff.size === 0, error: "" }));
+    // T819: someone with no verdict yet is still being checked, so a newly
+    // picked person never reads as "not checked" while their read runs.
+    setState((prev) => ({
+      ...prev,
+      loading: subjects.some((subject) => !prev.byStaff.has(subject.userId)),
+      error: "",
+    }));
     settleWithin(
       readStaffReadiness(store, api, session, subjects, revision),
       READINESS_LIMIT_MS,

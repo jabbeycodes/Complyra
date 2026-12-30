@@ -108,6 +108,11 @@
   justify-content: center;
 }
 
+/* T818: the count is not known (still reading, or the read failed). */
+.msh-bell-badge.is-unknown {
+  background: var(--color-muted);
+}
+
 .msh-avatar-wrap {
   position: relative;
   flex: none;
