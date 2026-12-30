@@ -1,5 +1,6 @@
 import { useEffect, useRef, type FocusEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { confirmDialog } from "../../components/ConfirmDialog";
+import { pageMovesItself } from "../mobile/useScrollCollapse";
 import "./orderForms.css";
 
 const FIELDS = ":is(input, select, textarea):not(:disabled)";
@@ -8,6 +9,22 @@ const FIELDS = ":is(input, select, textarea):not(:disabled)";
 const OPEN_LIST = '[role="listbox"], [role="combobox"][aria-expanded="true"]';
 
 const focusIsLost = () => !document.activeElement || document.activeElement === document.body;
+
+/**
+ * Focus only brings the first field into sight; the form's heading could stay
+ * behind the page header (T804). A form with a pinned Save row that runs past
+ * the screen starts at the top of it, so as much of it shows as can. How far
+ * down "the top" is comes from scroll-margin-top in orderForms.css.
+ */
+function showStart(form: HTMLElement) {
+  const row = form.querySelector(":scope > .clear-of-nav");
+  const pinned = !!row && getComputedStyle(row).position === "sticky";
+  if (pinned && form.getBoundingClientRect().bottom > window.innerHeight) {
+    form.scrollIntoView?.({ block: "start", behavior: "instant" });
+  } else {
+    form.firstElementChild?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  }
+}
 
 /**
  * A form that opens in place from a button on the medication order cards.
@@ -44,7 +61,11 @@ export default function OrderForm({
     (box.current?.querySelector<HTMLElement>(FIELDS) ??
       box.current?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
 
-  useEffect(focusFirst, []);
+  useEffect(() => {
+    pageMovesItself();
+    focusFirst();
+    if (box.current) showStart(box.current);
+  }, []);
 
   // Saving disables the pressed button, which drops focus on the page body.
   // When the form is still open afterwards (the save was refused), take it back.
