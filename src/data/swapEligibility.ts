@@ -4,6 +4,8 @@
  * this says them before anyone taps.
  */
 import { shiftsOverlap, type HrShift, type HrShiftSwap } from "./hr";
+import type { HrStore } from "./hrStore";
+import { shiftHasEnded } from "./shiftSafeguards";
 
 export interface SwapOffer {
   /** Published, not started, not already offered: these can be offered. */
@@ -68,4 +70,50 @@ export function swapClaimBlocker(input: {
       shiftsOverlap(offered, shift),
   );
   return clash ? "You already work during this shift." : null;
+}
+
+/**
+ * T807: why a swap nobody decided can no longer go ahead, or null while it
+ * still can. Worked out when shown, as a lapsed binder request is: the row
+ * stays as it was saved, so nothing is lost or rewritten. The rule is the
+ * stores' own: an ended shift cannot be handed over, and a started one cannot
+ * be claimed. A shift that could not be read is not called past.
+ */
+export function swapExpiredReason(input: { swap: HrShiftSwap; shifts: HrShift[]; now?: Date }): string | null {
+  const { swap, shifts } = input;
+  if (swap.status !== "pending") return null;
+  const now = input.now ?? new Date();
+  const find = (id: string | null) => shifts.find((shift) => shift.id === id);
+  const offered = find(swap.offeredShiftId);
+  const wanted = find(swap.requestedShiftId);
+  const unchanged = "so the swap can no longer go ahead. It changed nobody's schedule.";
+  if (offered && shiftHasEnded(offered.endsAt, now)) return `This shift has passed, ${unchanged}`;
+  if (wanted && shiftHasEnded(wanted.endsAt, now)) return `The shift asked for in exchange has passed, ${unchanged}`;
+  if (offered && !swap.targetStaffId && Date.parse(offered.startsAt) <= now.getTime()) {
+    return `This shift started before anyone claimed it, ${unchanged}`;
+  }
+  return null;
+}
+
+/**
+ * The swaps and the shifts they are about: last week to 60 days out, plus any
+ * older shift that a swap `keep` picks still names.
+ */
+export async function loadSwapsWithShifts(
+  store: Pick<HrStore, "listShiftSwaps" | "listShifts" | "listShiftsById">,
+  keep: (swap: HrShiftSwap) => boolean,
+): Promise<{ swaps: HrShiftSwap[]; shifts: HrShift[] }> {
+  const now = Date.now();
+  const [swaps, near] = await Promise.all([
+    store.listShiftSwaps(),
+    store
+      .listShifts(new Date(now - 7 * 86_400_000).toISOString(), new Date(now + 60 * 86_400_000).toISOString())
+      .catch(() => [] as HrShift[]),
+  ]);
+  const have = new Set(near.map((shift) => shift.id));
+  const missing = new Set(
+    swaps.filter(keep).flatMap((swap) => [swap.offeredShiftId, swap.requestedShiftId]).filter((id): id is string => Boolean(id) && !have.has(id!)),
+  );
+  const older = missing.size ? ((await store.listShiftsById?.([...missing]).catch(() => null)) ?? []) : [];
+  return { swaps, shifts: [...near, ...older] };
 }

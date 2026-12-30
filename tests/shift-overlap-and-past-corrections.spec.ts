@@ -281,13 +281,13 @@ for (const width of [390, 360]) {
     await sheet.getByLabel("Ends").fill("20:00");
     await who.click();
     await page.getByRole("option", { name: /Alex Morgan/ }).click();
-    const correct = sheet.getByRole("button", { name: "Save correction" });
+    const correct = sheet.getByRole("button", { name: "Save past shift" });
     await expect(sheet.getByText(/already ended/).first()).toBeVisible();
     await expect(correct).toBeDisabled();
     await sheet.getByLabel(/^Reason/).fill("Left off the schedule");
     await correct.click();
     await expect(sheet).toHaveCount(0);
-    await expect(page.getByText(/^Past shift corrected: .*Alex Morgan/)).toBeVisible();
+    await expect(page.getByText(/^Past shift added: .*Alex Morgan/)).toBeVisible();
     expect(await newest()).toMatchObject({ staffId: ALEX, correctionReason: "Left off the schedule" });
   });
 }
