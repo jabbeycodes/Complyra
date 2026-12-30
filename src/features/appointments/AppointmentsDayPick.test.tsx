@@ -550,17 +550,18 @@ describe("An open appointment form keeps what was typed", () => {
     await React.act(async () => root.unmount());
   });
 
-  it("Escape asks before dropping what was typed", async () => {
+  // "2:45" and "2:4" never reach the draft; they were still typed.
+  for (const typed of ["2:45 PM", "2:45", "2:4"]) it(`Escape asks before dropping a typed ${typed}`, async () => {
     const host = await withConfirmHost();
     const { root, container } = await renderPage();
     await click(buttonNamed(container, /Add appointment/));
     const form = container.querySelector(".appointment-form")!;
-    await type(labelledInput(form, "Start"), "2:45 PM");
+    await type(labelledInput(form, "Start"), typed);
     await escape(form);
     const ask = () => document.querySelector('[role="alertdialog"]');
     assert.match(ask()?.textContent ?? "", /Close without saving\?/);
     await click(buttonNamed(ask()!, "Keep editing"));
-    assert.equal(labelledInput(container.querySelector(".appointment-form")!, "Start").value, "2:45 PM");
+    assert.equal(labelledInput(container.querySelector(".appointment-form")!, "Start").value, typed);
     await escape(form);
     await click(buttonNamed(ask()!, "Close without saving"));
     assert.equal(container.querySelector(".appointment-form"), null);

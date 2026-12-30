@@ -55,8 +55,10 @@ export default function OrderForm({
   }, [busy]);
 
   async function escape() {
+    // Text a TimeField cannot read yet is not in the caller's draft, but it was typed.
+    const halfTyped = box.current?.querySelector("[data-not-read]");
     if (
-      unsaved &&
+      (unsaved || halfTyped) &&
       !(await confirmDialog({
         title: "Close without saving?",
         body: "What you entered here will not be kept.",

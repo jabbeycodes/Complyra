@@ -25,9 +25,9 @@ async function signIn(page: Page, mode: "mobile" | "desktop", path: string) {
 }
 
 /** The unreadable-time message sits under its field, inside the form, with nothing pushed off the page. */
-async function expectErrorFits(page: Page, form: Locator) {
+async function expectErrorFits(page: Page, form: Locator, message: string) {
   const error = form.locator(".field-error");
-  await expect(error).toHaveText("Enter a time like 2:45 PM or 14:45.");
+  await expect(error).toHaveText(message);
   await expect(error.locator("svg")).toBeVisible();
   // The box itself is marked too, against the host form's own border rule.
   const border = (field: string) => form.getByLabel(field).evaluate((el) => getComputedStyle(el).borderTopColor);
@@ -49,9 +49,31 @@ async function typeTimes(page: Page, form: Locator, widths: readonly number[], n
   for (const width of widths) {
     await page.setViewportSize({ width, height: 844 });
     await centre();
-    await expectErrorFits(page, form);
+    await expectErrorFits(page, form, "Enter a time like 2:45 PM or 14:45.");
     await shot(page, `${width}-${name}-error`);
   }
+  // No AM or PM: asked, never guessed, and nothing saves until it is answered.
+  await start.fill("2:45");
+  await start.blur();
+  const answers = form.getByRole("group", { name: "Is 2:45 AM or PM?" }).getByRole("button");
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await centre();
+    await expectErrorFits(page, form, "Is 2:45 AM or PM?");
+    await expect(answers).toHaveText(["2:45 AM", "2:45 PM"]);
+    const sizes = await answers.evaluateAll((all) =>
+      all.map((el) => ({ height: el.getBoundingClientRect().height, spills: el.scrollWidth > el.clientWidth })));
+    for (const size of sizes) {
+      expect(size.height).toBeGreaterThanOrEqual(48);
+      expect(size.spills).toBe(false);
+    }
+    await shot(page, `${width}-${name}-am-or-pm`);
+  }
+  expect(await start.evaluate((el: HTMLInputElement) => el.form!.checkValidity())).toBe(false);
+  await answers.filter({ hasText: "PM" }).click();
+  await expect(start).toHaveValue("2:45 PM");
+  await expect(start).toBeFocused();
+  await expect(answers).toHaveCount(0);
   await start.fill("2:45 pm");
   await start.blur();
   await expect(start).toHaveValue("2:45 PM");

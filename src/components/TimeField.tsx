@@ -11,8 +11,8 @@ export const TIME_FIELD_HINT = "Enter a time like 2:45 PM or 14:45.";
  * Reads a typed time of day and returns it as 24-hour "HH:MM", or null
  * when the text is not a time. Accepts what people actually type:
  * "2:45 PM", "2:45pm", "2:45 p", "2 PM", "245p", "14:45", "1445",
- * "14.45", "noon", "midnight". Without AM/PM the hour is read on a
- * 24-hour clock, as a native time field's value is ("2:45" is 02:45).
+ * "14.45", "noon", "midnight". An hour of 1 to 12 with no AM/PM could be
+ * either half of the day, so it is not a time yet: see meridiemChoices.
  */
 export function parseTypedTime(text: string): string | null {
   const raw = text.trim().toLowerCase().replace(/\s+/g, " ");
@@ -30,10 +30,22 @@ export function parseTypedTime(text: string): string | null {
   if (meridiem) {
     if (hours < 1 || hours > 12) return null;
     hours = (hours % 12) + (meridiem === "p" ? 12 : 0);
-  } else if (hours > 23) {
+  } else if (hours > 23 || (hours >= 1 && hours <= 12)) {
     return null;
   }
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+/**
+ * The two times "2:45" could mean, or null when the text is already clear
+ * or is not a time. Nothing picks between them but the person: a guess
+ * from the old value or the other field can book a visit 12 hours out.
+ */
+export function meridiemChoices(text: string): { am: string; pm: string } | null {
+  if (parseTypedTime(text) !== null) return null;
+  const am = parseTypedTime(`${text} am`);
+  const pm = parseTypedTime(`${text} pm`);
+  return am && pm ? { am, pm } : null;
 }
 
 function toMinutes(value: string): number | null {
@@ -60,7 +72,8 @@ function display(value: string) {
  * segment-by-segment spinbuttons; this keeps the spinbutton role and
  * keys and adds free typing. Text that is not a time keeps the form from
  * submitting and leaves the last good value; the field says so once it is
- * left or a save is tried, not in the middle of typing.
+ * left or a save is tried, not in the middle of typing. A time with no AM
+ * or PM is held the same way, with a button for each instead of an error.
  */
 export function TimeField({
   value,
@@ -84,6 +97,7 @@ export function TimeField({
   const [text, setText] = useState(() => display(value));
   const [left, setLeft] = useState(false);
   const errorId = useId();
+  const choices = meridiemChoices(text);
   const minutes = toMinutes(value);
 
   // Follow value changes from outside (a reset, a new record) without
@@ -92,10 +106,11 @@ export function TimeField({
     setText((current) => (parseTypedTime(current) === value ? current : display(value)));
   }, [value]);
 
+  const problem = choices ? `Is ${formatClock(choices.am).replace(/ AM$/, "")} AM or PM?` : TIME_FIELD_HINT;
   const valid = text.trim() === "" || parseTypedTime(text) !== null;
   useLayoutEffect(() => {
-    inputRef.current?.setCustomValidity(valid ? "" : TIME_FIELD_HINT);
-  }, [valid]);
+    inputRef.current?.setCustomValidity(valid ? "" : problem);
+  }, [valid, problem]);
   const showError = left && !valid;
 
   function commit(next: string) {
@@ -104,6 +119,10 @@ export function TimeField({
   }
 
   function stepBy(delta: number) {
+    if (choices) {
+      setLeft(true);
+      return;
+    }
     // Step from what is typed when it reads as a time, else from the
     // last good value; an empty field starts at 9:00 AM.
     const current = toMinutes(parseTypedTime(text) ?? value);
@@ -127,8 +146,9 @@ export function TimeField({
         aria-label={ariaLabel}
         aria-valuemin={0}
         aria-valuemax={MINUTES_PER_DAY - 1}
-        aria-valuenow={minutes ?? undefined}
-        aria-valuetext={minutes === null ? undefined : formatClock(value.slice(0, 5))}
+        aria-valuenow={choices ? undefined : (minutes ?? undefined)}
+        aria-valuetext={minutes === null || choices ? undefined : formatClock(value.slice(0, 5))}
+        data-not-read={!valid || undefined}
         aria-invalid={showError || undefined}
         aria-describedby={showError ? errorId : undefined}
         placeholder="e.g. 2:45 PM"
@@ -188,7 +208,24 @@ export function TimeField({
       >
         <ChevronUp size={16} aria-hidden />
       </button>
-      {showError && <FieldError id={errorId}>{TIME_FIELD_HINT}</FieldError>}
+      {showError && <FieldError id={errorId}>{problem}</FieldError>}
+      {showError && choices && (
+        <span className="time-field-ask" role="group" aria-labelledby={errorId}>
+          {[choices.am, choices.pm].map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              onClick={() => {
+                commit(choice);
+                setLeft(false);
+                inputRef.current?.focus();
+              }}
+            >
+              {formatClock(choice)}
+            </button>
+          ))}
+        </span>
+      )}
     </span>
   );
 }

@@ -76,9 +76,13 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844]] as const) {
       await publish.click();
       const tick = page.getByRole("dialog").getByRole("checkbox").first();
       await expect(tick).toBeVisible();
-      const label = (await page.getByRole("dialog").locator(".sched-check").first().boundingBox())!;
-      const box = (await tick.boundingBox())!;
-      expect(Math.abs(box.y + box.height / 2 - (label.y + label.height / 2)), "beside its words").toBeLessThan(4);
+      // Both boxes in one read: the dialog is still sliding in, and two reads
+      // would compare the row in one frame with the tick box in a later one.
+      const apart = await page.getByRole("dialog").locator(".sched-check").first().evaluate((row) => {
+        const middle = (el: Element) => { const box = el.getBoundingClientRect(); return box.y + box.height / 2; };
+        return Math.abs(middle(row.querySelector('input[type="checkbox"]')!) - middle(row));
+      });
+      expect(apart, "beside its words").toBeLessThan(4);
     });
 
     test("Team Schedule's answer about one week does not follow to the next", async ({ page }) => {
