@@ -271,7 +271,10 @@ test("T806: a past shift never puts one person on two shifts", async () => {
 });
 
 test("T806: correcting a past shift says Save correction from the start", async () => {
-  await openTab(PM, "team-schedule", seeded(PM, [shift("worked", -1 / 30, -1 / 60)], []));
+  // Whole minutes, as the form writes them: nothing about the shift reads as changed.
+  const minutesAgo = (n: number) => new Date((Math.floor(Date.now() / 60_000) - n) * 60_000).toISOString();
+  const worked = shift("worked", 0, 0, { startsAt: minutesAgo(2), endsAt: minutesAgo(1) });
+  await openTab(PM, "team-schedule", seeded(PM, [worked], []));
   await settle(20);
   await click(named(/^Correct past shift/));
   assert.match(shiftForm().querySelector("h3")?.textContent ?? "", /Correct a past shift/);
