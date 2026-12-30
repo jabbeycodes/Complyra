@@ -75,7 +75,7 @@ import {
 import { centralNowHhmm } from "./mar";
 import { startAtTop } from "../../navigation/scrollPlace";
 import { taskHouseSuffix } from "./taskText";
-import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
+import { filterNotices, groupUnreadText, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
 import { homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
 import { canSeeMeds } from "../../data/chart";
 import { canViewCare } from "../../data/careScreening";
@@ -1671,11 +1671,7 @@ export default function MobileShell({
                       </strong>
                       <small>{row.body}</small>
                       <small className="msh-status-text">
-                        {unread
-                          ? many
-                            ? `Unread · ${unreadIds.length} of ${group.rows.length} · `
-                            : "Unread · "
-                          : ""}
+                        {unread ? `${groupUnreadText(unreadIds.length, group.rows.length)} · ` : ""}
                         {noticeTimeLabel(row.created_at)}
                       </small>
                     </span>

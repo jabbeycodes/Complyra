@@ -5,7 +5,7 @@
  * dialog's permission history). There is no second store: every reader asks
  * the same audit source through this query shape.
  *
- * T147 root cause: the page shows an entry's action as words
+ * T147 root cause: the page showed an entry's action as words
  * ("isp.configuration_edited" -> "isp configuration_edited"), but search ran
  * ONE substring match of the whole typed phrase against the raw dotted action
  * and the detail. "isp configuration" never occurs verbatim in
@@ -16,6 +16,8 @@
  * detail. Punctuation in the typed text (dots, underscores, quotes, dashes)
  * only separates words, so the words a reader sees on an entry find it.
  */
+
+import { activityLabelPatterns } from "./activityLabels";
 
 /** The unfiltered page shows the newest entries. */
 export const ACTIVITY_LATEST_LIMIT = 40;
@@ -56,14 +58,24 @@ export function activitySearchTerms(text: string): string[] {
   return [...new Set(words)].slice(0, ACTIVITY_SEARCH_MAX_TERMS);
 }
 
-/** Every term appears in the action or the detail (case-insensitive). */
+/**
+ * Every term appears in the action, the title the action is shown under
+ * (T810), or the detail (case-insensitive).
+ */
 export function activityMatchesTerms(
   row: { action: string; detail: string },
   terms: readonly string[],
 ): boolean {
   const action = row.action.toLowerCase();
   const detail = row.detail.toLowerCase();
-  return terms.every((term) => action.includes(term) || detail.includes(term));
+  return terms.every(
+    (term) =>
+      action.includes(term) ||
+      detail.includes(term) ||
+      activityLabelPatterns(term).some((pattern) =>
+        pattern.endsWith("%") ? action.startsWith(pattern.slice(0, -1)) : action === pattern,
+      ),
+  );
 }
 
 /**

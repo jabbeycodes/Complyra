@@ -183,6 +183,9 @@ button:hover:not(:disabled) {
   border: 1px solid var(--color-h-ece9e5);
   border-radius: 8px;
   min-height: 62px;
+  /* The sidebar is a scrolling column: without this the card is squeezed
+   * back to 62px and a two-line name spills out of it. */
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -199,18 +202,16 @@ button:hover:not(:disabled) {
   font-size: 14px;
   font-weight: 650;
   display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
 .agency-picker small {
   display: block;
   color: var(--color-text-quiet);
   font-size: 13px;
   margin-top: 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
 .agency-picker > svg {
   color: var(--color-h-4a4036);
@@ -309,12 +310,12 @@ button:hover:not(:disabled) {
 .nav-item:hover {
   background: var(--color-h-efe4d4);
 }
+/* T821: names in the sidebar wrap, they are never cut to "Acknowledgm…". */
 .nav-item > span:nth-child(2) {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
 .nav-count {
   border-radius: 4px;
@@ -403,18 +404,16 @@ button:hover:not(:disabled) {
   display: block;
   font-size: 13px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
 .profile small {
   display: block;
   font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
 .profile > svg {
   color: var(--color-h-4a4036);
@@ -735,6 +734,20 @@ h1 {
   background: var(--color-h-f6e8e2);
   border-color: var(--color-h-e2c4b4);
   color: var(--color-h-8a5340);
+}
+/* T811: a button that cannot be pressed. Fading the white pill left a Print
+ * that still looked ready, at 2.3:1. This is the Hub's own disabled look
+ * (.hub-btn:disabled): flat, no lift, no hover, and words that stay readable.
+ * The sign-in button sets its own. */
+.button:disabled:not(.login-submit) {
+  opacity: 1;
+  background: var(--color-h-e6ddd0);
+  border-color: var(--color-line);
+  color: var(--color-muted);
+  box-shadow: none;
+}
+.button:disabled:not(.login-submit) > svg {
+  color: inherit;
 }
 .confirm-body {
   font-size: 14px;

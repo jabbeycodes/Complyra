@@ -256,6 +256,7 @@ import {
   activityWithholdsPerson,
   type ActivityQuery,
 } from "./activityQuery";
+import { activityLabel } from "./activityLabels";
 import {
   sortLifeEvents,
   toLifeEventView,
@@ -4739,7 +4740,7 @@ function localActivity(
 ): Activity {
   return {
     id: event.id,
-    text: event.action.replaceAll(".", " "),
+    text: activityLabel(event.action),
     // D68 retest: no date wording on assignment entries; the Individual is
     // named only for a viewer who may read them (mirrors hostedActivity).
     detail: staffAssignmentActivityDetail(event.action, event.detail, event.metadata, nameOf),

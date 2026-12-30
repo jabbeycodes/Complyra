@@ -89,7 +89,7 @@ test("T147: search terms are the typed words; punctuation only separates them", 
 test('T147: local Activity search for "isp configuration" finds the isp.configuration entries shown on the page', async () => {
   const { api, session } = await configuration();
   const latest = (await api.loadWorkspace(session)).activity;
-  const shown = latest.filter((a) => a.text.startsWith("isp configuration"));
+  const shown = latest.filter((a) => a.text.startsWith("ISP configuration"));
   assert.ok(shown.length >= 2, "the unfiltered page shows isp configuration entries");
 
   const hits = await api.searchActivity(session, "isp configuration");
@@ -231,7 +231,7 @@ test("T149: a permission grant and revoke appear in that person's permission his
   if (other) await api.setPipelinePermissionGrant(other.userId, "documents.review", true);
 
   const history = await api.listActivity(session, query);
-  assert.deepEqual(history.map((h) => h.text), ["access permission_revoked", "access permission_granted"]);
+  assert.deepEqual(history.map((h) => h.text), ["Permission revoked", "Permission granted"]);
   assert.match(history[0].detail, /revoked the permission/);
   assert.match(history[1].detail, /granted .* the permission/);
   // The same entries are what the Activity log itself shows.
@@ -289,4 +289,43 @@ test("#443 nit: an edit that keeps the title keeps the plain sentence (no 'previ
     .find((e) => e.action === "isp.program_task_edited")!;
   assert.match(entry.detail, /edited the task "Brush teeth" in the draft ISP program/);
   assert.ok(!entry.detail.includes("previously"));
+});
+
+// ── T810: event codes read as plain words, and those words are searchable ──
+
+test("T810: hosted entries show plain titles, never the stored event code", async () => {
+  const rows = [
+    auditRow("a", 1, "candidate.create_candidate", "x"),
+    auditRow("b", 2, "medication_order.script_missing_flagged", "x"),
+    auditRow("c", 3, "ger.submitted", "x"),
+    auditRow("d", 4, "open_shift.posted", "x"),
+    auditRow("e", 5, "a_new_thing.not_mapped_yet", "x"),
+  ];
+  const shown = await new HostedApi(fakeClient(rows, [])).listActivity(hostedSession());
+  assert.deepEqual(shown.map((a) => a.text), [
+    "A new thing not mapped yet",
+    "Open shift posted",
+    "Event report submitted",
+    "Medication order missing its prescription",
+    "Candidate added",
+  ]);
+});
+
+test("T810: every title a reader sees finds its entry, hosted and through the shared matcher", async () => {
+  const rows = [
+    auditRow("a", 1, "candidate.create_candidate", "x"),
+    auditRow("b", 2, "medication_order.script_missing_flagged", "x"),
+    auditRow("c", 3, "ger.submitted", "x"),
+    auditRow("d", 4, "timeclock.clock_in", "x"),
+    auditRow("e", 5, "timecard.approved", "x"),
+  ];
+  const api = new HostedApi(fakeClient(rows, []));
+  for (const shown of await api.listActivity(hostedSession())) {
+    const hits = await api.searchActivity(hostedSession(), shown.text);
+    assert.deepEqual(hits.map((h) => h.id), [shown.id], `"${shown.text}" finds its entry`);
+    const row = rows.find((r) => r.id === shown.id)!;
+    assert.ok(activityMatchesTerms({ action: String(row.action), detail: "x" }, activitySearchTerms(shown.text)));
+  }
+  // The stored code still finds it, for anyone who knows it.
+  assert.deepEqual((await api.searchActivity(hostedSession(), "ger submitted")).map((h) => h.id), ["c"]);
 });

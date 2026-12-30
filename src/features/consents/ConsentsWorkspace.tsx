@@ -7,8 +7,10 @@ import { formatDateLong, Modal, PageHeading } from '../../components';
 import StatusBadge from '../../components/StatusBadge';
 import Consents from './Consents';
 import { ConsentTypesForm } from './ConsentTypesForm';
+import { rightsPacketNeedsAttention } from '../../data/rightsPackets';
 import { type CoverageRow } from './consentsView';
 import { useConsentCoverage } from './useConsentCoverage';
+import { coverageSummary } from './consentsView';
 import './consents.css';
 
 type Filter = 'action' | 'all';
@@ -43,7 +45,7 @@ export default function ConsentsWorkspace() {
     const inScope = rows.filter(r => (!site || r.siteId === site) && (!q || r.name.toLowerCase().includes(q)));
     const needing = inScope.filter(r => r.needsAction);
     const shown = filter === 'action' ? needing : inScope;
-    const fullyCurrent = inScope.filter(r => r.currentCount === r.requiredCount && r.rightsBadge?.status === 'compliant').length;
+    const summary = coverageSummary(inScope);
     const openRow = rows.find(r => r.id === openId) ?? null;
     const canConfigure = Boolean(session && canConfigureConsentTypes(session));
 
@@ -75,9 +77,11 @@ export default function ConsentsWorkspace() {
 
     {register && <>
       <p className="cw-summary" role="status">
-        <strong>{inScope.length}</strong> Individual{inScope.length === 1 ? '' : 's'}
-        {seesPackets && <> · <strong>{fullyCurrent}</strong> fully current</>}
-        {' '}· <strong className={needing.length ? 'cw-summary-alert' : ''}>{needing.length}</strong> need{needing.length === 1 ? 's' : ''} action
+        <strong>{summary.total}</strong> Individual{summary.total === 1 ? '' : 's'}:
+        {' '}{summary.needAction === 0 ? <>none need action.</> : summary.noAction === 0
+          ? <><strong className="cw-summary-alert">{summary.total === 1 ? '1 needs' : `all ${summary.total} need`} action</strong>.</>
+          : <><strong>{summary.noAction}</strong> need{summary.noAction === 1 ? 's' : ''} no action, <strong className="cw-summary-alert">{summary.needAction}</strong> need{summary.needAction === 1 ? 's' : ''} action.</>}
+        {summary.dueSoonOnly > 0 && <> Of those {summary.needAction}, <strong>{summary.dueSoonOnly}</strong> {summary.dueSoonOnly === 1 ? 'is' : 'are'} current today with a renewal or signature due.</>}
       </p>
 
       <div className="cw-toolbar">
@@ -100,7 +104,10 @@ export default function ConsentsWorkspace() {
         ? <div className="cw-empty">
             <h2>{filter === 'action' && inScope.length > 0 ? 'Nothing needs action' : 'No Individuals match'}</h2>
             <p>{filter === 'action' && inScope.length > 0
-              ? 'Every required consent and rights packet in this view is current, and no signature request is overdue.'
+              // Without packet access there is no Rights or request verdict to give.
+              ? seesPackets
+                ? 'Every required consent and rights packet in this view is current, and no signature request is overdue.'
+                : 'Every required consent in this view is current.'
               : 'Try another home or clear the search.'}</p>
             {filter === 'action' && inScope.length > 0 && <button className="button" onClick={() => setFilter('all')}>Show everyone</button>}
           </div>
@@ -152,8 +159,8 @@ function NextStep({ row, manage }: { row: CoverageRow; manage: boolean }) {
         el.scrollIntoView({ block: 'center', behavior: 'smooth' });
         el.querySelector('input')?.focus({ preventScroll: true });
     };
-    if (!steps.length) return <div className="cx-next"><h3>Everything is current</h3>{row.declined.length > 0 && <p>Declined: {row.declined.join(', ')}.</p>}<p>Next renewal {row.nextRenewal ? formatDateLong(row.nextRenewal) : 'not scheduled'}.</p></div>;
-    return <div className={`cx-next ${gaps.length || row.rights.kind !== 'signed_current' ? 'is-gap' : ''}`}>
+    if (!steps.length) return <div className="cx-next"><h3>{row.rights.kind === 'unknown' ? 'Required consents are current' : 'Everything is current'}</h3>{row.declined.length > 0 && <p>Declined: {row.declined.join(', ')}.</p>}<p>Next renewal {row.nextRenewal ? formatDateLong(row.nextRenewal) : 'not scheduled'}.</p></div>;
+    return <div className={`cx-next ${gaps.length || rightsPacketNeedsAttention(row.rights) ? 'is-gap' : ''}`}>
       <h3>Next step</h3>
       {steps.map(s => <p key={s}>{s}</p>)}
       {manage && gaps.length > 0 && row.openRequests.length === 0 && <div><button className="button primary" onClick={openCreate}>Prepare consent packet</button></div>}

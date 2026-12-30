@@ -210,7 +210,7 @@ export default function NotificationsPanel({
             pressed={showUnreadOnly}
             onPressedChange={setShowUnreadOnly}
           >
-            {showUnreadOnly ? `Unread only (${unread})` : "Unread only"}
+            {showUnreadOnly ? `Unread only (${visible.length})` : "Unread only"}
           </Toggle>
           {unread > 0 && (
             <button
