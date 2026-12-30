@@ -34,6 +34,14 @@ async function useView(page: Page, view: "desktop" | "mobile") {
   await page.reload();
 }
 
+/** T828: the tap opens a confirm; nothing is asked until "Send request". */
+async function sendRequest(page: Page, name: string) {
+  const confirm = page.getByRole("alertdialog", { name: `Ask ${name} for their` });
+  await expect(confirm).toContainText("New Hire Binder by");
+  await confirm.getByRole("button", { name: "Send request" }).click();
+  await expect(confirm).toBeHidden();
+}
+
 /** Text contrast on the fill the person sees, see-through fills included. */
 async function contrast(chip: Locator) {
   return chip.evaluate((node) => {
@@ -66,10 +74,12 @@ test("HR asks, the notice opens the person's binder on a phone, and the upload c
   await expect(ask).toBeVisible({ timeout: 30_000 });
   expect((await ask.boundingBox())!.height).toBeGreaterThanOrEqual(48);
   await ask.click();
+  await sendRequest(page, "Casey Adams");
   await expect(i9).toContainText("waiting for Casey Adams");
   await i9.getByRole("button", { name: /^Cancel request/ }).click();
   await expect(ask).toBeVisible();
   await ask.click();
+  await sendRequest(page, "Casey Adams");
   await expect(i9).toContainText("waiting for Casey Adams");
   expect(await contrast(i9.locator(".candidate-request-state"))).toBeGreaterThanOrEqual(4.5);
   await i9.scrollIntoViewIfNeeded();
@@ -141,6 +151,7 @@ test("an administrator asks for both identity documents and cancels", async ({ p
   await i9.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${shots}/t779-admin-can-ask.png` });
   await ask.click();
+  await sendRequest(page, "Casey Adams");
   await expect(i9).toContainText("waiting for Casey Adams");
   await i9.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${shots}/t779-admin-asked.png` });
@@ -172,6 +183,7 @@ test("an administrator asks for both identity documents and cancels", async ({ p
     if (await button.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
       found = true;
       await button.click();
+      await sendRequest(page, name);
       await expect(license).toContainText(`waiting for ${name}`);
       await license.scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${shots}/t779-admin-license-asked.png` });
@@ -179,4 +191,46 @@ test("an administrator asks for both identity documents and cancels", async ({ p
     }
   }
   expect(found).toBe(true);
+});
+
+/** T828: an accidental tap sends nothing, on a desktop or a phone. */
+test("asking is confirmed first, and Cancel leaves no request", async ({ page }) => {
+  await signIn(page, "tanya.brooks");
+  await useView(page, "desktop");
+  await go(page, "#/hub/binder");
+  const binder = page.getByRole("region", { name: "New hire binder" });
+  await binder.getByLabel("Staff member").selectOption({ label: "Casey Adams" });
+  const i9 = binder.locator(".hub-list-item", { hasText: "Form I-9 and its identity documents" });
+  const ask = i9.getByRole("button", { name: "Ask in the app for the Form I-9 documents" });
+  await expect(ask).toBeVisible({ timeout: 30_000 });
+  const confirm = page.getByRole("alertdialog", { name: "Ask Casey Adams for their Form I-9 documents?" });
+  const cancel = confirm.getByRole("button", { name: "Cancel" });
+  for (const [size, width, height] of [["desktop", 1280, 900], ["phone", 390, 844], ["small-phone", 320, 640]] as const) {
+    await page.setViewportSize({ width, height });
+    await ask.click();
+    await expect(confirm).toContainText("Open until");
+    await expect(confirm).toContainText("HR needs your Form I-9 documents. Upload a copy in your New Hire Binder by");
+    await expect(cancel).toBeFocused();
+    for (const button of [cancel, confirm.getByRole("button", { name: "Send request" })]) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      // Polled: the dialog opens with a short scale-in.
+      await expect.poll(async () => (await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `${shots}/t828-confirm-${size}.png` });
+    await cancel.click();
+    await expect(confirm).toBeHidden();
+    await expect(ask).toBeVisible();
+    await expect(i9).not.toContainText("waiting for");
+  }
+  // A double click asks one question, not two.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await ask.dblclick();
+  await expect(confirm).toBeVisible();
+  await cancel.click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.waitForTimeout(500); // A queued second question would open now.
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  const saved = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  expect(saved).not.toContain("requestedByName");
 });

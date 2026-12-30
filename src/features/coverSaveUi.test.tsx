@@ -189,4 +189,32 @@ describe("T524: cover-page save confirms visibly and never looks reverted (rende
     );
     await React.act(async () => t.root.unmount());
   });
+
+  // T824: the form had Save and no way to back out of an edit.
+  it("Cancel puts the fields back to what is on file and saves nothing", async () => {
+    const t = await setup();
+    const cancel = () => [...t.container.querySelectorAll<HTMLButtonElement>(".cover-save button")].find((b) => b.textContent === "Cancel changes");
+    const before = field(t.container, "Phone").value;
+    assert.ok(cancel(), "Cancel is beside Save");
+    assert.equal(cancel()!.disabled, true, "nothing to cancel yet");
+    await type(field(t.container, "Phone"), "555-0177");
+    assert.equal(cancel()!.disabled, false);
+    await React.act(async () => {
+      cancel()!.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(field(t.container, "Phone").value, before);
+    assert.match(t.container.querySelector('.cover-save [role="status"]')?.textContent ?? "", /Changes cancelled/);
+    const stored = (await t.api.loadWorkspace(t.session)).individuals.find((p) => p.id === t.person.id)!;
+    assert.equal(stored.profile!.phone ?? "", before);
+    await React.act(async () => t.root.unmount());
+  });
+
+  it("a saved change has nothing left to cancel", async () => {
+    const t = await setup();
+    await type(field(t.container, "Phone"), "555-0142");
+    await clickSave(t.container);
+    const cancel = [...t.container.querySelectorAll<HTMLButtonElement>(".cover-save button")].find((b) => b.textContent === "Cancel changes");
+    assert.equal(cancel?.disabled, true);
+    await React.act(async () => t.root.unmount());
+  });
 });

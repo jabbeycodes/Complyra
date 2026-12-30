@@ -4,9 +4,10 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { BellRing, Clock, TimerOff } from "lucide-react";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import type { HrStore } from "../../data/hrStore";
 import {
-  BINDER_REQUEST_LABELS, binderRequestDay, binderRequestState, latestBinderRequest,
+  BINDER_REQUEST_DAYS, BINDER_REQUEST_LABELS, binderRequestDay, binderRequestState, latestBinderRequest,
   type BinderRequest,
 } from "../../data/binderRequests";
 import type { DerivedBinderItem } from "../../data/newHireBinder";
@@ -53,6 +54,27 @@ export function useBinderAsks(store: HrStore, staffId: string, reloadKey: unknow
 }
 
 export type BinderAsks = ReturnType<typeof useBinderAsks>;
+
+/**
+ * T828: the request reaches the person the moment it is made, so HR sees who
+ * gets it, for how long, and the notice itself before anything is sent. The
+ * notice is written by request_binder_document; these are the same words.
+ */
+function confirmAsk(staffName: string, label: string): Promise<boolean> {
+  const until = new Date(Date.now() + BINDER_REQUEST_DAYS * 86_400_000);
+  const noticeDay = until.toLocaleDateString("en-US", {
+    timeZone: "America/Chicago", month: "long", day: "numeric", year: "numeric",
+  });
+  return confirmDialog({
+    title: `Ask ${staffName} for their ${label}?`,
+    body: "Nothing is sent until you choose Send request.",
+    points: [
+      `${staffName} gets this notice in the app: “HR needs your ${label}. Upload a copy in your New Hire Binder by ${noticeDay}.”`,
+      `Open until ${binderRequestDay(until.toISOString())}. You can cancel the request before then.`,
+    ],
+    confirmLabel: "Send request",
+  });
+}
 
 export function BinderAsk({ row, asks, mode, staffName }: {
   row: DerivedBinderItem;
@@ -105,7 +127,9 @@ export function BinderAsk({ row, asks, mode, staffName }: {
         </p>
       )}
       <p className="hub-item-sub">{staffName} gets a notice that opens their own binder, where they upload it.</p>
-      <button type="button" className="hub-btn" disabled={asks.busy} onClick={() => void asks.ask(row.item.key)}>
+      <button type="button" className="hub-btn" disabled={asks.busy} onClick={async () => {
+        if (await confirmAsk(staffName, label)) await asks.ask(row.item.key);
+      }}>
         <BellRing size={15} aria-hidden="true" /> {state === "expired" ? "Ask again in the app" : "Ask in the app"}
         <span className="candidate-visually-hidden"> for the {label}</span>
       </button>
