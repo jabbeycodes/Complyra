@@ -594,3 +594,10 @@
 .cr-confirmed {
   animation: cr-confirm var(--dur-confirm) var(--ease-out);
 }
+/* T816: ui-sdk keeps a leaving tab panel in the page until every animation
+ * inside it has finished. The highlight has already moved, so the old section
+ * stood above the new one under the wrong tab. It leaves at once instead; the
+ * new section may still fade in. */
+[data-slot="tabs-panel"][data-ending-style] {
+  display: none;
+}

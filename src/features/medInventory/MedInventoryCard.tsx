@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BellRing, History, PackagePlus, Pill, Settings2, TriangleAlert } from "lucide-react";
 import { Empty, formatDate } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
@@ -75,6 +75,8 @@ export default function MedInventoryCard({
 }) {
   const { api, session, workspace, refresh } = useData();
   const [views, setViews] = useState<MedInventoryView[] | null>(null);
+  /** Dose records behind the on-hand counts; null once `views` are in means they could not be read. */
+  const [marksRange, setMarksRange] = useState<MedDoseMark[] | null>(null);
   const [error, setError] = useState("");
   const [openMed, setOpenMed] = useState<string | null>(null);
   const [thresholdDrafts, setThresholdDrafts] = useState<Record<string, string>>({});
@@ -95,26 +97,10 @@ export default function MedInventoryCard({
     setViews(null);
   }, [api, individualId]);
 
-  useEffect(() => {
-    let live = true;
-    api
-      .getMedInventory(individualId)
-      .then((rows) => {
-        if (live) setViews(rows);
-      })
-      .catch((err) => {
-        if (live) setError((err as Error).message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [api, individualId, workspace]);
-
-  // Clearance gate: an uncleared DSP keeps the forecast but loses the
-  // dose-exception action (the API refuses it too).
-  // The lock reason names what still gates (D55: never training hours).
-  const medLock = useMedAdminLockState(api, session);
-  const medLocked = medLock.locked;
+  // T799: the forecast appears whole. The medications and the dose records
+  // their on-hand counts need are read together and shown together, so no row
+  // stands beside "Loading on-hand count…" waiting for its own figure.
+  //
   // The on-hand headline: the countdown (newest count baseline minus
   // the doses actually recorded Given since) is the figure the MAR and
   // the chart board headline, so the forecast leads with it too — and it
@@ -125,37 +111,41 @@ export default function MedInventoryCard({
   // range read mirrors MobileMar: from the earliest baseline through
   // today. A failed read names the on-hand count unavailable — never
   // substitute an empty range and invent a count.
-  const [marksRange, setMarksRange] = useState<MedDoseMark[] | null>(null);
-  const [countsUnavailable, setCountsUnavailable] = useState(false);
-  useEffect(() => {
-    if (!views) {
-      setMarksRange(null);
-      setCountsUnavailable(false);
-      return;
-    }
-    let live = true;
+  const readForecast = useCallback(async () => {
+    const rows = await api.getMedInventory(individualId);
     const today = todayIso();
-    const baselines = views
+    const earliest = rows
       .map((view) => (view.lastCountedOn ?? view.deliveredOn ?? today).slice(0, 10))
-      .sort();
-    const earliest = baselines[0] ?? today;
-    api
-      .getMedDoseMarksInRange(individualId, earliest, today)
-      .then((rows) => {
-        if (!live) return;
-        setMarksRange(rows);
-        setCountsUnavailable(false);
+      .sort()[0];
+    const marks = earliest
+      ? await api.getMedDoseMarksInRange(individualId, earliest, today).catch(() => null)
+      : [];
+    return { rows, marks };
+  }, [api, individualId]);
+  const showForecast = ({ rows, marks }: Awaited<ReturnType<typeof readForecast>>) => {
+    setViews(rows);
+    setMarksRange(marks);
+  };
+
+  useEffect(() => {
+    let live = true;
+    readForecast()
+      .then((forecast) => {
+        if (live) showForecast(forecast);
       })
-      .catch(() => {
-        if (!live) return;
-        setMarksRange(null);
-        setCountsUnavailable(true);
+      .catch((err) => {
+        if (live) setError((err as Error).message);
       });
     return () => {
       live = false;
     };
-  }, [api, individualId, views]);
+  }, [readForecast, workspace]);
 
+  // Clearance gate: an uncleared DSP keeps the forecast but loses the
+  // dose-exception action (the API refuses it too).
+  // The lock reason names what still gates (D55: never training hours).
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   if (!session) return null;
   const canManage = canRecordDelivery(session.roleKey);
   const roleCanLogException = canLogDoseException(session.roleKey);
@@ -166,7 +156,7 @@ export default function MedInventoryCard({
     try {
       await action();
       await refresh();
-      setViews(await api.getMedInventory(individualId));
+      showForecast(await readForecast());
       return true;
     } catch (err) {
       setError((err as Error).message);
@@ -212,7 +202,7 @@ export default function MedInventoryCard({
           view,
           marksRange,
           today,
-          countsUnavailable ? "failed" : marksRange ? "ready" : "loading",
+          marksRange ? "ready" : "failed",
         );
         const daysLeftText = onHandDaysLeftLabel(onHand);
         const outlook =

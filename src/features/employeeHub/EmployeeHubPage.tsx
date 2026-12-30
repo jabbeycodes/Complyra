@@ -2363,6 +2363,53 @@ function noPayPeriodsText(session: SessionUser): string {
     : "Pay periods appear here once HR or an administrator sets one up.";
 }
 
+/**
+ * The agency's pay periods, and whether they have been read yet (T812): an
+ * empty list is only "No pay periods yet" once the store has said so.
+ * `onRead` runs with each answer, in the same update.
+ */
+function usePayPeriods(store: HrStore, onRead: (periods: HrPayPeriod[]) => void) {
+  const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
+  const [read, setRead] = useState<"loading" | "ready" | "failed">("loading");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    store.listPayPeriods().then(
+      (rows) => {
+        if (cancelled) return;
+        setPeriods(rows);
+        setRead("ready");
+        onRead(rows);
+      },
+      () => {
+        if (cancelled) return;
+        setPeriods([]);
+        setRead("failed");
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, attempt]);
+  const retry = () => {
+    setRead("loading");
+    setAttempt((n) => n + 1);
+  };
+  return { periods, read, retry };
+}
+
+/** What stands in for a timecard until its pay periods are read. */
+function PayPeriodsPending({ read, onRetry }: { read: "loading" | "failed"; onRetry: () => void }) {
+  if (read === "loading") return <p role="status">Loading pay periods…</p>;
+  return (
+    <>
+      <p role="alert">Pay periods could not be loaded.</p>
+      <button type="button" className="hub-btn" onClick={onRetry}>Try again</button>
+    </>
+  );
+}
+
 export function MyTimecardTab({
   session,
   store,
@@ -2377,7 +2424,6 @@ export function MyTimecardTab({
 }) {
   const nameOf = (userId: string | null | undefined): string | null =>
     userId ? (staffList.find((s) => s.userId === userId)?.fullName ?? null) : null;
-  const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
   const [approval, setApproval] = useState<HrTimecardApproval | null>(null);
@@ -2394,16 +2440,13 @@ export function MyTimecardTab({
   const overtimeRules = useOvertimeRules(store);
   const { weekStartsOn } = useOvertimeLines(session);
 
-  useEffect(() => {
-    store
-      .listPayPeriods()
-      .then((p) => {
-        setPeriods(p);
-        // T639: open on the current pay period, never a future one.
-        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, agencyToday()));
-      })
-      .catch(() => setPeriods([]));
-  }, [store]);
+  // The period the figures below were read for (T812); a failed read has none.
+  const [cardRead, setCardRead] = useState<{ key: string; failed: boolean } | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const { periods, read: periodsRead, retry: retryPeriods } = usePayPeriods(store, (p) => {
+    // T639: open on the current pay period, never a future one.
+    if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, agencyToday()));
+  });
 
   const period = periods.find((p) => p.id === periodId);
 
@@ -2432,17 +2475,19 @@ export function MyTimecardTab({
         setCorrections(c);
         setTimecardEvents(ev);
         setTimeOff(off);
+        setCardRead({ key: period.id, failed: false });
         setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
         setError(errMessage(err, "Could not load your timecard."));
+        setCardRead({ key: period.id, failed: true });
         setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [store, period, session.userId, weekStartsOn]);
+  }, [store, period, session.userId, weekStartsOn, reloadKey]);
 
   const punches = useMemo(
     () => (period ? punchesInPayPeriod(windowPunches, period, { weekStartsOn }) : []),
@@ -2542,10 +2587,14 @@ export function MyTimecardTab({
           />
         </label>
       </div>
-      {!period ? (
+      {periodsRead !== "ready" ? (
+        <PayPeriodsPending read={periodsRead} onRetry={retryPeriods} />
+      ) : !period ? (
         <Empty title="No pay periods yet" text={noPayPeriodsText(session)} mark="quiet" />
-      ) : loading ? (
-        <p>Loading timecard…</p>
+      ) : loading || cardRead?.key !== period.id ? (
+        <p role="status">Loading timecard…</p>
+      ) : cardRead.failed ? (
+        <button type="button" className="hub-btn" onClick={() => setReloadKey((n) => n + 1)}>Try again</button>
       ) : (
         <>
           <div className="hub-row" style={{ marginBottom: 12 }}>
@@ -5303,7 +5352,6 @@ function TimecardsTab({
   /** The exception queue's "Fix on the timecard": this person's card for the period holding that day. */
   focus?: { staffId: string; workDate: string } | null;
 }) {
-  const [periods, setPeriods] = useState<HrPayPeriod[]>([]);
   const [periodId, setPeriodId] = useState("");
   const [staffId, setStaffId] = useState("");
   const [windowPunches, setWindowPunches] = useState<HrPunch[]>([]);
@@ -5339,19 +5387,16 @@ function TimecardsTab({
   const overtimeRules = useOvertimeRules(store);
   const { weekStartsOn } = useOvertimeLines(session);
 
-  useEffect(() => {
-    store
-      .listPayPeriods()
-      .then((p) => {
-        setPeriods(p);
-        // T639: open on the current pay period, never a future one.
-        // A day no period includes is on no timecard: opening another
-        // period's card would show it as if nothing were wrong.
-        if (focus && !p.some((x) => coversDay(x, focus.workDate))) return;
-        if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, focus?.workDate ?? agencyToday()));
-      })
-      .catch(() => setPeriods([]));
-  }, [store]);
+  // The card the figures below were read for (T812): a card still loading, or
+  // one that could not be read, never shows the last person's hours.
+  const [cardRead, setCardRead] = useState<{ key: string; failed: boolean } | null>(null);
+  const { periods, read: periodsRead, retry: retryPeriods } = usePayPeriods(store, (p) => {
+    // T639: open on the current pay period, never a future one.
+    // A day no period includes is on no timecard: opening another
+    // period's card would show it as if nothing were wrong.
+    if (focus && !p.some((x) => coversDay(x, focus.workDate))) return;
+    if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, focus?.workDate ?? agencyToday()));
+  });
 
   // Wave 7T-3 (batch 187): default to the viewer's OWN timecard, never
   // silently to the first roster row — see defaultTimecardStaffId. An
@@ -5402,11 +5447,13 @@ function TimecardsTab({
         setApproval(a);
         setCorrections(c);
         setTimecardEvents(ev);
+        setCardRead({ key: `${period.id}:${staffId}`, failed: false });
         setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
         setError(errMessage(err, "Could not load the timecard."));
+        setCardRead({ key: `${period.id}:${staffId}`, failed: true });
         setLoading(false);
       });
     return () => {
@@ -5557,7 +5604,9 @@ function TimecardsTab({
           />
         </label>
       </div>
-      {!period && focus && periods.length > 0 ? (
+      {periodsRead !== "ready" ? (
+        <PayPeriodsPending read={periodsRead} onRetry={retryPeriods} />
+      ) : !period && focus && periods.length > 0 ? (
         <Empty
           title={`No pay period includes ${fmtDate(focus.workDate)}`}
           text={`Time worked that day is on no timecard, so it cannot be fixed or paid yet. ${
@@ -5569,8 +5618,12 @@ function TimecardsTab({
         />
       ) : !period ? (
         <Empty title="No pay periods yet" text={noPayPeriodsText(session)} mark="quiet" />
-      ) : loading ? (
-        <p>Loading timecard…</p>
+      ) : !staffId ? (
+        <p>Choose a staff member to see their timecard.</p>
+      ) : loading || cardRead?.key !== cardKey ? (
+        <p role="status">Loading timecard…</p>
+      ) : cardRead.failed ? (
+        <button type="button" className="hub-btn" onClick={() => setReloadKey((n) => n + 1)}>Try again</button>
       ) : (
         <>
           <div className="hub-row" style={{ marginBottom: 12 }}>

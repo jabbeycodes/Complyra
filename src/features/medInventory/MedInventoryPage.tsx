@@ -91,6 +91,12 @@ export default function MedInventoryPage() {
         </label>
       </p>
 
+      {/* T799: a blank here read as "nothing needs a count or a reorder". */}
+      {!status && !error && activeSiteId && (
+        <p role="status" className="stack-help" style={{ marginBottom: 16 }}>
+          Checking supply for {sites.find((site) => site.id === activeSiteId)?.name ?? "this home"}…
+        </p>
+      )}
       {status && status.needsCount.length > 0 && (
         <section role="status" aria-label="Medications needing a count" className="panel" style={{ marginBottom: 16 }}>
           <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
