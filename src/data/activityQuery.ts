@@ -66,6 +66,44 @@ export function activityMatchesTerms(
   return terms.every((term) => action.includes(term) || detail.includes(term));
 }
 
+/**
+ * T535: the Activity entries that never name the Individual they are about.
+ * Their detail says "a person" / "one person at house …" on purpose (a
+ * discharge, re-admission or move; a person-level staff assignment). Mirrors
+ * private.activity_entry_withholds_person (20261220100000).
+ */
+export const PERSON_WITHHELD_ACTIONS = [
+  "individual.discharged",
+  "individual.readmitted",
+  "individual.transferred",
+] as const;
+
+export function activityWithholdsPerson(row: {
+  action: string;
+  metadata?: Record<string, unknown> | null;
+}): boolean {
+  if ((PERSON_WITHHELD_ACTIONS as readonly string[]).includes(row.action)) return true;
+  const individualId = row.metadata?.individual_id;
+  return row.action.startsWith("staff_assignment.") && typeof individualId === "string" && individualId !== "";
+}
+
+/**
+ * T535: do the search words name a person? True when every word appears in
+ * one person's full name (the same word rule as the search). A search that
+ * names a person leaves out the entries that withhold a person, so the
+ * result list never reads "this name → this discharge" by coincidence of the
+ * entry's other words (house, reason, the action itself). Mirrors
+ * public.activity_search_names_person (20261220100000).
+ */
+export function activitySearchNamesPerson(terms: readonly string[], fullNames: Iterable<string>): boolean {
+  if (terms.length === 0) return false;
+  for (const name of fullNames) {
+    const lower = name.toLowerCase();
+    if (terms.every((term) => lower.includes(term))) return true;
+  }
+  return false;
+}
+
 /** The structural filters (actions / target) of a query. */
 export function activityMatchesQuery(
   row: { action: string; detail: string; targetType?: string | null; targetId?: string | null },

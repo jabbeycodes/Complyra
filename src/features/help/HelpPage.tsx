@@ -12,6 +12,7 @@ import {
 } from "@ui-sdk/react/collapsible";
 import { PageHeading } from "../../components";
 import { sectionClickHandler } from "../sectionLinks";
+import { FIRST_STEPS } from "../firstSteps/firstSteps";
 import "./help.css";
 
 const SECTIONS: {
@@ -19,6 +20,14 @@ const SECTIONS: {
   title: string;
   points: string[];
 }[] = [
+  {
+    id: "first-steps",
+    title: "Setting up a new agency",
+    points: [
+      ...FIRST_STEPS.map((step, index) => `${index + 1}. ${step.title}. ${step.detail}`),
+      "Administrators see these steps on their first page, with a button for each, until all five are done.",
+    ],
+  },
   {
     id: "training",
     title: "Training checklists",

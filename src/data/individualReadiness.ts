@@ -38,6 +38,7 @@ import { rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } fro
 import { normalizeReadinessExclusions, type ReadinessExclusion } from "./readinessExclusions";
 import type { IndividualProfile } from "./planStack";
 import { isPhysicianContact } from "./admission";
+import { centralTodayIso } from "./menuRecords";
 
 export {
   EXCLUSION_REASON_MIN,
@@ -113,7 +114,8 @@ const SETUP_OWNERS: Record<string, string> = {
 
 /** The chart section (element id) where an item is completed. */
 export function readinessItemAnchor(key: string, group: ReadinessGroup): string {
-  if (key === "care-plan") return "chart-care-plans";
+  // T665: the PCSP, not the nursing care plans (a different record).
+  if (key === "care-plan") return "chart-pcsp";
   if (key === "setup:diagnosis") return "chart-diagnoses";
   if (key === "setup:contacts") return "chart-contacts";
   if (key === "setup:physician") return "chart-providers";
@@ -137,7 +139,9 @@ export interface IndividualReadinessFacts {
   consents: { types: readonly Pick<ConsentType, "id" | "label" | "required">[]; statusOf: (typeId: string) => ConsentStatus } | null;
   rights: RightsPacketStatus | null;
   /** The current care plan (PCSP) on the chart, or false when none. */
-  carePlan: { title: string } | false | null;
+  carePlan: { title: string; expiresOn?: string | null } | false | null;
+  /** T665: no current plan, but a filed PCSP is waiting for approval. */
+  carePlanWaiting?: boolean;
   renewals: readonly Pick<ClinicalRenewalView, "kind" | "status" | "nextDueOn" | "lastUploadedOn">[] | null;
   exclusions: readonly ReadinessExclusion[];
   /**
@@ -149,6 +153,8 @@ export interface IndividualReadinessFacts {
   setup?: ReadinessSetupFacts | null;
   /** The admission date (profile.enrolledOn): the due date of items with no date of their own. */
   admittedOn?: string;
+  /** The Central date (defaults to today). */
+  today?: string;
 }
 
 export interface ReadinessSetupFacts {
@@ -159,6 +165,8 @@ export interface ReadinessSetupFacts {
   physician: boolean;
   /** Staff assigned to the home who have an in-home training sheet. */
   staffWithTraining: number;
+  /** Everyone who works at the home now; absent when that list is not in hand. */
+  staffAtHouse?: number;
 }
 
 export type ReadinessItemState = "complete" | "missing" | "overdue" | "excluded";
@@ -239,6 +247,28 @@ function healthState(
   return { state: "complete", detail: `Current · next due ${renewal.nextDueOn}` };
 }
 
+function carePlanState(
+  facts: Pick<IndividualReadinessFacts, "carePlan" | "carePlanWaiting" | "today">,
+): { state: ReadinessItemState; detail: string } {
+  if (!facts.carePlan) {
+    return { state: "missing", detail: facts.carePlanWaiting ? "PCSP filed, waiting for approval" : "No PCSP on the chart" };
+  }
+  const { title, expiresOn } = facts.carePlan;
+  // The plan's last day still counts; the day after, it has ended.
+  if (expiresOn && expiresOn.slice(0, 10) < (facts.today ?? centralTodayIso())) {
+    return { state: "overdue", detail: `The PCSP ended ${expiresOn.slice(0, 10)}` };
+  }
+  return { state: "complete", detail: title };
+}
+
+/** T774: a home with staff never reads as a home with none. */
+function noTrainingSheetText(staffAtHouse: number | undefined): string {
+  if (staffAtHouse === undefined) return "No staff assigned to this home with a training sheet";
+  if (staffAtHouse === 0) return "No staff assigned to this home yet";
+  if (staffAtHouse === 1) return "The 1 staff member at this home has no training sheet for this person yet";
+  return `None of the ${staffAtHouse} staff at this home has a training sheet for this person yet`;
+}
+
 const STATE_RANK: Record<ReadinessItemState, number> = { overdue: 0, missing: 1, excluded: 2, complete: 3 };
 
 /** THE readiness computation. Pure; every surface calls this. */
@@ -279,7 +309,7 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
     key: "care-plan",
     label: READINESS_CORE_ITEMS[0].label,
     group: "plan",
-    ...(facts.carePlan ? { state: "complete" as const, detail: facts.carePlan.title } : { state: "missing" as const, detail: "No care plan on the chart" }),
+    ...carePlanState(facts),
   });
   // Rights count once: the packet item, also complete when the rights
   // acknowledgement consent is in force.
@@ -323,7 +353,7 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
         : { state: "missing", detail: "No physician listed under Providers" },
       "setup:staff": setup.staffWithTraining > 0
         ? { state: "complete", detail: `${setup.staffWithTraining} staff with a training sheet` }
-        : { state: "missing", detail: "No staff assigned to this home with a training sheet" },
+        : { state: "missing", detail: noTrainingSheetText(setup.staffAtHouse) },
     };
     for (const def of READINESS_SETUP_ITEMS) {
       raw.push({ key: def.key, label: def.label, group: "setup", ...states[def.key] });
@@ -371,9 +401,11 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
     };
   }
   const countText = `${completed} of ${required}`;
+  const named = (state: ReadinessItemState) => missing.filter((item) => item.state === state).map((item) => item.label).join(", ");
   const summary =
     `${countText} required chart items complete (${percent}%).` +
-    (missing.length ? ` Missing: ${missing.map((item) => item.label).join(", ")}.` : "") +
+    (named("overdue") ? ` Overdue: ${named("overdue")}.` : "") +
+    (named("missing") ? ` Missing: ${named("missing")}.` : "") +
     (excluded.length ? ` Not applicable: ${excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join(", ")}.` : "");
   return { status: "ready", completed, required, percent, items, missing, excluded, countText, summary };
 }
@@ -393,7 +425,7 @@ export function individualReadinessFrom(input: {
   /** The agency's rights packets (all Individuals), or null when not in hand. */
   rightsPackets: readonly RightsPacket[] | null;
   /** The Individual's plan stack, or null when not in hand. */
-  planStack: { carePlan: { title: string } | null; renewals: IndividualReadinessFacts["renewals"] } | null;
+  planStack: { carePlan: { title: string; expiresOn?: string | null } | null; carePlanWaiting?: boolean; renewals: IndividualReadinessFacts["renewals"] } | null;
   exclusions: readonly ReadinessExclusion[] | null | undefined;
   /**
    * The profile and staff training the setup items read. `null` = not in
@@ -416,7 +448,9 @@ export function individualReadinessFrom(input: {
           today,
         )
       : null,
-    carePlan: planStack ? (planStack.carePlan ? { title: planStack.carePlan.title } : false) : null,
+    carePlan: planStack ? planStack.carePlan ?? false : null,
+    carePlanWaiting: planStack?.carePlanWaiting,
+    today,
     renewals: planStack ? planStack.renewals ?? [] : null,
     exclusions: input.exclusions ?? [],
     ...(input.setup === undefined ? {} : { setup: input.setup ? readinessSetupFacts(input.setup) : null }),
@@ -427,6 +461,8 @@ export function individualReadinessFrom(input: {
 export interface ReadinessSetupInput {
   profile: Pick<IndividualProfile, "diagnosis" | "allergies" | "allergiesStamp" | "guardians" | "providerContacts"> & { enrolledOn?: string };
   staffTraining: readonly unknown[];
+  /** How many staff work at the person's home now, when known. */
+  staffAtHouse?: number;
 }
 
 /** Read the setup essentials from the profile and the plan stack. */
@@ -439,6 +475,7 @@ export function readinessSetupFacts(input: ReadinessSetupInput): ReadinessSetupF
     contacts: (profile.guardians ?? []).length,
     physician: (profile.providerContacts ?? []).some(isPhysicianContact),
     staffWithTraining: input.staffTraining.length,
+    staffAtHouse: input.staffAtHouse,
   };
 }
 

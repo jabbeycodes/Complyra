@@ -19,6 +19,8 @@ import {
   type PipelineBucket,
 } from "./inHomeSheet";
 import { formatHours } from "./inHomeTemplate";
+import { siteReadyLine } from "./rosterState";
+import { planSignatureLine, type PlanSignatureCount } from "../../data/planSignatures";
 
 export interface SiteTrainingStaffRow {
   userId: string;
@@ -51,6 +53,7 @@ export default function SiteTrainingReadiness({
   siteName,
   rows,
   individualIds,
+  plans = [],
   canAssign,
   onChanged,
   onOpenTraining,
@@ -60,6 +63,8 @@ export default function SiteTrainingReadiness({
   rows: SiteTrainingStaffRow[];
   /** Individuals living at this site (each gets an individualized section). */
   individualIds: string[];
+  /** The PCSP of each Individual here, with its one signature count (T742). */
+  plans?: readonly (PlanSignatureCount & { individualId: string; name: string })[];
   canAssign: boolean;
   onChanged: (message: string) => void;
   onOpenTraining?: () => void;
@@ -98,8 +103,29 @@ export default function SiteTrainingReadiness({
     <div className="panel" aria-label="Staff training and readiness">
       <h2>Staff Training &amp; Readiness</h2>
       <p className="muted">
-        {readyCount} of {rows.length} staff ready to work in-ratio at {siteName}.
+        {siteReadyLine(
+          {
+            ready: readyCount,
+            withChecklist: assigned.length,
+            unread: rows.filter((row) => !row.profile).length,
+            total: rows.length,
+          },
+          siteName,
+        )}
       </p>
+      {plans.length > 0 && (
+        <div className="inhome-plan-counts">
+          <p className="muted">PCSP signatures are counted on their own, apart from this training:</p>
+          <ul>
+            {plans.map((plan) => (
+              <li key={plan.individualId}>
+                <strong>{plan.name}</strong>
+                {`: ${planSignatureLine(plan)}.`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {error && <p className="form-error">{error}</p>}
       <div className="inhome-pipeline">
         {TILE_ORDER.map((bucket) => (

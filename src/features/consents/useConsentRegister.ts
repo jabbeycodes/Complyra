@@ -16,9 +16,18 @@
  *   reads Missing), never an unknown.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { canSeeConsents, type ConsentRegister } from "../../data/consents";
+import { settleWithin } from "../../data/settleWithin";
+
+/**
+ * T580: a register that has not arrived by now is reported as failed, so
+ * the score surfaces say "could not load" instead of loading forever.
+ * Generous on purpose — the register is one read, and a slow but working
+ * connection should still get its answer.
+ */
+export const CONSENT_REGISTER_LIMIT_MS = 30_000;
 import {
   consentRequirementItems,
   type ConsentScoreInput,
@@ -31,35 +40,58 @@ export type ConsentRegisterState =
   | { kind: "ready"; register: ConsentRegister };
 
 export function useConsentRegister(): ConsentRegisterState {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const role = session?.roleKey ?? "";
   const userId = session?.userId;
   const [state, setState] = useState<ConsentRegisterState>({ kind: "loading" });
+  // Reads can overlap; only the newest one may write.
+  const latest = useRef(0);
 
-  useEffect(() => {
-    if (!session || !canSeeConsents(role)) {
-      setState({ kind: "excluded" });
-      return;
-    }
-    let live = true;
-    setState({ kind: "loading" });
-    api
-      .getConsents()
+  const read = useCallback(() => {
+    const mine = ++latest.current;
+    settleWithin(
+      api.getConsents(),
+      CONSENT_REGISTER_LIMIT_MS,
+      "Consent records took too long to load. Check your connection, then open this page again.",
+    )
       .then((register) => {
-        if (live) setState({ kind: "ready", register });
+        if (mine === latest.current) setState({ kind: "ready", register });
       })
       .catch((e: unknown) => {
-        if (live)
+        if (mine === latest.current)
           setState({
             kind: "error",
             message:
               e instanceof Error ? e.message : "Could not load consents.",
           });
       });
+  }, [api]);
+
+  // A different viewer starts from "loading".
+  useEffect(() => {
+    if (!session || !canSeeConsents(role)) {
+      setState({ kind: "excluded" });
+      return;
+    }
+    setState({ kind: "loading" });
+    read();
     return () => {
-      live = false;
+      latest.current++;
     };
-  }, [api, session, role, userId]);
+  }, [read, session, role, userId]);
+
+  // X10: a workspace reload re-reads in place, so a consent changed since is
+  // current everywhere. The reload keeps the same session object (T527), so
+  // the effect above does not see it; what is on screen stays until the new
+  // answer lands. The first workspace to arrive is not a reload: the read
+  // above already covers it.
+  const seenWorkspace = useRef(workspace);
+  useEffect(() => {
+    const previous = seenWorkspace.current;
+    seenWorkspace.current = workspace;
+    if (!previous || !workspace || previous === workspace) return;
+    if (session && canSeeConsents(role)) read();
+  }, [workspace, read, session, role]);
 
   if (!session || !canSeeConsents(role)) return { kind: "excluded" };
   return state;

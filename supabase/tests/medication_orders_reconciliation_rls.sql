@@ -70,7 +70,7 @@ select lives_ok($$insert into medication_orders(id,agency_id,individual_id,medic
   'A nurse drafts a medication order');
 select throws_ok($$insert into medication_orders(agency_id,individual_id,medication_name,status,created_by)
   values ('a2710000-0000-0000-0000-000000000001','e2710000-0000-0000-0000-000000000001','Metformin','active','d2710000-0000-0000-0000-000000000001')$$,
-  '42501', null, 'An order cannot be inserted already active');
+  '23514', null, 'An order cannot be inserted already active (T613: the script gate refuses it before the draft-only insert policy)');
 select throws_ok($$insert into medication_orders(agency_id,individual_id,medication_name,created_by)
   values ('a2710000-0000-0000-0000-000000000001','e2710000-0000-0000-0000-000000000001','Metformin','d2710000-0000-0000-0000-000000000002')$$,
   '42501', null, 'An order cannot be authored as someone else');

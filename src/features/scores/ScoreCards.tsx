@@ -9,6 +9,7 @@
  */
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, XCircle } from "lucide-react";
 import type { ReactElement } from "react";
+import MeterRing from "../../components/MeterRing";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
 import {
   SCORE_LABELS,
@@ -84,12 +85,7 @@ export function ScoreCard({
         />
       ) : (
         <figure className="status-mix score-card-empty" role="status" aria-busy={pool.load === "loading"}>
-          <svg className="status-mix-chart" viewBox="0 0 96 96" width="180" height="180" aria-hidden="true">
-            <circle cx="48" cy="48" r="36" fill="none" stroke="#e8dcc8" strokeWidth="14" />
-            <text x="48" y="53" textAnchor="middle" className="status-mix-total-label">
-              {pool.final ? "Not assessed" : pool.scoreText}
-            </text>
-          </svg>
+          <MeterRing size={160} center={{ label: pool.final ? "Not assessed" : pool.scoreText }} />
         </figure>
       )}
       <p className="score-card-basis">{pool.basis}</p>

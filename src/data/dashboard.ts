@@ -1,3 +1,4 @@
+import { plainText } from "./plainText";
 import type { Requirement } from "../domain";
 import type { PacketDetail, SessionUser } from "./types";
 import type { PlanStackView } from "./planStack";
@@ -168,7 +169,9 @@ export function requirementsVisibleTo<T extends { owner: string }>(
   requirements: T[],
 ): T[] {
   if (session.roleKey !== "dsp") return requirements;
-  return requirements.filter((row) => row.owner === session.fullName);
+  // The workspace holds plain names, the session the stored one.
+  const mine = plainText(session.fullName);
+  return requirements.filter((row) => plainText(row.owner) === mine);
 }
 
 /**
@@ -270,11 +273,12 @@ export function personalQueue(input: {
   const push = (item: PersonalWorkItem) => {
     if (seen.has(item.id)) return;
     seen.add(item.id);
-    out.push(item);
+    // Display text only; personName stays as stored (it opens the chart).
+    out.push({ ...item, title: plainText(item.title), detail: plainText(item.detail) });
   };
 
   for (const item of input.items) {
-    if (item.owner !== input.session.fullName) continue;
+    if (plainText(item.owner) !== plainText(input.session.fullName)) continue;
     if (item.status !== "Overdue" && item.status !== "Expired" && item.status !== "Due soon") {
       continue;
     }

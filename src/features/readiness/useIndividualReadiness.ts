@@ -70,7 +70,7 @@ export function useIndividualReadiness(version = 0): IndividualReadinessOf {
         register: registerValue,
         rightsPackets: rightsAllowed ? packets : null,
         // Renewals outside the viewer's access arrive as [] — never read that as "missing".
-        planStack: stack && renewalsVisible ? { carePlan: stack.carePlan, renewals: stack.renewals } : null,
+        planStack: stack && renewalsVisible ? { carePlan: stack.carePlan, carePlanWaiting: stack.carePlanWaiting, renewals: stack.renewals } : null,
         exclusions: stack?.profile?.readinessExclusions ?? [],
         // Admission setup essentials read the same profile + plan stack.
         setup: stack?.profile && renewalsVisible
@@ -79,6 +79,11 @@ export function useIndividualReadiness(version = 0): IndividualReadinessOf {
               // T455: only staff at the person's current house count, so the
               // item recomputes for the new house after a move.
               staffTraining: trainingAtCurrentHouse(stack.staffTraining ?? [], stack.currentHouseStaffIds),
+              // T774: the people the home's own page lists (a deactivated
+              // account is on neither).
+              staffAtHouse: stack.currentHouseStaffIds && workspace?.staff
+                ? workspace.staff.filter((row) => stack.currentHouseStaffIds!.includes(row.id)).length
+                : undefined,
             }
           : null,
       });

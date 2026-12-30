@@ -57,6 +57,21 @@ export function missingScriptMessage(medicationName: string) {
   return `This order cannot be activated yet: the prescription (script) for ${medicationName} has not been uploaded. Upload the script, then activate.`;
 }
 
+/**
+ * T613: an ACTIVE order with no script on file. The database now refuses
+ * every path into active without a script, so only orders activated before
+ * scripts were required (D61) can be in this state. They are flagged, not
+ * deactivated — doses keep recording — until an RN uploads the script.
+ */
+export function orderActiveWithoutScript(
+  order: Pick<MedicationOrder, "status" | "prescriptionFileId">,
+) {
+  return order.status === "active" && !order.prescriptionFileId;
+}
+
+export const ACTIVE_WITHOUT_SCRIPT_TEXT =
+  "Script missing. This order was activated before scripts were required, so it stays active and doses keep recording. An RN needs to upload the prescription (script).";
+
 /** D61: is this order still waiting for its prescription (script)? */
 export function orderNeedsScript(order: Pick<MedicationOrder, "prescriptionFileId">) {
   return !order.prescriptionFileId;

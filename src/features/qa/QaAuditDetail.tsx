@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useEffect, useMemo, useState } from "react";
 import {
   Collapsible,
@@ -47,6 +48,7 @@ import { buildQaAuditPdf, qaFileName } from "../../pdf/qaAuditPdf";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import { asQaBlockedError } from "./qaApiShim";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
+import QaScoreDonut from "./QaScoreDonut";
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -129,7 +131,7 @@ function ItemCard({
         <div>
           <p className="qa-item-text">{def?.text ?? item.itemId}</p>
           {item.individualName && (
-            <p className="qa-item-person">{item.individualName}</p>
+            <p className="qa-item-person">{plainText(item.individualName)}</p>
           )}
         </div>
         <ResultBadge result={item.result} />
@@ -198,7 +200,7 @@ function ItemCard({
           <div>
             <strong>
               Disputed by {item.disputeRaisedByName ?? "staff"}
-              {item.disputeRaisedAt ? ` · ${formatDate(item.disputeRaisedAt.slice(0, 10))}` : ""}
+              {item.disputeRaisedAt ? ` · ${formatDate(item.disputeRaisedAt)}` : ""}
             </strong>
             <p>{item.disputeNote}</p>
             {item.disputePhotos.length > 0 && (
@@ -397,7 +399,7 @@ function ItemCard({
               {item.history.map((h, i) => (
                 <li key={i}>
                   <strong>{h.action.replaceAll("_", " ")}</strong> — {h.actorName}
-                  {h.at ? ` · ${formatDate(h.at.slice(0, 10))}` : ""}
+                  {h.at ? ` · ${formatDate(h.at)}` : ""}
                   {h.detail ? `: ${h.detail}` : ""}
                 </li>
               ))}
@@ -622,6 +624,7 @@ export default function QaAuditDetail({
       {error && <p className="form-error">{error}</p>}
 
       <div className="qa-score-summary">
+        <QaScoreDonut score={score} label={audit.status === "finalized" ? "Final score" : "Score so far"} />
         <div>
           <span className="qa-score-label">{audit.status === "finalized" ? "Final score" : "Score so far"}</span>
           <strong>{score.pct === null ? "—" : `${score.pct}%`}</strong>
@@ -656,7 +659,7 @@ export default function QaAuditDetail({
       )}
 
       {loading ? (
-        <Empty title="Loading audit…" text="Fetching the checklist items." />
+        <Empty loading title="Loading audit…" text="Fetching the checklist items." />
       ) : (
         QA_SECTIONS.map((section) => {
           const sectionItems = items.filter(
@@ -764,8 +767,8 @@ export default function QaAuditDetail({
         <div className="qa-finalize qa-finalize--done">
           <h2>Finalized</h2>
           <p>
-            Signed by {audit.auditorSignatureName ?? audit.auditorName ?? "auditor"}
-            {audit.signedAt ? ` on ${formatDate(audit.signedAt.slice(0, 10))}` : ""}.
+            Signed by {plainText(audit.auditorSignatureName ?? audit.auditorName ?? "auditor")}
+            {audit.signedAt ? ` on ${formatDate(audit.signedAt)}` : ""}.
             Disputes can still be raised on scored items; the score updates when the
             auditor resolves them.
           </p>

@@ -162,6 +162,8 @@ export interface LocalDatabase {
   packets: AcknowledgmentPacket[];
   rows: AcknowledgmentRow[];
   audit: AuditEvent[];
+  /** Who opened which chart; created on the first view. */
+  chartViews?: import("./chartViews").ChartViewRecord[];
   obligations: ObligationItem[];
   obligationSignatures: ObligationSignature[];
   packetSubmissions: PacketSubmission[];
@@ -172,6 +174,8 @@ export interface LocalDatabase {
   chartFiles: ChartFile[];
   medications: Medication[];
   medicationDeliveries: MedicationDelivery[];
+  /** Controlled counts at shift change, lines included; lazily initialized. */
+  controlledMedCounts?: import("./controlledCounts").StoredControlledCount[];
   /** Per-dose PRN administration records (logPrnDose); lazily initialized. */
   prnDoseLogs?: import("./types").PrnDoseLog[];
   medDoseExceptions: MedDoseException[];
@@ -185,11 +189,18 @@ export interface LocalDatabase {
   siteReviews: SiteReview[];
   // LIFEPATH-P4 (certificates): per-staff certificate records for HR tracking.
   certificates: StaffCertificate[];
+  /** Certificates staff sent for HR to review; absent on older saved demos. */
+  certificateSubmissions?: import("./certificateSubmissions").CertificateSubmission[];
   // AUDIT-READINESS: corrective actions are created by managers after go-live.
   correctiveActions: CorrectiveAction[];
   // THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers —
   // all created through use after go-live.
   gerReports: GerReport[];
+  // T777: named ISP admission owners and event follow-up owners, append-only
+  // (mirror of public.ownership_assignments). Optional so older saves load.
+  ownershipAssignments?: import("./ownership").OwnershipAssignment[];
+  // T791: mirror of public.fall_report_prompts. Optional so older saves load.
+  fallPrompts?: import("./fallPrompts").FallPrompt[];
   behaviorPlans: BehaviorPlan[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];
@@ -223,6 +234,8 @@ export interface LocalDatabase {
   platformAiSettings?: LocalPlatformAiSettings;
   /** Operator AI changes (mirrors ai_settings_changes). */
   aiSettingsChanges?: LocalAiSettingsChange[];
+  /** AI Phase 2: shift-note drafts (mirrors ai_note_drafts). */
+  aiNoteDrafts?: LocalAiNoteDraft[];
   // INTAKE PHASE 1: standing physician order lines activated from documents
   // or added by a manager. Optional so older saved workspaces still load.
   physicianOrders?: import("./documents").PhysicianOrderLine[];
@@ -244,6 +257,13 @@ export interface LocalDatabase {
   // configuration, and per-person grants of the pipeline permissions
   // (mirrors hr_staff_permission_grants). Optional so older saves load.
   ispAcknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
+  /** T664: deactivation history (private.staff_deactivations on hosted). */
+  staffDeactivations?: (import("./staffDeactivation").StaffAccountEpisode & {
+    agencyId: string;
+    userId: string;
+    priorExpiresOn: string | null;
+    endedOn: string;
+  })[];
   staffPermissionGrants?: import("./ispConfiguration").StaffPermissionGrant[];
   // MENU RECORDS: per-Individual food entries. Optional so workspaces saved
   // before menu records existed still load (the API defaults it to []).
@@ -320,10 +340,30 @@ export interface LocalAgencyAiSettings {
   authorizationConfirmedBy?: string | null;
   updatedAt?: string | null;
   updatedBy?: string | null;
+  /** AI Phase 2: shift-note drafting switch (absent = demo default on). */
+  noteDraftingEnabled?: boolean;
+  monthlyAiCapCents?: number;
 }
 
 export interface LocalPlatformAiSettings {
   defaultModel: string;
+  draftingModel?: string;
+}
+
+/** AI Phase 2: a local demo draft (mirrors ai_note_drafts). */
+export interface LocalAiNoteDraft {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  programId: string;
+  staffUserId: string;
+  status: "drafted";
+  inputMode: "voice" | "typed";
+  result: import("./aiShiftNoteDraft").VerifiedDraft;
+  createdAt: string;
+  noteId: string | null;
+  usedAt: string | null;
+  finalSummary: string | null;
 }
 
 export interface LocalAiSettingsChange {

@@ -39,6 +39,7 @@
  * unknown: every required type reads Missing and scores accordingly.
  */
 
+import { plainText } from "../../data/plainText";
 import {
   consentOnFile,
   isConsentInForce,
@@ -104,7 +105,8 @@ export function consentRequirementItems(
       items.push({
         id: `consent:${person.id}:${type.id}`,
         title: type.label,
-        person: person.fullName,
+        // Cleaned like the workspace's names, which these rows are matched to.
+        person: plainText(person.fullName),
         site: siteNameForId.get(person.siteId) ?? "",
         category: "Consents",
         owner: "",

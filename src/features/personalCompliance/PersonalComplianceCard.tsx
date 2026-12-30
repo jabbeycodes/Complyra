@@ -97,6 +97,7 @@ export function PersonalComplianceCardView({
           <ReadinessDonut
             segments={personalComplianceSegments(summary)}
             total={summary.total}
+            center={{ value: summary.total ? `${summary.percentCurrent}%` : "0", label: summary.total ? "current" : "items" }}
           />
           {summary.attention.length > 0 && (
             <ul className="personal-compliance-attention">
@@ -157,6 +158,7 @@ export function PersonalComplianceStripView({
           segments={personalComplianceSegments(summary)}
           total={summary.total}
           variant="mini"
+          center={{ value: summary.total ? `${summary.percentCurrent}%` : "0", label: summary.total ? "current" : "items" }}
         />
       )}
       <div className="personal-strip-copy">

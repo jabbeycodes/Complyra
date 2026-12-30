@@ -14,6 +14,8 @@ import {
   type PermissionKey,
 } from "./permissions";
 import { canSeeAppointments } from "./appointments";
+import { canViewGerReports } from "./ger";
+import { canSeeControlledCounts } from "./controlledCounts";
 import { centralTodayIso } from "./menuRecords";
 import { roleDashboardKind } from "./dashboard";
 
@@ -77,6 +79,9 @@ export function pageVisible(session: SessionUser, page: string) {
   if (page === "Site detail") {
     return true;
   }
+  // T663: one event report (GER), opened from a notice or its link. Which
+  // reports a person may read is the event report API's call.
+  if (page === "Event report") return canViewGerReports(session);
   // D62: Intake is the intake.save_draft / intake.activate capabilities
   // (role default or per-person grant) — not a role list.
   if (page === "Intake") {
@@ -178,6 +183,7 @@ export function pageVisible(session: SessionUser, page: string) {
   }
   // LIFEPATH-P6-PAGEVIS (med supply forecast)
   if (page === "Supply forecast") return can(session, "individuals.view");
+  if (page === "Controlled counts") return canSeeControlledCounts(session.roleKey);
   // Medication orders worklist + expiring report (orders / reconciliation).
   if (page === "Medication orders") return canViewMedicationOrders(session.roleKey);
   // LIFEPATH-P8-PAGEVIS (recognition): every role sees the winners surface.
@@ -263,6 +269,7 @@ export const CANONICAL_PAGE_ORDER = [
   "Weekly checklist",
   "Checklist assignments",
   "Supply forecast",
+  "Controlled counts",
   "Medication orders",
   "Mileage",
   "QA Review",

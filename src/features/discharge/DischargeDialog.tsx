@@ -227,8 +227,11 @@ export function DischargeDialog({
         {step === "done" && result && (
           <>
             <p className="move-house-done" role="status">
-              <CheckCircle2 size={24} aria-hidden="true" /> {personName} has been discharged from{" "}
-              <strong>{result.siteName || "their house"}</strong>.
+              <CheckCircle2 size={24} aria-hidden="true" />
+              {/* T538: one text run, so the flex gap never lands before the period. */}
+              <span>
+                {personName} has been discharged from <strong>{result.siteName || "their house"}</strong>.
+              </span>
             </p>
             <p className="move-house-help">
               Their chart is kept read-only. The discharge is saved in the Activity log with your name and the reason.

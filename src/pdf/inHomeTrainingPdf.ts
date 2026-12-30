@@ -10,6 +10,7 @@
  * Built from a TrainingSheetSnapshot: the frozen copy for an approved sheet,
  * or a live snapshot for a sheet still in progress (marked as a draft).
  */
+import { printedSignatureStamp } from "../data/agencyTime";
 import { centralTodayIso } from "../data/menuRecords";
 import type { jsPDF } from "jspdf";
 import type { TrainingSheetSnapshot, TrainingSheetRecordLine } from "../data/types";
@@ -24,9 +25,7 @@ export const INDIVIDUALS_PER_PAGE = 4;
 
 function stamp(iso: string | null): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" })} ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+  return printedSignatureStamp(iso);
 }
 
 /** Agency (Central) calendar day of an ISO timestamp. */
@@ -304,13 +303,13 @@ export function buildInHomeTrainingPdf(input: {
     margin,
     y,
   );
-  stampRecordMark(doc, { documentId: input.documentId, generatedAt: s.hmSignedAt ?? s.staffSignedAt, margin });
+  stampRecordMark(doc, { documentId: input.documentId, margin });
   return doc;
 }
 
 function drawSectionBar(doc: jsPDF, text: string, margin: number, y: number) {
-  doc.setFillColor(232, 224, 212);
-  doc.rect(margin, y - 11, RIGHT - margin, 16, "F");
+  doc.setDrawColor(47, 70, 48);
+  doc.line(margin, y + 5, RIGHT, y + 5);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(36, 30, 24);

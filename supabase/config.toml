@@ -372,6 +372,10 @@ verify_jwt = true
 [functions.delete-account]
 verify_jwt = true
 
+# D71: address -> house pin lookup (US Census geocoder); signed-in callers only.
+[functions.geocode-address]
+verify_jwt = true
+
 # DOC-LINK-1: identity-class binder documents stream only to a verified
 # caller whose binder read access RLS confirms. No signed URLs, ever.
 [functions.binder-document-download]
@@ -406,3 +410,7 @@ verify_jwt = false
 # authority (the person has no account yet when they open the link).
 [functions.viewer-access]
 verify_jwt = false
+
+# AI Phase 2: shift-note drafting. Caller JWT required; chart reads run as the caller.
+[functions.draft-shift-note]
+verify_jwt = true

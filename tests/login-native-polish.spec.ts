@@ -43,7 +43,7 @@ test("the setup form opens at its top, even from a scrolled sign-in screen", asy
 
   // The disclosure keeps the form's field gap from the next label.
   const summary = page.locator("summary", { hasText: "Optional organization details" });
-  const nextLabel = page.getByText("First administrator name", { exact: true });
+  const nextLabel = page.getByRole("heading", { name: "The first administrator" });
   const gap = async () => {
     const d = await summary.evaluate((el) => el.parentElement!.getBoundingClientRect().bottom);
     const l = await nextLabel.evaluate((el) => el.getBoundingClientRect().top);

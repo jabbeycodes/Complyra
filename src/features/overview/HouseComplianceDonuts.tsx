@@ -150,6 +150,7 @@ export default function HouseComplianceDonuts({
                   <StatusMixDonut
                     items={row.items}
                     includesConsents={row.population.includesConsents}
+                    center={{ value: `${row.score}%`, label: "current" }}
                   />
                   {row.consentTotal > 0 && (
                     <p className="house-compliance-team">

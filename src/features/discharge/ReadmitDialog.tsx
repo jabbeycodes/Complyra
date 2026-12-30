@@ -172,8 +172,11 @@ export function ReadmitDialog({
         {step === "done" && result && (
           <>
             <p className="move-house-done" role="status">
-              <CheckCircle2 size={24} aria-hidden="true" /> {personName} is active again at{" "}
-              <strong>{result.siteName}</strong>.
+              <CheckCircle2 size={24} aria-hidden="true" />
+              {/* T538: one text run, so the flex gap never lands before the period. */}
+              <span>
+                {personName} is active again at <strong>{result.siteName}</strong>.
+              </span>
             </p>
             <p className="move-house-help">The re-admission is saved on this person's chart with your note. The Activity log shows your name and the house.</p>
             <div className="move-house-actions">

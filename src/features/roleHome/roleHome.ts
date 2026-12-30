@@ -28,11 +28,12 @@
  * always carried as text with counts, never color alone.
  */
 
+import { METER_COLORS } from "../../components/meterTones";
 import type { ClinicalRenewalKind, PlanStackView } from "../../data/planStack";
 import type { HealthTrackEntry } from "../../data/healthTrack";
 import { isImmunizationOverdue } from "../../data/healthTrack";
 import type { GerReport } from "../../data/ger";
-import { gerNeedsFollowUp } from "../../data/ger";
+import { gerNeedsFollowUp, gerOverdueKinds } from "../../data/ger";
 import { orderExpiry } from "../../data/medicationOrders";
 import type { MedicationOrderView, MedDoseMark } from "../../data/types";
 import { delegationStatusForObligation } from "../../data/delegationStatus";
@@ -92,13 +93,13 @@ export function tallySegments(
   labels: Partial<Record<ComplianceSegment["key"], string>> = {},
 ): ComplianceSegment[] {
   return [
-    { key: "current", label: labels.current ?? "Current", count: tally.current, color: "#4d6b42" },
-    { key: "dueSoon", label: labels.dueSoon ?? "Due soon", count: tally.dueSoon, color: "#c49c60" },
+    { key: "current", label: labels.current ?? "Current", count: tally.current, color: METER_COLORS.good },
+    { key: "dueSoon", label: labels.dueSoon ?? "Due soon", count: tally.dueSoon, color: METER_COLORS.due },
     {
       key: "missingOrExpired",
       label: labels.missingOrExpired ?? "Overdue",
       count: tally.overdue,
-      color: "#b56a4e",
+      color: METER_COLORS.missing,
     },
   ];
 }
@@ -322,6 +323,8 @@ export function delegationTally(
 export interface GerTally {
   awaitingReview: number;
   followUpOpen: number;
+  /** Approval, follow-up or closing past its deadline. */
+  overdue: number;
 }
 
 export function gerTally(
@@ -333,6 +336,7 @@ export function gerTally(
   return {
     awaitingReview: scoped.filter((r) => r.status === "submitted").length,
     followUpOpen: scoped.filter((r) => gerNeedsFollowUp(r, now)).length,
+    overdue: scoped.filter((r) => gerOverdueKinds(r, now).length > 0).length,
   };
 }
 

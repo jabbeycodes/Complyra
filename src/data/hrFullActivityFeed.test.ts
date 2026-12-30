@@ -120,6 +120,9 @@ const AGENCY = "agency-1";
 
 function fakeClient(rows: Row[]) {
   return {
+    // T535: the search's name check (activity_search_names_person). These
+    // terms name no person, so no withheld-entry exclusion is added.
+    rpc: () => Promise.resolve({ data: false, error: null }),
     from: (table: string) => {
       assert.equal(table, "audit_events");
       let out = [...rows];

@@ -1,6 +1,6 @@
 # Getting Complyrer onto the Apple App Store
 
-Status: refreshed onto current main for the first TestFlight build. Read this with [docs/mobile.md](./mobile.md), which explains the Capacitor shell.
+Status: build 1.0 (1) went to TestFlight from this branch in December 2026. The branch now sits on current main (GPS clock-in, dictation and AI shift notes included) for **build 2**; see "Before build 2" in §4. Read this with [docs/mobile.md](./mobile.md), which explains the Capacitor shell.
 
 Complyrer ships to iPhone (iPhone only for now, `TARGETED_DEVICE_FAMILY = 1`) as the **same Vite + React app inside a Capacitor shell**. No rewrite. Apple reviews the native binary, so the work below is about the shell, the store listing, and the handful of Apple rules that a web app does not normally have to think about.
 
@@ -12,14 +12,14 @@ Complyrer ships to iPhone (iPhone only for now, `TARGETED_DEVICE_FAMILY = 1`) as
 |---|---|---|---|---|
 | 1 | **In-app account deletion** | Guideline 5.1.1(v): an app that lets people create an account must let them start deleting it inside the app. The login screen has **Set up an agency**, which creates an account. Before main's 3b62d27, deletion was only "ask your administrator or email privacy@complyrer.com". | **Built on main** (3b62d27): Settings → Your account → Delete my account deletes the account immediately (§2) | Done; deploy the migration and `delete-account` function before review |
 | 2 | **Reviewer demo account on the hosted backend** | Guideline 2.1: App Review must be able to sign in. Store builds hide the printed Evergreen demo password (see §5), so the reviewer needs a provider code, username and password in the review notes, pointing at fictional data on the hosted Supabase project. | **Script ready on this branch**: `npm run seed:app-review` makes an `app.reviewer` administrator in Evergreen with a password you choose (§4a) | Josh runs it |
-| 3 | **Third-party AI disclosure** | Guideline 5.1.2(i) (Nov 2025): the app must say clearly when personal data goes to a third-party AI and get explicit permission first. PCSP extraction sends documents to Gemini through Google Vertex AI. The agency-level switch `ai_processing_enabled` (default off) is the permission; before this branch the privacy policy did not name Google or AI processing. | **Drafted on this branch**: the policy now lists Google Cloud (Vertex AI), what is sent, when, and that it is off by default | Josh confirms the wording |
-| 4 | **Files and printing inside the app** | Downloads used `<a download>` and printing used a hidden iframe. Neither works in the iOS WebView, so every PDF and CSV export would silently do nothing, which reads as a broken app (2.1). | **Built on main** (`src/mobile/nativeFiles.ts`, `downloadBlob`/`printBlob` route to it in the app). This branch moves the last two screens that called `jsPDF.save()` directly (acknowledgment sheet, QA audit PDF) onto `downloadBlob`, so they open the iOS share sheet (Save to Files, Print, Mail, AirDrop) | Done, verify on device |
+| 3 | **Third-party AI disclosure** | Guideline 5.1.2(i) (Nov 2025): the app must say clearly when personal data goes to a third-party AI and get explicit permission first. PCSP extraction sends documents to Gemini through Google Vertex AI. The agency-level switch `ai_processing_enabled` (default off) is the permission; before this branch the privacy policy did not name Google or AI processing. | **Drafted on this branch**: the policy now lists Google Cloud (Vertex AI), what is sent (PCSPs, orders and shift-note drafts), when, and that it is off by default | Josh confirms the wording |
+| 4 | **Files and printing inside the app** | Downloads used `<a download>` and printing used a hidden iframe. Neither works in the iOS WebView, so every PDF and CSV export would silently do nothing, which reads as a broken app (2.1). | **Built on main** (`src/mobile/nativeFiles.ts`, `downloadBlob`/`printBlob` route to it in the app). Every export goes through `downloadBlob`, so they open the iOS share sheet (Save to Files, Print, Mail, AirDrop). On iPhone the cached copy is deleted once the sheet or print dialog closes | Done, verify on device |
 | 5 | **Shared demo password on the login screen** | docs/mobile.md: production builds must not show the Evergreen password. | **Fixed on this branch**: the printed demo credentials are hidden in store builds (`showsDemoAccess()`), unchanged on the website. Main already removed the "Explore the interactive demo" button everywhere | Done |
 | 6 | **Legal links in the app** | `/privacy`, `/terms`, `/security` are relative and are not in the app bundle, so in the app they bounced back to login. Apple requires a working privacy policy link in the app. | **Built on main** (`src/auth/loginLinks.ts` + `src/mobile/externalLink.ts`): absolute https://secure.complyrer.com links, opened in the in-app browser | Done, confirm the pages are live |
 | 7 | **Apple account setup, iOS project and Info.plist** | Camera capture (PhotoEditor) and photo picking need usage strings or the app crashes (5.1.1). | **Built on main**: `ios/` project (`com.complyrer.app`, iOS 15+, iPhone only), camera/photo strings and `ITSAppUsesNonExemptEncryption` in Info.plist, app-level `PrivacyInfo.xcprivacy`. Bundle ID registration and the app record still need the Apple account | Josh, §4 |
 | 8 | **Minimum functionality (4.2)** | Apple rejects apps that feel like a website in a frame. Complyrer is a deep workflow app, which helps. Ship the **bundled `dist/` build**, not the live-URL mode, for the first review. | Plan below | Josh |
-| 9 | **window.print() screens** | House Card, MAR month, mileage, personal spending, performance call `window.print()`. WKWebView may ignore it. | Check on a device; if it fails, switch them to a PDF + share sheet | Later |
-| 10 | **Blob links opened in a new window** | Certificates, binder files, PCSP files use `window.open(blobUrl)` / `target="_blank"`. These may not open in the app. | Check on a device; same fix as #4 if needed | Later |
+| 9 | **window.print() screens** | House Card, MAR month, mileage, personal spending, performance call `window.print()`, which WKWebView ignores. | **Built on main**: the `PagePrinter` plugin opens the iOS print dialog | Done, verify on device |
+| 10 | **Blob links opened in a new window** | Certificates, binder files and PCSP files opened with `window.open(blobUrl)`, which may do nothing in the app. | **Built on main**: `openBlob` opens the share sheet in the app | Done, verify on device |
 | 11 | **Store assets** | Icon, screenshots at Apple's sizes, listing text. The screenshots in `mobile-screenshots*/` are 390 px wide full pages, which Apple won't accept. | Copy drafted (§6); assets listed (§7) | Josh / design |
 | 12 | **Production data readiness** | README says no real PHI until Auth, RLS, private storage and audit logging are verified on the hosted project, and the AI path needs a Google BAA. A public app invites real agencies. | Josh's call before launch | Josh |
 
@@ -80,10 +80,20 @@ You already have an Apple Developer account, so enrollment is done. What's left 
    - Devices: iPhone only (already set on main), so no iPad screenshots.
    - App icon: already in `Assets.xcassets/AppIcon` (single 1024 × 1024 universal icon from `npm run mobile:icons`). The App Store takes its icon from the build.
    - Version and build: `MARKETING_VERSION` 1.0, `CURRENT_PROJECT_VERSION` 1. Raise the build number for every upload to TestFlight.
-7. `ios/App/App/Info.plist` already has `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription` and `ITSAppUsesNonExemptEncryption` = false (built on main). Nothing to add.
+7. `ios/App/App/Info.plist` already has the camera, photo library, location, microphone and speech recognition usage texts and `ITSAppUsesNonExemptEncryption` = false (built on main). Nothing to add.
 8. Privacy manifest: the app's own `ios/App/App/PrivacyInfo.xcprivacy` is on main (no tracking; UserDefaults `CA92.1` and file timestamp `C617.1` reasons, which cover the Filesystem plugin). Capacitor 8 and the official plugins also ship their own. After archiving, open **Product → Archive → Generate Privacy Report** and confirm nothing is missing.
 9. **Product → Archive → Distribute → App Store Connect**, then test through **TestFlight** on a real iPhone before submitting. Internal testers (people on your App Store Connect team) need no Beta App Review.
 10. **App Privacy, age rating, review notes and screenshots** in the app record (§6 and §7), then **Add for Review**. That last press is the submission.
+
+### Before build 2
+
+Build 1 was archived on Dec 19, before GPS clock-in and dictation. Build 2 asks for location, the microphone and speech recognition for the first time, so:
+
+1. **App Privacy (Josh, in App Store Connect):** the answers must show all nine types in §6. **Device ID** and **Precise Location** are the two to check; both are linked to the user, not used for tracking, purpose App Functionality.
+2. **Privacy policy:** confirm the wording in `marketing/privacy/index.html` and publish it before the build goes to review.
+3. **Build number:** set `CURRENT_PROJECT_VERSION` to 2 (Debug and Release), then `npm run mobile:sync` and archive.
+4. **On a real iPhone:** the header covers the status bar and nothing scrolls through it; Export opens the share sheet for Save to Files, Print and cancel; clocking in asks for location once with our wording, and Don't Allow still clocks in; the sign-in screen shows no demo password.
+5. **External testers:** the Public Beta group needs Beta App Review again for a new build.
 
 ### 4a. The App Review sign-in
 
@@ -105,13 +115,14 @@ It creates (or resets) `app.reviewer` as an administrator in the fictional **Eve
 
 - `src/mobile/native.ts`: `showsDemoAccess()`, false inside the store app.
 - `src/auth/LoginScreen.tsx`: the printed demo credentials block is hidden in store builds. Everything else on the sign-in screen is main's.
-- `src/features/AcknowledgmentSheet.tsx`, `src/features/qa/QaAuditDetail.tsx`: PDFs go through `downloadBlob`, so the store app opens the share sheet instead of a `jsPDF.save()` that does nothing in WKWebView.
+- `src/mobile/nativeFiles.ts`: on iPhone an exported file is deleted from the app cache once the share sheet or print dialog closes. Android keeps it until the next export or app start, because the receiving app may still be reading it.
+- `ios/App/App/PrivacyInfo.xcprivacy`: adds User ID and Device ID. `ios/App/App.xcodeproj`: the signing team.
 - `.gitignore`: ignores `*.p8` App Store Connect keys.
 - `scripts/create-app-review-user.ts` (`npm run seed:app-review`): the App Review sign-in (§4a).
-- `scripts/write-marketing-legal.mjs` + `marketing/privacy/index.html`: the privacy policy names Google Cloud (Vertex AI) for AI document reading and the in-app deletion path.
+- `scripts/write-marketing-legal.mjs` + `marketing/privacy/index.html`: the privacy policy names Google Cloud (Vertex AI), the device identifier, clock-in location, dictation and the in-app deletion path.
 - `store/AppIcon-1024.png`: reference copy of the listing icon for App Store Connect and design work. The icon Apple shows comes from the build's `AppIcon` set.
 - `tests/marketing.spec.ts`: stops the no-JavaScript homepage test racing smooth scroll.
-- Already on main and not repeated here: account deletion (§2), privacy manifest, iPhone-only target, Info.plist keys, share-sheet file routing, absolute legal links.
+- Already on main and not repeated here: account deletion (§2), privacy manifest, iPhone-only target, Info.plist keys, share-sheet file routing, native printing, GPS clock-in and its location wording, absolute legal links.
 
 ---
 
@@ -145,14 +156,15 @@ Spelling: the README and films use **Complyrer**; the homepage title uses **Comp
   > Complyrer requires an account created by your agency. Audit scores describe the records in your workspace; they do not certify regulatory compliance.
 - **Support URL**: https://complyrer.com (needs a visible contact route)
 - **Privacy policy URL**: https://complyrer.com/privacy
-- **App Privacy ("nutrition label")**, data linked to the user, none used for tracking. These eight types match `ios/App/App/PrivacyInfo.xcprivacy` one to one; change both together:
+- **App Privacy ("nutrition label")**, data linked to the user, none used for tracking. These nine types match `ios/App/App/PrivacyInfo.xcprivacy` one to one; change both together:
   - Contact info: name, email address, phone number
   - Health and fitness: health (records about the people the agency serves: MAR, health tracking)
   - User content: photos or videos (PhotoEditor captures, uploads); other user content (documents, shift notes, signatures)
   - Identifiers: user ID (the account id and the agency username used to sign in)
   - Identifiers: device ID (a per-install id the app generates and sends with logins, logouts and signatures for the 13 CSR 65-3.050 audit trail; not the advertising identifier)
+  - Location: precise location (read when a staff member clocks in or out at a GPS-locked house, and when an administrator sets a house pin with "Use my current location"; never in the background)
   - Purpose for all: App Functionality
-  - Not collected: location, contacts, browsing or search history, purchases, usage data, diagnostics (no analytics or crash SDKs). The server keeps the IP address on the audit trail but does not derive location from it.
+  - Not collected: contacts, browsing or search history, purchases, usage data, diagnostics (no analytics or crash SDKs), audio (dictation runs on the phone and only the text is used). The server keeps the IP address on the audit trail but does not derive location from it.
 
 ### Other App Store Connect fields
 

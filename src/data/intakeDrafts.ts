@@ -17,7 +17,9 @@ import {
   cleanPersonName,
   emptyAdmissionDetails,
   normalizeAdmissionDetails,
+  mapDuplicateMatch,
   type AdmissionDetails,
+  type DuplicateMatch,
 } from "./admission";
 
 /** The identity fields of an intake (D62). */
@@ -71,6 +73,12 @@ export interface IntakeDraft {
    * are unchanged; null otherwise.
    */
   duplicateConfirmation: IntakeDraftDuplicateConfirmation | null;
+  /**
+   * T565: live Individuals and other open drafts that may be this same
+   * person (list_intake_drafts, 20261221120000). Missing before that
+   * migration is applied.
+   */
+  possibleDuplicates?: DuplicateMatch[];
 }
 
 /** T522: who confirmed a draft is a different person, when and why. */
@@ -176,7 +184,7 @@ export function intakeDraftSaveProblem(fields: IntakeDraftFields, today: string)
  */
 export function intakeDraftMissing(fields: IntakeDraftFields): string[] {
   const missing: string[] = [];
-  if (!fields.fullName) missing.push("legal name");
+  if (!fields.fullName.trim()) missing.push("legal name");
   if (!fields.dateOfBirth) missing.push("date of birth");
   if (!fields.siteId) missing.push("program site");
   missing.push(...admissionEssentialsMissing(admissionDetailsOf({ ...emptyIntakeDraftFields(), ...fields })));
@@ -204,7 +212,34 @@ export function mapIntakeDraft(row: Record<string, unknown>): IntakeDraft {
     updatedByName: String(row.updated_by_name ?? ""),
     updatedAt: String(row.updated_at ?? ""),
     duplicateConfirmation: mapDuplicateConfirmation(row.duplicate_confirmation),
+    possibleDuplicates: Array.isArray(row.possible_duplicates)
+      ? (row.possible_duplicates as Record<string, unknown>[]).map(mapDuplicateMatch)
+      : [],
   };
+}
+
+/**
+ * T565: what the Intake drafts list says about a draft's possible
+ * duplicates. "on_roster" = the person may already be admitted (a leftover
+ * draft); "other_draft" = another open draft names the same person;
+ * "confirmed" = someone already recorded that this is a different person
+ * (the confirmation is kept only while the identity is unchanged).
+ */
+export type IntakeDraftDuplicateState =
+  | { state: "none" }
+  | { state: "confirmed"; confirmation: IntakeDraftDuplicateConfirmation }
+  | { state: "on_roster"; matches: DuplicateMatch[] }
+  | { state: "other_draft"; matches: DuplicateMatch[] };
+
+export function intakeDraftDuplicateState(
+  draft: Pick<IntakeDraft, "possibleDuplicates" | "duplicateConfirmation">,
+): IntakeDraftDuplicateState {
+  const matches = draft.possibleDuplicates ?? [];
+  if (matches.length === 0) return { state: "none" };
+  if (draft.duplicateConfirmation) return { state: "confirmed", confirmation: draft.duplicateConfirmation };
+  const live = matches.filter((match) => match.kind === "individual");
+  if (live.length > 0) return { state: "on_roster", matches: live };
+  return { state: "other_draft", matches };
 }
 
 function mapDuplicateConfirmation(value: unknown): IntakeDraftDuplicateConfirmation | null {

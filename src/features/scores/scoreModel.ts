@@ -47,6 +47,8 @@
  * so a filtered number is always a true subset of the roll-up, and the
  * missing-items list is available at every level.
  */
+import { agencyDay } from "../../data/agencyDay";
+import { METER_COLORS } from "../../components/meterTones";
 import type { Requirement } from "../../domain";
 import type { ConsentScoreInput } from "../overview/consentCompliance";
 import type { PlanStackView, ClinicalRenewalKind } from "../../data/planStack";
@@ -526,7 +528,7 @@ export function buildScoreItems(inputs: ScoreInputs): ScoreItem[] {
           ? `Submitted${row.serviceLogs.length ? ` · ${row.serviceLogs.length} service log entr${row.serviceLogs.length === 1 ? "y" : "ies"}` : ""}`
           : "Not submitted by its deadline",
         state: submitted ? "met" : "missing",
-        due: row.dueAt ? row.dueAt.slice(0, 10) : row.weekOf,
+        due: row.dueAt ? agencyDay(row.dueAt) : row.weekOf,
         source: "checklists",
       });
     }
@@ -735,9 +737,9 @@ export function scoreRollup(
 /** Segments for the shared donut (ReadinessDonut grammar). */
 export function poolSegments(pool: ScorePool) {
   return [
-    { key: "current" as const, label: "In place", count: pool.met + pool.expiring, color: "#4d6b42" },
-    { key: "dueSoon" as const, label: "Due / in review", count: pool.open, color: "#c49c60" },
-    { key: "missingOrExpired" as const, label: "Missing or overdue", count: pool.missing, color: "#b56a4e" },
+    { key: "current" as const, label: "In place", count: pool.met + pool.expiring, color: METER_COLORS.good },
+    { key: "dueSoon" as const, label: "Due / in review", count: pool.open, color: METER_COLORS.due },
+    { key: "missingOrExpired" as const, label: "Missing or overdue", count: pool.missing, color: METER_COLORS.missing },
   ];
 }
 

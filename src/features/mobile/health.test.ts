@@ -110,6 +110,36 @@ test("episodic kinds report the last-logged date, never a missing-today frame", 
   assert.equal(status.text, "Last logged Mon, Sep 14 · Tonic-clonic — 2 min");
 });
 
+test("a later no-activity check never hides the last seizure", () => {
+  const seizure = (occurredOn: string, details: Record<string, string> = {}) =>
+    entry({ kind: "seizure", occurredOn, title: "Tonic-clonic — 2 min", details, createdAt: `${occurredOn}T15:00:00.000Z` });
+  const check = entry({
+    kind: "seizure",
+    occurredOn: TODAY,
+    title: "No seizure activity observed",
+    details: { entryType: "no activity", timeOfDay: "14:00" },
+    createdAt: `${TODAY}T19:00:00.000Z`,
+  });
+
+  const sameDay = trackerStatus([seizure(TODAY, { timeOfDay: "09:00" }), check], "seizure", TODAY);
+  assert.equal(
+    sameDay.detail,
+    "Last seizure today at 9:00 AM. Latest: No seizure activity observed · 2:00 PM",
+  );
+  assert.match(sameDay.text, /Last seizure today at 9:00 AM/);
+
+  const earlier = trackerStatus([seizure("2026-09-14"), check], "seizure", TODAY);
+  assert.equal(
+    earlier.detail,
+    "Last seizure Mon, Sep 14. No seizure activity observed · 2:00 PM",
+  );
+
+  // With no seizure on record there is nothing to add, and a seizure that is
+  // itself the newest entry already says so.
+  assert.equal(trackerStatus([check], "seizure", TODAY).detail, "No seizure activity observed · 2:00 PM");
+  assert.equal(trackerStatus([seizure(TODAY)], "seizure", TODAY).detail, "Tonic-clonic — 2 min");
+});
+
 test("a tracker never logged says so plainly", () => {
   const status = trackerStatus([], "skin", TODAY);
   assert.equal(status.todayCount, 0);
@@ -147,7 +177,8 @@ test("quick-log sheets prefill the time of day only for kinds that carry one", (
   const now = new Date("2026-10-29T14:05:00.000Z"); // 9:05 AM Central (CDT)
   assert.equal(initialHealthDetails("seizure", now).timeOfDay, "09:05");
   assert.equal(initialHealthDetails("glucose", now).timeOfDay, "09:05");
-  assert.deepEqual(initialHealthDetails("vitals", now), {});
+  // T493: a vitals check now captures its time, prefilled to Central now.
+  assert.equal(initialHealthDetails("vitals", now).timeOfDay, "09:05");
   assert.deepEqual(initialHealthDetails("skin", now), {});
 });
 

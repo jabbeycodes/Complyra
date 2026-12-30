@@ -136,10 +136,10 @@ test("house manager runs weekly coverage from inside their home's page", async (
   await dialog.getByLabel("Who is working").selectOption("__open__");
   await dialog.getByRole("button", { name: "Save coverage" }).click();
   await expect(
-    board.getByText("Posted. A PRN takes it from Open Shifts"),
+    board.getByText("Posted. Staff with the signed in-home training for this house can take it from Open Shifts."),
   ).toBeVisible({ timeout: 10_000 });
   await expect(
-    firstDay.getByText("Open for a PRN", { exact: true }),
+    firstDay.getByText("Posted, waiting for someone", { exact: true }),
   ).toBeVisible();
 });
 

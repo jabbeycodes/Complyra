@@ -47,6 +47,7 @@
  * alone.
  */
 import { evidenceNames } from "./evidenceMatch";
+import { isIdentityDocumentKey } from "./documentClasses";
 import { daysRemaining } from "./certificates";
 import {
   BINDER_DOCUMENT_MISSING_NOTE,
@@ -778,6 +779,61 @@ export interface BinderEvidence {
 /** The binder item the applicant cover sheet resolves (T263). */
 export const BACKGROUND_AUTHORIZATION_ITEM_KEY = "background-authorization";
 
+/* ------------------------------------------------------------------ */
+/* T569: identity & employment eligibility (Form I-9)                  */
+/* ------------------------------------------------------------------ */
+
+/** The wallet key of the Form I-9 slot every binder shows. */
+export const I9_BINDER_ITEM_KEY = "i9-employment-eligibility";
+
+/**
+ * The Form I-9 slot. Every employee needs a Form I-9, so every binder
+ * shows one. It is TRACKED, NOT COUNTED (required: false): issued binders
+ * are snapshots and their % complete, board counts and READY verdicts
+ * must not move under staff who were hired before the slot existed. An
+ * agency that wants it counted adds its own I-9 item in the template
+ * editor (any key or label naming I-9), and this slot then steps aside.
+ * The key is identity-class, so its file is only ever served through the
+ * authenticated download route.
+ */
+export const I9_BINDER_ITEM: BinderTemplateItem = {
+  key: I9_BINDER_ITEM_KEY,
+  label: "Form I-9 and its identity documents",
+  kind: "document",
+  matchKeys: [],
+  required: false,
+};
+
+const I9_PATTERN = /(^|[^a-z0-9])i-?9($|[^a-z0-9])/i;
+
+/** True when a binder already carries its own I-9 item (by key or label). */
+export function binderHasI9Item(sections: BinderTemplateSection[]): boolean {
+  return sections.some((section) =>
+    section.items.some((item) => I9_PATTERN.test(item.key) || I9_PATTERN.test(item.label)));
+}
+
+/** True for identity-class binder keys (the DOC-LINK-1 classifier). */
+function isIdentityBinderKey(key: string): boolean {
+  return isIdentityDocumentKey(key);
+}
+
+/**
+ * The binder's sections plus the Form I-9 slot when the snapshot has no
+ * I-9 item of its own. The slot sits in "Identity & eligibility", right
+ * after the hiring packet (or last when there is no hiring packet).
+ */
+export function withEligibilitySection(sections: BinderTemplateSection[]): BinderTemplateSection[] {
+  if (binderHasI9Item(sections)) return sections;
+  const eligibility: BinderTemplateSection = {
+    key: "identity-eligibility",
+    title: "Identity & eligibility",
+    items: [I9_BINDER_ITEM],
+  };
+  const at = sections.findIndex((section) => section.key === "hiring-packet");
+  if (at < 0) return [...sections, eligibility];
+  return [...sections.slice(0, at + 1), eligibility, ...sections.slice(at + 1)];
+}
+
 /** The cover sheet as the binder reads it (public.cover_sheet_for_staff). */
 export interface BackgroundAuthorizationRecord {
   id: string;
@@ -819,12 +875,25 @@ function deriveCertificateItem(
   const matches = evidence.certificates.filter((cert) =>
     binderKeyMatches(item.matchKeys, cert.certName),
   );
+  // T569/T570: an identity-class certificate item (the driver's license
+  // copy) also takes a WALLET copy under its own key. The file is served
+  // only through the authenticated download route (DOC-LINK-1), never on a
+  // signed URL, so the copy lives here rather than as a certificate scan.
+  // A certificate of record still governs the dates when there is one.
+  const walletCopy = isIdentityBinderKey(item.key)
+    ? (evidence.walletDocuments.find((d) => d.itemKey === item.key) ?? null)
+    : null;
   if (matches.length === 0) {
+    if (walletCopy) {
+      return { ...deriveDocumentItem(item, evidence), certificate: null };
+    }
     return {
       item,
       status: "missing",
       satisfied: false,
-      note: "No certificate on file",
+      note: isIdentityBinderKey(item.key)
+        ? "No copy on file"
+        : "No certificate on file",
       document: null,
       certificate: null,
     };
@@ -840,7 +909,7 @@ function deriveCertificateItem(
       status: "expired",
       satisfied: false,
       note: `${cert.certName} — expired ${shortDate(cert.expiresOn)}`,
-      document: null,
+      document: walletCopy,
       certificate: cert,
     };
   }
@@ -850,7 +919,7 @@ function deriveCertificateItem(
       status: "due_soon",
       satisfied: true,
       note: `${cert.certName} — renews ${shortDate(cert.expiresOn)}`,
-      document: null,
+      document: walletCopy,
       certificate: cert,
     };
   }
@@ -859,7 +928,7 @@ function deriveCertificateItem(
     status: "on_file",
     satisfied: true,
     note: `${cert.certName} — current through ${shortDate(cert.expiresOn)}`,
-    document: null,
+    document: walletCopy,
     certificate: cert,
   };
 }
@@ -1157,7 +1226,7 @@ export function deriveBinder(
   evidence: BinderEvidence,
   today: string,
 ): DerivedBinder {
-  const sections: DerivedBinderSection[] = binder.sections.map((section) => {
+  const sections: DerivedBinderSection[] = withEligibilitySection(binder.sections).map((section) => {
     const items = section.items.map((item) =>
       deriveBinderItem(item, binder.staffId, evidence, today),
     );

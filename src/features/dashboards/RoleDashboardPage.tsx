@@ -55,7 +55,7 @@ import {
   type DashboardFilterState,
   type PersonRow,
 } from "./dashboardFilters";
-import { HouseBars, StatusDonut, TimelineColumns, TrendColumns, TypeBars } from "./DashboardCharts";
+import { DueSummary, HouseBars, StatusDonut, TrendColumns, TypeBars } from "./DashboardCharts";
 import { FilterBar, KpiRow, ManagerGroups, PeopleList, WorkList } from "./DashboardParts";
 import { houseManagerHouses, managerGroups, programManagerScope } from "./dashboardScope";
 import { ROLE_TYPES, useDashboardData } from "./useDashboardData";
@@ -70,6 +70,7 @@ export interface RoleDashboardProps {
   consentScore?: ConsentScoreInput;
   onNavigate: (page: string, status?: string) => void;
   onOpenHouse: (siteId: string) => void;
+  onOpenControlledCounts?: (siteId: string) => void;
   onOpenPerson: (name: string, section?: string) => void;
   onOpenRequirement?: (requirementId: string) => void;
   onOpenStaff?: (name: string) => void;
@@ -88,6 +89,7 @@ export default function RoleDashboardPage({
   consentScore = CONSENT_SCORE_EXCLUDED,
   onNavigate,
   onOpenHouse,
+  onOpenControlledCounts,
   onOpenPerson,
   onOpenRequirement,
   onOpenStaff,
@@ -173,7 +175,10 @@ export default function RoleDashboardPage({
     } else if (target.kind === "chart") onOpenPerson(target.name, target.section);
     else if (target.kind === "staff") (onOpenStaff ? onOpenStaff(target.name) : onNavigate("Staff"));
     else if (target.kind === "site") onOpenHouse(target.siteId);
-    else onNavigate(target.page);
+    else if (target.kind === "controlled_count") {
+      if (onOpenControlledCounts) onOpenControlledCounts(target.siteId);
+      else onNavigate("Controlled counts");
+    } else onNavigate(target.page);
   };
   const openItem = (item: WorkItem) => drill(item.drill);
   const openPerson = (row: PersonRow) => {
@@ -182,7 +187,7 @@ export default function RoleDashboardPage({
   };
   const loading = data.loading;
   const groups = showManagers
-    ? managerGroups({ sites: focusSites, staff: staffRows, items: filtered, people: data.people, readinessOf: data.readinessOf })
+    ? managerGroups({ sites: focusSites, staff: staffRows, items: filtered, people: data.people, readinessOf: data.readinessOf, houseStaffIds: workspace?.houseStaffIds })
     : [];
   const houseNoun = `${sites.length} house${sites.length === 1 ? "" : "s"}`;
 
@@ -287,13 +292,13 @@ export default function RoleDashboardPage({
           <div className="panel-heading">
             <div>
               <h2 id="dash-timeline-title">When it falls due</h2>
-              <p>Open work by due date. Tap a column to list it.</p>
+              <p>Open work by due date. Tap a row to list it.</p>
             </div>
           </div>
           {loading ? (
             <ChartLoading />
           ) : (
-            <TimelineColumns
+            <DueSummary
               buckets={timeline}
               onPick={(bucket) => {
                 setFilters({ ...filters, ...timelineDrill(bucket) });

@@ -545,14 +545,83 @@ describe("one med-count figure on every surface (rendered)", () => {
       );
       const text = container.textContent ?? "";
       assert.ok(text.includes(pillsText(f.recorded)), text);
-      assert.ok(text.includes(`${f.daysLeft} days left`), text);
+      // 16 days of doses were never charted, more than the bottle held: the
+      // count is too old for a stocked badge, days left or a run-out date.
+      assert.ok(!text.includes(`${f.daysLeft} days left`), text);
+      assert.ok(!text.includes("runs out around"), text);
       assert.ok(!text.includes("Out of stock"), `stocked med badged out: ${text}`);
       assert.ok(!text.includes("Acknowledge reorder"), `reorder alert fired on stock: ${text}`);
-      assert.ok(text.includes("Stocked"), text);
+      assert.ok(!text.includes("Stocked"), text);
+      assert.ok(text.includes("Needs a count"), text);
+      assert.ok(text.includes("Count the bottle"), text);
       await React.act(async () => root.unmount());
       container.remove();
     });
   }
+
+  it("forecast card: a count marked unknown says so, and a manager can record or mark one", async () => {
+    const f = PARTIAL[0];
+    const calls: unknown[] = [];
+    for (const marked of [false, true]) {
+      const view: MedInventoryView = marked
+        ? {
+            ...viewFor(f),
+            status: "unknown",
+            daysRemaining: null,
+            countUnknown: {
+              markedAt: "2026-12-25T15:30:00.000Z",
+              markedByName: "Hollis Manager",
+              reason: "Bottle at the pharmacy",
+            },
+          }
+        : viewFor(f);
+      const api = stubApi(view, marksFor(f));
+      const spied = new Proxy(api, {
+        get: (target, prop: string) =>
+          prop === "markMedCountUnknown"
+            ? async (input: unknown) => void calls.push(input)
+            : target[prop as keyof typeof target],
+      });
+      const { container, root } = await mount(
+        React.createElement(MedInventoryCard, { individualId: view.individualId }),
+        spied,
+      );
+      const button = (name: string) =>
+        [...container.querySelectorAll("button")].find((b) => b.textContent?.includes(name));
+      if (marked) {
+        const text = container.textContent ?? "";
+        assert.ok(text.includes("Count unknown, needs a count"), text);
+        assert.ok(text.includes("Marked unknown Fri, Dec 25 · 9:30 AM by Hollis Manager: Bottle at the pharmacy"), text);
+        for (const claim of ["Stocked", "runs out around", "On hand:"]) {
+          assert.ok(!text.includes(claim), `${claim}: ${text}`);
+        }
+        assert.ok(!/\d+ days? left/.test(text), text);
+        assert.equal(container.querySelector('[role="progressbar"]'), null);
+      }
+      await React.act(async () => button("Record count or delivery")!.click());
+      const box = container.querySelector('input[type="number"]') as HTMLInputElement;
+      if (marked) {
+        assert.equal(box.value, "", "the old figure is not offered back");
+        assert.ok((container.textContent ?? "").includes("Last known on hand: 28 pills"));
+        assert.equal(button("Count is unknown"), undefined, "already marked");
+      } else {
+        await React.act(async () => button("Count is unknown")!.click());
+        assert.equal(button("Mark count unknown")!.disabled, true, "needs a reason");
+        const reason = container.querySelector('form[aria-label="Mark count unknown"] input') as HTMLInputElement;
+        await React.act(async () => {
+          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(reason, "Bottle at the pharmacy");
+          reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        });
+        await React.act(async () => {
+          button("Mark count unknown")!.click();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        assert.deepEqual(calls, [{ medicationId: view.medicationId, reason: "Bottle at the pharmacy" }]);
+      }
+      await React.act(async () => root.unmount());
+      container.remove();
+    }
+  });
 
   it("forecast card badges Out of stock and offers the acknowledgment when the countdown truly reaches zero", async () => {
     const { view, marks } = agedView({

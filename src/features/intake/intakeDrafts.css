@@ -88,3 +88,42 @@
 }
 .intake-duplicate-list .button { min-height: var(--tap-min); margin-left: auto; }
 .intake-duplicates .form-check { min-height: var(--tap-min); align-items: center; }
+
+/* T565 — a draft that may duplicate someone on the roster or another open
+   draft. Same clay warning border as the form's duplicate panel; icon and
+   words carry the status. Existing tokens only. */
+.intake-draft-flag {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border: 2px solid var(--color-clay);
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+}
+.intake-draft-flag > svg { flex: none; margin-top: 2px; }
+.intake-draft-flag > span { display: grid; gap: 2px; min-width: 0; }
+.intake-draft-flag strong { font-size: 1rem; }
+.intake-draft-flag-line { color: var(--color-ink); }
+.intake-draft-confirmed { display: inline-flex; align-items: center; gap: 6px; }
+
+/* T610 — similar records on the roster: advice, not a refusal. */
+.intake-likely {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+}
+.intake-likely h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 1rem;
+}
+.intake-likely p { margin: 0; }

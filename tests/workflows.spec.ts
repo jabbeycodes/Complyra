@@ -1,6 +1,6 @@
 import { evergreenDemoLogoBytes } from "../src/data/branding";
 import { test, expect, type Page } from "./fixtures";
-import { activateEmployee } from "./employee-activation";
+import { activateEmployee, shownActivationLink } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -81,9 +81,9 @@ test("plan approval keeps earlier versions in the document history", async ({
     .getByRole("button", { name: "Approve & activate requirement" })
     .click();
   await page.getByRole("dialog", { name: "Approve this requirement?" }).getByRole("button", { name: "Approve & activate", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(
-    "Earlier plan versions are retained",
-  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Earlier plan versions are retained" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await page.getByLabel("Search documents").fill("Ellis");
   const rows = page.locator("tbody tr");
@@ -161,6 +161,7 @@ test("sample plan upload retains its PDF separately and creates an indexed draft
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Program site").selectOption({ label: "Cedar House" });
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog
     .getByLabel("Choose sample PDF")
     .setInputFiles({
@@ -300,7 +301,7 @@ test("an administrator invites an employee who chooses a password at activation"
   await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("jordan.blake");
-  const link = await dialog.getByLabel("Activation link").inputValue();
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
@@ -334,7 +335,7 @@ test("an administrator can open role templates and invite HR without care record
   await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("riley.hart");
-  const link = await dialog.getByLabel("Activation link").inputValue();
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
@@ -415,6 +416,7 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   // T14a: setup is not offered on the sign-in screen; it has its own address.
   await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Birch Homes");
+  await page.getByLabel("Home state").selectOption("MO");
   await page.getByLabel("Short name for the provider code").fill("birch");
   await page.getByLabel("First administrator name").fill("Lee Moss");
   await page.getByLabel("Username").fill("lee.moss");

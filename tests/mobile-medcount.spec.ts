@@ -1,4 +1,4 @@
-import { test, expect, type Page, openMobileMar } from "./fixtures";
+import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtures";
 
 // Med count under Medications: every medication row in the mobile MAR
 // carries its own supply countdown (no separate Med Count tile). A
@@ -25,12 +25,8 @@ async function fillSignIn(page: Page, username: string) {
 }
 
 async function toShellHome(page: Page, homeName: string) {
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: new RegExp(homeName) }).click();
-  } catch {
-    // Single-home user — already in the shell.
   }
   await expect(
     page.getByRole("heading", { name: `Today at ${homeName}` }),
@@ -73,7 +69,7 @@ test("no Med Count tile; a refill count becomes the baseline and Given doses bur
 
   // Move to the next Central day: the countdown still reads the full
   // baseline (nothing recorded since the count). A day without activity
-  // is far past the 15-minute automatic logoff (InactivityGuard, which
+  // is far past the 30-minute automatic logoff (InactivityGuard, which
   // ticks every second), so the old session is signed out \u2014 wait for
   // that rather than racing the tick with a click, then sign in again
   // the way the next shift would. The MAR opens on the new Central day.

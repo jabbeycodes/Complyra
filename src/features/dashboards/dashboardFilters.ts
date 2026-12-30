@@ -193,8 +193,9 @@ export function dueTimeline(items: WorkItem[], today: string): { bucket: Timelin
 /** The window a timeline bucket drills into (the list filter it sets). */
 export function timelineDrill(bucket: TimelineBucket): Partial<DashboardFilterState> {
   if (bucket === "overdue") return { statuses: ["overdue", "missing"], window: "any" };
-  if (bucket === "week1") return { statuses: [], window: "7" };
-  if (bucket === "week2" || bucket === "weeks34") return { statuses: [], window: "30" };
+  // A window alone keeps overdue work in, so "This week" listed all of it (T748).
+  if (bucket === "week1") return { statuses: ["dueSoon", "upcoming"], window: "7" };
+  if (bucket === "week2" || bucket === "weeks34") return { statuses: ["dueSoon", "upcoming"], window: "30" };
   if (bucket === "later") return { statuses: ["upcoming"], window: "any" };
   return { statuses: ["dueSoon"], window: "any" };
 }

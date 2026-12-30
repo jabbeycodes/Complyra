@@ -84,9 +84,12 @@ insert into public.appointments (agency_id, individual_id, starts_on, start_time
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001', current_date + 8, '09:00','10:00','Dr. Deleted', now()),
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000002', current_date + 7, '09:00','10:00','Dr. Other Person', null);
 
-insert into public.medication_orders (id, agency_id, individual_id, medication_name, dose, schedule, schedule_times, status, reason) values
-  ('fa600000-0000-0000-0000-000000000001','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Activemed','1 tab','Twice daily','{08:00,21:00}','active','Blood pressure'),
-  ('fa600000-0000-0000-0000-000000000002','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Stoppedmed','1 tab','Nightly','{21:00}','discontinued','');
+-- T613: an active order needs its script on file (every path, service writes included).
+insert into public.chart_files (id, agency_id, individual_id, kind, name, storage_path) values
+  ('fa700000-0000-0000-0000-000000000001','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','prescription','activemed-script.pdf','fa/activemed-script.pdf');
+insert into public.medication_orders (id, agency_id, individual_id, medication_name, dose, schedule, schedule_times, status, reason, prescription_file_id) values
+  ('fa600000-0000-0000-0000-000000000001','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Activemed','1 tab','Twice daily','{08:00,21:00}','active','Blood pressure','fa700000-0000-0000-0000-000000000001'),
+  ('fa600000-0000-0000-0000-000000000002','fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Stoppedmed','1 tab','Nightly','{21:00}','discontinued','',null);
 insert into public.medications (agency_id, individual_id, name, strength, kind, source_order_id) values
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Activemed','10 mg','scheduled','fa600000-0000-0000-0000-000000000001'),
   ('fa000000-0000-0000-0000-00000000000a','fa400000-0000-0000-0000-000000000001','Stoppedmed','5 mg','scheduled','fa600000-0000-0000-0000-000000000002'),

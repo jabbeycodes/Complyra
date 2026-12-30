@@ -16,7 +16,7 @@
  * single door for health + medications; it rides the tile grid and the
  * More sheet like every other non-pill surface.
  */
-import type { MobileTile, MobileTileId } from "./tiles";
+import { checklistsTilePage, type MobileTile, type MobileTileId } from "./tiles";
 
 export type BottomNavId = "home" | "dashboard" | "tasks" | "people" | "more";
 
@@ -88,10 +88,135 @@ const ACTIVE_BY_VIEW: Record<string, BottomNavId> = {
   // Health belongs to People. House-level logs ride More.
   mar: "people",
   quicklog: "more",
+  eventreports: "more",
   housecard: "more",
 };
 
-/** The pill destination a shell screen belongs to (More for utility screens). */
-export function activeBottomNavFor(view: string): BottomNavId {
+/**
+ * The pill destination a shell screen belongs to (More for utility
+ * screens). T671: Notifications opens from the bell, not from any pill
+ * destination, so none is marked there; the bell itself is.
+ */
+export function activeBottomNavFor(view: string): BottomNavId | null {
+  if (view === "notifications") return null;
   return ACTIVE_BY_VIEW[view] ?? "more";
+}
+
+const ACTIVE_BY_PAGE: Record<string, BottomNavId> = {
+  Overview: "home",
+  Dashboard: "dashboard",
+  Individuals: "people",
+  "Individual chart": "people",
+  // T671: the pages the More sheet's tiles open.
+  Staff: "more", // T718
+  Appointments: "more",
+  "Employee Hub": "more",
+  "Weekly checklist": "more",
+  "Checklist assignments": "more",
+  "House Card": "more",
+  "Report Library": "more",
+  // T735: the document records. (The Binder Board is an Employee Hub tab.)
+  Documents: "more",
+  "Extraction review": "more", // F-541-1
+  Acknowledgments: "more", // F-541-1
+  "QA Review": "more",
+  Messages: "more",
+  "Event report": "more", // T789
+};
+
+/** The pill destination a full page belongs to; null when it has none. */
+export function activeBottomNavForPage(page: string): BottomNavId | null {
+  return ACTIVE_BY_PAGE[page] ?? null;
+}
+
+const TILE_BY_VIEW: Record<string, MobileTileId> = {
+  isp: "ispData",
+  health: "health",
+  mar: "health",
+  quicklog: "quickLog",
+  eventreports: "eventReports",
+  messages: "messages",
+  scheduling: "scheduling",
+  hub: "myHub",
+  timeclock: "timeClock",
+  housecard: "houseCard",
+  reports: "reports",
+  qa: "qaReview",
+};
+
+/** T671: the More row for the screen on view, so the sheet can mark it. */
+export function currentTileFor(view: string): MobileTileId | null {
+  return TILE_BY_VIEW[view] ?? null;
+}
+
+/** On every phone, so no tile offers them. */
+const ALWAYS_OFFERED = new Set(["tasks", "notifications"]);
+/** Screens about the person or the agency, or with a home choice of their own (Scheduling). */
+const NOT_ABOUT_ONE_HOME = new Set([...ALWAYS_OFFERED, "messages", "hub", "timeclock", "scheduling", "reports"]);
+
+/**
+ * True when the phone shell can start on this screen before a home is
+ * picked: it is not about one home, and the person's own tiles offer it.
+ */
+export function startsWithoutHome(view: string, tiles: readonly { id: MobileTileId }[]): boolean {
+  if (!NOT_ABOUT_ONE_HOME.has(view)) return false;
+  return ALWAYS_OFFERED.has(view) || tiles.some((tile) => tile.id === currentTileFor(view));
+}
+
+/**
+ * Where a More row leads when it is tapped on a full page (Appointments, the
+ * Employee Hub, …) instead of inside the phone shell: another full page, or
+ * the shell opened on that screen. Every tile needs a line here, so a new
+ * tile cannot be a row that does nothing.
+ */
+export type TileTarget = { page: string; hubTab?: string } | { view: string };
+
+const TILE_TARGETS: Record<Exclude<MobileTileId, "checklists">, TileTarget> = {
+  ispData: { view: "isp" },
+  health: { view: "health" },
+  quickLog: { view: "quicklog" },
+  eventReports: { view: "eventreports" },
+  messages: { view: "messages" },
+  scheduling: { view: "scheduling" },
+  timeClock: { view: "timeclock" },
+  myHub: { view: "hub" },
+  myTasks: { view: "tasks" },
+  individuals: { view: "people" },
+  appointments: { page: "Appointments" },
+  houseCard: { view: "housecard" },
+  reports: { view: "reports" },
+  documents: { page: "Documents" },
+  pcspReviews: { page: "Extraction review" },
+  signatureSheets: { page: "Acknowledgments" },
+  binderBoard: { page: "Employee Hub", hubTab: "binder-board" },
+  qaReview: { view: "qa" },
+  staff: { page: "Staff" },
+};
+
+export function tileTarget(id: MobileTileId, canPage: (page: string) => boolean): TileTarget {
+  return id === "checklists" ? { page: checklistsTilePage(canPage) } : TILE_TARGETS[id];
+}
+
+const TILE_BY_PAGE: Record<string, MobileTileId | "settings"> = {
+  Appointments: "appointments",
+  Documents: "documents",
+  "Extraction review": "pcspReviews",
+  Acknowledgments: "signatureSheets",
+  "Employee Hub": "myHub",
+  "Weekly checklist": "checklists",
+  "Checklist assignments": "checklists",
+  "House Card": "houseCard",
+  "Report Library": "reports",
+  "QA Review": "qaReview",
+  Messages: "messages",
+  "Event report": "eventReports",
+  Staff: "staff",
+  // T661: Settings is a row of its own in the sheet, not a tile.
+  Settings: "settings",
+};
+
+/** The More row for a full page, so the sheet can say "You are here". */
+export function currentTileForPage(page: string, hubTab?: string): MobileTileId | "settings" | null {
+  if (page === "Employee Hub" && hubTab === "binder-board") return "binderBoard";
+  return TILE_BY_PAGE[page] ?? null;
 }

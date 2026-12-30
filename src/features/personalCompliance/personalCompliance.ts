@@ -13,6 +13,7 @@
  * Missing or expired, always carried as text, never color alone.
  */
 
+import { METER_COLORS } from "../../components/meterTones";
 import type { ReadinessResult } from "../../data/hr";
 
 /**
@@ -86,7 +87,7 @@ export function summarizePersonalCompliance<T extends ReadinessResult>(
 }
 
 export interface ComplianceSegment {
-  key: "current" | "dueSoon" | "missingOrExpired";
+  key: "current" | "dueSoon" | "missingOrExpired" | "needsCount";
   label: string;
   count: number;
   color: string;
@@ -100,13 +101,13 @@ export function personalComplianceSegments(
   summary: PersonalComplianceSummary,
 ): ComplianceSegment[] {
   return [
-    { key: "current", label: "Current", count: summary.current, color: "#4d6b42" },
-    { key: "dueSoon", label: "Due soon", count: summary.dueSoon, color: "#c49c60" },
+    { key: "current", label: "Current", count: summary.current, color: METER_COLORS.good },
+    { key: "dueSoon", label: "Due soon", count: summary.dueSoon, color: METER_COLORS.due },
     {
       key: "missingOrExpired",
       label: "Missing or expired",
       count: summary.missingOrExpired,
-      color: "#b56a4e",
+      color: METER_COLORS.missing,
     },
   ];
 }

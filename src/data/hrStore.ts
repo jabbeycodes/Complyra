@@ -16,11 +16,43 @@
  * Entity types and pure logic (validateClockIn/validateClockOut, the punch
  * guards) come from ./hr, owned by the domain workstream.
  */
+import {
+  CARRYOVER_CHANGED_ERROR,
+  CARRYOVER_EMPTY_ERROR,
+  CARRYOVER_KEY,
+  carryoverDoneError,
+  carryoverEarlyError,
+  leaveCarryoverFingerprint,
+  leaveCarryoverLines,
+  leaveCarryoverTotals,
+  type CarryoverBasis,
+  type LeaveCarryoverPreview,
+  type LeaveCarryoverRun,
+  type StaffAccessRef,
+} from "./leaveCarryover";
+import { plainHubReads } from "./plainReads";
+import { plainText } from "./plainText";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
+import { evaluatePunchGeofence, hasUsableFix, type PunchLocationInput } from "./geofence";
 import { scheduledStartIso } from "./lateness";
-import { centralTodayIso } from "./menuRecords";
-import { zonedWallTimeMs } from "./dueItems";
+import { addDaysIso, centralTodayIso } from "./menuRecords";
+import { agencyDaysRange } from "./agencyTime";
 import { claimedCoverageShifts, forgetClaimedShift, rememberClaimedShift } from "./localSchedule";
+import { saveWithLocalShiftAudit } from "./localShiftAudit";
+import {
+  ShiftOverlapError,
+  findShiftOverlaps,
+  isOverlapRefusal,
+  PastShiftError,
+  isPastShiftRefusal,
+  notesWithCorrection,
+  shiftHasEnded,
+  TimeOffConflictError,
+  approvedTimeOffDuring,
+  isTimeOffRefusal,
+  type OverlapCandidate,
+  type TimeOffSpan,
+} from "./shiftSafeguards";
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -36,6 +68,7 @@ import {
   buildRequestDays,
   computePatternWeeklyHours,
   currentLeaveBalance,
+  findPublishedShiftForPunch,
   buildLedgerReversal,
   compareLedgerEntries,
   ledgerDuplicateError,
@@ -68,6 +101,7 @@ import type {
   HrMissedPunchReport,
   HrOvertimeRules,
   HrPayPeriod,
+  HrPayPeriodCloseOverride,
   HrPunch,
   HrPunchCorrection,
   HrPunchRules,
@@ -136,6 +170,7 @@ import {
   type StaffBinder,
   type StaffEmergencyContact,
 } from "./newHireBinder";
+import { BINDER_REQUEST_DAYS, BINDER_REQUEST_LABELS, binderRequestState, type BinderRequest } from "./binderRequests";
 import {
   validateAcknowledgmentSignature,
   validateCorrectiveActionAck,
@@ -166,6 +201,18 @@ import {
   TIMECARD_NOTHING_TO_SUBMIT,
   type HrTimecardDoubleApproval,
 } from "./payrollIntegrity";
+import {
+  PAY_PERIOD_CHANGED_WHILE_LOOKING,
+  PAY_PERIOD_NOT_STARTED_LOCK,
+  closeRefusalMessage,
+  payDateProblem,
+  payPeriodCloseBlockers,
+  type PayPeriodCloseInput,
+  type PayrollBlocker,
+  type PayrollBlockerCode,
+  type PayrollCloseStage,
+  type PayrollLabels,
+} from "./payrollCloseCheck";
 import { summarizePayPeriod } from "./payPeriod";
 import { notifyReadinessChanged } from "./readinessSignal";
 import {
@@ -194,10 +241,76 @@ import {
  * "today" in the product.
  */
 export function punchDayRange(d: Date = new Date()): { from: string; to: string } {
+  return agencyDaysRange(centralTodayIso(d));
+}
+
+/**
+ * The window "Who's here now" scans for open sessions: the start of
+ * YESTERDAY's agency day through the end of today's, as real UTC instants.
+ * An overnight shift that clocked in at 10 PM is still here at 2 AM; the
+ * old zone-less `${today}T00:00:00` text was read in UTC by the hosted store
+ * (and compared as text by the local one), so evening sessions were judged
+ * against the wrong day (T1).
+ */
+export function openPunchWindow(d: Date = new Date()): { from: string; to: string } {
   const today = centralTodayIso(d);
+  return agencyDaysRange(addDaysIso(today, -1), today);
+}
+
+/**
+ * T544: the window a self-service clock (phone + Hub Time clock) reads to
+ * know whether the person is clocked in — from KIOSK_STATE_WINDOW_DAYS ago
+ * to the end of today (Central). Today's window alone missed an open
+ * clock-in from before Central midnight: the phone said "clocked out" and
+ * offered Clock in, the store refused it ("Already clocked in"), and the
+ * punch was stranded with no Clock out. Same lookback as the kiosk.
+ */
+export function punchStateWindow(d: Date = new Date()): { from: string; to: string } {
   return {
-    from: new Date(zonedWallTimeMs(today, 0, "America/Chicago")).toISOString(),
-    to: new Date(zonedWallTimeMs(today, 24 * 60, "America/Chicago") - 1).toISOString(),
+    from: new Date(d.getTime() - KIOSK_STATE_WINDOW_DAYS * 86_400_000).toISOString(),
+    to: punchDayRange(d).to,
+  };
+}
+
+/** What a self-service clock shows: the clock state and today's punches. */
+export interface SelfClockView {
+  clockedIn: boolean;
+  /** Start of the open clock-in, possibly on an earlier Central day. */
+  sinceIso: string | null;
+  /** True when the open clock-in started before today (Central). */
+  openFromEarlierDay: boolean;
+  /**
+   * Today's punches (Central day), oldest first — plus the open clock-in
+   * when it started on an earlier day, so a stranded punch is visible.
+   */
+  punches: HrPunch[];
+}
+
+/**
+ * Derive the self-service clock view from punches read over
+ * punchStateWindow(). The state comes from the same walk as the kiosk
+ * (kioskStateFromPunches), never from "is the last row an in".
+ */
+export function selfClockView(punches: HrPunch[], now: Date = new Date()): SelfClockView {
+  const nowMs = now.getTime();
+  const sorted = punches
+    .filter((p) => punchMs(p.punchedAt) <= nowMs)
+    .sort((a, b) => punchMs(a.punchedAt) - punchMs(b.punchedAt));
+  const state = kioskStateFromPunches("", sorted);
+  const today = centralTodayIso(now);
+  const sinceMs = state.sinceIso === null ? null : punchMs(state.sinceIso);
+  const openFromEarlierDay =
+    state.clockedIn && state.sinceIso !== null && centralTodayIso(new Date(state.sinceIso)) !== today;
+  const shown = sorted.filter(
+    (p) =>
+      centralTodayIso(new Date(p.punchedAt)) === today ||
+      (openFromEarlierDay && sinceMs !== null && punchMs(p.punchedAt) >= sinceMs),
+  );
+  return {
+    clockedIn: state.clockedIn,
+    sinceIso: state.clockedIn ? state.sinceIso : null,
+    openFromEarlierDay,
+    punches: shown,
   };
 }
 
@@ -495,14 +608,36 @@ export interface KioskTestSeed {
 
 export interface HrStore {
   /* Shifts */
+  /**
+   * Shifts that START in [fromIso, toIso], so a day's list holds the overnight
+   * that begins that night. For what is still running from the night before,
+   * ask from a day earlier.
+   */
   listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]>;
+  /** T645: whether the agency has any shift that is not cancelled. */
+  hasAnyShift(): Promise<boolean>;
   createShift(input: HrShiftInput): Promise<HrShift>;
   updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift>;
   deleteShift(id: string): Promise<void>;
+  /**
+   * D72/T604: the assigned staff member confirms they have seen this
+   * version of their shift ("Got it"). Only the person on the shift may.
+   */
+  acknowledgeShift?(id: string): Promise<HrShift>;
+  /**
+   * T604: names for the houses on the caller's own shifts, including a
+   * house the caller cannot otherwise read (a shift at another home).
+   */
+  shiftSiteNames?(siteIds: string[]): Promise<Map<string, string>>;
   /* Time clock */
   listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]>;
-  clockIn(note?: string): Promise<HrPunch>;
-  clockOut(note?: string): Promise<HrPunch>;
+  /**
+   * D71: location is the fix read at the punch moment (preparePunchLocation).
+   * The hosted database decides with it (private.enforce_punch_geofence);
+   * the local store mirrors that decision against location.houses.
+   */
+  clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch>;
+  clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch>;
   /* Punch corrections */
   listPunchCorrections(scope: { staffId?: string }): Promise<HrPunchCorrection[]>;
   requestPunchCorrection(
@@ -532,9 +667,31 @@ export interface HrStore {
   ): Promise<HrPunchCorrection>;
   /* Pay periods + timecard approvals */
   listPayPeriods(): Promise<HrPayPeriod[]>;
-  createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod>;
-  lockPayPeriod(id: string): Promise<HrPayPeriod>;
-  markPayPeriodExported(id: string): Promise<HrPayPeriod>;
+  /** T639: an optional pay date (on or after the period's last day, within 31 days). */
+  createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod>;
+  /**
+   * T638: lock / export are refused while the period has unfinished items
+   * (checkPayPeriodClose) unless `close.overrideReason` says why; the reason
+   * and the items are stored and logged.
+   */
+  lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod>;
+  markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod>;
+  /**
+   * T638: what is still unfinished before a lock or export, in plain words
+   * (public.pay_period_close_check). `labels` names people and houses for
+   * the local store; the hosted store reads names server-side.
+   */
+  checkPayPeriodClose?(
+    periodId: string,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): Promise<PayrollBlocker[]>;
+  /**
+   * T638: the reasons behind each period's current lock or export, when it
+   * went ahead past unfinished items. Empty for someone who may not lock,
+   * export or approve payroll.
+   */
+  listPayPeriodCloseOverrides?(): Promise<HrPayPeriodCloseOverride[]>;
   /**
    * D64 / T443: reopen a locked or exported period. The reason is required
    * (the database refuses a reopen without one) and is written to the
@@ -642,6 +799,10 @@ export interface HrStore {
    * entry is itself a reversal, is already reversed, or no reason is given.
    */
   reverseLedgerEntry(entryId: string, reason: string): Promise<HrAccrualLedgerEntry>;
+  /** Who carries what into the new leave year. Reads only. */
+  previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview>;
+  /** Posts it: once per year, and only what the fingerprinted preview showed. */
+  runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun>;
   /* Overtime rules (HR-PHASE2) */
   getOvertimeRules(): Promise<HrOvertimeRules>;
   saveOvertimeRules(input: OvertimeRulesInput): Promise<HrOvertimeRules>;
@@ -826,6 +987,11 @@ export interface HrStore {
    * candidate record). Hosted-only; the local demo has no cover sheets.
    */
   getBackgroundAuthorization?(staffId: string): Promise<BackgroundAuthorizationRecord | null>;
+  /** T779: HR's in-app requests to this person, for identity items. */
+  listBinderRequests(staffId: string): Promise<BinderRequest[]>;
+  /** Ask this person, in the app, for one identity item. */
+  requestBinderDocument(staffId: string, itemKey: string): Promise<void>;
+  cancelBinderRequest(requestId: string): Promise<void>;
   /** Upload (or replace) the wallet file for one document item. A fresh
    *  upload always lands as "on_file" awaiting verification. */
   uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument>;
@@ -946,6 +1112,83 @@ function todayStamp(d = new Date()): string {
 
 /* ------------------------- Supabase implementation ---------------------- */
 
+type ShiftPlacement = Pick<HrShift, "staffId" | "siteId" | "startsAt" | "endsAt" | "status">;
+
+/** Instants, not strings: the database and the form spell one time differently ("+00:00", ".000Z"). */
+function shiftMoved(after: ShiftPlacement, before: ShiftPlacement): boolean {
+  return (
+    after.staffId !== before.staffId ||
+    after.siteId !== before.siteId ||
+    Date.parse(after.startsAt) !== Date.parse(before.startsAt) ||
+    Date.parse(after.endsAt) !== Date.parse(before.endsAt)
+  );
+}
+
+/**
+ * The reason a write to a past shift must carry (mirrors the hr_shifts
+ * trigger): null when the write is not a correction, and an error when it is
+ * one with nothing written. `before` is null for a new shift.
+ */
+function correctionFor(
+  after: ShiftPlacement,
+  before: ShiftPlacement | null,
+  written: string | null | undefined,
+): string | null {
+  const corrects = before
+    ? (shiftHasEnded(before.endsAt) || shiftHasEnded(after.endsAt)) &&
+      (shiftMoved(after, before) || after.status !== before.status)
+    : shiftHasEnded(after.endsAt) && after.staffId !== null && after.status !== "cancelled";
+  if (!corrects) return null;
+  const reason = written?.trim();
+  if (!reason) throw new PastShiftError();
+  return reason;
+}
+
+/** The stamp tells the trigger the reason is new, even when the words repeat. */
+function correctionColumns(reason: string) {
+  return { correction_reason: reason, correction_reason_at: new Date().toISOString() };
+}
+
+/** Sent only when something was written; the stamp marks it as given now, even when the words repeat. */
+function timeOffColumns(written: string | null | undefined) {
+  const reason = written?.trim();
+  return reason ? { time_off_reason: reason, time_off_reason_at: new Date().toISOString() } : {};
+}
+
+/**
+ * The reason a shift keeps for working approved time off (mirrors the
+ * hr_shifts time-off triggers): what was just written, or what was already
+ * recorded for the same person and time. Refuses the write when the shift
+ * touches approved time off and there is none. `before` is null for a new shift.
+ */
+function timeOffReasonFor(
+  after: ShiftPlacement,
+  before: (ShiftPlacement & Pick<HrShift, "timeOffReason">) | null,
+  written: string | null | undefined,
+  timeOff: readonly TimeOffSpan[],
+): string | null {
+  const samePersonAndTime = before && !shiftMoved(after, { ...before, siteId: after.siteId });
+  const reason = written?.trim() || (samePersonAndTime ? before.timeOffReason : null) || null;
+  const placed = !before || shiftMoved(after, before) || after.status !== before.status;
+  if (
+    placed && !reason && after.staffId && after.status !== "cancelled" && !shiftHasEnded(after.endsAt) &&
+    approvedTimeOffDuring(timeOff, after.staffId, after)
+  ) {
+    throw new TimeOffConflictError();
+  }
+  return reason;
+}
+
+const SWAP_ONTO_TIME_OFF =
+  "This swap would put someone on a shift during their approved time off. Deny it, or ask them to choose another shift.";
+
+/** The hr_shifts trigger's own refusals, as the errors the screens know. */
+function throwShiftRefusal(error: { message: string } | null): void {
+  if (isPastShiftRefusal(error?.message)) throw new PastShiftError();
+  if (isOverlapRefusal(error?.message)) throw new ShiftOverlapError([]);
+  if (isTimeOffRefusal(error?.message)) throw new TimeOffConflictError();
+}
+
 function mapShift(r: Record<string, unknown>): HrShift {
   return {
     id: String(r.id),
@@ -958,6 +1201,9 @@ function mapShift(r: Record<string, unknown>): HrShift {
     status: (r.status as HrShift["status"]) ?? "scheduled",
     notes: r.notes == null ? null : String(r.notes),
     createdBy: String(r.created_by ?? ""),
+    acknowledgedAt: r.acknowledged_at == null ? null : String(r.acknowledged_at),
+    correctionReason: r.correction_reason == null ? null : String(r.correction_reason),
+    timeOffReason: r.time_off_reason == null ? null : String(r.time_off_reason),
   };
 }
 
@@ -989,7 +1235,38 @@ function mapPunch(r: Record<string, unknown>): HrPunch {
     createdBy: r.created_by == null ? undefined : String(r.created_by),
     editedBy: r.edited_by == null ? undefined : String(r.edited_by),
     editedAt: r.edited_at == null ? undefined : String(r.edited_at),
+    /* D71 GPS clock-in (absent on older select lists). The coordinates are
+     * write-only in the database and are never read into the app. */
+    ...(Array.isArray(r.exception_flags) ? { exceptionFlags: (r.exception_flags as unknown[]).map(String) } : {}),
+    ...(r.accuracy_m != null ? { accuracyM: Number(r.accuracy_m) } : {}),
+    ...(r.distance_m != null ? { distanceM: Number(r.distance_m) } : {}),
+    ...(r.geofence_site_id != null ? { geofenceSiteId: String(r.geofence_site_id) } : {}),
+    ...(r.location_mock === true ? { locationMock: true } : {}),
   };
+}
+
+/**
+ * D71: the location columns of a self phone / web punch insert. Only a
+ * usable fix the phone reported — distance_m, geofence_site_id and the location
+ * flags are the database's (the trigger overwrites anything sent).
+ */
+export function punchLocationColumns(location?: PunchLocationInput): Record<string, unknown> {
+  const fix = location?.fix;
+  if (!hasUsableFix(fix)) return {};
+  return {
+    punch_lat: fix.lat,
+    punch_lng: fix.lng,
+    accuracy_m: fix.accuracyM,
+    location_mock: fix.mock === true,
+  };
+}
+
+/** D71: the error a write gets when the location columns are not deployed yet. */
+export function isMissingLocationColumn(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  const text = String(error.message ?? "");
+  const namesColumn = /punch_lat|punch_lng|accuracy_m|location_mock/.test(text);
+  return namesColumn && (error.code === "PGRST204" || error.code === "42703" || /column/i.test(text));
 }
 
 function mapCorrection(r: Record<string, unknown>): HrPunchCorrection {
@@ -1019,6 +1296,7 @@ function mapPeriod(r: Record<string, unknown>): HrPayPeriod {
     reopenReason: r.reopen_reason == null ? null : String(r.reopen_reason),
     reopenedBy: r.reopened_by == null ? null : String(r.reopened_by),
     reopenedAt: r.reopened_at == null ? null : String(r.reopened_at),
+    payDate: r.pay_date == null ? null : String(r.pay_date),
   };
 }
 
@@ -1094,6 +1372,8 @@ function mapDerivedTimeException(r: Record<string, unknown>): DerivedTimeExcepti
     shiftEndsAt: str(r.shift_ends_at),
     workedMinutes: num(r.worked_minutes),
     scheduledMinutes: num(r.scheduled_minutes),
+    // D71: on location rows only.
+    ...("distance_m" in r ? { distanceM: num(r.distance_m), punchKind: str(r.punch_kind) as HrPunch["kind"] | null } : {}),
   };
 }
 
@@ -1161,6 +1441,20 @@ function mapBinder(r: Record<string, unknown>): StaffBinder {
     sections: (r.sections ?? []) as StaffBinder["sections"],
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
+  };
+}
+
+function mapBinderRequest(r: Record<string, unknown>): BinderRequest {
+  return {
+    id: String(r.id),
+    agencyId: String(r.agency_id),
+    staffId: String(r.staff_id),
+    itemKey: String(r.item_key),
+    requestedByName: String(r.requested_by_name ?? ""),
+    requestedAt: String(r.requested_at),
+    expiresAt: String(r.expires_at),
+    cancelledAt: r.cancelled_at == null ? null : String(r.cancelled_at),
+    answeredAt: r.answered_at == null ? null : String(r.answered_at),
   };
 }
 
@@ -1361,6 +1655,8 @@ function mapShiftSwap(r: Record<string, unknown>): HrShiftSwap {
     decisionNote: r.decision_note == null ? null : String(r.decision_note),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
+    postedBy: r.posted_by == null ? null : String(r.posted_by),
+    acceptedAt: r.accepted_at == null ? null : String(r.accepted_at),
   };
 }
 
@@ -1481,6 +1777,18 @@ function mapStaffingPattern(r: Record<string, unknown>): HrStaffingPattern {
 
 function throwIf(error: { message: string } | null, what: string): void {
   if (error) throw new Error(`${what}: ${error.message}`);
+}
+
+/**
+ * A self punch the database refused with words written for the person
+ * (P0001 — e.g. D71's "You look about 0.4 miles from Maple House. Clock in
+ * when you arrive at the house.") is shown as is, with no prefix. Only
+ * formatting tags in the house name are dropped (T728).
+ */
+export function throwPunchRefusal(error: { message: string; code?: string } | null, what: string): void {
+  if (!error) return;
+  if (error.code === "P0001" && error.message) throw new Error(plainText(error.message).replace(/ ([.,])/g, "$1"));
+  throwIf(error, what);
 }
 
 /**
@@ -1762,6 +2070,24 @@ export function kioskStateFromPunches(
   return { staffId, clockedIn, sinceIso, onBreak, breakSinceIso, punches: sorted };
 }
 
+/**
+ * The shift someone at the kiosk now is here for: the one a clock-in would be
+ * matched to (last night's while it runs, the next one when they are early),
+ * else their first shift today.
+ */
+function kioskShiftNow(shifts: readonly HrShift[], staffId: string, now: Date): HrShift | null {
+  const own = shifts.filter((s) => s.staffId === staffId && s.status !== "cancelled");
+  const clockIn = { staffId, siteId: null, punchedAt: now.toISOString() } as HrPunch;
+  const today = centralTodayIso(now);
+  return (
+    findPublishedShiftForPunch(clockIn, own) ??
+    own
+      .filter((s) => centralTodayIso(new Date(s.startsAt)) === today)
+      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0] ??
+    null
+  );
+}
+
 /** "7:02 AM", or "Sat 10:02 PM" when the start is not today (Central). */
 export function kioskStartLabel(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
@@ -1990,13 +2316,24 @@ export class SupabaseHrStore implements HrStore {
     }
   }
 
+  async hasAnyShift(): Promise<boolean> {
+    const { data, error } = await this.client
+      .from("hr_shifts")
+      .select("id")
+      .eq("agency_id", this.agencyId)
+      .neq("status", "cancelled")
+      .limit(1);
+    throwIf(error, "Could not check shifts");
+    return (data ?? []).length > 0;
+  }
+
   async listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]> {
     let q = this.client
       .from("hr_shifts")
       .select("*")
       .eq("agency_id", this.agencyId)
       .gte("starts_at", fromIso)
-      .lte("ends_at", toIso)
+      .lte("starts_at", toIso)
       .order("starts_at", { ascending: true });
     if (siteId) q = q.eq("site_id", siteId);
     const { data, error } = await q;
@@ -2004,9 +2341,36 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapShift);
   }
 
+  /**
+   * T585 data-layer check: the person's other non-cancelled shifts that
+   * overlap. The database trigger refuses the same overlap; this read
+   * lets the store say so in plain words first.
+   */
+  private async shiftOverlaps(candidate: OverlapCandidate): Promise<HrShift[]> {
+    if (!candidate.staffId) return [];
+    let q = this.client
+      .from("hr_shifts")
+      .select("*")
+      .eq("agency_id", this.agencyId)
+      .eq("staff_id", candidate.staffId)
+      .neq("status", "cancelled")
+      .lt("starts_at", candidate.endsAt)
+      .gt("ends_at", candidate.startsAt);
+    if (candidate.id) q = q.neq("id", candidate.id);
+    const { data, error } = await q;
+    // A failed read leaves the decision to the database trigger.
+    if (error) return [];
+    return findShiftOverlaps(candidate, (data ?? []).map((r) => mapShift(r as Record<string, unknown>)));
+  }
+
   async createShift(input: HrShiftInput): Promise<HrShift> {
     const spanProblem = hrShiftSpanProblem(input.startsAt, input.endsAt);
     if (spanProblem) throw new Error(spanProblem);
+    const correctionReason = correctionFor(input, null, input.correctionReason);
+    if (input.status !== "cancelled") {
+      const clashes = await this.shiftOverlaps({ id: null, staffId: input.staffId, startsAt: input.startsAt, endsAt: input.endsAt });
+      if (clashes.length) throw new ShiftOverlapError(clashes);
+    }
     const { data, error } = await this.client
       .from("hr_shifts")
       .insert({
@@ -2017,11 +2381,14 @@ export class SupabaseHrStore implements HrStore {
         starts_at: input.startsAt,
         ends_at: input.endsAt,
         status: input.status,
-        notes: input.notes,
+        notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
+        ...(correctionReason ? correctionColumns(correctionReason) : {}),
+        ...timeOffColumns(input.timeOffReason),
         created_by: input.createdBy ?? this.userId,
       })
       .select()
       .single();
+    throwShiftRefusal(error);
     throwIf(error, "Could not create shift");
     return mapShift(data as Record<string, unknown>);
   }
@@ -2039,6 +2406,32 @@ export class SupabaseHrStore implements HrStore {
     if (patch.endsAt !== undefined) row.ends_at = patch.endsAt;
     if (patch.status !== undefined) row.status = patch.status;
     if (patch.notes !== undefined) row.notes = patch.notes;
+    Object.assign(row, timeOffColumns(patch.timeOffReason));
+    const touchesPlacement =
+      patch.staffId !== undefined || patch.startsAt !== undefined || patch.endsAt !== undefined ||
+      patch.siteId !== undefined;
+    if (touchesPlacement || patch.status !== undefined) {
+      const { data: current } = await this.client
+        .from("hr_shifts")
+        .select("*")
+        .eq("id", id)
+        .eq("agency_id", this.agencyId)
+        .maybeSingle();
+      // Unreadable: the database trigger still judges the write.
+      if (current) {
+        const before = mapShift(current as Record<string, unknown>);
+        const after = { ...before, ...patch };
+        const correctionReason = correctionFor(after, before, patch.correctionReason);
+        if (correctionReason) {
+          Object.assign(row, correctionColumns(correctionReason));
+          row.notes = notesWithCorrection(after.notes, correctionReason);
+        }
+        if (after.status !== "cancelled" && (shiftMoved(after, before) || after.status !== before.status)) {
+          const clashes = await this.shiftOverlaps(after);
+          if (clashes.length) throw new ShiftOverlapError(clashes);
+        }
+      }
+    }
     const { data, error } = await this.client
       .from("hr_shifts")
       .update(row)
@@ -2046,8 +2439,26 @@ export class SupabaseHrStore implements HrStore {
       .eq("agency_id", this.agencyId)
       .select()
       .single();
+    throwShiftRefusal(error);
     throwIf(error, "Could not update shift");
     return mapShift(data as Record<string, unknown>);
+  }
+
+  async acknowledgeShift(id: string): Promise<HrShift> {
+    const { data, error } = await this.client.rpc("acknowledge_shift", { p_shift_id: id });
+    throwIf(error, "Could not confirm the shift");
+    const row = Array.isArray(data) ? data[0] : data;
+    return mapShift(row as Record<string, unknown>);
+  }
+
+  async shiftSiteNames(siteIds: string[]): Promise<Map<string, string>> {
+    const ids = [...new Set(siteIds.filter(Boolean))];
+    if (!ids.length) return new Map();
+    const { data, error } = await this.client.rpc("shift_site_names", { p_site_ids: ids });
+    if (error) return new Map();
+    return new Map(
+      ((data ?? []) as Array<Record<string, unknown>>).map((r) => [String(r.site_id), String(r.site_name)]),
+    );
   }
 
   async deleteShift(id: string): Promise<void> {
@@ -2072,10 +2483,6 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapPunch);
   }
 
-  private dayRange(d = new Date()): { from: string; to: string } {
-    return punchDayRange(d);
-  }
-
   /**
    * Friendly pre-check for hub.remote_punch before a hub clock in/out. The
    * hr_punches_insert_remote RLS policy is the real server-side gate; this
@@ -2097,15 +2504,35 @@ export class SupabaseHrStore implements HrStore {
     );
   }
 
-  async clockIn(note?: string): Promise<HrPunch> {
+  /**
+   * D71: insert a self phone / web punch with the fix read at the punch
+   * moment; the database decides (hr_punches_b_geofence). Migrations are
+   * applied to the hosted database separately from the app deploy, so if the
+   * location columns do not exist yet (PostgREST PGRST204 / Postgres 42703)
+   * the punch is retried without them — clock-in keeps working exactly as
+   * before until the migration lands.
+   */
+  private async insertSelfPunch(
+    row: Record<string, unknown>,
+    location?: PunchLocationInput,
+  ): Promise<{ data: unknown; error: { message: string; code?: string } | null }> {
+    const located = punchLocationColumns(location);
+    const first = await this.client.from("hr_punches").insert({ ...row, ...located }).select().single();
+    if (!first.error || Object.keys(located).length === 0) return first;
+    if (!isMissingLocationColumn(first.error)) return first;
+    return this.client.from("hr_punches").insert(row).select().single();
+  }
+
+  async clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrant("in");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when already clocked in.
     validateClockIn(todays, nowIso());
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2117,22 +2544,23 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-      })
-      .select()
-      .single();
-    throwIf(error, "Could not clock in");
+      },
+      location,
+    );
+    throwPunchRefusal(error, "Could not clock in");
     return mapPunch(data as Record<string, unknown>);
   }
 
-  async clockOut(note?: string): Promise<HrPunch> {
+  async clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrant("out");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     // Domain punch guard throws a user-facing message when nothing is open.
     validateClockOut(todays);
-    const { data, error } = await this.client
-      .from("hr_punches")
-      .insert({
+    const { data, error } = await this.insertSelfPunch(
+      {
         agency_id: this.agencyId,
         site_id: null,
         staff_id: this.userId,
@@ -2144,10 +2572,10 @@ export class SupabaseHrStore implements HrStore {
         // H-C1: NOT NULL with no default. The database stamps it too
         // (hr_punches_stamp_actor), but the insert must stand on its own.
         created_by: this.userId,
-      })
-      .select()
-      .single();
-    throwIf(error, "Could not clock out");
+      },
+      location,
+    );
+    throwPunchRefusal(error, "Could not clock out");
     return mapPunch(data as Record<string, unknown>);
   }
 
@@ -2286,7 +2714,9 @@ export class SupabaseHrStore implements HrStore {
     return (data ?? []).map(mapPeriod);
   }
 
-  async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
+  async createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod> {
+    const payProblem = payDateProblem(endsOn, payDate);
+    if (payProblem) throw new Error(payProblem);
     const { data, error } = await this.client
       .from("hr_pay_periods")
       .insert({
@@ -2294,6 +2724,7 @@ export class SupabaseHrStore implements HrStore {
         starts_on: startsOn,
         ends_on: endsOn,
         status: "open",
+        ...(payDate ? { pay_date: payDate } : {}),
       })
       .select()
       .single();
@@ -2311,10 +2742,23 @@ export class SupabaseHrStore implements HrStore {
     id: string,
     status: HrPayPeriod["status"],
     reopenReason?: string,
+    close?: PayPeriodCloseInput,
   ): Promise<HrPayPeriod> {
+    // T638: the close gate (private.guard_hr_pay_period_close) reads the
+    // override reason once and clears it; without one, a period with
+    // unfinished items is refused with the list.
+    const note = close?.overrideReason?.trim();
     const { data, error } = await this.client
       .from("hr_pay_periods")
-      .update(status === "open" ? { status, reopen_reason: reopenReason ?? null } : { status })
+      .update(
+        status === "open"
+          ? { status, reopen_reason: reopenReason ?? null }
+          : {
+              status,
+              ...(note ? { close_override_note: note } : {}),
+              ...(close?.reviewedBlockers ? { close_reviewed_blockers: close.reviewedBlockers } : {}),
+            },
+      )
       .eq("id", id)
       .eq("agency_id", this.agencyId)
       .select()
@@ -2323,12 +2767,44 @@ export class SupabaseHrStore implements HrStore {
     return mapPeriod(data as Record<string, unknown>);
   }
 
-  async lockPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "locked");
+  async lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "locked", undefined, close);
   }
 
-  async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "exported");
+  async markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "exported", undefined, close);
+  }
+
+  async checkPayPeriodClose(periodId: string, stage: PayrollCloseStage): Promise<PayrollBlocker[]> {
+    const { data, error } = await this.client.rpc("pay_period_close_check", {
+      p_period_id: periodId,
+      p_stage: stage,
+    });
+    throwIf(error, "Could not check this pay period");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      code: String(r.code) as PayrollBlockerCode,
+      staffId: r.staff_id == null ? null : String(r.staff_id),
+      message: String(r.message),
+    }));
+  }
+
+  async listPayPeriodCloseOverrides(): Promise<HrPayPeriodCloseOverride[]> {
+    const { data, error } = await this.client
+      .from("hr_pay_period_close_overrides")
+      .select("id, pay_period_id, stage, reason, blockers, decided_by, decided_at")
+      .eq("agency_id", this.agencyId)
+      .is("superseded_at", null)
+      .order("decided_at", { ascending: true });
+    throwIf(error, "Could not load why pay periods were closed early");
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      id: String(r.id),
+      payPeriodId: String(r.pay_period_id),
+      stage: r.stage as HrPayPeriodCloseOverride["stage"],
+      reason: String(r.reason),
+      blockers: Array.isArray(r.blockers) ? r.blockers.map(String) : [],
+      decidedBy: r.decided_by == null ? null : String(r.decided_by),
+      decidedAt: String(r.decided_at),
+    }));
   }
 
   async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
@@ -2776,6 +3252,29 @@ export class SupabaseHrStore implements HrStore {
       .order("uploaded_at", { ascending: true });
     throwIf(error, "Could not load binder documents");
     return (data ?? []).map(mapBinderDocument);
+  }
+
+  async listBinderRequests(staffId: string): Promise<BinderRequest[]> {
+    const { data, error } = await this.client
+      .from("hr_binder_requests")
+      .select("*")
+      .eq("agency_id", this.agencyId)
+      .eq("staff_id", staffId)
+      .order("requested_at", { ascending: false });
+    throwIf(error, "Could not load the document requests");
+    return (data ?? []).map(mapBinderRequest);
+  }
+
+  async requestBinderDocument(staffId: string, itemKey: string): Promise<void> {
+    const { error } = await this.client.rpc("request_binder_document", {
+      p_agency_id: this.agencyId, p_staff_id: staffId, p_item_key: itemKey,
+    });
+    if (error) throw new Error(error.message || "Could not send the request.");
+  }
+
+  async cancelBinderRequest(requestId: string): Promise<void> {
+    const { error } = await this.client.rpc("cancel_binder_request", { p_request_id: requestId });
+    if (error) throw new Error(error.message || "Could not cancel the request.");
   }
 
   async uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument> {
@@ -3417,7 +3916,7 @@ export class SupabaseHrStore implements HrStore {
     try {
       const { data, error } = await this.client
         .from("staff_certificates")
-        .select("cert_name, expires_on")
+        .select("*")
         .eq("agency_id", this.agencyId)
         .eq("user_id", staffId);
       throwIf(error, "certificates");
@@ -3425,6 +3924,7 @@ export class SupabaseHrStore implements HrStore {
         key: String(r.cert_name ?? ""),
         name: String(r.cert_name ?? ""),
         expiresOn: String(r.expires_on ?? ""),
+        requirementId: r.requirement_id == null ? null : String(r.requirement_id),
       }));
     } catch {
       // Best effort: evidence stays empty where the schema is unavailable.
@@ -3796,6 +4296,27 @@ export class SupabaseHrStore implements HrStore {
     return this.postLedgerEntry(buildLedgerReversal(original, reason));
   }
 
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    const { data, error } = await this.client.rpc("preview_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+    });
+    throwIf(error, "Could not load the carryover list");
+    return data as LeaveCarryoverPreview;
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const { data, error } = await this.client.rpc("run_leave_carryover", {
+      p_agency_id: this.agencyId,
+      p_basis: basis,
+      p_year: year,
+      p_fingerprint: fingerprint,
+    });
+    throwIf(error, "Could not run the carryover");
+    return data as LeaveCarryoverRun;
+  }
+
   /* ----------------------------- Overtime rules --------------------------- */
 
   async getOvertimeRules(): Promise<HrOvertimeRules> {
@@ -4002,6 +4523,20 @@ export class SupabaseHrStore implements HrStore {
 
   async createShiftSwap(input: ShiftSwapInput): Promise<HrShiftSwap> {
     this.assertSwapWritable();
+    if (input.onBehalfOfStaffId && input.onBehalfOfStaffId !== this.userId) {
+      // T651: the server checks the manager's scope and every swap rule,
+      // records who posted it and tells both people.
+      const { data, error } = await this.client.rpc("post_shift_swap_for", {
+        p_staff_id: input.onBehalfOfStaffId,
+        p_offered_shift_id: input.offeredShiftId,
+        p_requested_shift_id: input.requestedShiftId ?? null,
+        p_target_staff_id: input.targetStaffId ?? null,
+      });
+      throwIf(error, "Could not post the shift swap");
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error("Could not post the shift swap.");
+      return mapShiftSwap(row as Record<string, unknown>);
+    }
     const offered = await this.getShiftById(input.offeredShiftId);
     const targetId = input.targetStaffId ?? null;
     if (targetId !== null && targetId === this.userId) {
@@ -4064,6 +4599,7 @@ export class SupabaseHrStore implements HrStore {
     if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
       throw new Error("This shift was offered to someone else.");
     }
+    if (swap.acceptedAt) throw new Error("You already accepted this swap.");
     const offered = await this.getShiftById(swap.offeredShiftId);
     const claimerShifts = await this.shiftsOverlappingWindow(
       claimerId,
@@ -4124,19 +4660,23 @@ export class SupabaseHrStore implements HrStore {
       throw new Error("This shift swap has already been decided.");
     }
     if (approve) {
-      // Reassign through the existing shift-update path.
-      if (swap.requestedShiftId) {
-        if (!swap.targetStaffId) {
-          throw new Error("This swap has no one to assign the shift to.");
-        }
-        await this.updateShift(swap.offeredShiftId, { staffId: swap.targetStaffId });
-        await this.updateShift(swap.requestedShiftId, { staffId: swap.requesterId });
-      } else {
-        if (!swap.targetStaffId) {
-          throw new Error("This swap has no one to assign the shift to.");
-        }
-        await this.updateShift(swap.offeredShiftId, { staffId: swap.targetStaffId });
+      if (!swap.targetStaffId) {
+        throw new Error("This swap has no one to assign the shift to.");
       }
+      // T585/D72: one transaction (approve_shift_swap) moves both shifts
+      // and marks the swap approved — all of it lands or none of it does,
+      // under the caller's own row-level security. Each person gets one
+      // "swap approved" notice instead of a cancel + schedule pair.
+      const { data, error } = await this.client.rpc("approve_shift_swap", {
+        p_swap_id: id,
+        p_note: note?.trim() ? note.trim() : null,
+      });
+      if (isTimeOffRefusal(error?.message)) throw new TimeOffConflictError(SWAP_ONTO_TIME_OFF);
+      throwShiftRefusal(error);
+      throwIf(error, "Could not approve the shift swap");
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error("Could not approve the shift swap.");
+      return mapShiftSwap(row as Record<string, unknown>);
     }
     const now = nowIso();
     const { data, error } = await this.client
@@ -4446,14 +4986,9 @@ export class SupabaseHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
-    const mine = shifts
-      .filter((s) => s.staffId === staffId)
-      .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
+    const { from } = agencyDaysRange(centralTodayIso(new Date(now.getTime() - 86_400_000)));
+    const shifts = await this.listShifts(from, agencyDaysRange(stamp).to, siteId);
+    const mine = kioskShiftNow(shifts, staffId, now);
     if (mine) {
       return {
         shiftLabel: mine.title,
@@ -4464,7 +4999,8 @@ export class SupabaseHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -4599,13 +5135,14 @@ export class SupabaseHrStore implements HrStore {
   private async listSitePunchesToday(
     siteId: string,
   ): Promise<Record<string, unknown>[]> {
-    const stamp = todayStamp();
+    const { from, to } = openPunchWindow();
     const { data, error } = await this.client
       .from("hr_punches")
       .select("*")
       .eq("agency_id", this.agencyId)
       .eq("site_id", siteId)
-      .gte("punched_at", `${stamp}T00:00:00`)
+      .gte("punched_at", from)
+      .lte("punched_at", to)
       .order("punched_at", { ascending: true });
     throwIf(error, "Could not load site punches");
     return (data ?? []) as Record<string, unknown>[];
@@ -4808,9 +5345,13 @@ interface LocalBucket {
   /* HR-PHASE2 */
   policies: HrAccrualPolicy[];
   ledger: HrAccrualLedgerEntry[];
+  /** Leave carryover runs (mirrors private.leave_carryover_runs). */
+  carryoverRuns?: { basis: CarryoverBasis; year: number; run: LeaveCarryoverRun }[];
   overtimeRules: HrOvertimeRules | null;
   /** D53: per-site pay rates (mirrors hr_staff_site_pay_rates). */
   payRates: HrStaffSitePayRate[];
+  /** T638: current close decisions (absent in older buckets). */
+  closeOverrides?: HrPayPeriodCloseOverride[];
   /** T261: payroll employee numbers (mirrors hr_staff_employee_numbers). */
   employeeNumbers: HrStaffEmployeeNumber[];
   /** T261: every number ever issued and to whom (numbers are never reused). */
@@ -4849,6 +5390,7 @@ interface LocalBucket {
   binderPresets: Record<string, BinderTemplate>;
   binders: Record<string, StaffBinder>;
   binderDocuments: BinderDocument[];
+  binderRequests: BinderRequest[];
   emergencyContacts: Record<string, StaffEmergencyContact>;
   /** True once the Evergreen demo binder seed has been written. */
   demoBinderSeeded?: boolean;
@@ -4958,6 +5500,7 @@ function emptyBucket(): LocalBucket {
     binderPresets: {},
     binders: {},
     binderDocuments: [],
+    binderRequests: [],
     emergencyContacts: {},
     performanceReviews: [],
     staffCorrectiveActions: [],
@@ -5811,6 +6354,26 @@ function describeLocalPunch(kind: HrPunch["kind"], iso: string): string {
   return `${label} at ${when}`;
 }
 
+/**
+ * D71: the local mirror of private.enforce_punch_geofence for a self phone
+ * punch — throws the same plain refusal, or returns the location fields the
+ * database would store. Without location.houses (the local API provides
+ * them) there is nothing to judge: today's behaviour.
+ */
+function localGeofence(kind: "in" | "out", location?: PunchLocationInput): Partial<HrPunch> {
+  const fix = location?.fix ?? null;
+  const decision = evaluatePunchGeofence({ kind, fix, houses: location?.houses ?? [] });
+  if (decision.outcome === "refuse") throw new Error(decision.message);
+  return {
+    // Kept only when the location decided the punch, as in the database.
+    ...(decision.distanceM != null && fix ? { accuracyM: fix.accuracyM } : {}),
+    ...(decision.flags.includes("mock_location") ? { locationMock: true } : {}),
+    distanceM: decision.distanceM,
+    geofenceSiteId: decision.geofenceSiteId,
+    exceptionFlags: decision.flags,
+  };
+}
+
 class LocalHrStore implements HrStore {
   private memory: LocalBucket | null = null;
 
@@ -5820,6 +6383,7 @@ class LocalHrStore implements HrStore {
     private kioskTestSeed?: KioskTestSeed,
     private actorRoleKey?: string,
     private swapScope?: HrSwapScope,
+    private staffAccess?: readonly StaffAccessRef[],
   ) {}
 
   /** Wave 6 item 3: auditors are read-only — swap writes are refused in
@@ -5881,6 +6445,7 @@ class LocalHrStore implements HrStore {
         if (bucket.binderTemplate === undefined) bucket.binderTemplate = null;
         if (!bucket.binders || typeof bucket.binders !== "object") bucket.binders = {};
         if (!Array.isArray(bucket.binderDocuments)) bucket.binderDocuments = [];
+        if (!Array.isArray(bucket.binderRequests)) bucket.binderRequests = [];
         if (!bucket.emergencyContacts || typeof bucket.emergencyContacts !== "object")
           bucket.emergencyContacts = {};
         // Buckets written before performance records existed have no arrays.
@@ -6056,6 +6621,11 @@ class LocalHrStore implements HrStore {
     return result;
   }
 
+  /** Everyone's time-off requests, for the shift checks. */
+  private agencyTimeOff(): HrTimeOffRequest[] {
+    return Object.values(this.loadAllBuckets()).flatMap((bucket) => bucket.timeOff ?? []);
+  }
+
   /** Every bucket for this agency, so a pickup saved by one person shows on the house board. */
   private agencyShifts(): HrShift[] {
     const own = this.load().shifts;
@@ -6078,12 +6648,16 @@ class LocalHrStore implements HrStore {
     return [...byId.values()];
   }
 
+  async hasAnyShift(): Promise<boolean> {
+    return this.agencyShifts().some((s) => s.status !== "cancelled");
+  }
+
   async listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]> {
     return this.agencyShifts()
       .filter(
         (s) =>
           s.startsAt >= fromIso &&
-          s.endsAt <= toIso &&
+          s.startsAt <= toIso &&
           (!siteId || s.siteId === siteId),
       )
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1));
@@ -6092,16 +6666,50 @@ class LocalHrStore implements HrStore {
   async createShift(input: HrShiftInput): Promise<HrShift> {
     const spanProblem = hrShiftSpanProblem(input.startsAt, input.endsAt);
     if (spanProblem) throw new Error(spanProblem);
-    return this.mutate((b) => {
-      const shift: HrShift = {
-        ...input,
-        id: newId(),
-        agencyId: this.agencyId,
-        createdBy: input.createdBy ?? this.userId,
-      };
-      b.shifts.push(shift);
-      return shift;
-    });
+    // The same rules the hosted trigger enforces.
+    const correctionReason = correctionFor(input, null, input.correctionReason);
+    if (input.status !== "cancelled") {
+      const clashes = findShiftOverlaps(
+        { id: null, staffId: input.staffId, startsAt: input.startsAt, endsAt: input.endsAt },
+        this.agencyShifts(),
+      );
+      if (clashes.length) throw new ShiftOverlapError(clashes);
+    }
+    const timeOffReason = timeOffReasonFor(input, null, input.timeOffReason, this.agencyTimeOff());
+    const bucket = this.load();
+    const shift: HrShift = {
+      ...input,
+      timeOffReason,
+      notes: correctionReason ? notesWithCorrection(input.notes, correctionReason) : input.notes,
+      correctionReason,
+      acknowledgedAt: null,
+      id: newId(),
+      agencyId: this.agencyId,
+      createdBy: input.createdBy ?? this.userId,
+    };
+    // X7 (d): the Activity entry, then the schedule in one storage write;
+    // either failure rejects and leaves both as they were (localShiftAudit.ts).
+    saveWithLocalShiftAudit({ op: "insert", after: shift, correctionReason }, this.userId, () =>
+      this.writeShiftBuckets({ [this.userId]: { ...bucket, shifts: [...bucket.shifts, shift] } }),
+    );
+    return shift;
+  }
+
+  /**
+   * X7 (d): the scheduling saves' storage write. Every changed bucket goes
+   * into ONE localStorage write, which throws when the browser refuses it,
+   * and the in-memory copy changes only after it succeeded, so a refused
+   * write leaves the old schedule everywhere. (save()/saveBucketFor() keep
+   * their keep-in-memory behaviour for every other caller.)
+   */
+  private writeShiftBuckets(next: Record<string, LocalBucket>): void {
+    if (this.storageAvailable()) {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      const root = (raw ? JSON.parse(raw) : {}) as LocalRoot;
+      root[this.agencyId] = { ...(root[this.agencyId] ?? {}), ...next };
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(root));
+    }
+    if (next[this.userId]) this.memory = next[this.userId];
   }
 
   async updateShift(id: string, patch: Partial<HrShiftInput>): Promise<HrShift> {
@@ -6112,29 +6720,76 @@ class LocalHrStore implements HrStore {
       ?? claimed;
     if (!current) throw new Error("Shift not found.");
 
-    const updated = { ...current, ...patch };
+    const updated: HrShift = { ...current, ...patch };
     if (patch.startsAt !== undefined || patch.endsAt !== undefined) {
       const spanProblem = hrShiftSpanProblem(updated.startsAt, updated.endsAt);
       if (spanProblem) throw new Error(spanProblem);
     }
+    // Mirrors the hosted store and trigger: a past shift needs a correction
+    // reason, and nobody is ever on two shifts at once. A notes-only edit is
+    // never re-judged.
+    const moved = shiftMoved(updated, current);
+    const correctionReason = correctionFor(updated, current, patch.correctionReason);
+    updated.correctionReason = correctionReason ?? current.correctionReason ?? null;
+    if (correctionReason) updated.notes = notesWithCorrection(updated.notes, correctionReason);
+    if (updated.status !== "cancelled" && (moved || updated.status !== current.status)) {
+      const clashes = findShiftOverlaps(updated, this.agencyShifts());
+      if (clashes.length) throw new ShiftOverlapError(clashes);
+    }
+    updated.timeOffReason = timeOffReasonFor(updated, current, patch.timeOffReason, this.agencyTimeOff());
+    // D72: a new time, house or person needs a fresh "Got it".
+    if (moved) updated.acknowledgedAt = null;
+    const rescheduled = updated.startsAt !== current.startsAt || updated.endsAt !== current.endsAt || updated.siteId !== current.siteId;
     // The agency schedule can show rows created in another local user's
-    // bucket. Update the persisted copies and any in-memory pickup fallback.
+    // bucket. Update every persisted copy (in one write, after the Activity
+    // entry; mirrors the hr_shifts_audit trigger), then any in-memory
+    // pickup fallback.
+    const next: Record<string, LocalBucket> = {};
     for (const [owner, bucket] of Object.entries(buckets)) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
-      bucket.shifts = bucket.shifts.map((shift) => shift.id === id ? updated : shift);
-      this.saveBucketFor(owner, bucket);
+      next[owner] = {
+        ...bucket,
+        shifts: bucket.shifts.map((shift) => shift.id === id ? updated : shift),
+        // Likewise a yes to a swap covers the shift as it was (hr_shift_swap_unaccept).
+        // A copy, so a refused write leaves the yes in place too.
+        swaps: !rescheduled ? bucket.swaps : bucket.swaps?.map((swap) =>
+          swap.status === "pending" && [swap.offeredShiftId, swap.requestedShiftId].includes(id) ? { ...swap, acceptedAt: null } : swap),
+      };
     }
+    saveWithLocalShiftAudit({ op: "update", before: current, after: updated, correctionReason }, this.userId, () =>
+      this.writeShiftBuckets(next),
+    );
     if (claimed) rememberClaimedShift(this.agencyId, updated);
     return updated;
   }
 
   async deleteShift(id: string): Promise<void> {
+    const existing = this.agencyShifts().find((shift) => shift.id === id);
+    if (existing && shiftHasEnded(existing.endsAt)) throw new PastShiftError();
+    const next: Record<string, LocalBucket> = {};
     for (const [owner, bucket] of Object.entries(this.loadAllBuckets())) {
       if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
-      bucket.shifts = bucket.shifts.filter((shift) => shift.id !== id);
-      this.saveBucketFor(owner, bucket);
+      next[owner] = { ...bucket, shifts: bucket.shifts.filter((shift) => shift.id !== id) };
+    }
+    if (existing) {
+      saveWithLocalShiftAudit({ op: "delete", before: existing }, this.userId, () => this.writeShiftBuckets(next));
     }
     forgetClaimedShift(this.agencyId, id);
+  }
+
+  async acknowledgeShift(id: string): Promise<HrShift> {
+    const buckets = this.loadAllBuckets();
+    const current = Object.values(buckets).flatMap((bucket) => bucket.shifts ?? []).find((shift) => shift.id === id);
+    if (!current) throw new Error("Shift not found.");
+    if (current.staffId !== this.userId) throw new Error("Only the person on this shift can confirm it.");
+    if (current.status !== "published") throw new Error("This shift is not on your schedule.");
+    const updated: HrShift = { ...current, acknowledgedAt: current.acknowledgedAt ?? nowIso() };
+    for (const [owner, bucket] of Object.entries(buckets)) {
+      if (!bucket.shifts?.some((shift) => shift.id === id)) continue;
+      bucket.shifts = bucket.shifts.map((shift) => (shift.id === id ? updated : shift));
+      this.saveBucketFor(owner, bucket);
+    }
+    return updated;
   }
 
   async listPunches(staffId: string, fromIso: string, toIso: string): Promise<HrPunch[]> {
@@ -6143,10 +6798,6 @@ class LocalHrStore implements HrStore {
         (p) => p.staffId === staffId && p.punchedAt >= fromIso && p.punchedAt <= toIso,
       )
       .sort((a, b) => (a.punchedAt < b.punchedAt ? -1 : 1));
-  }
-
-  private dayRange(d = new Date()): { from: string; to: string } {
-    return punchDayRange(d);
   }
 
   /**
@@ -6165,13 +6816,17 @@ class LocalHrStore implements HrStore {
     );
   }
 
-  async clockIn(note?: string): Promise<HrPunch> {
+  async clockIn(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("in");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockIn(todays, nowIso());
+    const located = localGeofence("in", location);
     return this.mutate((b) => {
       const punch: HrPunch = {
+        ...located,
         id: newId(),
         agencyId: this.agencyId,
         siteId: null,
@@ -6191,13 +6846,17 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  async clockOut(note?: string): Promise<HrPunch> {
+  async clockOut(note?: string, location?: PunchLocationInput): Promise<HrPunch> {
     await this.requireRemotePunchGrantLocal("out");
-    const { from, to } = this.dayRange();
+    // T544: the open clock-in may predate today (an evening or overnight
+    // shift) — read the same lookback the kiosk does, never just today.
+    const { from, to } = punchStateWindow();
     const todays = await this.listPunches(this.userId, from, to);
     validateClockOut(todays);
+    const located = localGeofence("out", location);
     return this.mutate((b) => {
       const punch: HrPunch = {
+        ...located,
         id: newId(),
         agencyId: this.agencyId,
         siteId: null,
@@ -6459,9 +7118,11 @@ class LocalHrStore implements HrStore {
     return [...this.load().periods].sort((a, b) => (a.startsOn < b.startsOn ? 1 : -1));
   }
 
-  async createPayPeriod(startsOn: string, endsOn: string): Promise<HrPayPeriod> {
+  async createPayPeriod(startsOn: string, endsOn: string, payDate?: string | null): Promise<HrPayPeriod> {
     return this.mutate((b) => {
       if (endsOn < startsOn) throw new Error("The end date can't be before the start date.");
+      const payProblem = payDateProblem(endsOn, payDate);
+      if (payProblem) throw new Error(payProblem);
       // T457: mirrors private.guard_hr_pay_period_overlap.
       const other = overlappingPayPeriod(b.periods, startsOn, endsOn);
       if (other) throw new Error(payPeriodOverlapMessage(other));
@@ -6473,14 +7134,23 @@ class LocalHrStore implements HrStore {
         status: "open",
         lockedBy: null,
         lockedAt: null,
+        payDate: payDate || null,
       };
       b.periods.push(period);
       return period;
     });
   }
 
-  /** Mirrors private.guard_hr_pay_period's transition rules (D64). */
-  private setPeriodStatus(id: string, status: HrPayPeriod["status"], reopenReason?: string): HrPayPeriod {
+  /**
+   * Mirrors private.guard_hr_pay_period's transition rules (D64) and the
+   * T638 close gate (private.guard_hr_pay_period_close).
+   */
+  private setPeriodStatus(
+    id: string,
+    status: HrPayPeriod["status"],
+    reopenReason?: string,
+    close?: PayPeriodCloseInput,
+  ): HrPayPeriod {
     return this.mutate((b) => {
       const p = b.periods.find((x) => x.id === id);
       if (!p) throw new Error("Pay period not found.");
@@ -6490,9 +7160,37 @@ class LocalHrStore implements HrStore {
       if (status === "locked" && p.status === "exported") {
         throw new Error("An exported pay period can only be reopened.");
       }
+      const stage: PayrollCloseStage | null =
+        status === "locked" && p.status === "open" ? "lock" : status === "exported" ? "export" : null;
+      if (stage) {
+        if (stage === "lock" && p.startsOn > agencyToday()) throw new Error(PAY_PERIOD_NOT_STARTED_LOCK);
+        const blockers = this.closeBlockers(b, p, stage, close?.labels);
+        const note = close?.overrideReason?.trim() ?? "";
+        if (blockers.length > 0) {
+          if (!note) throw new Error(closeRefusalMessage(stage, blockers));
+          if (note.length > 1000) throw new Error("Keep the reason under 1,000 characters.");
+          const reviewed = close?.reviewedBlockers;
+          if (reviewed && JSON.stringify(reviewed) !== JSON.stringify(blockers.map((x) => x.message))) {
+            throw new Error(PAY_PERIOD_CHANGED_WHILE_LOOKING);
+          }
+        }
+        b.closeOverrides = (b.closeOverrides ?? []).filter((o) => o.payPeriodId !== p.id || o.stage !== stage);
+        if (blockers.length > 0) {
+          b.closeOverrides.push({
+            id: newId(),
+            payPeriodId: p.id,
+            stage,
+            reason: note,
+            blockers: blockers.map((x) => x.message),
+            decidedBy: this.userId,
+            decidedAt: nowIso(),
+          });
+        }
+      }
       if (status === "open" && p.status !== "open") {
         const why = (reopenReason ?? "").trim();
         if (!why) throw new Error("Say why this pay period is being reopened.");
+        b.closeOverrides = (b.closeOverrides ?? []).filter((o) => o.payPeriodId !== p.id);
         p.reopenReason = why;
         p.reopenedBy = this.userId;
         p.reopenedAt = nowIso();
@@ -6510,12 +7208,49 @@ class LocalHrStore implements HrStore {
     });
   }
 
-  async lockPayPeriod(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "locked");
+  async lockPayPeriod(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "locked", undefined, close);
   }
 
-  async markPayPeriodExported(id: string): Promise<HrPayPeriod> {
-    return this.setPeriodStatus(id, "exported");
+  async markPayPeriodExported(id: string, close?: PayPeriodCloseInput): Promise<HrPayPeriod> {
+    return this.setPeriodStatus(id, "exported", undefined, close);
+  }
+
+  async checkPayPeriodClose(
+    periodId: string,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): Promise<PayrollBlocker[]> {
+    const b = this.load();
+    const p = b.periods.find((x) => x.id === periodId);
+    if (!p) throw new Error("Pay period not found.");
+    return this.closeBlockers(b, p, stage, labels);
+  }
+
+  async listPayPeriodCloseOverrides(): Promise<HrPayPeriodCloseOverride[]> {
+    return [...(this.load().closeOverrides ?? [])];
+  }
+
+  /** T638: mirrors private.pay_period_close_blockers. */
+  private closeBlockers(
+    b: LocalBucket,
+    period: HrPayPeriod,
+    stage: PayrollCloseStage,
+    labels?: PayrollLabels,
+  ): PayrollBlocker[] {
+    return payPeriodCloseBlockers({
+      period,
+      stage,
+      periods: b.periods,
+      approvals: b.approvals,
+      punches: b.punches,
+      rates: b.payRates ?? [],
+      labels: labels ?? {
+        staffName: (id) => b.kioskDisplayNames?.[id] || "A staff member",
+        siteName: () => "a house",
+      },
+      today: agencyToday(),
+    });
   }
 
   async reopenPayPeriod(id: string, reason: string): Promise<HrPayPeriod> {
@@ -6998,6 +7733,49 @@ class LocalHrStore implements HrStore {
     return this.mergedBinderDocuments()
       .filter((d) => d.staffId === staffId && d.agencyId === this.agencyId)
       .sort((a, b) => (a.uploadedAt < b.uploadedAt ? -1 : 1));
+  }
+
+  /** Demo store: a request is answered by a later upload, read across sessions. */
+  async listBinderRequests(staffId: string): Promise<BinderRequest[]> {
+    const documents = this.mergedBinderDocuments();
+    const byId = new Map<string, BinderRequest>();
+    for (const bucket of this.allAgencyBuckets()) {
+      for (const request of bucket.binderRequests ?? []) {
+        if (request.agencyId !== this.agencyId || request.staffId !== staffId) continue;
+        if (!byId.get(request.id)?.cancelledAt) byId.set(request.id, request);
+      }
+    }
+    return [...byId.values()].map((request) => {
+      const upload = documents.find((doc) => doc.staffId === staffId && doc.itemKey === request.itemKey
+        && doc.uploadedAt >= request.requestedAt);
+      return { ...request, answeredAt: request.cancelledAt ? null : upload?.uploadedAt ?? null };
+    });
+  }
+
+  async requestBinderDocument(staffId: string, itemKey: string): Promise<void> {
+    if (!BINDER_REQUEST_LABELS[itemKey]) throw new Error("Choose the driver's license or the Form I-9 documents.");
+    if (staffId === this.userId) throw new Error("This is your own binder. Upload your copy here.");
+    if ((await this.listBinderRequests(staffId)).some((r) => r.itemKey === itemKey && binderRequestState(r) === "open")) {
+      throw new Error("You already asked for this.");
+    }
+    const now = Date.now();
+    this.mutate((b) => {
+      b.binderRequests.push({
+        id: newId(), agencyId: this.agencyId, staffId, itemKey, requestedByName: "HR",
+        requestedAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + BINDER_REQUEST_DAYS * 86_400_000).toISOString(),
+        cancelledAt: null, answeredAt: null,
+      });
+    });
+  }
+
+  async cancelBinderRequest(requestId: string): Promise<void> {
+    // Another HR person's request is closed by a cancelled copy in this bucket.
+    const request = this.allAgencyBuckets().flatMap((b) => b.binderRequests ?? []).find((r) => r.id === requestId);
+    if (!request) throw new Error("Request not found.");
+    this.mutate((b) => {
+      b.binderRequests = [...b.binderRequests.filter((r) => r.id !== requestId), { ...request, cancelledAt: nowIso() }];
+    });
   }
 
   async uploadBinderDocument(input: BinderDocumentUploadInput): Promise<BinderDocument> {
@@ -7882,6 +8660,59 @@ class LocalHrStore implements HrStore {
     return this.mutate((b) => this.postLedgerEntryLocal(b, buildLedgerReversal(original, reason)));
   }
 
+  private carryoverView(basis: CarryoverBasis, year: number): LeaveCarryoverPreview {
+    const today = todayStamp();
+    const thisYear = Number(today.slice(0, 4));
+    if (year !== thisYear && !(basis === "calendar_year" && year === thisYear + 1)) {
+      throw new Error("Carryover is only available for this year and next year.");
+    }
+    const asOf = year === thisYear ? today : `${year}-01-01`;
+    const run =
+      this.allAgencyBuckets()
+        .flatMap((bucket) => bucket.carryoverRuns ?? [])
+        .filter((r) => r.basis === basis && r.year === year)
+        .sort((a, b) => b.run.ranAt.localeCompare(a.run.ranAt))[0]?.run ?? null;
+    const closed = basis === "calendar_year" && run !== null;
+    const lines = closed
+      ? []
+      : leaveCarryoverLines({ policies: this.load().policies, ledger: this.mergedLedger(), basis, asOf, staffAccess: this.staffAccess });
+    return {
+      basis,
+      year,
+      run,
+      lines,
+      canRun: !closed && asOf <= today && lines.length > 0,
+      fingerprint: leaveCarryoverFingerprint(lines),
+    };
+  }
+
+  async previewLeaveCarryover(basis: CarryoverBasis, year: number): Promise<LeaveCarryoverPreview> {
+    return this.carryoverView(basis, year);
+  }
+
+  async runLeaveCarryover(basis: CarryoverBasis, year: number, fingerprint: string): Promise<LeaveCarryoverRun> {
+    const view = this.carryoverView(basis, year);
+    if (year > Number(todayStamp().slice(0, 4))) throw new Error(carryoverEarlyError(year));
+    if (basis === "calendar_year" && view.run) throw new Error(carryoverDoneError(year));
+    if (view.lines.length === 0) throw new Error(CARRYOVER_EMPTY_ERROR);
+    if (view.fingerprint !== fingerprint) throw new Error(CARRYOVER_CHANGED_ERROR);
+    return this.mutate((b) => {
+      for (const line of view.lines) {
+        this.postLedgerEntryLocal(b, {
+          staffId: line.staffId,
+          leaveType: line.leaveType,
+          periodStart: line.startsOn,
+          adjustment: -line.forfeited,
+          note: `carryover ${line.startsOn.slice(0, 4)}`,
+          submissionKey: `${CARRYOVER_KEY}${line.staffId}:${line.leaveType}:${line.startsOn}`,
+        });
+      }
+      const run: LeaveCarryoverRun = { ...leaveCarryoverTotals(view.lines), ranAt: nowIso(), ranBy: "" };
+      b.carryoverRuns = [...(b.carryoverRuns ?? []), { basis, year, run }];
+      return run;
+    });
+  }
+
   /* ----------------------------- Overtime rules --------------------------- */
 
   async getOvertimeRules(): Promise<HrOvertimeRules> {
@@ -8069,8 +8900,30 @@ class LocalHrStore implements HrStore {
     return this.mutate((b) => {
       const offered = this.getShiftLocal(b, input.offeredShiftId);
       const targetId = input.targetStaffId ?? null;
-      if (targetId !== null && targetId === this.userId) {
-        throw new Error("You can't offer a shift swap to yourself.");
+      // T651: a schedule manager may post for someone they schedule.
+      const requesterId = input.onBehalfOfStaffId || this.userId;
+      const onBehalf = requesterId !== this.userId;
+      if (onBehalf) {
+        const role = this.swapScope?.roleKey ?? "";
+        if (
+          !["administrator", "program_manager", "house_manager", "hr"].includes(role) ||
+          !swapTargetVisible(this.swapScope!, this.userId, requesterId)
+        ) {
+          throw new Error("You can post a swap only for shifts at houses you schedule.");
+        }
+        if (offered.staffId !== requesterId || offered.status !== "published") {
+          throw new Error("Only a published shift on this person's schedule can be swapped.");
+        }
+      }
+      // The database holds everyone to these two (hr_shift_swap_guard).
+      if (offered.status !== "published") {
+        throw new Error("Only a published shift that has not started can be swapped.");
+      }
+      if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.requesterId === requesterId && s.status === "pending")) {
+        throw new Error("This shift is already offered for swap.");
+      }
+      if (targetId !== null && targetId === requesterId) {
+        throw new Error(onBehalf ? "Choose a different person to take the shift." : "You can't offer a shift swap to yourself.");
       }
       // Batch 47: same staffVisibleTo rule as the picker and the hosted
       // store — an out-of-scope target is refused, not just hidden.
@@ -8087,8 +8940,8 @@ class LocalHrStore implements HrStore {
       }
       const problems = validateShiftSwap({
         offeredShift: offered,
-        requesterId: this.userId,
-        requesterShifts: b.shifts.filter((s) => s.staffId === this.userId),
+        requesterId,
+        requesterShifts: b.shifts.filter((s) => s.staffId === requesterId),
         claimerId: targetId ?? "unclaimed",
         claimerShifts: targetId
           ? b.shifts.filter((s) => s.staffId === targetId)
@@ -8101,7 +8954,7 @@ class LocalHrStore implements HrStore {
       const swap: HrShiftSwap = {
         id: newId(),
         agencyId: this.agencyId,
-        requesterId: this.userId,
+        requesterId,
         offeredShiftId: input.offeredShiftId,
         requestedShiftId: input.requestedShiftId ?? null,
         targetStaffId: targetId,
@@ -8111,6 +8964,8 @@ class LocalHrStore implements HrStore {
         decisionNote: null,
         createdAt: now,
         updatedAt: now,
+        postedBy: this.userId,
+        acceptedAt: null,
       };
       b.swaps.push(swap);
       return swap;
@@ -8134,6 +8989,7 @@ class LocalHrStore implements HrStore {
       if (swap.targetStaffId !== null && swap.targetStaffId !== claimerId) {
         throw new Error("This shift was offered to someone else.");
       }
+      if (swap.acceptedAt) throw new Error("You already accepted this swap.");
       const offered = this.getShiftLocal(b, swap.offeredShiftId);
       let claimedShift: HrShift | null = null;
       if (counterOfferShiftId) {
@@ -8154,8 +9010,12 @@ class LocalHrStore implements HrStore {
         nowIso: nowIso(),
       });
       if (problems.length > 0) throw new Error(problems.join(" "));
+      if (offered.status !== "published" || offered.staffId !== swap.requesterId) {
+        throw new Error("This shift can no longer be swapped. It has started or is off the schedule.");
+      }
       swap.targetStaffId = claimerId;
-      if (counterOfferShiftId) swap.requestedShiftId = counterOfferShiftId;
+      swap.acceptedAt = nowIso();
+      if (counterOfferShiftId) swap.requestedShiftId ??= counterOfferShiftId;
       swap.updatedAt = nowIso();
       return swap;
     });
@@ -8168,34 +9028,70 @@ class LocalHrStore implements HrStore {
     note?: string,
   ): Promise<HrShiftSwap> {
     this.assertSwapWritable();
-    return this.mutate((b) => {
-      const swap = this.getSwapLocal(b, id);
-      if (swap.status !== "pending") {
-        throw new Error("This shift swap has already been decided.");
+    const b = this.load();
+    const swap = this.getSwapLocal(b, id);
+    if (swap.status !== "pending") {
+      throw new Error("This shift swap has already been decided.");
+    }
+    // Both shifts and the swap go into one storage write, after every check
+    // (mirrors the hosted approve_shift_swap transaction).
+    const moved: { before: HrShift; after: HrShift }[] = [];
+    if (approve) {
+      if (!swap.targetStaffId) {
+        throw new Error("This swap has no one to assign the shift to.");
       }
-      if (approve) {
-        // Reassign through the existing shift-update path (in-place here to
-        // keep the whole decide atomic within one bucket mutation).
-        if (swap.requestedShiftId) {
-          if (!swap.targetStaffId) {
-            throw new Error("This swap has no one to assign the shift to.");
-          }
-          this.getShiftLocal(b, swap.offeredShiftId).staffId = swap.targetStaffId;
-          this.getShiftLocal(b, swap.requestedShiftId).staffId = swap.requesterId;
-        } else {
-          if (!swap.targetStaffId) {
-            throw new Error("This swap has no one to assign the shift to.");
-          }
-          this.getShiftLocal(b, swap.offeredShiftId).staffId = swap.targetStaffId;
-        }
+      const offered = this.getShiftLocal(b, swap.offeredShiftId);
+      const requested = swap.requestedShiftId ? this.getShiftLocal(b, swap.requestedShiftId) : null;
+      if (offered.staffId !== swap.requesterId || offered.status === "cancelled") {
+        throw new Error("This swap is out of date: the offered shift is no longer on the requester's schedule.");
       }
-      swap.status = approve ? "approved" : "denied";
-      swap.decidedBy = decidedBy;
-      swap.decidedAt = nowIso();
-      swap.decisionNote = note?.trim() ? note.trim() : null;
-      swap.updatedAt = nowIso();
-      return swap;
-    });
+      if (requested && (requested.staffId !== swap.targetStaffId || requested.status === "cancelled")) {
+        throw new Error("This swap is out of date: the requested shift is no longer on the other person's schedule.");
+      }
+      if ([offered, requested].some((shift) => shift && shiftHasEnded(shift.endsAt))) throw new PastShiftError();
+      // T585: neither person may end up on two shifts at once.
+      const traded = new Set([offered.id, requested?.id].filter(Boolean));
+      const others = this.agencyShifts().filter((shift) => !traded.has(shift.id));
+      const targetClash = findShiftOverlaps({ ...offered, staffId: swap.targetStaffId }, others);
+      if (targetClash.length) throw new ShiftOverlapError(targetClash);
+      if (requested) {
+        const requesterClash = findShiftOverlaps({ ...requested, staffId: swap.requesterId }, others);
+        if (requesterClash.length) throw new ShiftOverlapError(requesterClash);
+      }
+      const timeOff = this.agencyTimeOff();
+      if (
+        approvedTimeOffDuring(timeOff, swap.targetStaffId, offered) ||
+        (requested && approvedTimeOffDuring(timeOff, swap.requesterId, requested))
+      ) {
+        throw new TimeOffConflictError(SWAP_ONTO_TIME_OFF);
+      }
+      // A new person on each shift: their own fresh "Got it".
+      const handTo = (shift: HrShift, staffId: string) =>
+        moved.push({ before: shift, after: { ...shift, staffId, acknowledgedAt: null, timeOffReason: null } });
+      if (requested) handTo(requested, swap.requesterId);
+      handTo(offered, swap.targetStaffId);
+    }
+    const at = nowIso();
+    const decided: HrShiftSwap = {
+      ...swap,
+      status: approve ? "approved" : "denied",
+      decidedBy,
+      decidedAt: at,
+      decisionNote: note?.trim() ? note.trim() : null,
+      updatedAt: at,
+    };
+    // X7 (d): one Activity entry per shift that changed hands, as the
+    // hr_shifts_audit trigger writes; a denied swap changes no shift.
+    saveWithLocalShiftAudit(moved.map((change) => ({ op: "update" as const, ...change })), this.userId, () =>
+      this.writeShiftBuckets({
+        [this.userId]: {
+          ...b,
+          shifts: b.shifts.map((shift) => moved.find((change) => change.before.id === shift.id)?.after ?? shift),
+          swaps: b.swaps.map((row) => (row.id === id ? decided : row)),
+        },
+      }),
+    );
+    return decided;
   }
 
   async cancelShiftSwap(id: string): Promise<HrShiftSwap> {
@@ -8608,14 +9504,9 @@ class LocalHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const shifts = await this.listShifts(
-      `${stamp}T00:00:00`,
-      `${stamp}T23:59:59.999`,
-      siteId,
-    );
-    const mine = shifts
-      .filter((s) => s.staffId === staffId)
-      .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
+    const { from } = agencyDaysRange(centralTodayIso(new Date(now.getTime() - 86_400_000)));
+    const shifts = await this.listShifts(from, agencyDaysRange(stamp).to, siteId);
+    const mine = kioskShiftNow(shifts, staffId, now);
     if (mine) {
       return {
         shiftLabel: mine.title,
@@ -8626,7 +9517,8 @@ class LocalHrStore implements HrStore {
       };
     }
     const patterns = await this.listStaffingPatterns({ staffId });
-    const weekday = now.getDay();
+    // The agency day's weekday, not the device's.
+    const weekday = new Date(`${stamp}T12:00:00Z`).getUTCDay();
     const pattern = patterns.find(
       (p) =>
         p.active &&
@@ -8791,16 +9683,16 @@ class LocalHrStore implements HrStore {
   }
 
   async listOpenPunches(siteId: string): Promise<HrPunch[]> {
-    const stamp = todayStamp();
-    const from = `${stamp}T00:00:00`;
-    const to = `${stamp}T23:59:59.999`;
+    const { from, to } = openPunchWindow();
+    const fromMs = Date.parse(from);
+    const toMs = Date.parse(to);
     const bucket = this.load();
     const siteRows = bucket.punches.filter(
       (p) =>
         p.agencyId === this.agencyId &&
         p.siteId === siteId &&
-        p.punchedAt >= from &&
-        p.punchedAt <= to,
+        Date.parse(p.punchedAt) >= fromMs &&
+        Date.parse(p.punchedAt) <= toMs,
     );
     const byStaff = new Map<string, HrPunch[]>();
     for (const r of siteRows) {
@@ -9132,16 +10024,18 @@ export function createHrStore(opts: {
   kioskTestSeed?: KioskTestSeed;
   /** Batch 47: swap-target visibility context for createShiftSwap. */
   swapScope?: HrSwapScope;
+  /** Demo only: the agency's members, for leave carryover. Hosted reads memberships itself. */
+  staffAccess?: readonly StaffAccessRef[];
 }): HrStore {
   const client = createSupabaseBrowserClient();
   if (client) {
-    return withReadinessSignal(
+    return plainHubReads(withReadinessSignal(
       new SupabaseHrStore(client, opts.agencyId, opts.userId, opts.roleKey, opts.swapScope),
-    );
+    ));
   }
-  return withReadinessSignal(
-    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope),
-  );
+  return plainHubReads(withReadinessSignal(
+    new LocalHrStore(opts.agencyId, opts.userId, opts.kioskTestSeed, opts.roleKey, opts.swapScope, opts.staffAccess),
+  ));
 }
 
 /** CSV export is pure domain logic; re-exported here for page convenience. */

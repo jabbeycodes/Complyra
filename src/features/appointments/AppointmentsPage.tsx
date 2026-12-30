@@ -1,14 +1,22 @@
+import { plainText } from "../../data/plainText";
+import { AppointmentReminderFields } from "./AppointmentReminders";
+import { AppointmentOverlapWarning } from "./AppointmentOverlapWarning";
+import { confirmDialog } from "../../components/ConfirmDialog";
+import { findAppointmentOverlaps, overlapsToConfirm, saveCheckingOverlap, type AppointmentOverlaps } from "../../data/appointmentSafeguards";
 import { Fragment, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, MapPin, Plus } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { PageHeading } from "../../components";
 import Disclosure from "../../components/Disclosure";
 import { SuggestionInput } from "../../components/SuggestionInput";
+import { TimeField } from "../../components/TimeField";
+import type { PrintOutcome } from "../../data/openFile";
 import { useData } from "../../data/DataProvider";
 import {
   APPOINTMENT_TIMEZONES,
   DEFAULT_APPOINTMENT_TIMEZONE,
   WEEKDAY_LABELS,
+  appointmentCountText,
   canCompleteAppointments,
   canManageAppointments,
   canSeeAppointments,
@@ -32,10 +40,14 @@ import { centralTodayIso } from "../../data/menuRecords";
 import {
   AppointmentActions,
   AppointmentStatusPill,
+  editButtonId,
 } from "./appointmentUi";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { generateConsultationPacket } from "./generateConsultationPacket";
 import type { ConsultationForm } from "../../data/consultationForms";
 import "./appointments.css";
+
+const ADD_APPOINTMENT_ID = "appointments-add";
 
 export default function AppointmentsPage({
   onOpenPerson,
@@ -61,6 +73,22 @@ export default function AppointmentsPage({
     () => typeof window === "undefined" || !window.matchMedia?.("(max-width: 760px)").matches,
   );
   const [addingAppointment, setAddingAppointment] = useState(false);
+  // Bumped on every calendar day click so an open New appointment form
+  // takes the clicked day as its Date, even when it is the same day.
+  const [dayPickCount, setDayPickCount] = useState(0);
+  // T589: edit and remove right on the list, with a plain saved message.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  // Save, Cancel and Escape all go back to the button that opened the form.
+  const returnFocus = useReturnFocus(false);
+  const closeAdd = () => {
+    returnFocus(ADD_APPOINTMENT_ID);
+    setAddingAppointment(false);
+  };
+  const closeEdit = (id: string) => {
+    returnFocus(editButtonId(id), ADD_APPOINTMENT_ID);
+    setEditingId(null);
+  };
 
   const caseload = useMemo(
     () =>
@@ -73,44 +101,48 @@ export default function AppointmentsPage({
         : [],
     [workspace],
   );
-  const filtered = useMemo(
+  // Every filter except the From–To window. A picked calendar day is its
+  // own date window: a day outside From–To (a muted day, or any day of a
+  // later month) must still list and count its visits, not read empty.
+  const anyDate = useMemo(
     () =>
       filterCaseloadAppointments(caseload, {
         name: individualQuery || undefined,
-        from,
-        to,
         status,
         siteId: siteId || undefined,
         programName: programName || undefined,
         createdBy: createdBy || undefined,
       }),
-    [caseload, individualQuery, from, to, status, siteId, programName, createdBy],
+    [caseload, individualQuery, status, siteId, programName, createdBy],
   );
-  const filtersActive = hasActiveCaseloadFilters(
-    {
-      name: individualQuery,
-      from,
-      to,
-      status,
-      siteId,
-      programName,
-      createdBy,
-    },
-    range,
+  const filtered = useMemo(
+    // The shared filter reads a cleared From or To as no limit on that side.
+    () => filterCaseloadAppointments(anyDate, { from, to }),
+    [anyDate, from, to],
   );
+  const otherFilters = { name: individualQuery, status, siteId, programName, createdBy };
+  const filtersActive = hasActiveCaseloadFilters({ ...otherFilters, from, to }, range);
+  // A picked day ignores From–To, so an empty one must not blame that range.
+  const listFiltersActive = selectedDay
+    ? hasActiveCaseloadFilters(otherFilters, range)
+    : filtersActive;
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const row of filtered) {
+    for (const row of anyDate) {
       map.set(row.startsOn, (map.get(row.startsOn) ?? 0) + 1);
     }
     return map;
-  }, [filtered]);
+  }, [anyDate]);
 
   if (!session || !workspace || !canSeeAppointments(session.roleKey)) return null;
 
   const dayRows = selectedDay
-    ? filtered.filter((row) => row.startsOn === selectedDay)
+    ? anyDate.filter((row) => row.startsOn === selectedDay)
     : [...filtered].sort((a, b) => a.startsOn.localeCompare(b.startsOn));
+  // A visit being edited stays on the page whatever day or filter is picked
+  // next: leaving the list would unmount its form and lose what was typed.
+  const editingRow = caseload.find((row) => row.id === editingId);
+  const listedRows = editingRow && !dayRows.includes(editingRow) ? [editingRow, ...dayRows] : dayRows;
   const cells = monthCells(month);
   const canComplete = canCompleteAppointments(session.roleKey);
   const canAdd = canManageAppointments(session.roleKey);
@@ -129,7 +161,7 @@ export default function AppointmentsPage({
   const staffOptions = [...new Map(
     caseload
       .filter((row) => row.createdBy && row.createdByName)
-      .map((row) => [row.createdBy, row.createdByName] as const),
+      .map((row) => [row.createdBy, plainText(row.createdByName)] as const),
   )].sort((a, b) => a[1].localeCompare(b[1]));
   // Secondary filters live in a collapsed "More filters" disclosure so the
   // toolbar shows Status + date range up front instead of a tall wall of
@@ -143,15 +175,37 @@ export default function AppointmentsPage({
   const activeSession = session;
   const activeWorkspace = workspace;
 
-  async function run(action: () => Promise<void>) {
+  /** An action that resolves false was called off: nothing saved, nothing said. */
+  async function run(action: () => Promise<void | boolean>, savedText?: string): Promise<boolean> {
     setError("");
+    setNotice("");
     try {
-      await action();
+      if ((await action()) === false) return false;
+      // T589: say it saved the moment the write lands; the list refresh
+      // follows without holding the message hostage.
+      if (savedText) setNotice(savedText);
       await refresh();
+      return true;
     } catch (err) {
       setError((err as Error).message);
+      return false;
     }
   }
+  const overlapsFor = (id: string | null, individualId: string, draft: AppointmentDraft) =>
+    findAppointmentOverlaps(
+      {
+        ...draft,
+        id,
+        individualId,
+        siteId: activeWorkspace.individuals.find((person) => person.id === individualId)?.siteId ?? "",
+      },
+      caseload,
+    );
+  const savedLine = (individualId: string, draft: AppointmentDraft, verb: string) => {
+    const who = activeWorkspace.individuals.find((row) => row.id === individualId)?.name ?? "the Individual";
+    const where = draft.visitAddress?.trim() ? ` at ${draft.visitAddress.trim()}` : "";
+    return `${verb}: ${draft.consultant} with ${who}, ${formatAppointmentDate(draft.startsOn)} ${formatClock(draft.startTime)}–${formatClock(draft.endTime)}${where}.`;
+  };
 
   async function buildPacketFile(appointment: Appointment, visit: ConsultationForm | null) {
     const person = activeWorkspace.individuals.find((row) => row.id === appointment.individualId);
@@ -173,26 +227,22 @@ export default function AppointmentsPage({
     return file;
   }
 
+  // Errors propagate: the Generate button reports them beside itself (X10).
   async function generate(appointment: Appointment, mode: "download" | "print") {
-    setError("");
-    try {
-      const person = activeWorkspace.individuals.find((row) => row.id === appointment.individualId);
-      const stack = activeWorkspace.planStacks.find((row) => row.individualId === appointment.individualId);
-      const profile = stack?.profile ?? person?.profile;
-      if (!person || !profile) throw new Error("Individual not found.");
-      await generateConsultationPacket({
-        recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
-        session: activeSession,
-        workspace: activeWorkspace,
-        person,
-        profile,
-        appointment,
-        medications: stack?.medications ?? [],
-        mode,
-      });
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    const person = activeWorkspace.individuals.find((row) => row.id === appointment.individualId);
+    const stack = activeWorkspace.planStacks.find((row) => row.individualId === appointment.individualId);
+    const profile = stack?.profile ?? person?.profile;
+    if (!person || !profile) throw new Error("Individual not found.");
+    return generateConsultationPacket({
+      recordGenerated: (id) => api.recordConsultationPacketGenerated(id),
+      session: activeSession,
+      workspace: activeWorkspace,
+      person,
+      profile,
+      appointment,
+      medications: stack?.medications ?? [],
+      mode,
+    });
   }
 
   return (
@@ -351,7 +401,7 @@ export default function AppointmentsPage({
               return <div key={`empty-${index}`} className="appointments-cell empty" />;
             }
             const count = counts.get(cell.date) ?? 0;
-            const inWindow = cell.date >= from && cell.date <= to;
+            const inWindow = (!from || cell.date >= from) && (!to || cell.date <= to);
             const selected = cell.date === selectedDay;
             const isToday = cell.date === today;
             return (
@@ -363,8 +413,11 @@ export default function AppointmentsPage({
                 aria-label={`${formatAppointmentDate(cell.date)}, ${count} appointment${count === 1 ? "" : "s"}`}
                 aria-pressed={selected}
                 onClick={() => {
+                  // Apply the day: select it, and hand it to an open New
+                  // appointment form as its Date (closing the form here
+                  // used to discard the entry instead of applying the day).
                   setSelectedDay(cell.date!);
-                  setAddingAppointment(false);
+                  setDayPickCount((count) => count + 1);
                 }}
               >
                 <span>{Number(cell.date.slice(8))}</span>
@@ -374,8 +427,8 @@ export default function AppointmentsPage({
           })}
         </div>
         <p className="stack-help">
-          {filtered.length} appointment{filtered.length === 1 ? "" : "s"} in this range.
-          Pick a day to see only its visits.
+          {/* T560: one string, so the words can never run together. */}
+          {`${appointmentCountText(filtered.length)} Pick a day to see only its visits.`}
         </p>
       </section>
 
@@ -397,6 +450,7 @@ export default function AppointmentsPage({
         {canAdd && !addingAppointment && (
           <div className="chart-actions">
             <button
+              id={ADD_APPOINTMENT_ID}
               className="button primary"
               type="button"
               onClick={() => setAddingAppointment(true)}
@@ -409,57 +463,115 @@ export default function AppointmentsPage({
           <AddAppointmentForm
             individuals={individuals}
             defaultDate={selectedDay ?? today}
-            onCancel={() => setAddingAppointment(false)}
+            pickedDay={selectedDay}
+            dayPickCount={dayPickCount}
+            overlapsFor={(individualId, draft) => overlapsFor(null, individualId, draft)}
+            onCancel={closeAdd}
             onSave={async (individualId, draft) => {
-              await run(() =>
-                api.createAppointment({ individualId, ...draft }).then(() => undefined),
+              const ok = await run(
+                () =>
+                  saveCheckingOverlap({
+                    overlaps: overlapsFor(null, individualId, draft),
+                    confirm: confirmDialog,
+                    save: (overlapConfirmed) => api.createAppointment({ individualId, ...draft, overlapConfirmed }),
+                  }),
+                savedLine(individualId, draft, "Saved"),
               );
-              setAddingAppointment(false);
+              if (ok) closeAdd();
             }}
           />
         )}
-        {dayRows.length === 0 ? (
+        {notice && (
+          <p className="appointment-saved" role="status">
+            <Check size={18} aria-hidden="true" /> {notice}
+          </p>
+        )}
+        {dayRows.length === 0 && (
           <p>
-            {filtersActive
+            {listFiltersActive
               ? "No appointments match these filters."
               : selectedDay
                 ? "No caseload appointments on this day."
                 : "No caseload appointments in this range."}
           </p>
-        ) : (
-          dayRows.map((row, index) => (
+        )}
+        {listedRows.map((row, index) => (
             <Fragment key={row.id}>
-            {!selectedDay && row.startsOn !== dayRows[index - 1]?.startsOn && (
+            {!selectedDay && row.startsOn !== listedRows[index - 1]?.startsOn && (
               <h3 className="appointments-agenda-date">{formatAppointmentDate(row.startsOn)}</h3>
             )}
+            {editingId === row.id ? (
+              <AddAppointmentForm
+                individuals={individuals}
+                defaultDate={row.startsOn}
+                overlapsFor={(individualId, draft) => overlapsFor(row.id, individualId, draft)}
+                initial={{
+                  individualId: row.individualId,
+                  draft: {
+                    startsOn: row.startsOn,
+                    startTime: row.startTime,
+                    endTime: row.endTime,
+                    timezone: row.timezone,
+                    consultant: row.consultant,
+                    specialty: row.specialty ?? "",
+                    reason: row.reason ?? "",
+                    visitAddress: row.visitAddress ?? "",
+                    reminders: row.reminders,
+                  },
+                }}
+                onCancel={() => closeEdit(row.id)}
+                onSave={async (_individualId, draft) => {
+                  const ok = await run(
+                    () =>
+                      saveCheckingOverlap({
+                        overlaps: overlapsToConfirm(row, draft, overlapsFor(row.id, row.individualId, draft)),
+                        confirm: confirmDialog,
+                        save: (overlapConfirmed) => api.updateAppointment(row.id, { ...draft, overlapConfirmed }),
+                      }),
+                    savedLine(row.individualId, draft, "Changes saved"),
+                  );
+                  if (ok) closeEdit(row.id);
+                }}
+              />
+            ) : (
             <DayAppointmentCard
               row={row}
               showDate={false}
               canComplete={canComplete}
+              canManage={canAdd}
+              onEdit={() => {
+                setNotice("");
+                setEditingId(row.id);
+              }}
+              onDelete={() =>
+                void run(() => api.deleteAppointment(row.id), `Removed: ${row.consultant} with ${row.individualName}. It stays on the chart as removed.`)
+              }
               onOpenPerson={onOpenPerson}
               onGenerate={(appointment, mode) => generate(appointment, mode)}
               buildPacketFile={buildPacketFile}
-              onComplete={(appointment, file, comments) =>
-                run(() =>
-                  api.completeAppointment({
-                    appointmentId: appointment.id,
-                    file,
-                    comments,
-                  }),
-                )
-              }
-              onOpenFile={(fileId) =>
-                run(async () => {
-                  const file = await api.getChartFile({ type: "consultation", id: fileId });
+              onComplete={async (appointment, file, comments) => {
+                await run(
+                  () =>
+                    api.completeAppointment({
+                      appointmentId: appointment.id,
+                      file,
+                      comments,
+                    }),
+                  "Consultation form saved.",
+                );
+              }}
+              onOpenFile={async (fileId) => {
+                await run(async () => {
+                  const { openPrintable, printableWithin } = await import("../../data/openFile");
+                  const file = await printableWithin(() => api.getChartFile({ type: "consultation", id: fileId }));
                   if (!file) throw new Error("That file is not stored yet.");
-                  const { openPrintable } = await import("../../data/openFile");
                   await openPrintable(file.name, file.blob, "download");
-                })
-              }
+                });
+              }}
             />
+            )}
             </Fragment>
-          ))
-        )}
+        ))}
       </section>
       </div>
     </div>
@@ -469,6 +581,9 @@ export default function AppointmentsPage({
 function DayAppointmentCard({
   row,
   canComplete,
+  canManage = false,
+  onEdit,
+  onDelete,
   onOpenPerson,
   onGenerate,
   onComplete,
@@ -481,8 +596,12 @@ function DayAppointmentCard({
   showDate?: boolean;
   buildPacketFile: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
   canComplete: boolean;
+  /** T589: edit and remove on the list itself. */
+  canManage?: boolean;
+  onEdit?: () => void;
+  onDelete?: () => void;
   onOpenPerson: (name: string) => void;
-  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
+  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<PrintOutcome>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenFile: (fileId: string) => Promise<void>;
 }) {
@@ -506,9 +625,16 @@ function DayAppointmentCard({
         {` · ${row.siteName}`}
         {row.reason ? ` · ${row.reason}` : ""}
       </p>
+      {row.visitAddress ? (
+        <p className="appointment-address">
+          <MapPin size={16} aria-hidden="true" /> Visit at {row.visitAddress}
+        </p>
+      ) : null}
       <AppointmentActions
         appointment={row}
-        canManage={false}
+        canManage={canManage}
+        onEdit={onEdit}
+        onDelete={onDelete}
         canComplete={canComplete}
         onGenerate={onGenerate}
         onComplete={onComplete}
@@ -523,26 +649,50 @@ function DayAppointmentCard({
 function AddAppointmentForm({
   individuals,
   defaultDate,
+  pickedDay,
+  dayPickCount,
+  initial,
+  overlapsFor,
   onCancel,
   onSave,
 }: {
   individuals: { id: string; name: string }[];
   defaultDate: string;
+  /** The calendar's selected day; applied as the Date on each new pick. */
+  pickedDay?: string | null;
+  /** Changes on every calendar day click (create form only). */
+  dayPickCount?: number;
+  overlapsFor: (individualId: string, draft: AppointmentDraft) => AppointmentOverlaps;
+  /** T589: editing an existing visit — the Individual is fixed. */
+  initial?: { individualId: string; draft: AppointmentDraft };
   onCancel: () => void;
   onSave: (individualId: string, draft: AppointmentDraft) => Promise<void>;
 }) {
-  const [individualId, setIndividualId] = useState("");
-  const [draft, setDraft] = useState<AppointmentDraft>({
-    startsOn: defaultDate,
-    startTime: "09:00",
-    endTime: "10:00",
-    timezone: DEFAULT_APPOINTMENT_TIMEZONE,
-    consultant: "",
-    specialty: "",
-    reason: "",
-    visitAddress: "",
-  });
+  const editing = Boolean(initial);
+  const [individualId, setIndividualId] = useState(initial?.individualId ?? "");
+  // The address is exactly what the scheduler typed: nothing fills or
+  // replaces it on save (T589 address override).
+  const [draft, setDraft] = useState<AppointmentDraft>(
+    initial?.draft ?? {
+      startsOn: defaultDate,
+      startTime: "09:00",
+      endTime: "10:00",
+      timezone: DEFAULT_APPOINTMENT_TIMEZONE,
+      consultant: "",
+      specialty: "",
+      reason: "",
+      visitAddress: "",
+    },
+  );
+  // A calendar day clicked while this form is open becomes its Date.
+  const [appliedPick, setAppliedPick] = useState(dayPickCount);
+  if (appliedPick !== dayPickCount) {
+    setAppliedPick(dayPickCount);
+    if (pickedDay) setDraft((current) => ({ ...current, startsOn: pickedDay }));
+  }
   const [busy, setBusy] = useState(false);
+  // What it opened with, so Escape asks only when something was entered.
+  const [opened] = useState(() => JSON.stringify([individualId, draft]));
   const zones = APPOINTMENT_TIMEZONES.includes(
     draft.timezone as (typeof APPOINTMENT_TIMEZONES)[number],
   )
@@ -550,10 +700,12 @@ function AddAppointmentForm({
     : ([draft.timezone, ...APPOINTMENT_TIMEZONES] as string[]);
 
   return (
-    <form
+    <OrderForm
+      busy={busy}
+      unsaved={JSON.stringify([individualId, draft]) !== opened}
+      onClose={onCancel}
       className="renewal-upload appointment-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
+      onSubmit={async () => {
         if (!individualId) return;
         setBusy(true);
         try {
@@ -563,13 +715,14 @@ function AddAppointmentForm({
         }
       }}
     >
-      <strong>New appointment</strong>
+      <strong>{editing ? "Change appointment" : "New appointment"}</strong>
       <label>
         Individual
         <select
           value={individualId}
           onChange={(e) => setIndividualId(e.target.value)}
           required
+          disabled={editing}
         >
           <option value="">Choose an Individual</option>
           {individuals.map((person) => (
@@ -590,19 +743,19 @@ function AddAppointmentForm({
       </label>
       <label>
         Start
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="Start time"
           value={draft.startTime}
-          onChange={(e) => setDraft({ ...draft, startTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, startTime: next }))}
           required
         />
       </label>
       <label>
         End
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="End time"
           value={draft.endTime}
-          onChange={(e) => setDraft({ ...draft, endTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, endTime: next }))}
           required
         />
       </label>
@@ -619,6 +772,7 @@ function AddAppointmentForm({
           ))}
         </select>
       </label>
+      <AppointmentOverlapWarning overlaps={overlapsFor(individualId, draft)} />
       <label>
         Consultant
         <input
@@ -652,14 +806,18 @@ function AddAppointmentForm({
           placeholder="Optional"
         />
       </label>
-      <div className="chart-actions">
-        <button className="button primary" type="submit" disabled={busy || !individualId}>
-          Save appointment
+      <AppointmentReminderFields
+        value={draft.reminders}
+        onChange={(reminders) => setDraft({ ...draft, reminders })}
+      />
+      <div className="chart-actions phone-form-actions clear-of-nav">
+        <button className="button primary" type="submit" disabled={busy || !individualId} aria-busy={busy}>
+          {busy ? "Saving…" : editing ? "Save changes" : "Save appointment"}
         </button>
         <button className="button" type="button" onClick={onCancel} disabled={busy}>
           Cancel
         </button>
       </div>
-    </form>
+    </OrderForm>
   );
 }

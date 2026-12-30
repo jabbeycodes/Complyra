@@ -23,7 +23,7 @@ import {
   type MonthlyTone,
   type SafetyLine,
 } from "../data/monthlyChecks";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import { useData } from "../data/DataProvider";
 
 function badgeFor(tone: MonthlyTone) {
@@ -130,11 +130,11 @@ export default function SiteMonthlyChecks({
               disabled={!drillsDone}
               onClick={() =>
                 run(async () => {
-                  const file = await api.downloadMonthlyCheck({
+                  const file = await printableWithin(() => api.downloadMonthlyCheck({
                     kind: "drills",
                     id: siteId,
                     monthKey,
-                  });
+                  }));
                   await openPrintable(file.name, file.blob, "download");
                 })
               }
@@ -173,11 +173,11 @@ export default function SiteMonthlyChecks({
               disabled={!safetyDone}
               onClick={() =>
                 run(async () => {
-                  const file = await api.downloadMonthlyCheck({
+                  const file = await printableWithin(() => api.downloadMonthlyCheck({
                     kind: "safety",
                     id: siteId,
                     monthKey,
-                  });
+                  }));
                   await openPrintable(file.name, file.blob, "download");
                 })
               }

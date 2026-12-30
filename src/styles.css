@@ -25,7 +25,8 @@
   --border: #b59a74;
   --text: #241e18;
   --green: #4d6b42;
-  --red: #b56a4e;
+  /* 4.09:1 under white badge text before; the overdue tone is 6.8:1. */
+  --red: var(--color-overdue-text);
   --white: #ffffff;
   --focus-ring: #b7c4a8;
   --sidebar: 236px;
@@ -170,7 +171,7 @@ button:hover:not(:disabled) {
   color: var(--clay);
 }
 .brand-tagline {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: 0;
   color: var(--color-h-4a4036);
@@ -205,7 +206,7 @@ button:hover:not(:disabled) {
 .agency-picker small {
   display: block;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 4px;
   white-space: nowrap;
   overflow: hidden;
@@ -226,7 +227,7 @@ button:hover:not(:disabled) {
   border-radius: 8px;
   flex-shrink: 0;
   overflow: hidden;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
 }
 .agency-mark.has-logo {
@@ -265,7 +266,7 @@ button:hover:not(:disabled) {
   object-fit: contain;
 }
 .agency-logo-preview em {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   text-align: center;
   padding: 4px;
@@ -318,13 +319,23 @@ button:hover:not(:disabled) {
 .nav-count {
   border-radius: 4px;
   background: var(--color-h-e8dcc8);
-  color: var(--clay);
+  color: var(--color-ink-2);
   padding: 2px 6px;
-  font-size: 12px;
+  font-size: 13px;
+}
+/* T784: unread messages. The plain count is the sidebar's own paper color, so
+   it did not read as a badge; this one is solid moss. */
+.nav-count.nav-count-unread {
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  min-width: 24px;
+  text-align: center;
+  font-weight: 700;
 }
 .nav-new {
   color: var(--color-h-4a4036);
-  font-size: 9px;
+  font-size: 13px;
   border: 1px solid var(--color-h-ece9e5);
   border-radius: 4px;
   padding: 3px 4px;
@@ -352,7 +363,7 @@ button:hover:not(:disabled) {
   gap: 7px;
 }
 .assistant-card-top > span {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -363,12 +374,12 @@ button:hover:not(:disabled) {
   color: var(--color-h-726152);
 }
 .assistant-card > span:nth-child(3) {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--color-h-4a4036);
 }
 .assistant-card b {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   display: flex;
   justify-content: space-between;
@@ -398,7 +409,7 @@ button:hover:not(:disabled) {
 }
 .profile small {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 4px;
   white-space: nowrap;
@@ -424,7 +435,7 @@ button:hover:not(:disabled) {
 .avatar.small {
   width: 28px;
   height: 28px;
-  font-size: 11px;
+  font-size: 13px;
 }
 .avatar.has-photo {
   overflow: hidden;
@@ -473,15 +484,16 @@ button:hover:not(:disabled) {
 .page-shell {
   padding-inline: var(--page-inline-start) var(--page-inline-end);
 }
+/* The bar starts at the very top of the screen and carries the status-bar
+   inset once, as its own padding, so nothing can scroll above it. */
 .topbar {
-  height: 73px;
+  height: calc(73px + env(safe-area-inset-top, 0px));
   background: var(--color-h-f3ead8f2);
   border-bottom: 1px solid var(--color-h-d2c2a8);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0;
-  padding-inline: 0;
+  padding: env(safe-area-inset-top, 0px) 0 0;
   gap: 20px;
 }
 .breadcrumb {
@@ -543,7 +555,7 @@ button:hover:not(:disabled) {
 kbd {
   white-space: nowrap;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 13px;
   padding: 3px 5px;
   border: 1px solid var(--color-h-eceae6);
   border-radius: 4px;
@@ -620,7 +632,7 @@ kbd {
 }
 .search-results .search-meta {
   color: var(--color-h-6b6257);
-  font-size: 11px;
+  font-size: 13px;
 }
 .search-results strong {
   font-size: 14px;
@@ -628,7 +640,7 @@ kbd {
   color: var(--color-h-5f5145);
 }
 .search-results small {
-  font-size: 12px;
+  font-size: 13px;
   display: block;
   margin-top: 4px;
   color: var(--color-h-4a4036);
@@ -645,7 +657,7 @@ main {
   min-height: calc(100vh - 108px);
 }
 .eyebrow {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: 1.7px;
   color: var(--color-h-4a4036);
@@ -744,6 +756,9 @@ h1 {
   justify-content: flex-end;
   gap: 10px;
 }
+.confirm-actions .button {
+  min-height: 48px;
+}
 .scope-row {
   display: flex;
   justify-content: space-between;
@@ -770,7 +785,7 @@ h1 {
   border: 0;
   padding: 8px 18px 8px 0;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   min-height: 32px;
 }
 .scope-divider {
@@ -782,11 +797,11 @@ h1 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .snapshot-label {
-  font-size: 11px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -824,7 +839,7 @@ h1 {
   color: var(--color-h-5a7756);
 }
 .readiness-banner p {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-86968a);
   margin-top: 5px;
 }
@@ -833,7 +848,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   color: var(--color-h-6a8b65);
   padding: 8px 0 8px 10px;
@@ -862,7 +877,7 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .stat-icon {
@@ -893,7 +908,7 @@ h1 {
 }
 .stat-value > .stat-descriptor {
   font:
-    400 10px "DM Sans Variable",
+    400 13px "DM Sans Variable",
     sans-serif;
   letter-spacing: 0;
   color: var(--color-h-4a4036);
@@ -918,7 +933,7 @@ h1 {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   min-height: 15px;
 }
@@ -942,12 +957,14 @@ h1 {
   height: auto;
 }
 .status-mix-total {
-  font: 700 16px "Manrope Variable", sans-serif;
-  fill: var(--color-h-241e18);
+  font: 800 23px var(--font-display);
+  letter-spacing: var(--tracking-display);
+  fill: var(--color-ink);
 }
 .status-mix-total-label {
-  font: 500 9px "DM Sans Variable", sans-serif;
-  fill: var(--color-h-6b6257);
+  font: 600 9.5px var(--font-body);
+  letter-spacing: normal;
+  fill: var(--color-muted);
 }
 .status-mix-legend {
   list-style: none;
@@ -961,16 +978,11 @@ h1 {
 }
 .status-mix-legend li {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 10px;
+  font-size: 14px;
   color: var(--color-h-4a4036);
-}
-.status-mix-legend i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
 }
 .status-mix-legend strong {
   font-weight: 650;
@@ -1034,7 +1046,7 @@ h1 {
   letter-spacing: -0.15px;
 }
 .panel-heading p {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 7px;
 }
@@ -1149,7 +1161,7 @@ h1 {
   }
 }
 .count-pill {
-  font-size: 11px;
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1161,7 +1173,7 @@ h1 {
   font-weight: 500;
 }
 .neutral-count {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   font-weight: 400;
   margin-left: 2px;
@@ -1172,7 +1184,7 @@ h1 {
   justify-content: center;
   gap: 8px;
   color: var(--color-text-quiet);
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
   padding: 3px 0;
   font-weight: 500;
@@ -1217,7 +1229,7 @@ h1 {
 }
 .risk-copy > span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 4px;
 }
@@ -1225,7 +1237,7 @@ h1 {
   padding: 0 4px;
 }
 .risk-copy .risk-meta {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 7px;
 }
@@ -1250,7 +1262,7 @@ h1 {
   padding: 13px var(--panel-inline);
   background: var(--color-h-fdfdfd);
   color: var(--color-text-quiet);
-  font-size: 10px;
+  font-size: 13px;
 }
 .category-panel {
   display: flex;
@@ -1273,42 +1285,42 @@ h1 {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-bottom: 8px;
 }
 .category-row strong {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--color-h-4a4036);
 }
 .progress-track {
-  height: 5px;
-  background: var(--color-h-f4f3f1);
-  border-radius: 4px;
+  height: 8px;
+  background: var(--meter-track);
+  border-radius: var(--radius-pill);
   overflow: hidden;
 }
 .progress-track > span,
 .progress-track > i {
   height: 100%;
   display: block;
-  background: var(--color-h-5d8353);
-  border-radius: 4px;
+  background: var(--meter-good);
+  border-radius: var(--radius-pill);
 }
 .progress-fill.sand {
-  background: var(--color-h-c4a06a);
+  background: var(--meter-due);
 }
 .progress-fill.done {
-  background: var(--color-h-5d7a52);
+  background: var(--meter-good);
 }
 .progress-fill.clay {
-  background: var(--color-h-8b5e3c);
+  background: var(--meter-missing);
 }
 .category-key {
   padding: 0 var(--panel-inline) 18px;
   display: flex;
   gap: 13px;
-  font-size: 9px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .category-key > span {
@@ -1382,7 +1394,7 @@ h1 {
   margin-left: 2px;
 }
 .agency-hero-score span {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-d7e2cc);
 }
 .agency-hero-score.warn strong {
@@ -1399,15 +1411,14 @@ h1 {
   font-size: 13px;
   color: var(--color-h-d7e2cc);
 }
-.agency-hero-bar {
-  height: 10px;
-  background: var(--color-h-243628);
-  margin: 0;
-}
-.agency-hero-bar span {
+/* The ring's deep Moss would vanish on the Moss panel, so it sits on Paper. */
+.agency-hero-score .status-mix-ring {
   display: block;
-  height: 100%;
-  background: var(--color-h-c4a06a);
+  margin: 0 0 6px auto;
+  padding: 6px;
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--color-sheet);
 }
 .site-score-block {
   padding: 8px 18px 20px;
@@ -1457,7 +1468,7 @@ h1 {
 }
 .site-score-card > small {
   color: var(--color-h-4a4036);
-  font-size: 12px;
+  font-size: 13px;
 }
 .site-score-value {
   font-family: var(--font-display);
@@ -1478,7 +1489,7 @@ h1 {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 4px;
 }
@@ -1533,7 +1544,7 @@ h1 {
 }
 .personal-queue-row em {
   font-style: normal;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-8b5e3c);
   white-space: nowrap;
 }
@@ -1544,13 +1555,13 @@ h1 {
   padding-bottom: 12px;
 }
 .right-now-scope {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--color-h-8b5e3c);
   margin-left: 4px;
 }
 .right-now-asof {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   white-space: nowrap;
   padding-top: 4px;
@@ -1564,6 +1575,17 @@ h1 {
 .right-now-allclear {
   color: var(--color-h-2f4630);
   font-weight: 550;
+}
+/* T632: slow or failed load — the words plus Try again, never an endless
+   "Loading". 48px targets. */
+.right-now-retry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.right-now-retry-actions .button {
+  min-height: 48px;
 }
 .right-now-attention {
   padding: 4px var(--panel-inline) 12px;
@@ -1599,7 +1621,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -1622,7 +1644,7 @@ h1 {
 }
 .right-now-row small {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .right-now-empty {
@@ -1632,7 +1654,7 @@ h1 {
 }
 .right-now-more {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   color: var(--color-h-8b5e3c);
 }
@@ -1800,13 +1822,13 @@ h1 {
   color: var(--color-h-241e18);
 }
 .personal-compliance-item-main small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6257);
   text-transform: capitalize;
 }
 .personal-compliance-item-status {
   flex: 0 0 auto;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--color-h-4a4036);
 }
@@ -1896,7 +1918,7 @@ table {
   white-space: nowrap;
 }
 th {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 450;
   color: var(--color-h-4a4036);
   background: var(--color-h-fbfbfb);
@@ -1931,14 +1953,14 @@ td > svg {
   color: var(--color-text-quiet);
 }
 .sites-table th {
-  font-size: 10px;
+  font-size: 13px;
   padding: 11px 15px;
 }
 .sites-table th:first-child {
   padding-left: var(--panel-inline);
 }
 .sites-table td {
-  font-size: 11px;
+  font-size: 13px;
   padding: 13px 15px;
 }
 .sites-table td:first-child {
@@ -1956,13 +1978,13 @@ td > svg {
   padding: 0;
 }
 .site-name strong {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   display: block;
   font-weight: 500;
 }
 .site-name small {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 4px;
@@ -1991,7 +2013,7 @@ td > svg {
 }
 .site-attention {
   color: var(--color-h-c79782);
-  font-size: 10px;
+  font-size: 13px;
   background: var(--color-h-f8f3eb);
   padding: 4px 6px;
   border-radius: 4px;
@@ -2001,7 +2023,7 @@ td > svg {
   align-items: center;
   gap: 4px;
   color: var(--color-h-9bb498);
-  font-size: 10px;
+  font-size: 13px;
 }
 .activity-list {
   padding: 0 var(--panel-inline);
@@ -2031,7 +2053,7 @@ td > svg {
   flex-shrink: 0;
 }
 .activity-row strong {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--color-h-4a4036);
   line-height: 1.5;
@@ -2039,14 +2061,14 @@ td > svg {
   margin-top: 1px;
 }
 .activity-row p {
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.8;
   color: var(--color-text-quiet);
   margin-top: 4px;
   max-width: 205px;
 }
 .activity-row small {
-  font-size: 9px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 5px;
@@ -2059,7 +2081,7 @@ td > svg {
   padding: 11px var(--panel-inline);
   border-top: 1px solid var(--color-h-f1f0ee);
   margin-top: auto;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-3a3228);
   display: flex;
   align-items: center;
@@ -2094,7 +2116,7 @@ td > svg {
   font-weight: 500;
 }
 .copilot-banner small {
-  font-size: 11px;
+  font-size: 13px;
   display: block;
   margin-top: 5px;
   color: var(--color-text-quiet);
@@ -2104,14 +2126,14 @@ td > svg {
   align-items: center;
   gap: 16px;
   margin-left: auto;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
   white-space: nowrap;
 }
 .page-footer {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   padding: 20px 0 0;
 }
@@ -2127,14 +2149,14 @@ td > svg {
   gap: 8px;
   background: var(--color-h-fbfbfb);
   color: var(--color-h-4a4036);
-  font-size: 9px;
+  font-size: 13px;
   letter-spacing: 0.6px;
   padding: 0;
 }
 .demo-strip > span:nth-child(2) {
   letter-spacing: 0;
   color: var(--color-text-quiet);
-  font-size: 10px;
+  font-size: 13px;
 }
 .demo-dot {
   width: 4px;
@@ -2144,7 +2166,7 @@ td > svg {
 }
 .demo-strip button {
   min-height: 44px;
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0;
   margin-left: auto;
   display: flex;
@@ -2202,7 +2224,7 @@ td > svg {
 .tabs > button > span {
   margin-left: 5px;
   background: var(--color-h-f0eeeb);
-  font-size: 11px;
+  font-size: 13px;
   padding: 2px 5px;
   border-radius: 4px;
 }
@@ -2254,10 +2276,10 @@ td > svg {
   align-items: center;
   gap: 10px;
   color: var(--color-text-quiet);
-  font-size: 11px;
+  font-size: 13px;
 }
 .filter-right select {
-  font-size: 12px;
+  font-size: 13px;
 }
 .table-title {
   padding: 0;
@@ -2272,7 +2294,7 @@ td > svg {
 }
 .cell-sub {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 6px;
 }
@@ -2280,13 +2302,13 @@ td > svg {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .overdue-text {
   color: var(--color-overdue-text) !important;
 }
 .muted {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .list-controls {
@@ -2337,7 +2359,7 @@ td > svg {
 .person-card > p {
   display: flex;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   align-items: center;
   margin: 9px 0 23px;
@@ -2345,7 +2367,7 @@ td > svg {
 .person-card-progress {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-bottom: 8px;
 }
@@ -2357,7 +2379,7 @@ td > svg {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   margin-top: 15px;
 }
@@ -2405,7 +2427,7 @@ td > svg {
   font-size: 16px;
 }
 .add-site-tile > span:last-child {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-241e18);
   max-width: 18ch;
   margin: 0 auto;
@@ -2426,7 +2448,7 @@ td > svg {
 .location-card .heading-actions .button {
   min-height: 44px;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .location-card .heading-actions .button.full {
@@ -2459,14 +2481,14 @@ td > svg {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6156);
   margin-top: 3px;
   overflow-wrap: anywhere;
 }
 .program-tag {
   display: inline-flex;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-link);
   padding: 2px 6px;
   border: 1px solid var(--color-h-eeebe7);
@@ -2491,7 +2513,7 @@ td > svg {
   font-size: 13px;
 }
 .location-stat > span {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   line-height: 1.2;
 }
@@ -2502,7 +2524,7 @@ td > svg {
 }
 .location-stat > em {
   font-style: normal;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-8a5340);
   white-space: nowrap;
 }
@@ -2515,18 +2537,18 @@ td > svg {
   padding-top: 8px;
 }
 .location-manager > span:nth-child(2) {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .location-manager small {
   display: block;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 4px;
 }
 .location-manager .muted {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 13px;
 }
 .document-name {
   display: flex;
@@ -2553,7 +2575,7 @@ td > svg {
 .document-name small {
   display: block;
   color: var(--color-text-quiet);
-  font-size: 11px;
+  font-size: 13px;
   margin-top: 5px;
 }
 .version {
@@ -2561,11 +2583,11 @@ td > svg {
   background: var(--color-h-f7f6f5);
   padding: 4px 7px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .audit-mode {
-  font-size: 12px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -2604,7 +2626,7 @@ td > svg {
 }
 .audit-filters label,
 .form-label {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
   display: flex;
   flex-direction: column;
@@ -2639,7 +2661,7 @@ td > svg {
 }
 .audit-summary > div span {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 4px;
 }
@@ -2647,7 +2669,7 @@ td > svg {
   margin-left: auto;
 }
 .quiet-note {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   line-height: 1.8;
   display: flex;
@@ -2660,6 +2682,10 @@ td > svg {
 }
 .timeline-panel {
   padding: 10px 24px;
+}
+.activity-tabs > button {
+  min-height: 48px;
+  font-size: 15px;
 }
 /* Activity log search (#437 remainder / T136). */
 .activity-search {
@@ -2696,14 +2722,14 @@ td > svg {
   color: var(--color-text-quiet);
 }
 .timeline-row p {
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 7px;
   color: var(--color-text-quiet);
 }
 .timeline-row time {
   margin-left: auto;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .settings-panel {
@@ -2737,7 +2763,7 @@ td > svg {
 .settings-row small {
   display: block;
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
   margin-top: 6px;
 }
@@ -2828,11 +2854,16 @@ td > svg {
   max-width: 100%;
   font-size: 14px;
 }
+/* A full tap target; the margins keep it from making the toast taller. */
 .toast > button {
   color: var(--color-h-d8d3cb);
-  padding: 4px;
-  display: flex;
-  margin-left: 5px;
+  flex: none;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  margin: -13px -15px -13px auto;
 }
 .toast > svg {
   color: var(--color-h-c7d9c0);
@@ -2934,7 +2965,7 @@ td > svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .detail-status-left {
@@ -2949,7 +2980,7 @@ td > svg {
   border: 0;
   background: none;
   padding: 4px 2px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-h-6b5d4f);
   cursor: pointer;
@@ -3002,7 +3033,7 @@ td > svg {
 }
 .detail-grid small {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: 0;
   color: var(--color-h-4a4036);
   margin-bottom: 10px;
@@ -3015,7 +3046,7 @@ td > svg {
 }
 .detail-grid span {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin-top: 6px;
 }
@@ -3049,7 +3080,7 @@ td > svg {
   line-height: 1.6;
 }
 .source-card small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 4px;
@@ -3108,7 +3139,7 @@ td > svg {
   overflow-wrap: anywhere;
 }
 .evidence-confirmed small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-a3b598);
 }
 .review-callout {
@@ -3153,12 +3184,12 @@ td > svg {
   overflow-wrap: anywhere;
 }
 .upload-zone > span {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .upload-zone input {
   width: 100%;
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 4px;
   padding-left: 40px;
   color: var(--color-text-quiet);
@@ -3218,7 +3249,7 @@ td > svg {
   color: var(--color-link);
 }
 .plan-list small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   display: block;
   margin-top: 6px;
@@ -3239,7 +3270,7 @@ td > svg {
   color: var(--color-link);
 }
 .version-list small {
-  font-size: 12px;
+  font-size: 13px;
   display: block;
   margin-top: 6px;
   color: var(--color-text-quiet);
@@ -3273,7 +3304,7 @@ td > svg {
 }
 .copilot-disclosure {
   text-align: center;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   padding: 9px;
   background: var(--color-h-fbfaf8);
@@ -3361,12 +3392,12 @@ td > svg {
   text-align: left;
   padding: 12px 0;
   border-top: 1px solid var(--color-h-efece7);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-5c8453);
 }
 .answer-source small {
   display: block;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.8;
   color: var(--color-text-quiet);
   margin-top: 5px;
@@ -3390,7 +3421,7 @@ td > svg {
   color: var(--color-link);
 }
 .notification-row small {
-  font-size: 11px;
+  font-size: 13px;
   display: block;
   margin-top: 6px;
   color: var(--color-text-quiet);
@@ -3614,7 +3645,7 @@ td {
     font-size: 14px;
   }
   .stat-foot {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-value {
     font-size: 40px;
@@ -3632,7 +3663,7 @@ td {
     font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 12px;
+    font-size: 13px;
   }
   .risk-row {
     padding: 19px 0;
@@ -3642,7 +3673,7 @@ td {
     height: 40px;
   }
   .badge {
-    font-size: 11px;
+    font-size: 13px;
   }
   .category-row > div:first-child,
   .category-row strong {
@@ -3652,17 +3683,17 @@ td {
     padding: 7px 0 12px;
   }
   .category-key {
-    font-size: 10px;
+    font-size: 13px;
   }
   .sites-table td,
   .sites-table th {
-    font-size: 12px;
+    font-size: 13px;
   }
   .site-name strong {
     font-size: 14px;
   }
   .site-name small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .sites-table td {
     padding-top: 16px;
@@ -3672,19 +3703,19 @@ td {
     font-size: 13px;
   }
   .activity-row p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .activity-row small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .activity-row {
     padding-bottom: 22px;
   }
   .text-button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .page-footer {
-    font-size: 11px;
+    font-size: 13px;
   }
 }
 @media (max-width: 1190px) {
@@ -3706,7 +3737,7 @@ td {
     gap: 9px;
   }
   .assistant-card-top > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .brand-tagline {
     letter-spacing: 1.4px;
@@ -3719,7 +3750,7 @@ td {
   }
   .stat-foot {
     white-space: normal;
-    font-size: 10px;
+    font-size: 13px;
   }
   .stat-foot > span:nth-child(2) {
     display: none;
@@ -3728,7 +3759,7 @@ td {
     font-size: 33px;
   }
   .stat-value > .stat-descriptor {
-    font-size: 11px;
+    font-size: 13px;
   }
   .sparkline {
     width: 60px;
@@ -3745,7 +3776,7 @@ td {
     gap: 5px;
   }
   .risk-copy .risk-meta {
-    font-size: 9px;
+    font-size: 13px;
   }
   .panel-heading {
     padding: 0 0 18px;
@@ -3790,17 +3821,17 @@ td {
     align-items: flex-start;
   }
   .heading-row .button {
-    font-size: 12px;
+    font-size: 13px;
     padding: 8px 10px;
   }
   .risk-end .badge {
-    font-size: 9px;
+    font-size: 13px;
   }
   .risk-copy strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .activity-row p {
-    font-size: 10px;
+    font-size: 13px;
   }
   .topbar-actions {
     gap: 15px;
@@ -3833,7 +3864,7 @@ td {
     font-size: 13px;
   }
   .agency-picker small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .agency-mark {
     width: 28px;
@@ -3846,16 +3877,16 @@ td {
     padding: 12px 9px;
   }
   .assistant-card-top > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .assistant-card strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .profile small {
-    font-size: 10px;
+    font-size: 13px;
   }
   .profile strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   main {
     padding-block: 24px 25px;
@@ -3877,10 +3908,10 @@ td {
     font-size: 13px;
   }
   .readiness-banner p {
-    font-size: 11px;
+    font-size: 13px;
   }
   .readiness-banner button {
-    font-size: 11px;
+    font-size: 13px;
     gap: 6px;
   }
   .readiness-symbol {
@@ -3897,7 +3928,7 @@ td {
     font-size: 13px;
   }
   .stat-foot {
-    font-size: 11px;
+    font-size: 13px;
   }
   .stat-foot > span:nth-child(2) {
     display: inline;
@@ -3918,13 +3949,13 @@ td {
     font-size: 14px;
   }
   .risk-copy > span {
-    font-size: 12px;
+    font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 11px;
+    font-size: 13px;
   }
   .risk-end .badge {
-    font-size: 11px;
+    font-size: 13px;
   }
   .category-list {
     display: grid;
@@ -3932,7 +3963,7 @@ td {
     column-gap: 24px;
   }
   .category-key {
-    font-size: 10px;
+    font-size: 13px;
   }
   .category-key > span:last-child {
     display: flex;
@@ -3949,7 +3980,7 @@ td {
     display: none;
   }
   .activity-row strong {
-    font-size: 11px;
+    font-size: 13px;
   }
   .sites-table th:nth-child(2),
   .sites-table td:nth-child(2) {
@@ -3972,10 +4003,10 @@ td {
     line-height: 1.6;
   }
   .copilot-banner strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .copilot-banner-action {
-    font-size: 11px;
+    font-size: 13px;
     gap: 5px;
   }
   .page-heading {
@@ -3985,7 +4016,7 @@ td {
     font-size: 26px;
   }
   .page-heading .button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .audit-filters {
     grid-template-columns: repeat(2, 1fr);
@@ -3998,19 +4029,19 @@ td {
     margin-left: 0;
   }
   .timeline-row time {
-    font-size: 10px;
+    font-size: 13px;
   }
   .tabs {
     gap: 18px;
   }
   .tabs > button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .tabs-right select {
     max-width: 120px;
   }
   .stat-value > .stat-descriptor {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-label {
     font-size: 13px;
@@ -4039,7 +4070,7 @@ td {
     height: 33px;
   }
   .brand-tagline {
-    font-size: 10px;
+    font-size: 13px;
     letter-spacing: 1.5px;
   }
   .nav-item {
@@ -4055,7 +4086,7 @@ td {
     width: 34px;
   }
   .assistant-card-top > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .assistant-card strong {
     font-size: 13px;
@@ -4069,7 +4100,7 @@ td {
     font-size: 13px;
   }
   .profile small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .mobile-backdrop {
     position: fixed;
@@ -4082,7 +4113,7 @@ td {
     display: inline-flex;
   }
   .topbar {
-    height: 62px;
+    height: calc(62px + env(safe-area-inset-top, 0px));
     gap: 5px;
   }
   .breadcrumb {
@@ -4114,7 +4145,7 @@ td {
     padding-block: 23px 25px;
   }
   .eyebrow {
-    font-size: 10px;
+    font-size: 13px;
     margin-bottom: 10px;
   }
   .heading-row {
@@ -4146,7 +4177,7 @@ td {
     gap: 10px;
   }
   .date-label {
-    font-size: 11px;
+    font-size: 13px;
     gap: 5px;
   }
   .snapshot-label {
@@ -4159,7 +4190,7 @@ td {
     padding-inline: 7px;
   }
   .select-shell select {
-    font-size: 11px;
+    font-size: 13px;
     padding-right: 0;
   }
   .readiness-banner {
@@ -4168,11 +4199,11 @@ td {
     padding: 13px 12px;
   }
   .readiness-banner strong {
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .readiness-banner p {
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .readiness-banner button {
@@ -4213,6 +4244,9 @@ td {
   .agency-hero-score {
     text-align: left;
   }
+  .agency-hero-score .status-mix-ring {
+    margin-left: 0;
+  }
   .agency-hero-score strong {
     font-size: 44px;
   }
@@ -4233,7 +4267,7 @@ td {
     white-space: normal;
   }
   .stat-label {
-    font-size: 11px;
+    font-size: 13px;
     gap: 3px;
   }
   .stat-icon {
@@ -4252,11 +4286,11 @@ td {
     font-size: 20px;
   }
   .stat-value > .stat-descriptor {
-    font-size: 11px;
+    font-size: 13px;
     margin-left: 7px;
   }
   .stat-foot {
-    font-size: 10px;
+    font-size: 13px;
     gap: 4px;
     min-height: 23px;
   }
@@ -4280,10 +4314,10 @@ td {
     font-size: 14px;
   }
   .panel-heading p {
-    font-size: 11px;
+    font-size: 13px;
   }
   .text-button {
-    font-size: 10px;
+    font-size: 13px;
     gap: 4px;
   }
   .risk-row {
@@ -4298,14 +4332,14 @@ td {
     width: 16px;
   }
   .risk-copy strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .risk-copy > span {
-    font-size: 10px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .risk-copy .risk-meta {
-    font-size: 9px;
+    font-size: 13px;
     max-width: 200px;
     line-height: 1.7;
   }
@@ -4316,11 +4350,11 @@ td {
     display: none;
   }
   .risk-end .badge {
-    font-size: 9px;
+    font-size: 13px;
     padding: 4px 5px;
   }
   .priority-footer {
-    font-size: 9px;
+    font-size: 13px;
     padding: 12px var(--panel-inline);
   }
   .category-list {
@@ -4345,7 +4379,7 @@ td {
     padding: 15px 10px;
   }
   .sites-table th {
-    font-size: 10px;
+    font-size: 13px;
     padding: 11px 10px;
   }
   .sites-table td:first-child,
@@ -4360,10 +4394,10 @@ td {
     gap: 7px;
   }
   .site-name strong {
-    font-size: 11px;
+    font-size: 13px;
   }
   .site-name small {
-    font-size: 9px;
+    font-size: 13px;
   }
   .inline-progress {
     gap: 5px;
@@ -4384,11 +4418,11 @@ td {
     font-size: 13px;
   }
   .activity-row p {
-    font-size: 11px;
+    font-size: 13px;
     max-width: none;
   }
   .activity-row small {
-    font-size: 10px;
+    font-size: 13px;
   }
   .activity-row {
     gap: 12px;
@@ -4403,11 +4437,11 @@ td {
     gap: 10px;
   }
   .copilot-banner strong {
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.5;
   }
   .copilot-banner small {
-    font-size: 10px;
+    font-size: 13px;
     max-width: 250px;
   }
   .copilot-banner-action {
@@ -4422,7 +4456,7 @@ td {
     flex-shrink: 0;
   }
   .page-footer {
-    font-size: 9px;
+    font-size: 13px;
     line-height: 1.8;
     gap: 20px;
   }
@@ -4435,7 +4469,7 @@ td {
     font-size: 6px;
   }
   .demo-strip > span:nth-child(2) {
-    font-size: 9px;
+    font-size: 13px;
   }
   .demo-strip button {
     font-size: 0;
@@ -4464,7 +4498,7 @@ td {
     white-space: nowrap;
   }
   .tabs > button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .tabs-right {
     display: none;
@@ -4500,15 +4534,15 @@ td {
     font-size: 14px;
   }
   .person-card > p {
-    font-size: 11px;
+    font-size: 13px;
     gap: 4px;
   }
   .person-card-progress {
-    font-size: 10px;
+    font-size: 13px;
   }
   .person-card-bottom {
     flex-direction: column;
-    font-size: 10px;
+    font-size: 13px;
   }
   .location-card {
     padding: 12px;
@@ -4517,21 +4551,21 @@ td {
     font-size: 15px;
   }
   .location-top .badge {
-    font-size: 9px;
+    font-size: 13px;
   }
   .location-top .house-icon {
     width: 32px;
     height: 32px;
   }
   .location-title p {
-    font-size: 11px;
+    font-size: 13px;
   }
   .location-stat > strong {
     font-size: 20px;
   }
   .location-stat > span,
   .location-stat > em {
-    font-size: 10px;
+    font-size: 13px;
   }
   .location-manager {
     gap: 6px;
@@ -4541,14 +4575,14 @@ td {
     margin-left: 0;
   }
   .location-manager > span:nth-child(2) {
-    font-size: 11px;
+    font-size: 13px;
   }
   .list-controls select {
     max-width: 150px;
-    font-size: 12px;
+    font-size: 13px;
   }
   .list-controls > span {
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.8;
   }
   .audit-filters {
@@ -4556,11 +4590,11 @@ td {
     gap: 15px;
   }
   .audit-filters label {
-    font-size: 11px;
+    font-size: 13px;
   }
   .audit-filters input,
   .audit-filters select {
-    font-size: 12px;
+    font-size: 13px;
     padding: 9px;
   }
   .audit-intro {
@@ -4572,7 +4606,7 @@ td {
     font-size: 14px;
   }
   .audit-intro p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .audit-summary {
     gap: 24px;
@@ -4581,13 +4615,13 @@ td {
     font-size: 28px;
   }
   .audit-summary > div span {
-    font-size: 10px;
+    font-size: 13px;
   }
   .audit-summary > .button {
     width: 100%;
   }
   .quiet-note {
-    font-size: 11px;
+    font-size: 13px;
   }
   .timeline-panel {
     padding: 3px 16px;
@@ -4600,14 +4634,14 @@ td {
     font-size: 13px;
   }
   .timeline-row p {
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.7;
   }
   .timeline-row > div {
     flex: 1;
   }
   .timeline-row time {
-    font-size: 10px;
+    font-size: 13px;
     margin-left: 40px;
     width: 100%;
   }
@@ -4615,7 +4649,7 @@ td {
     padding: 20px var(--panel-inline);
   }
   .settings-row small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .modal {
     max-height: calc(100dvh - 30px);
@@ -4641,7 +4675,7 @@ td {
     gap: 12px;
   }
   .form-label {
-    font-size: 11px;
+    font-size: 13px;
   }
   .form-label input,
   .form-label select,
@@ -4649,7 +4683,7 @@ td {
     font-size: 13px;
   }
   .toast {
-    font-size: 12px;
+    font-size: 13px;
     padding: 13px 15px;
     min-width: 300px;
   }
@@ -4660,35 +4694,35 @@ td {
     gap: 8px;
   }
   .notification-row strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .notification-row .badge {
-    font-size: 9px;
+    font-size: 13px;
   }
   .profile-heading h2 {
     font-size: 19px;
   }
   .profile-heading p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .plan-list > button {
     gap: 9px;
     padding: 12px;
   }
   .plan-list > button > span:nth-child(2) {
-    font-size: 12px;
+    font-size: 13px;
   }
   .agency-details {
-    font-size: 11px;
+    font-size: 13px;
   }
   .help-brand h2 {
     font-size: 23px;
   }
   .help-steps p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .activity-link {
-    font-size: 12px;
+    font-size: 13px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -4702,7 +4736,7 @@ td {
 }
 /* Readable text with lavender reserved for navigation and emphasis. */
 .brand-tagline {
-  font-size: 9px;
+  font-size: 13px;
   letter-spacing: 1.5px;
 }
 .panel-heading h2 {
@@ -4714,7 +4748,7 @@ td {
   color: var(--color-h-4a4036);
 }
 .text-button {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
 }
 .stat-label {
@@ -4722,7 +4756,7 @@ td {
   color: var(--color-h-4a4036);
 }
 .stat-foot {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .stat-value > .stat-descriptor {
@@ -4733,15 +4767,15 @@ td {
   color: var(--color-h-645649);
 }
 .risk-copy > span {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .risk-copy .risk-meta {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .priority-footer {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .category-row > div:first-child,
@@ -4750,15 +4784,15 @@ td {
   color: var(--color-text-quiet);
 }
 .category-key {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .sites-table th {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .sites-table td {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .site-name strong {
@@ -4766,7 +4800,7 @@ td {
   color: var(--color-text-quiet);
 }
 .site-name small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .activity-row strong {
@@ -4774,15 +4808,15 @@ td {
   color: var(--color-text-quiet);
 }
 .activity-row p {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .activity-row small {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .activity-link {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
 }
 .copilot-banner strong {
@@ -4790,7 +4824,7 @@ td {
   color: var(--color-h-4a4036);
 }
 .copilot-banner small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-link);
 }
 .copilot-banner-action {
@@ -4798,12 +4832,12 @@ td {
   color: var(--color-text-quiet);
 }
 .page-footer {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .site-attention,
 .all-good {
-  font-size: 11px;
+  font-size: 13px;
 }
 .positive {
   color: var(--color-h-628b5e);
@@ -4837,7 +4871,7 @@ td {
   color: var(--color-text-quiet);
 }
 .cell-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 td {
@@ -4845,7 +4879,7 @@ td {
   color: var(--color-h-4a4036);
 }
 th {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .person-cell {
@@ -4865,7 +4899,7 @@ th {
   color: var(--color-text-quiet);
 }
 .document-name small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .form-label {
@@ -4934,87 +4968,87 @@ th {
     font-size: 13px;
   }
   .risk-copy > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 10px;
+    font-size: 13px;
   }
   .panel-heading h2 {
     font-size: 14px;
   }
   .panel-heading p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-label {
-    font-size: 12px;
+    font-size: 13px;
   }
   .stat-foot {
-    font-size: 10px;
+    font-size: 13px;
   }
   .category-row > div:first-child,
   .category-row strong {
-    font-size: 12px;
+    font-size: 13px;
   }
 }
 @media (max-width: 720px) {
   .brand-tagline {
-    font-size: 9px;
+    font-size: 13px;
   }
   .risk-copy strong {
     font-size: 13px;
   }
   .risk-copy > span {
-    font-size: 11px;
+    font-size: 13px;
   }
   .risk-copy .risk-meta {
-    font-size: 10px;
+    font-size: 13px;
   }
   .risk-end .badge {
-    font-size: 10px;
+    font-size: 13px;
   }
   .stat-label {
-    font-size: 11px;
+    font-size: 13px;
   }
   .stat-foot {
-    font-size: 10px;
+    font-size: 13px;
   }
   .panel-heading h2 {
     font-size: 14px;
   }
   .panel-heading p {
-    font-size: 12px;
+    font-size: 13px;
   }
   .text-button {
-    font-size: 11px;
+    font-size: 13px;
   }
   .site-name strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .site-name small {
-    font-size: 10px;
+    font-size: 13px;
   }
   .sites-table th,
   .sites-table td {
-    font-size: 11px;
+    font-size: 13px;
   }
   .site-attention,
   .all-good {
-    font-size: 10px;
+    font-size: 13px;
   }
   .priority-footer {
-    font-size: 10px;
+    font-size: 13px;
   }
   .copilot-banner strong {
-    font-size: 12px;
+    font-size: 13px;
   }
   .copilot-banner small {
-    font-size: 11px;
+    font-size: 13px;
   }
   .copilot-banner-action {
     font-size: 0;
   }
   .page-footer {
-    font-size: 10px;
+    font-size: 13px;
   }
   .person-card h2 {
     font-size: 15px;
@@ -5396,6 +5430,11 @@ th {
   background: var(--color-status-missing-bg);
   border-radius: var(--radius-card);
 }
+/* The session ended on its own: information, not an error. */
+.login-split .login-session-ended {
+  color: var(--color-ink);
+  background: var(--color-status-due-bg);
+}
 .login-split .login-error > svg,
 .login-split .login-status > svg {
   flex-shrink: 0;
@@ -5749,6 +5788,30 @@ th {
   background: var(--color-h-faf6ef);
   touch-action: none;
 }
+.ack-count-line {
+  margin: 0;
+  font-weight: 600;
+}
+/* F-541-1: 48px targets on the sheet, its list and the review list. */
+.ack-list :is(.table-title, .button),
+.ack-sheet .button,
+.ack-sheet :is(input, select),
+.doc-queue-row .button {
+  min-height: var(--tap-min);
+}
+.extraction-review {
+  display: contents;
+}
+@media (max-width: 860px) {
+  .extraction-review :is(.button, select, input:not([type="checkbox"], [type="radio"])),
+  .candidate-preview .button,
+  .modal-head .icon-button {
+    min-height: var(--tap-min);
+  }
+  .modal-head .icon-button {
+    min-width: var(--tap-min);
+  }
+}
 .ack-sign,
 .ack-manage {
   display: grid;
@@ -5839,10 +5902,13 @@ th {
   gap: 10px 14px;
   margin-bottom: 12px;
 }
+/* One column that may shrink (here, .monthly-form and the overview editors): an
+   automatic one grows to a select's longest option and runs off a phone. */
 .cover-grid label,
 .add-protocol label,
 .obligation-list > label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -5888,6 +5954,8 @@ th {
   border-radius: 12px;
   padding: 14px 16px;
   display: grid;
+  /* minmax(0, …): one wide form in a card must not widen every row of it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   max-width: 100%;
@@ -5903,7 +5971,7 @@ th {
   font-size: 17px;
 }
 .kind-pill {
-  font-size: 11px;
+  font-size: 13px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   font-weight: 700;
@@ -5964,21 +6032,22 @@ th {
   color: var(--color-h-8a5340);
   font-weight: 600;
 }
-.med-consent-warning {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 10px 14px;
+/* "Count is unknown" sits apart from the count form's own save button. */
+.count-unknown {
+  margin-top: 16px;
+}
+.supply-uncharted-note {
+  /* T549: an on-hand figure that has not moved because doses were never
+     charted says so in words beside it (never colour alone). */
+  margin: 6px 0 4px;
+  padding: 8px 12px;
   border: 1px solid var(--color-h-92400e);
-  border-radius: 10px;
+  border-left-width: 4px;
+  border-radius: 8px;
   background: var(--color-h-fef3c7);
   color: var(--color-h-92400e);
   font-weight: 600;
-}
-.med-consent-warning svg {
-  flex: none;
-  margin-top: 2px;
+  line-height: 1.45;
 }
 /* T94 — medication-order allergy warning. Shield icon + plain words, never
    colour alone; Clay on Sand so it reads as a stop, not a status chip. */
@@ -6088,6 +6157,7 @@ th {
 }
 .renewal-upload label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--color-h-4a4036);
@@ -6103,9 +6173,40 @@ th {
   border-radius: 8px;
   padding: 8px 10px;
 }
+/* Fields fill their label and shrink with it: an input's own width is about
+   210px, wider than the room in a card on a small phone. Not tick boxes. */
+.renewal-upload :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap-min);
+}
+.renewal-upload :is(.checkbox-row, .button) {
+  min-height: var(--tap-min);
+}
 .renewal-upload button {
   grid-column: 1 / -1;
   justify-self: start;
+}
+:is(.order-form, .renewal-upload) input[type="file"] {
+  max-width: 100%;
+  padding: 3px 10px 3px 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--color-h-faf6ef);
+  color: var(--color-h-241e18);
+  cursor: pointer;
+}
+:is(.order-form, .renewal-upload) input[type="file"]::file-selector-button {
+  min-height: 40px;
+  margin-right: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--moss);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--moss);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 .rn-gate {
   background: var(--color-h-f3e6dc);
@@ -6127,7 +6228,7 @@ th {
   flex-wrap: wrap;
   gap: 6px 8px;
   align-items: center;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .person-renewals li span:first-child {
@@ -6152,7 +6253,7 @@ th {
 }
 .due-chip-month {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -6265,9 +6366,6 @@ th {
 .individual-chart .renewal-upload {
   grid-template-columns: minmax(0, 1fr);
 }
-.individual-chart .renewal-upload input,
-.individual-chart .renewal-upload select,
-.individual-chart .renewal-upload input[type="file"],
 .individual-chart .plan-stack input[type="file"] {
   width: 100%;
   max-width: 100%;
@@ -6286,11 +6384,16 @@ th {
    ran together with their inputs (chart tabs repair). */
 .individual-chart .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .individual-chart .stack label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+}
+.individual-chart .stack :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--tap-min);
 }
 .chart-widget h2 {
   font-size: 18px;
@@ -6351,6 +6454,14 @@ th {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+/* A form opened from a medication order's row of buttons takes a row of its
+   own; beside a button it stretched the button to its height. The column sizes
+   to the fields, so they stay as wide as they were (compare .message-rename).
+   Only there: the other upload forms fill their card. */
+.med-card > .chart-actions > .renewal-upload {
+  flex: 1 1 100%;
+  grid-template-columns: fit-content(100%);
 }
 /* Issue #75 alone-time editor + #76 MAR check-off cards. */
 .alone-time-card,
@@ -6432,7 +6543,7 @@ th {
   flex-wrap: wrap;
 }
 .alone-time-stamp {
-  font-size: 12px;
+  font-size: 13px;
 }
 .alone-time-remove {
   display: inline-flex;
@@ -6525,7 +6636,7 @@ th {
 .menu-grid-slot-label {
   display: none;
   font-weight: 600;
-  font-size: 12px;
+  font-size: 13px;
   margin-bottom: 4px;
 }
 .menu-empty {
@@ -6544,7 +6655,7 @@ th {
   font-weight: 600;
 }
 .menu-entry-stamp {
-  font-size: 12px;
+  font-size: 13px;
   margin: 2px 0 0;
 }
 .menu-entry-actions {
@@ -6562,7 +6673,7 @@ th {
   margin-top: 4px;
 }
 .menu-history-line {
-  font-size: 12px;
+  font-size: 13px;
   margin: 4px 0 0;
   padding-top: 4px;
   border-top: 1px dashed var(--color-h-e2ded7);
@@ -6607,7 +6718,14 @@ th {
   flex: 1 1 200px;
 }
 .mar-status-open {
-  color: var(--color-h-9a6b00);
+  /* T778: the due colour, 5.2:1 on Paper; the old amber was 3.5:1 there. */
+  color: var(--color-status-due);
+  font-weight: 600;
+}
+/* A dose's time and mark, and the day line: read at arm's length (T778). */
+.mar-row .muted:not(.mar-status-open),
+.mar-daynav-label .muted {
+  color: var(--color-muted);
 }
 .mar-actions {
   display: flex;
@@ -6616,7 +6734,8 @@ th {
   justify-content: flex-end;
 }
 .mar-status-button {
-  min-height: 44px;
+  /* 48px targets (80-year-old test). */
+  min-height: 48px;
 }
 /* Issue #81: Individual chart Overview. Theme tokens only — no new hex. */
 .chart-widget.overview {
@@ -6631,6 +6750,19 @@ th {
 }
 .overview-head h2 {
   margin: 0;
+}
+/* T600: Print profile and Download PDF side by side, with a status line. */
+.overview-print-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.overview-print-actions .button {
+  min-height: var(--tap-min);
+}
+.overview-print-note {
+  margin: 0;
+  color: var(--color-ink-2);
 }
 .overview-subhead {
   font-size: 15px;
@@ -6662,7 +6794,7 @@ th {
   min-width: 0;
 }
 .overview-identity-lines dt {
-  font-size: 11px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -6683,7 +6815,7 @@ th {
   min-width: 0;
 }
 .overview-care-needs dt {
-  font-size: 11px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -6739,7 +6871,7 @@ th {
 }
 .overview-task-freq,
 .overview-task-done {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .overview-task-done {
@@ -6786,7 +6918,7 @@ th {
   color: var(--purple-dark);
 }
 .overview-group-label {
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -6878,6 +7010,7 @@ th {
   border-radius: 10px;
   padding: 14px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   background: var(--sand);
   margin-top: 10px;
@@ -6889,6 +7022,7 @@ th {
 }
 .overview-form-grid label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   font-weight: 500;
@@ -6922,6 +7056,7 @@ th {
    the ISP plan editor's narrative textareas used to stop at ~2/3 width. */
 .overview-editor > label:not(.overview-diagnosis-label) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   font-weight: 500;
@@ -7052,7 +7187,6 @@ th {
   .obligation-card p {
     overflow-wrap: anywhere;
   }
-  .renewal-upload input[type="file"],
   .plan-stack input[type="file"] {
     max-width: 100%;
     width: 100%;
@@ -7081,8 +7215,9 @@ th {
 .monthly-form label,
 .safety-line label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .monthly-form {
@@ -7161,7 +7296,7 @@ th {
 .monthly-due-form label {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .monthly-due-form input {
@@ -7208,7 +7343,7 @@ th {
 .site-review-line label {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .site-review-facts .check-row,
@@ -7241,7 +7376,7 @@ th {
 .evidence-note {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-5f5145);
 }
 .evidence-note {
@@ -7287,9 +7422,16 @@ main,
 body.nav-open {
   overflow: clip;
 }
+/* The page scrolls on html, so the rule above did not hold it still: it moved
+   behind the open drawer, with its own scrollbar beside the drawer's. No
+   scrollbar-gutter here: the strip it keeps is not the backdrop's, so a tap
+   there would not close the drawer. */
+html:has(> body.nav-open) {
+  overflow: hidden;
+}
 @media (max-width: 720px) {
   html {
-    scroll-padding-top: 72px;
+    scroll-padding-top: calc(88px + env(safe-area-inset-top, 0px));
   }
   .sidebar {
     width: min(320px, 88vw);
@@ -7311,11 +7453,11 @@ body.nav-open {
   }
   .topbar {
     position: sticky;
-    top: env(safe-area-inset-top, 0px);
+    top: 0;
     z-index: 30;
     height: auto;
-    min-height: 58px;
-    padding: max(8px, env(safe-area-inset-top)) 0 8px;
+    min-height: calc(58px + env(safe-area-inset-top, 0px));
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px;
     gap: 8px;
   }
   .topbar-actions {
@@ -7331,46 +7473,6 @@ body.nav-open {
   .breadcrumb strong {
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  /* Icon-only search until focused so hamburger + title + bell stay ≥44px. */
-  .global-search {
-    flex: 0 0 auto;
-    width: 44px;
-    min-width: 44px;
-    max-width: 44px;
-    height: 44px;
-    justify-content: center;
-    overflow: hidden;
-    cursor: pointer;
-  }
-  .global-search input {
-    width: 0;
-    min-width: 0;
-    padding: 0;
-    opacity: 0;
-    font-size: 16px;
-  }
-  .global-search:focus-within {
-    position: absolute;
-    top: max(8px, env(safe-area-inset-top));
-    right: 0;
-    left: 0;
-    width: auto;
-    max-width: none;
-    height: 44px;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 0 12px;
-    overflow: visible;
-    background: var(--color-h-f3ead8);
-    border: 1px solid var(--color-h-d2c2a8);
-    border-radius: 10px;
-    z-index: 40;
-  }
-  .global-search:focus-within input {
-    width: 100%;
-    opacity: 1;
-    padding: 8px 0;
   }
   .search-results {
     width: min(360px, calc(100% - 32px));
@@ -7422,7 +7524,7 @@ body.nav-open {
     text-align: left;
   }
   .demo-strip {
-    font-size: 11px;
+    font-size: 13px;
     letter-spacing: 0;
     padding: 10px 0 max(10px, env(safe-area-inset-bottom));
   }
@@ -7450,6 +7552,9 @@ body.nav-open {
     width: 180px;
     max-width: 180px;
     margin-inline: auto;
+  }
+  .status-mix-mini .status-mix-chart {
+    width: 76px;
   }
   main {
     padding: 16px 0 max(24px, env(safe-area-inset-bottom));
@@ -7521,8 +7626,13 @@ body.nav-open {
   .heading-actions {
     width: 100%;
   }
+  /* Sized from the label, so the row wraps before a label is squeezed. */
   .heading-actions .button {
-    flex: 1;
+    flex: 1 1 auto;
+  }
+  /* A line of text among the buttons (the funds balance) takes its own row. */
+  .heading-actions > p {
+    flex: 1 1 100%;
   }
   .table-scroll {
     width: 100%;
@@ -7598,7 +7708,7 @@ body.nav-open {
   flex-wrap: wrap;
 }
 .cert-row-meta {
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 4px;
 }
 .cert-row-actions {
@@ -7644,7 +7754,7 @@ body.nav-open {
   margin: 0 0 4px;
 }
 .delegation-paper-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
   margin: 0;
 }
@@ -7652,7 +7762,7 @@ body.nav-open {
   margin: 16px 0;
 }
 .delegation-section h4 {
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.6px;
   color: var(--color-h-6d6257);
@@ -7691,7 +7801,7 @@ body.nav-open {
   gap: 2px;
 }
 .delegation-label {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .delegation-value {
@@ -7752,12 +7862,12 @@ body.nav-open {
   margin: 6px 0;
 }
 .delegation-note {
-  font-size: 12px;
+  font-size: 13px;
   font-style: italic;
   color: var(--color-text-quiet);
 }
 .delegation-small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .delegation-blank {
@@ -7765,7 +7875,7 @@ body.nav-open {
 }
 .delegation-warn {
   color: var(--color-h-a04a2a);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .delegation-toolbar {
@@ -7838,14 +7948,14 @@ body.nav-open {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a7a3f);
 }
 .delegation-competency-edit {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 6px;
 }
 .delegation-review-banner {
@@ -7959,7 +8069,7 @@ body.nav-open {
 
 /* Complyrer record mark — discreet provenance line on generated documents. */
 .record-mark {
-  font-size: 11px;
+  font-size: 13px;
   font-style: italic;
   color: var(--color-text-quiet);
   margin: 22px 0 4px;
@@ -8005,6 +8115,25 @@ body.nav-open {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  max-width: 100%;
+}
+/* A reset link ends in a 64-character code with nowhere to break, so it ran
+   past the dialog's edge and was cut off. Wrap it; what is seen is what works. */
+.onetime-secret-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+.onetime-copy-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+.onetime-copy-status svg {
+  flex: none;
+  margin-top: 2px;
 }
 .onetime-secret-mask {
   letter-spacing: 2px;
@@ -8019,6 +8148,8 @@ body.nav-open {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
 }
 
 /* ---------- Interactive demo ---------- */
@@ -8149,7 +8280,7 @@ body.nav-open {
   margin-bottom: 8px;
 }
 .tour-step-count {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -8220,7 +8351,7 @@ body.nav-open {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .qa-filter-row select,
@@ -8292,7 +8423,7 @@ button.qa-row:hover {
   color: var(--color-h-4a4036);
 }
 .qa-status {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
@@ -8312,7 +8443,7 @@ button.qa-row:hover {
   color: var(--color-h-a13b2f);
 }
 .qa-tone {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
@@ -8351,6 +8482,7 @@ button.qa-row:hover {
 .qa-score-summary {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 24px;
   padding: 16px;
   background: var(--color-h-f7f5f1);
@@ -8361,8 +8493,15 @@ button.qa-row:hover {
   display: flex;
   flex-direction: column;
 }
+.qa-score-summary .status-mix {
+  flex: 0 1 340px;
+  padding: 0;
+}
+.qa-score-summary .status-mix strong {
+  font-size: 14px;
+}
 .qa-score-label {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 .qa-score-summary strong {
@@ -8421,7 +8560,7 @@ button.qa-row:hover {
   color: var(--color-h-4a4036);
 }
 .qa-result {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   padding: 4px 10px;
   border-radius: 999px;
@@ -8464,7 +8603,7 @@ button.qa-row:hover {
   margin: 4px 0 0;
 }
 .qa-locked-note {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .qa-score-row {
@@ -8678,7 +8817,7 @@ button.qa-row:hover {
   align-items: center;
   gap: 8px;
   margin-top: 24px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 
@@ -8719,8 +8858,11 @@ button.qa-row:hover {
   font-size: 15px;
   line-height: 1.5;
 }
+.qa-review-badge .status-mix {
+  max-width: 460px;
+}
 .qa-review-badge .qa-badge-caption {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6156);
 }
 .qa-review-badge .qa-badge-sections {
@@ -8912,7 +9054,10 @@ button.qa-row:hover {
   border-radius: 10px;
   padding: 10px 12px 12px;
   margin: 0;
+  /* A fieldset is otherwise never narrower than its widest field. */
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .isp-score-field legend {
@@ -8955,6 +9100,7 @@ button.qa-row:hover {
 }
 .isp-comment-label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 /* Note cards. */
@@ -9025,7 +9171,7 @@ button.qa-row:hover {
   background: var(--moss);
   color: var(--white);
   font-weight: 600;
-  font-size: 12px;
+  font-size: 13px;
 }
 @media (max-width: 700px) {
   .isp-level-row {
@@ -9072,7 +9218,7 @@ button.qa-row:hover {
   margin-left: auto;
   color: var(--color-text-quiet);
   font-weight: 500;
-  font-size: 12px;
+  font-size: 13px;
 }
 .disclosure-panel {
   padding-bottom: 6px;
@@ -9122,7 +9268,7 @@ button.qa-row:hover {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   padding: 4px 7px;
   border-radius: 4px;
@@ -9131,7 +9277,8 @@ button.qa-row:hover {
   color: var(--color-h-5f5145);
   line-height: 1.3;
 }
-.badge > span {
+/* The status dot is an empty span; a mark or words in a span keep their size. */
+.badge > span:empty {
   width: 4px;
   height: 4px;
   border-radius: 100%;
@@ -9265,8 +9412,50 @@ button.qa-row:hover {
 }
 .report-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 4px;
+}
+.report-card-actions .button,
+.report-card-controls label select,
+.report-card-controls label input:not([type="checkbox"]),
+.print-choices-row select,
+.print-choices-row input {
+  min-height: var(--tap-min);
+}
+/* T691: home, Individual and month, chosen once for every report. */
+.print-choices {
+  padding: 18px var(--panel-inline);
+  margin-bottom: 16px;
+}
+.print-choices > h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.print-choices > p {
+  margin: 4px 0 12px;
+}
+.print-choices-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.print-choices-row label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 600;
+}
+.print-choices-row select,
+.print-choices-row input {
+  width: 100%;
+  min-width: 0;
+  font-size: 1rem;
+}
+.button.print-choices-clear {
+  margin-top: 12px;
+  min-height: var(--tap-min);
 }
 /* THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers.
    Solid high-contrast surfaces only — status is always carried by text. */
@@ -9352,9 +9541,7 @@ button.qa-row:hover {
 .ger-resolution input,
 .ger-resolution select,
 .ger-resolution textarea,
-.behavior-plan-form textarea,
-.health-track-form input,
-.health-track-form select {
+.behavior-plan-form textarea {
   display: block;
   width: 100%;
   margin-top: 4px;
@@ -9365,6 +9552,46 @@ button.qa-row:hover {
   font-weight: 400;
   background: var(--surface, #fff);
   color: inherit;
+}
+/* T663: the report a notice opened, and the open row in a home's list. */
+.ger-detail.is-opened {
+  border-left: 4px solid var(--color-h-3f5c3b);
+}
+.ger-detail h3:focus {
+  outline: none;
+}
+.record-row.is-open {
+  background: var(--color-h-f6f8f4);
+  box-shadow: inset 4px 0 0 var(--color-h-3f5c3b);
+}
+.ger-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.ger-overdue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--color-h-8f5237);
+}
+.event-report-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+@media (max-width: 640px) {
+  .event-report-page .ger-fields {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .event-report-page .ger-fields dd {
+    margin-bottom: 10px;
+  }
 }
 .ger-fields {
   display: grid;
@@ -9390,6 +9617,108 @@ button.qa-row:hover {
 }
 .health-daily-totals p {
   margin: 4px 0;
+}
+/* T493 — trust basics on health logs: a worded save confirmation, every
+   captured field on the card, a who/when stamp, Edit/Void actions, and
+   the History / Voided trails. Status is in words; the icon is extra. */
+.save-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--color-status-good);
+  font-weight: 600;
+}
+.save-confirm:empty {
+  margin: 0;
+}
+/* Health-track form controls on house tokens only (input, select and the
+   T493 textarea share one look, so the form never mixes two grays). */
+.health-track-form input,
+.health-track-form select,
+.health-track-form textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 9px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 400;
+  background: var(--color-sheet);
+  color: inherit;
+}
+.record-row.health-entry {
+  align-items: flex-start;
+}
+.health-entry-main {
+  flex: 1;
+  min-width: 0;
+}
+.health-entry-side {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  max-width: 45%;
+}
+.health-entry-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.health-entry-details > div {
+  display: flex;
+  gap: 4px;
+}
+.health-entry-details dt {
+  font-weight: 600;
+}
+.health-entry-details dt::after {
+  content: ":";
+}
+.health-entry-details dd {
+  margin: 0;
+}
+.health-entry-stamp {
+  font-size: 13px;
+  margin: 6px 0 0;
+}
+.health-entry-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+/* Edit and Void sit side by side, so each is its own full-size target. */
+.health-entry-actions .text-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+}
+.health-history-list,
+.health-voided-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: 13px;
+}
+.health-history-line,
+.health-voided-list li {
+  padding: 4px 0;
+  border-top: 1px solid var(--color-line);
+}
+.health-voided {
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  .record-row.health-entry {
+    flex-direction: column;
+  }
+  .health-entry-side {
+    max-width: none;
+    justify-content: flex-start;
+  }
 }
 /* ===== Phone-width responsive pass (stacked on the mobile shell) =====
    Layout only, for the desktop pages the mobile tiles deep-link into.
@@ -9454,7 +9783,8 @@ button.qa-row:hover {
     font-size: 16px;
   }
   /* The shift-note editor's save row stays reachable at the bottom of
-     the long form instead of scrolling away. */
+     the long form instead of scrolling away. (In the phone view it is a
+     .clear-of-nav row, above the bottom navigation.) */
   .individual-chart .overview-editor-actions {
     position: sticky;
     bottom: 0;
@@ -9538,7 +9868,53 @@ button.qa-row:hover {
 .app-shell.mobile-context .main-shell {
   margin-left: 0;
   /* Room for the floating bottom navigation: content never sits under it. */
-  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-room) + 22px);
+}
+/* T563: mobile view is a phone column at every window width, the same
+   760px column the phone shell's own screens use. Before this, a desktop
+   page opened from the shell (the People chart above all) spread across
+   the whole window: the full desktop chart, with the bottom nav floating
+   over its fields. The chart's grids are intrinsic (auto-fit), so inside
+   the column they settle into their phone layout on their own. */
+.app-shell.mobile-context .main-shell {
+  max-width: var(--mobile-column);
+  margin-inline: auto;
+}
+/* In the column the topbar keeps its narrow form: the current page only
+   (no parent crumbs for the search box to cover), no shortcut hint. */
+.app-shell.mobile-context .breadcrumb {
+  min-width: 0;
+  overflow: hidden;
+}
+.app-shell.mobile-context .breadcrumb > span,
+.app-shell.mobile-context .breadcrumb > .breadcrumb-link,
+.app-shell.mobile-context .breadcrumb > svg,
+.app-shell.mobile-context .global-search kbd,
+.app-shell.mobile-context .topbar-divider {
+  display: none;
+}
+.app-shell.mobile-context .breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Jumps and keyboard focus land above the floating nav, never under it. */
+html:has(.app-shell.mobile-context) {
+  scroll-padding-bottom: calc(var(--nav-room) + 22px);
+}
+/* While someone is typing in a field, the floating nav steps aside so it
+   can never sit over the field or the on-screen keyboard's view of it.
+   It comes back as soon as the field loses focus. */
+.app-shell.mobile-context:has(
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="range"], [type="color"]),
+        select,
+        textarea,
+        [contenteditable="true"]
+      ):focus
+  )
+  :is(.msh-bottomnav, .msh-bottomnav-dock, .msh-bottomnav-remnant) {
+  display: none;
 }
 
 /* Empty populations carry words rather than a passing percentage. */
@@ -9577,14 +9953,26 @@ button.qa-row:hover {
   border-color: var(--color-h-166534);
   color: var(--color-h-166534);
 }
+/* minmax(0, …) on the form and its labels: an auto track is never narrower than
+   a select's longest option, and every field then runs past the card. */
 .doc-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   max-width: 680px;
   padding: 18px var(--panel-inline) 22px;
 }
+/* In an item's card the card already has the side padding. */
+.doc-item > .doc-form {
+  padding: 10px 0 0;
+}
+.doc-form-ruled {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-h-eae8e4);
+}
 .doc-form label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
@@ -9699,7 +10087,7 @@ button.qa-row:hover {
 }
 .doc-confidence {
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-muted);
 }
 .doc-flag {
@@ -9707,7 +10095,7 @@ button.qa-row:hover {
   align-items: center;
   gap: 4px;
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--color-h-92400e);
 }
@@ -9725,7 +10113,7 @@ button.qa-row:hover {
   gap: 8px;
 }
 .doc-item-kind {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -9867,7 +10255,8 @@ button.qa-row:hover {
 .intake-chip {
   font-size: 0.85rem;
   padding: 3px 10px;
-  border-radius: 999px;
+  /* Still a pill on one line; a wrapped line keeps clear of the corners. */
+  border-radius: 16px;
   border: 1px solid var(--color-line);
 }
 .intake-chip.action {
@@ -9891,10 +10280,10 @@ button.qa-row:hover {
 .person-card h2 { color: var(--color-ink); }
 .person-renewals.is-compact { margin: 0 0 16px; gap: 6px; }
 .person-renewals.is-compact li { flex-wrap: nowrap; justify-content: space-between; align-items: baseline; font-size: 13px; }
-.person-renewal-when { flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.person-renewal-when { flex: none; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .person-renewal-when.overdue { color: var(--color-status-missing); }
 .person-renewal-when.due_soon { color: var(--color-status-due); }
-.person-renewals-more { font-size: 12px; color: var(--color-muted); }
+.person-renewals-more { font-size: 13px; color: var(--color-muted); }
 /* Wide tables at 1024 (page audit 2026-12-01). The global
    `table { white-space: nowrap }` made every table as wide as its
    longest line, so at 1024px (691px of content beside the sidebar)
@@ -9949,6 +10338,72 @@ button.qa-row:hover {
 .table-scroll .person-cell strong {
   color: var(--color-ink);
   white-space: nowrap;
+}
+/* T664: account status on the Staff list and in the access panel. */
+.badge.staff-status {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.staff-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.staff-status-filter label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.staff-status-filter select,
+.staff-account .button {
+  min-height: 48px;
+}
+.staff-account p,
+.staff-account ul {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.staff-account ul {
+  padding-left: 20px;
+}
+.staff-account p .staff-status {
+  margin-top: 0;
+}
+.staff-account textarea {
+  width: 100%;
+  min-height: 80px;
+}
+.staff-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 560px) {
+  .filter-bar:has(.staff-status-filter) {
+    flex-wrap: wrap;
+  }
+  .staff-status-filter,
+  .staff-status-filter label,
+  .staff-status-filter select {
+    width: 100%;
+  }
+  .staff-status-filter label {
+    flex-wrap: wrap;
+  }
+  /* Beside the username, so a stacked staff row stays one line shorter. */
+  .person-cell:has(.staff-status) strong {
+    display: block;
+  }
+  .person-cell:has(.staff-status) .cell-sub {
+    display: inline;
+    margin-right: 8px;
+  }
+  .person-cell strong + .cell-sub + .staff-status {
+    margin-top: 0;
+  }
 }
 .staff-access .assign-role {
   grid-template-columns: 1fr 1fr;
@@ -10106,7 +10561,8 @@ button.qa-row:hover {
   font-size: 13.5px;
   color: var(--muted);
 }
-.doc-check {
+.doc-check,
+.doc-form .doc-check {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -10262,9 +10718,101 @@ button.qa-row:hover {
   font-weight: 600;
   color: var(--clay);
 }
-.isp-ack-tasks {
-  margin: 6px 0 10px;
-  padding-left: 18px;
+/* ISP plan: what each task works toward, and where today's entry stands. */
+.isp-goal-line,
+.isp-today-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+}
+.isp-goal-line > svg,
+.isp-today-line > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--moss);
+}
+.isp-goal-line > span,
+.isp-today-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.isp-goal-line[data-missing] > svg,
+.isp-today-line[data-state="due"] > svg {
+  color: var(--clay);
+}
+.isp-today,
+.isp-scoring {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--white);
+  padding: 12px 16px;
+  margin: 0 0 14px;
+}
+.isp-today h4,
+.isp-scoring h4,
+.isp-goal-group h4 {
+  margin: 0;
+  font-size: 16px;
+}
+.isp-today ul,
+.isp-scoring ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.isp-scoring li {
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.isp-goals {
+  margin: 0 0 14px;
+}
+.isp-goals-trigger {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.isp-goals-trigger[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.isp-goal-groups {
+  display: grid;
+  gap: 16px;
+  margin: 4px 0 14px;
+}
+.isp-goal-group ul {
+  margin: 6px 0 0;
+  padding-left: 44px;
+  display: grid;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.isp-goal-group > p {
+  margin: 8px 0 0;
+}
+.button.isp-goal-add {
+  min-height: 48px;
+  margin-top: 10px;
 }
 .pipeline-grants-list {
   list-style: none;
@@ -10504,6 +11052,17 @@ button.qa-row:hover {
 .chart-archived-help { color: var(--color-ink-2); font-size: 0.9375rem; }
 .chart-archived-history summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
 .chart-archived-history ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+/* T536: the history list (archived chart + active chart after a re-admission). */
+.discharge-history-list li { display: grid; gap: 2px; line-height: 1.5; }
+.discharge-history-note { color: var(--color-ink-2); overflow-wrap: anywhere; }
+.chart-archived-history summary svg { flex: none; margin-right: 8px; color: var(--color-ink-2); }
+.chart-discharge-history {
+  margin: 0 0 16px;
+  padding: 4px 18px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+}
 .discharged-list { display: grid; gap: 10px; margin-top: 16px; }
 .discharged-list-toggle { min-height: 48px; padding-inline: 20px; border-radius: 10px; }
 .discharged-row {
@@ -10535,4 +11094,265 @@ button.qa-row:hover {
   color: var(--color-ink-2);
   font-weight: 700;
   font-size: 0.9375rem;
+}
+
+/* T578: in mobile view the topbar's page title wraps onto a second line
+   instead of being cut off ("Weekly chec…"); the title is the one thing
+   the bar tells you, so it is shown whole. */
+.app-shell.mobile-context .breadcrumb strong {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: normal;
+  line-height: 1.2;
+}
+
+/* AI Phase 2: "Draft this note from your words" (inside the shift-note form). */
+.ai-draft-launch {
+  margin: 10px 0;
+}
+.ai-draft-launch .button,
+.ai-draft-launch .msh-button,
+.ai-draft-actions .button,
+.ai-draft-actions .msh-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-draft-launch .button,
+.ai-draft-launch .msh-button {
+  min-height: 48px;
+}
+/* Why there is no draft button: an icon and a sentence in the button's place. */
+.ai-draft-off {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--text);
+  line-height: 1.45;
+}
+.ai-draft-off svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--clay);
+}
+.ai-draft {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 10px 0;
+  background: var(--white);
+}
+.ai-draft-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: var(--moss);
+}
+.ai-draft-help,
+.ai-draft-note,
+.ai-draft-footnote {
+  color: var(--muted);
+  margin: 4px 0 8px;
+  line-height: 1.45;
+}
+.ai-draft-words {
+  display: grid;
+  gap: 4px;
+}
+.ai-draft-words textarea {
+  width: 100%;
+  font: inherit;
+}
+.ai-draft-listening {
+  margin: 6px 0 0;
+  font-weight: 600;
+  color: var(--clay);
+}
+.ai-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.ai-draft-error {
+  color: var(--red);
+  font-weight: 600;
+  /* Clear of the fixed bars when it is brought into view. */
+  scroll-margin-block: calc(76px + env(safe-area-inset-top, 0px)) calc(var(--nav-room) + 10px);
+}
+.ai-draft-result {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.ai-draft-confidence {
+  /* Status = icon + text, never colour alone. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--sand);
+}
+.ai-draft-confidence-high {
+  border-color: var(--green);
+  color: var(--green);
+  background: var(--white);
+}
+.ai-draft-confidence-low {
+  border-color: var(--red);
+  color: var(--red);
+  background: var(--white);
+}
+.ai-draft-reasons {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  color: var(--muted);
+}
+.ai-draft-block {
+  margin: 12px 0;
+}
+.ai-draft-block h5 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.ai-draft-sentences,
+.ai-draft-scores {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+}
+.ai-draft-scores {
+  list-style: none;
+  padding-left: 0;
+}
+.ai-draft-sentences li,
+.ai-draft-scores li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.ai-draft-sentences details,
+.ai-draft-scores details {
+  color: var(--muted);
+  font-size: 14px;
+}
+.ai-draft-sentences summary,
+.ai-draft-scores summary {
+  /* A full finger-sized row; padding keeps the browser's own open/close arrow. */
+  box-sizing: border-box;
+  min-height: var(--tap-min);
+  padding-block: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.ai-draft-sources {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+.ai-draft-source-key {
+  font-weight: 600;
+  color: var(--moss);
+}
+.ai-draft-untraced {
+  background: var(--sand);
+  color: inherit;
+  border-bottom: 2px solid var(--clay);
+  padding: 0 2px;
+}
+.ai-draft-flag {
+  font-size: 14px;
+  color: var(--clay);
+}
+.ai-draft-comment {
+  color: var(--muted);
+}
+.ai-draft-names {
+  color: var(--clay);
+  font-weight: 600;
+}
+
+/* Mobile remainders (retest of T578): on a phone the topbar row holds the
+   Home pill, the menu, search and the bell, which left the page title about
+   23px at 320px wide, so "Appointments", "Supply forecast", "Checklist
+   assignments" and "Employee Hub" were cut mid-word. A container query on
+   the bar itself (not the viewport — the mobile view also runs in a 760px
+   column on a desktop window) gives the title its own full-width line under
+   the controls whenever the bar is phone-narrow. The title wraps only
+   between words and is never clipped. */
+.app-shell.mobile-context .topbar {
+  container: app-topbar / inline-size;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+@container app-topbar (max-width: 520px) {
+  .app-shell.mobile-context .breadcrumb {
+    display: contents;
+  }
+  .app-shell.mobile-context .topbar-actions {
+    margin-left: auto;
+  }
+  .app-shell.mobile-context .breadcrumb strong {
+    order: 10;
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 0 4px 2px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-ink);
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+    line-height: 1.3;
+  }
+}
+
+/* T583: in the mobile view the sticky page header ran 20px short of each
+   edge (it sat inside the page gutters), so content scrolled visibly past
+   its sides, and at 96% it let headings ghost through its title line. It
+   now spans the column edge to edge and is solid Paper. */
+.app-shell.mobile-context .topbar {
+  margin-inline: calc(-1 * var(--page-inline-start)) calc(-1 * var(--page-inline-end));
+  padding-inline: var(--page-inline-start) var(--page-inline-end);
+  background: var(--color-paper);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The account initials were a pale chip on Paper and faded into the bar. Here
+   they match the phone header's (.msh-avatar-button). */
+.app-shell.mobile-context .topbar-actions > .avatar {
+  background: var(--moss);
+  color: var(--white);
+}
+
+/* #516 retest badge-overlap FAIL: in mobile view on a desktop-width
+   window the main column is 760px, but the desktop search capsule is
+   sized off the WINDOW (24vw, up to 320px). On a wide window it no longer
+   fit, the action group wrapped to a second row, and the bar's fixed 73px
+   height drew its bottom rule straight through the bell, the "99+" badge
+   and the avatar. In the column the search takes its compact form
+   (chrome.css), the actions never wrap, and the bar grows with its
+   content instead of clipping it. */
+.app-shell.mobile-context .topbar {
+  height: auto;
+}
+@media (min-width: 721px) {
+  .app-shell.mobile-context .topbar {
+    min-height: calc(73px + env(safe-area-inset-top, 0px));
+  }
+  .app-shell.mobile-context .breadcrumb {
+    flex: 1 1 0;
+  }
+  .app-shell.mobile-context .topbar-actions {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
 }

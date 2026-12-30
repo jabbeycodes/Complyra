@@ -1,9 +1,24 @@
+import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
+import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
+import {
+  DEFAULT_GEOFENCE_RADIUS_M,
+  GEOFENCE_PIN_REFUSED_MESSAGE,
+  locationRequiredFor,
+  validateHousePin,
+  type ClockLocationRequirement,
+  type GeofenceHouse,
+  type HouseGpsPin,
+  type HouseGpsPinInput,
+} from "./geofence";
+import type { GeocodeMatch } from "./geocode";
 import {
   canChangeHousePhoneClock,
   PHONE_CLOCK_REFUSED_MESSAGE,
   seesHousePhoneClock,
   type HousePhoneClock,
 } from "./housePhoneClock";
+import { chartCarePlan, chartCarePlanWaiting } from "./chartCarePlan";
+import { countSignatures, withSheetCounts } from "./planSignatures";
 import {
   mapIntakeDraft,
   normalizeIntakeDraftFields,
@@ -29,11 +44,14 @@ import {
   type QaAuditorGrant,
 } from "./qaAuditorGrant";
 import { notifyReadinessChanged } from "./readinessSignal";
+import { readAllRows } from "./readAllRows";
 import { isRawErrorText } from "./plainErrors";
 import { agencyIdentityFromRow, normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { parseRequirementScorecard } from "./scorecard";
 import { assertChartPdf } from "./documentLimits";
-import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup } from "./operatorAi";
+import { mapOperatorAiSetup, validateAiModel, type AiConnectionCheck, type OperatorAgencyAiInput, type OperatorAiSetup, type OperatorNoteDraftingInput } from "./operatorAi";
+import type { DraftShiftNoteInput, NoteDraftingStatus, NoteNameCheckInput, ShiftNoteDraft } from "./aiShiftNote";
+import { AI_DRAFT_MESSAGES, type NameRole } from "./aiShiftNoteDraft";
 import { assertPacketDates, packetOutstanding, validatePacketSubmission, packetFile, type ConsentPacket, type PacketCreateInput, type PacketEvidence, type PacketChoices, type PacketSignature, type PacketPublicView } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, validateRightsCompletion, validateRightsPacketStart } from "./rightsPackets";
 import {
@@ -62,7 +80,7 @@ import {
   reviewStatusLabel,
   roleLabel,
 } from "./status";
-import type { ComplyraApi, DischargedIndividualView, QaAuditSummary, WorkspaceView } from "./localApi";
+import type { ComplyraApi, NotificationListOptions, DischargedIndividualView, QaAuditSummary, WorkspaceView } from "./localApi";
 import type {
   AcknowledgmentPacket,
   AcknowledgmentRow,
@@ -97,6 +115,7 @@ import type {
   ReconciliationItemInput,
   ReconciliationTrigger,
   PacketDetail,
+  PcspAcknowledgmentApproval,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -171,6 +190,7 @@ import {
 } from "./types";
 import { canResetStaffPassword } from "./passwordRecovery";
 import { canUnlockSignIn, type SignInLockStatus } from "./signInLockout";
+import { accessEnded, type StaffAccountView, type StaffReactivation } from "./staffDeactivation";
 import { canAccessSite, isAgencyWideViewer } from "./dashboard";
 import { trainingRosterEntries } from "./trainingRosterScope";
 import type { IndividualPhoto } from "./individualPhotos";
@@ -243,6 +263,8 @@ import {
 import {
   cleanTransferReason,
   currentHouseStaffIds,
+  houseStaffIdsBySite,
+  assignedHouseIds,
   transferReasonProblem,
   type HouseStaffAssignment,
   type HouseStaffMembership,
@@ -263,9 +285,12 @@ import {
   type Appointment,
   type AppointmentDraft,
 } from "./appointments";
+import { AppointmentOverlapError } from "./appointmentSafeguards";
 import {
+  appointmentFollowUps,
   consultationAuditDetail,
   validateConsultationForm,
+  type AppointmentFollowUp,
   type ConsultationForm,
   type SaveConsultationFormInput,
 } from "./consultationForms";
@@ -288,6 +313,8 @@ import {
   withBackfillMarker,
 } from "./mileage";
 import {
+  unreadTotal,
+  validateGroupName,
   CONVERSATION_START_FAILED,
   SITE_GROUP_MANAGED_MESSAGE,
   assembleMessageViews,
@@ -297,6 +324,11 @@ import {
   isSiteGroup,
   messageDedupeKey,
   messagePreview,
+  messageSearchHits,
+  escapeLikePattern,
+  MESSAGE_SEARCH_LIMIT,
+  MESSAGE_SEARCH_MIN,
+  normalizeSearchQuery,
   sortThreads,
   validateMessageBody,
   validateRecipientIds,
@@ -349,6 +381,8 @@ import {
   type PermissionMap,
 } from "./permissions";
 import { activityLogScope, filterActivityRows, isPersonGrantableKey } from "./activityAccess";
+import type { ChartView } from "./chartViews";
+import { nativePlatform } from "../mobile/native";
 import {
   checkAddStaffAssignment,
   staffAssignmentActivityDetail,
@@ -360,6 +394,7 @@ import {
 import {
   ACTIVITY_LATEST_LIMIT,
   ACTIVITY_SEARCH_LIMIT,
+  PERSON_WITHHELD_ACTIONS,
   activitySearchTerms,
   type ActivityQuery,
 } from "./activityQuery";
@@ -457,6 +492,7 @@ import {
   canCorrectDoseMark,
   canLogDoseException,
   canLogPrnDose,
+  CORRECT_UNKNOWN_COUNT_MESSAGE,
   canRecordDelivery,
   canRequestTrainingCorrection,
   canSeeMeds,
@@ -476,17 +512,26 @@ import {
   canEditAloneTime,
   computeMedDueItems,
   computeShiftNoteDueItems,
+  serviceDayHasShifts,
   blockForShiftLabel,
   matchingShiftId,
   shiftBlocksForSite,
   zonedWallTimeMs,
   consecutiveRefusals,
   alreadyMarkedDoseMessage,
+  MAR_CORRECTION_REASON_MESSAGE,
   marLateRecording,
   marRecordingProblem,
   type ScheduledDose,
   type ShiftBlockId,
 } from "./dueItems";
+import {
+  canSeeControlledCounts,
+  controlledCountDueItems,
+  CountUnexplainedError,
+  type ControlledCountView,
+  type SubmitControlledCountInput,
+} from "./controlledCounts";
 import {
   prnFollowupStillOpen,
   recognitionAwardProblem,
@@ -497,7 +542,7 @@ import {
 } from "./lateness";
 import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
-import { NOTIFICATION_RECENT_WINDOW, windowNotifications } from "../features/notifications/notify";
+import { NOTIFICATION_RECENT_WINDOW, messageThreadDeepLink, windowNotifications } from "../features/notifications/notify";
 import {
   medAdminClearanceMessage,
   roleRequiresMedClearance,
@@ -571,6 +616,17 @@ function mapPhysicianOrder(row: Record<string, unknown>): PhysicianOrderLine {
     createdAt: String(row.created_at ?? ""),
   };
 }
+import {
+  fileSha256,
+  isSubmissionPath,
+  submissionPath,
+  validateDecision,
+  validateSubmission,
+  type CertificateFile,
+  type CertificateSubmission,
+  type DecideCertificateInput,
+  type SubmitCertificateInput,
+} from "./certificateSubmissions";
 // LIFEPATH-P4 (certificates): expiry countdown + file validation helpers.
 import {
   daysRemaining,
@@ -593,6 +649,7 @@ import {
   buildGerReportRow,
   canDecideGerReport,
   canEditGerReportBody,
+  canReadGerReport,
   canViewGerReports,
   gerNeedsFollowUp,
   gerReportFromRow,
@@ -600,10 +657,24 @@ import {
   sortGerReports,
   validateGerDraft,
   validateGerResolution,
+  GER_OWN_REPORT,
+  gerDecisionRefusal,
+  isGerReporter,
   type GerReport,
+  type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import { fallPromptFromRow, type FallPrompt } from "./fallPrompts";
+import {
+  admissionOwnerFromRow,
+  canChooseAdmissionOwner,
+  gerHandoffFromRow,
+  gerOverdueNoticesFromRows,
+  type AdmissionOwnerView,
+  type GerHandoffView,
+  type GerOverdueNotice,
+} from "./ownership";
 import {
   behaviorPlanFromRow,
   buildBehaviorPlanRow,
@@ -620,13 +691,18 @@ import {
   canViewHealthTrack,
   healthAlertTargets,
   healthEntryNeedsAlert,
+  HEALTH_TRACK_ACTIVITY_ACTIONS,
+  healthTrackActivityDetail,
   healthTrackEntryFromRow,
+  healthTrackHistoryFromRow,
   healthTrackTitle,
   isImmunizationOverdue,
   validateHealthCorrection,
+  validateHealthVoidReason,
   lowFluidAlertTargets,
   lowFluidDays,
   validateHealthTrackDraft,
+  type HealthTrackAudit,
   type HealthTrackEntry,
   type HealthTrackEntryDraft,
   type HealthTrackKind,
@@ -691,7 +767,7 @@ import {
   normalizeSiteReview,
   type SiteFacts,
 } from "./siteReview";
-import { agencyStateCode, siteLocationFrom, type SiteAddressParts } from "./siteAddress";
+import { agencyStateCode, formatSiteAddressLine, siteLocationFrom, type SiteAddressParts } from "./siteAddress";
 import {
   blobToDataUrl,
   canManageAgencyLogo,
@@ -935,6 +1011,29 @@ function throwIf(error: { message: string } | null | undefined, fallback: string
   if (error) throw new Error(error.message || fallback);
 }
 
+/** T687: the database's refusal of an unconfirmed overlap, as the error the forms ask about. */
+function throwIfAppointmentOverlap(error: { code?: string; message: string } | null | undefined) {
+  if (error?.code === "23P01") throw new AppointmentOverlapError(error.message);
+}
+
+/** Sent only for a confirmed overlap; the server writes its own time and person. */
+function overlapConfirmation(draft: AppointmentDraft) {
+  return draft.overlapConfirmed ? { overlap_confirmed_at: new Date().toISOString() } : {};
+}
+
+/**
+ * X6: the consultation form this visit books the follow-up for. Sent only
+ * when the draft changes it (current: what the row holds now), so every
+ * other save leaves the column alone.
+ * The database checks the form is this Individual's
+ * (private.appointment_follow_up_link).
+ */
+function followUpLinkColumn(draft: AppointmentDraft, current: string | null = null) {
+  if (draft.followUpForFormId === undefined) return {};
+  if ((draft.followUpForFormId ?? null) === current) return {};
+  return { follow_up_for_form_id: draft.followUpForFormId ?? null };
+}
+
 /** A PostgREST "column not found" (a column whose migration is not applied yet). */
 function isMissingColumn(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
@@ -1018,6 +1117,17 @@ function activityKind(action: string): Activity["kind"] {
   if (action.includes("review") || action.includes("approved")) return "review";
   if (action.includes("overdue")) return "alert";
   return "document";
+}
+
+/** "No such table": the app is ahead of the T791 migration. */
+function fallPromptTableMissing(error: { code?: string } | null): boolean {
+  return error?.code === "PGRST205" || error?.code === "42P01";
+}
+
+/** PostgREST / Postgres "no such column" for shift_notes.ai_draft_id (pre-migration). */
+export function aiDraftColumnMissing(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (error.code === "PGRST204" || error.code === "42703") && /ai_draft_id/.test(error.message ?? "");
 }
 
 /**
@@ -2034,9 +2144,7 @@ export class HostedApi implements ComplyraApi {
     }
     const voidReason = validatePersonalSpendingVoidReason(reason);
 
-    // Validate + insert the replacement BEFORE voiding, so a failed
-    // replacement never leaves a half-applied correction behind.
-    let replacementRow: PersonalSpendingEntryRow | null = null;
+    let replacementId: string | null = null;
     if (replacement) {
       if (replacement.individualId !== existing.individualId) {
         throw new Error(
@@ -2065,45 +2173,42 @@ export class HostedApi implements ComplyraApi {
         draft,
         existing.id,
       );
-      const { data, error } = await this.client
+      // One transaction records the replacement and voids the original, so
+      // a dropped connection never leaves both counting. The database guard
+      // stamps who and when, and re-checks every rule above.
+      const { data, error } = await this.client.rpc(
+        "replace_personal_spending_entry",
+        {
+          p_entry_id: existing.id,
+          p_reason: voidReason,
+          p_entry_date: draft.entryDate,
+          p_kind: draft.kind,
+          p_location: draft.location,
+          p_purpose: draft.purpose,
+          p_amount_cents: draft.amountCents,
+          p_note: draft.note,
+          p_receipt_photo: draft.receiptPhoto,
+        },
+      );
+      if (isMissingRpc(error)) {
+        throw new Error("Corrections cannot be saved right now. The entry has not been changed.");
+      }
+      throwIf(error, "Could not save the correction.");
+      replacementId = data as string;
+    } else {
+      const { error } = await this.client
         .from("personal_spending_entries")
-        .insert({
-          agency_id: session.agencyId,
-          site_id: existing.siteId,
-          individual_id: existing.individualId,
-          entry_date: draft.entryDate,
-          kind: draft.kind,
-          location: draft.location,
-          purpose: draft.purpose,
-          amount_cents: draft.amountCents,
-          note: draft.note,
-          receipt_photo: draft.receiptPhoto,
-          recorded_by: session.userId,
-          recorded_by_name: session.fullName,
-          recorded_by_role: session.roleKey,
-          replaces_entry_id: existing.id,
+        .update({
+          voided_at: new Date().toISOString(),
+          voided_by: session.userId,
+          void_reason: voidReason,
         })
+        .eq("id", existing.id)
+        .eq("agency_id", session.agencyId)
         .select("*")
         .single();
-      throwIf(error, "Could not save the replacement entry.");
-      replacementRow = this.personalSpendingFromRow(
-        data as Record<string, unknown>,
-      );
+      throwIf(error, "Could not void that entry.");
     }
-
-    const { error } = await this.client
-      .from("personal_spending_entries")
-      .update({
-        voided_at: new Date().toISOString(),
-        voided_by: session.userId,
-        void_reason: voidReason,
-        replaced_by_entry_id: replacementRow?.id ?? null,
-      })
-      .eq("id", existing.id)
-      .eq("agency_id", session.agencyId)
-      .select("*")
-      .single();
-    throwIf(error, "Could not void that entry.");
     const views = await this.personalSpendingViewsFor(
       session,
       existing.individualId,
@@ -2112,9 +2217,7 @@ export class HostedApi implements ComplyraApi {
     if (!voided) throw new Error("Personal spending entry not found.");
     return {
       voided,
-      replacement: replacementRow
-        ? (views.find((view) => view.id === replacementRow!.id) ?? null)
-        : null,
+      replacement: views.find((view) => view.id === replacementId) ?? null,
     };
   }
 
@@ -2401,10 +2504,20 @@ export class HostedApi implements ComplyraApi {
         throwIf(error, 'Could not save consent types.');
     }
 
-  async listNotifications(): Promise<import("../features/notifications/notify").NotificationRow[]> {
+  /** Wave 7M clear set from the most recent full sweep (reused by fast reads). */
+  private lastMedClearSiteIds = new Set<string>();
+
+  async listNotifications(
+    options: NotificationListOptions = {},
+  ): Promise<import("../features/notifications/notify").NotificationRow[]> {
     const session = await this.requireSession();
-    const medClearSiteIds = await this.sweepOperatingReminders(session);
-    if (canManageConsents(session.roleKey)) {
+    // T562/T577: the fast read skips the sweeps (operating reminders, consent
+    // alerts and the per-Individual consent retirement loop, which took tens
+    // of seconds on a full agency) so the badge and the list paint at once.
+    const sweep = options.sweep !== false;
+    const medClearSiteIds = sweep ? await this.sweepOperatingReminders(session) : this.lastMedClearSiteIds;
+    if (sweep) this.lastMedClearSiteIds = medClearSiteIds;
+    if (sweep && canManageConsents(session.roleKey)) {
       const { error } = await this.client.rpc('sweep_consent_alerts', { p_agency_id: session.agencyId });
       throwIf(error, 'Could not check consent alerts.');
       // The sweep only ever raises consent notices; hard-retire the
@@ -2531,7 +2644,9 @@ export class HostedApi implements ComplyraApi {
 
   async markNotificationsRead(ids: string[]) {
     const session = await this.requireSession();
-    const visible = (await this.listNotifications()).filter((row) => ids.includes(row.id) && !row.read_at);
+    // T562: marking read never re-runs the sweeps (the fast read decides
+    // visibility); the bell's own cadence runs them.
+    const visible = (await this.listNotifications({ sweep: false })).filter((row) => ids.includes(row.id) && !row.read_at);
     const direct = visible.filter((row) => row.user_id === session.userId);
     const broadcasts = visible.filter((row) => !row.user_id);
     const now = new Date().toISOString();
@@ -2683,7 +2798,7 @@ export class HostedApi implements ComplyraApi {
           type: "message.received",
           title: input.title,
           body: input.body,
-          deep_link: "/messages",
+          deep_link: messageThreadDeepLink(input.threadId),
           entity_type: "message_thread",
           entity_id: input.threadId,
           dedupe_key: input.dedupeKey,
@@ -3098,6 +3213,18 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async renameMessageThread(threadId: string, name: string) {
+    const session = await this.requireSession();
+    this.assertMessaging(session);
+    // T783: threads have no UPDATE policy; the RPC checks membership and the
+    // kind of group, and writes the note and the Activity entry with it.
+    const { error } = await this.client.rpc("rename_message_thread", {
+      p_thread_id: threadId,
+      p_name: validateGroupName(name),
+    });
+    throwMessagingIf(error, "Couldn't rename that group. Please try again.");
+  }
+
   async hideMessageThread(threadId: string) {
     const session = await this.requireSession();
     this.assertMessaging(session);
@@ -3153,8 +3280,33 @@ export class HostedApi implements ComplyraApi {
   }
 
   async getMessageUnreadTotal() {
+    return unreadTotal(await this.listMessageThreads());
+  }
+
+  /**
+   * T594: message search. Scoped to the viewer's visible conversations
+   * (the same list the inbox shows) AND to rows RLS lets a participant
+   * read; the match runs in the database (ILIKE, wildcards escaped).
+   */
+  async searchMessages(query: string) {
+    const text = normalizeSearchQuery(query);
+    if (text.length < MESSAGE_SEARCH_MIN) return [];
+    const session = await this.requireSession();
+    if (!canUseMessaging(session)) return [];
     const threads = await this.listMessageThreads();
-    return threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+    if (!threads.length) return [];
+    const { data, error } = await this.client
+      .from("messages")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("kind", "user")
+      .in("thread_id", threads.map((thread) => thread.id))
+      .ilike("body", `%${escapeLikePattern(text)}%`)
+      .order("created_at", { ascending: false })
+      .limit(MESSAGE_SEARCH_LIMIT);
+    throwMessagingIf(error, "Could not search messages.");
+    const rows = (data ?? []).map((row) => this.messageFromRow(row as Record<string, unknown>));
+    return messageSearchHits(threads, rows, text);
   }
 
   watchSessionLoss(onLoss: () => void) {
@@ -3269,13 +3421,16 @@ export class HostedApi implements ComplyraApi {
     await this.logSignatureAudit({ action: "logout" });
     // T525: end THIS device's session only. supabase-js defaults to the
     // global scope, which revokes every session the account holds, so a
-    // sign-out (or the 15-minute inactivity logoff) on one device ended the
+    // sign-out (or the idle sign-out) on one device ended the
     // person's session on every other device mid-task: watchSessionLoss
     // there found its session revoked and dropped to the sign-in screen
     // right after a save. "local" still revokes this session on the server.
     // Other flows that must end every session keep their own server calls.
-    await this.client.auth.signOut({ scope: "local" });
+    const { error } = await this.client.auth.signOut({ scope: "local" });
     this.forgetSession();
+    // Offline with an expired token, the library leaves the saved sign-in on
+    // the device. On a shared device the person has to be told.
+    throwIf(error, "Could not complete sign-out.");
   }
 
   // ── PHASE 8 FAMILY ACCESS ───────────────────────────────────────────────
@@ -3433,7 +3588,9 @@ export class HostedApi implements ComplyraApi {
         .from("memberships")
         .select("id", { count: "exact", head: true })
         .eq("agency_id", session.agencyId)
-        .eq("role_key", "administrator");
+        .eq("role_key", "administrator")
+        // T664: an administrator whose access ended cannot run the agency.
+        .or(`expires_on.is.null,expires_on.gte.${centralTodayIso()}`);
       if ((count ?? 0) < 2) {
         throw new Error("Keep at least one agency administrator.");
       }
@@ -3561,6 +3718,34 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not unlock this person’s sign-in.");
   }
 
+  // T664: every rule (permission, self, last administrator, live session) is
+  // in the database functions; their messages are written for the screen.
+  async getStaffAccountStatus(userId: string): Promise<StaffAccountView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("staff_account_status", { p_target: userId });
+    throwIf(error, "Could not check this person’s account.");
+    return data as StaffAccountView;
+  }
+
+  async deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("deactivate_staff", {
+      p_target: userId, p_reason: reason, p_confirmed: confirmed,
+    });
+    throwIf(error, "Could not deactivate this account.");
+    return { releasedShifts: Number((data as { releasedShifts?: number } | null)?.releasedShifts ?? 0) };
+  }
+
+  async reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<StaffReactivation> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("reactivate_staff", {
+      p_target: userId, p_reason: reason, p_confirmed: confirmed,
+    });
+    throwIf(error, "Could not reactivate this account.");
+    const result = data as Partial<StaffReactivation> | null;
+    return { accessEnded: result?.accessEnded === true, signInHeld: result?.signInHeld === true };
+  }
+
   async listAgencies(): Promise<PendingAgency[]> {
     const session = await this.requireSession();
     if (!session.platformAdmin) {
@@ -3568,7 +3753,7 @@ export class HostedApi implements ComplyraApi {
     }
     const { data, error } = await this.client
       .from("agencies")
-      .select("id, name, agency_code, state_code, provisioned_by, status")
+      .select("id, name, agency_code, state_code, provisioned_by, status, email, phone")
       .order("name");
     throwIf(error, "Could not load agencies.");
     return (data ?? []).map((row) => ({
@@ -3578,6 +3763,8 @@ export class HostedApi implements ComplyraApi {
       stateCode: String(row.state_code),
       provisionedBy: row.provisioned_by === "platform" ? "platform" : "self",
       status: row.status as AgencyStatus,
+      email: String(row.email ?? ""),
+      phone: String(row.phone ?? ""),
     }));
   }
 
@@ -3588,7 +3775,7 @@ export class HostedApi implements ComplyraApi {
     }
     const { data, error } = await this.client
       .from("agencies")
-      .select("id, name, agency_code, state_code, provisioned_by, status")
+      .select("id, name, agency_code, state_code, provisioned_by, status, email, phone")
       .eq("status", "pending")
       .order("name");
     throwIf(error, "Could not load pending agencies.");
@@ -3599,7 +3786,23 @@ export class HostedApi implements ComplyraApi {
       stateCode: String(row.state_code),
       provisionedBy: row.provisioned_by === "platform" ? "platform" : "self",
       status: "pending",
+      email: String(row.email ?? ""),
+      phone: String(row.phone ?? ""),
     }));
+  }
+
+  async getIdleTimeout(agencyId: string) {
+    const { data, error } = await this.client.from("agency_idle_timeout")
+      .select("timeout_minutes").eq("agency_id", agencyId).maybeSingle();
+    throwIf(error, "Could not load the idle timeout.");
+    return data ? data.timeout_minutes as number | null : DEFAULT_IDLE_TIMEOUT_MINUTES;
+  }
+
+  async setIdleTimeout(agencyId: string, minutes: number | null) {
+    if (!validIdleTimeout(minutes)) throw new Error("Enter a valid idle timeout.");
+    const { error } = await this.client.from("agency_idle_timeout")
+      .upsert({ agency_id: agencyId, timeout_minutes: minutes });
+    throwIf(error, "Could not save the idle timeout.");
   }
 
   async updateAgencyIdentity(identity: AgencyIdentity) {
@@ -3651,9 +3854,36 @@ export class HostedApi implements ComplyraApi {
     if (scope === "own") return [];
     const terms = activitySearchTerms(query.text ?? "");
     if (query.text !== undefined && terms.length === 0) return [];
-    const { data, error } = await this.activityRows(session.agencyId, query, terms);
+    const withholdPeople = terms.length > 0 && (await this.activitySearchNamesPerson(session.agencyId, terms));
+    const { data, error } = await this.activityRows(session.agencyId, query, terms, withholdPeople);
     throwIf(error, query.text ? "Could not search the Activity log." : "Could not load the Activity log.");
     return this.readableActivity(data ?? [], scope, session, await this.activityIndividualNames(data ?? []));
+  }
+
+  /** The database sets the viewer, agency and time, and skips repeats within 15 minutes. */
+  async recordChartView(individualId: string): Promise<void> {
+    const { error } = await this.client.rpc("record_chart_view", {
+      p_individual_id: individualId,
+      p_surface: nativePlatform(),
+    });
+    throwIf(error, "Could not record this chart view.");
+  }
+
+  /** Refused by the database for anyone but an administrator or auditor. */
+  async listChartViews(session: SessionUser, text = ""): Promise<ChartView[]> {
+    const { data, error } = await this.client.rpc("list_chart_views", {
+      p_agency_id: session.agencyId,
+      p_terms: activitySearchTerms(text),
+      p_limit: text ? ACTIVITY_SEARCH_LIMIT : ACTIVITY_LATEST_LIMIT,
+    });
+    throwIf(error, "Could not load chart views.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      id: String(row.id),
+      viewedAt: String(row.viewed_at),
+      viewerName: String(row.viewer_name),
+      individualName: String(row.individual_name),
+      surface: String(row.surface),
+    }));
   }
 
   /**
@@ -3678,7 +3908,12 @@ export class HostedApi implements ComplyraApi {
    * appear in the action or the detail; one AND-ed or() filter per word) and a
    * target's entries (T149: a person's permission changes).
    */
-  private activityRows(agencyId: string, query: ActivityQuery, terms: readonly string[]) {
+  private activityRows(
+    agencyId: string,
+    query: ActivityQuery,
+    terms: readonly string[],
+    withholdPeople = false,
+  ) {
     let rows = this.client.from("audit_events").select("*").eq("agency_id", agencyId);
     if (query.actions) rows = rows.in("action", [...query.actions]);
     if (query.targetType !== undefined) rows = rows.eq("target_type", query.targetType);
@@ -3686,7 +3921,34 @@ export class HostedApi implements ComplyraApi {
     // Terms are letter/digit runs only (activitySearchTerms), so they can
     // carry neither filter syntax nor LIKE wildcards.
     for (const term of terms) rows = rows.or(`action.ilike.%${term}%,detail.ilike.%${term}%`);
+    // T535: a search that names a person leaves out the entries that
+    // withhold a person (private.activity_entry_withholds_person).
+    if (withholdPeople) {
+      rows = rows
+        .not("action", "in", `(${PERSON_WITHHELD_ACTIONS.map((action) => `"${action}"`).join(",")})`)
+        .or("action.not.like.staff_assignment.*,metadata->>individual_id.is.null");
+    }
     return rows.order("created_at", { ascending: false }).limit(query.limit ?? ACTIVITY_LATEST_LIMIT);
+  }
+
+  /**
+   * T535: do these search words name a person of the agency? Answered by the
+   * database (public.activity_search_names_person), which reads every person
+   * — including ones this caller may not open — and returns one boolean. If
+   * the check fails, the search fails closed: it leaves the entries that
+   * withhold a person out.
+   */
+  private async activitySearchNamesPerson(agencyId: string, terms: readonly string[]): Promise<boolean> {
+    try {
+      const { data, error } = await this.client.rpc("activity_search_names_person", {
+        p_agency_id: agencyId,
+        p_terms: [...terms],
+      });
+      if (error) return true;
+      return data !== false;
+    } catch {
+      return true;
+    }
   }
 
   private activityScope(session: SessionUser) {
@@ -3880,16 +4142,19 @@ export class HostedApi implements ComplyraApi {
     const documentById = Object.fromEntries(documents.map((d) => [d.id, d]));
     const versionById = Object.fromEntries(versions.map((v) => [v.id, v]));
     const individualById = Object.fromEntries(individuals.map((p) => [p.id, p]));
+    // T664: people whose account is deactivated leave the roster (deactivatedStaff).
+    const isDeactivated = (userId: unknown) =>
+      profileById[userId as string]?.accountStatus === "deactivated";
     const managerBySite = Object.fromEntries(
       memberships
-        .filter((m) => m.role === "manager" && m.site_id)
+        .filter((m) => m.role === "manager" && m.site_id && !isDeactivated(m.user_id))
         .map((m) => {
           const profile = profileById[m.user_id as string];
           return [m.site_id as string, profile?.fullName ?? "Unassigned"];
         }),
     );
     const fallbackManager =
-      profiles.find((p) => membershipByUser[p.id]?.role === "administrator")?.fullName ??
+      profiles.find((p) => !isDeactivated(p.id) && membershipByUser[p.id]?.role === "administrator")?.fullName ??
       session.fullName;
     const colors = ["purple", "green", "peach", "blue"];
 
@@ -3940,9 +4205,6 @@ export class HostedApi implements ComplyraApi {
       reviewsRes.data = reviewsFresh.data;
     }
 
-    const versionLabelById = new Map<string, string | null>(
-      versions.map((version) => [version.id, version.versionLabel]),
-    );
     const orderReminderDays = canViewPeople
       ? (await this.loadOperatingRules(session)).orderReminderDays
       : undefined;
@@ -3979,6 +4241,8 @@ export class HostedApi implements ComplyraApi {
         userId: String(row.user_id),
         siteId: (row.site_id as string | null) ?? null,
         individualId: (row.individual_id as string | null) ?? null,
+        startsOn: String(row.starts_on),
+        endsOn: (row.ends_on as string | null) ?? null,
       })),
     };
     const stackFor = (person: IndividualRecord) =>
@@ -4002,7 +4266,10 @@ export class HostedApi implements ComplyraApi {
               .filter((med) => medicationStaysOnMar(med, medOrderStatuses)),
             appointments: appointmentRows.map(mapAppointment),
             checklists: (checklistsRes.data ?? []).map(mapTrainingChecklist),
-            versionLabelById,
+            documents,
+            versions,
+            packets,
+            rows,
             houseStaff,
           });
     const planStacks = canViewPeople ? individuals.map(stackFor) : [];
@@ -4108,10 +4375,41 @@ export class HostedApi implements ComplyraApi {
       dischargeRows = (historyRows ?? []) as Record<string, unknown>[];
     }
 
+    const staffRow = (membership: (typeof memberships)[number]) => {
+      const profile = profileById[membership.user_id as string];
+      const site = membership.site_id
+        ? siteById[membership.site_id as string]
+        : undefined;
+      return {
+        id: membership.user_id as string,
+        name: profile?.fullName ?? "Unknown",
+        role: roleLabel(
+          String(membership.role_key ?? membership.role),
+          profile?.jobTitle,
+        ),
+        site: site?.name ?? "Agency-wide",
+        email: profile?.email ?? "",
+        username: profile?.username ?? "",
+        appRole: asRole(membership.role as string),
+        roleKey: String(membership.role_key ?? membership.role),
+        siteId: (membership.site_id as string | null) ?? null,
+        siteName: membership.site_id
+          ? (siteById[membership.site_id as string]?.name ?? null)
+          : null,
+        assignedSiteIds: assignedHouseIds(houseStaff.assignments, membership.user_id as string, assignmentToday),
+        expiresOn: membership.expires_on
+          ? String(membership.expires_on).slice(0, 10)
+          : null,
+        hiredOn: profile?.hiredOn ?? null,
+        supervisorId: profile?.supervisorId ?? null,
+        accountStatus: profile?.accountStatus ?? ("active" as const),
+      };
+    };
     return {
       session,
       assignmentSiteIds,
       assignedIndividualIds,
+      houseStaffIds: houseStaffIdsBySite(sites.map((site) => site.id), houseStaff.memberships, houseStaff.assignments, todayIso()),
       sites: sites.map((site, i) => ({
         id: site.id,
         name: site.name,
@@ -4137,34 +4435,8 @@ export class HostedApi implements ComplyraApi {
         };
       }),
       dischargedPlanStacks,
-      staff: memberships.map((membership) => {
-        const profile = profileById[membership.user_id as string];
-        const site = membership.site_id
-          ? siteById[membership.site_id as string]
-          : undefined;
-        return {
-          id: membership.user_id as string,
-          name: profile?.fullName ?? "Unknown",
-          role: roleLabel(
-            String(membership.role_key ?? membership.role),
-            profile?.jobTitle,
-          ),
-          site: site?.name ?? "Agency-wide",
-          email: profile?.email ?? "",
-          username: profile?.username ?? "",
-          appRole: asRole(membership.role as string),
-          roleKey: String(membership.role_key ?? membership.role),
-          siteId: (membership.site_id as string | null) ?? null,
-          siteName: membership.site_id
-            ? (siteById[membership.site_id as string]?.name ?? null)
-            : null,
-          expiresOn: membership.expires_on
-            ? String(membership.expires_on).slice(0, 10)
-            : null,
-          hiredOn: profile?.hiredOn ?? null,
-          supervisorId: profile?.supervisorId ?? null,
-        };
-      }),
+      staff: memberships.filter((m) => !isDeactivated(m.user_id)).map(staffRow),
+      deactivatedStaff: memberships.filter((m) => isDeactivated(m.user_id)).map(staffRow),
       requirements: requirements.map((row) => {
         const owner = row.ownerUserId ? profileById[row.ownerUserId] : undefined;
         const ownerMembership = row.ownerUserId
@@ -4211,6 +4483,11 @@ export class HostedApi implements ComplyraApi {
             effective: version.effectiveOn,
             status: reviewStatusLabel(version.status),
             pages: version.pageCount,
+            individualId: individual.id,
+            uploadedAt: version.createdAt ?? null,
+            hasFile: Boolean(version.storagePath),
+            kind: document.kind,
+            ...planExpiry(version, document.kind, individualProfiles.get(individual.id)),
           } satisfies Plan,
         ];
       }),
@@ -4355,6 +4632,14 @@ export class HostedApi implements ComplyraApi {
     );
   }
 
+  async getPcspAcknowledgmentApproval(individualId: string): Promise<PcspAcknowledgmentApproval | null> {
+    const { data, error } = await this.client
+      .rpc("get_pcsp_acknowledgment_approval", { p_individual_id: individualId })
+      .maybeSingle<{ approved_by: string | null; approved_at: string }>();
+    throwIf(error, "Could not load PCSP acknowledgment approval.");
+    return data ? { approvedBy: data.approved_by, approvedAt: data.approved_at } : null;
+  }
+
   async completeRequirement(id: string, evidence: string) {
     const session = await this.requireSession();
     this.requirePermission(session, "requirements.complete");
@@ -4475,15 +4760,19 @@ export class HostedApi implements ComplyraApi {
       .eq("id", input.individualId)
       .single();
     throwIf(personError, "Individual not found.");
-    const title = input.title || `${individual!.full_name} · PCSP 2026`;
+    const filed = filedDocumentAs(input, individual!.full_name);
+    const title = filed.title;
+    const kind = hostedDocumentKind(filed.kind);
+    assertExpiryAfterStart(input.effectiveOn, input.expiresOn);
     let documentId: string;
     const { data: existing } = await this.client
       .from("documents")
-      .select("id")
+      .select("id, title, kind")
       .eq("individual_id", individual!.id)
       .eq("title", title)
       .maybeSingle();
     if (existing?.id) {
+      assertSameKind(existing as Pick<DocumentRecord, "title" | "kind">, kind);
       documentId = existing.id;
     } else {
       const { data: created, error: createError } = await this.client
@@ -4492,7 +4781,7 @@ export class HostedApi implements ComplyraApi {
           agency_id: session.agencyId,
           individual_id: individual!.id,
           title,
-          kind: input.kind ?? "pcsp",
+          kind,
         })
         .select("id")
         .single();
@@ -5029,7 +5318,7 @@ export class HostedApi implements ComplyraApi {
     };
   }
 
-  async getIspData(individualId: string): Promise<{
+  async getIspData(individualId: string, range?: { from: string; to: string }): Promise<{
     programs: IspProgramView[];
     scoringMethods: IspScoringMethod[];
     notes: ShiftNoteView[];
@@ -5076,21 +5365,35 @@ export class HostedApi implements ComplyraApi {
       .order("name", { ascending: true });
     throwIf(methodError, "Could not load scoring methods.");
     const scoringMethods = (methodRows ?? []).map((row) => this.mapIspScoringMethod(row));
-    const { data: noteRows, error: noteError } = await this.client
+    const noteQuery = () => this.client
       .from("shift_notes")
-      .select("*")
+      .select("*", range ? { count: "exact" } : undefined)
       .eq("agency_id", session.agencyId)
       .eq("individual_id", individualId)
       .is("deleted_at", null)
       .order("note_date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(30);
-    throwIf(noteError, "Could not load shift notes.");
-    const noteIds = (noteRows ?? []).map((row) => String(row.id));
-    const { data: scoreRows, error: scoreError } = noteIds.length
-      ? await this.client.from("shift_note_task_scores").select("*").in("note_id", noteIds)
-      : { data: [], error: null };
-    throwIf(scoreError, "Could not load note scores.");
+      .order("id", { ascending: true });
+    let noteRows: Record<string, unknown>[];
+    if (range) {
+      // T690: a printed month holds every note in it, not the newest 30.
+      noteRows = await readAllRows(
+        (first, last) => noteQuery().gte("note_date", range.from).lte("note_date", range.to).range(first, last),
+        "Could not load every shift note in those dates. Try again.",
+      );
+    } else {
+      const { data, error } = await noteQuery().limit(30);
+      throwIf(error, "Could not load shift notes.");
+      noteRows = data ?? [];
+    }
+    const noteIds = noteRows.map((row) => String(row.id));
+    // A few notes at a time: up to 60 scored tasks each, and one read returns 1,000 rows at most.
+    const scorePages = await Promise.all(
+      Array.from({ length: Math.ceil(noteIds.length / 15) }, (_, page) =>
+        this.client.from("shift_note_task_scores").select("*").in("note_id", noteIds.slice(page * 15, page * 15 + 15))),
+    );
+    for (const page of scorePages) throwIf(page.error, "Could not load note scores.");
+    const scoreRows = scorePages.flatMap((page) => page.data ?? []);
     const tasksByProgram = new Map<string, IspProgramTask[]>();
     for (const row of taskRows ?? []) {
       const list = tasksByProgram.get(String(row.program_id)) ?? [];
@@ -5109,7 +5412,7 @@ export class HostedApi implements ComplyraApi {
       for (const task of tasks) taskTitleById.set(task.id, task.title);
     }
     const scoresByNote = new Map<string, ShiftNoteView["scores"]>();
-    for (const row of scoreRows ?? []) {
+    for (const row of scoreRows) {
       const list = scoresByNote.get(String(row.note_id)) ?? [];
       list.push({
         id: String(row.id),
@@ -5130,7 +5433,7 @@ export class HostedApi implements ComplyraApi {
         acknowledgements: acknowledgements.filter((ack) => ack.programId === program.id),
       })),
       scoringMethods,
-      notes: (noteRows ?? []).map((row) => {
+      notes: noteRows.map((row) => {
         const program = programs.find((item) => item.id === String(row.program_id));
         return {
           id: String(row.id),
@@ -5150,6 +5453,7 @@ export class HostedApi implements ComplyraApi {
           staffUserId: String(row.staff_user_id ?? ""),
           staffName: String(row.staff_name ?? ""),
           hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+          aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
           createdAt: String(row.created_at ?? ""),
           updatedAt: String(row.updated_at ?? ""),
           deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -5643,28 +5947,34 @@ export class HostedApi implements ComplyraApi {
         endTime,
         shift,
       });
-      const { data, error } = await this.client
-        .from("shift_notes")
-        .insert({
-          agency_id: session.agencyId,
-          individual_id: input.individualId,
-          program_id: program.id,
-          note_date: input.noteDate,
-          shift,
-          hr_shift_id: hrShiftId,
-          begin_time: beginTime,
-          end_time: endTime,
-          location,
-          staff_title: staffTitle,
-          waiver_service: waiverService,
-          signature_data_url: signatureDataUrl,
-          summary,
-          time_spent_minutes: timeSpent,
-          staff_user_id: session.userId,
-          staff_name: session.fullName,
-        })
-        .select("id")
-        .single();
+      const noteRow = {
+        agency_id: session.agencyId,
+        individual_id: input.individualId,
+        program_id: program.id,
+        note_date: input.noteDate,
+        shift,
+        hr_shift_id: hrShiftId,
+        begin_time: beginTime,
+        end_time: endTime,
+        location,
+        staff_title: staffTitle,
+        waiver_service: waiverService,
+        signature_data_url: signatureDataUrl,
+        summary,
+        time_spent_minutes: timeSpent,
+        staff_user_id: session.userId,
+        staff_name: session.fullName,
+      };
+      const insertNote = (row: Record<string, unknown>) =>
+        this.client.from("shift_notes").insert(row).select("id").single();
+      let { data, error } = await insertNote(
+        input.aiDraftId ? { ...noteRow, ai_draft_id: input.aiDraftId } : noteRow,
+      );
+      // AI Phase 2 deploy order: an app ahead of its migration has no
+      // ai_draft_id column yet. The note itself must still save.
+      if (error && input.aiDraftId && aiDraftColumnMissing(error)) {
+        ({ data, error } = await insertNote(noteRow));
+      }
       throwIf(error, "Could not save the shift note.");
       noteId = String((data as { id: string }).id);
     }
@@ -6017,6 +6327,7 @@ export class HostedApi implements ComplyraApi {
       staffUserId: String(row.staff_user_id ?? ""),
       staffName: String(row.staff_name ?? ""),
       hrShiftId: row.hr_shift_id ? String(row.hr_shift_id) : null,
+      aiDraftId: row.ai_draft_id ? String(row.ai_draft_id) : null,
       createdAt: String(row.created_at ?? ""),
       updatedAt: String(row.updated_at ?? ""),
       deletedAt: row.deleted_at ? String(row.deleted_at) : null,
@@ -6210,13 +6521,14 @@ export class HostedApi implements ComplyraApi {
     if (!signatureName.trim() || !signatureMark) {
       throw new Error("Type your legal name and add a signature mark.");
     }
+    const signature = {
+      signature_name: signatureName.trim(),
+      signature_mark: signatureMark,
+      signed_at: new Date().toISOString(),
+    };
     const { error: updateError } = await this.client
       .from("obligation_signatures")
-      .update({
-        signature_name: signatureName.trim(),
-        signature_mark: signatureMark,
-        signed_at: new Date().toISOString(),
-      })
+      .update(signature)
       .eq("id", signatureId);
     throwIf(updateError, "Could not save the signature.");
     await this.audit(
@@ -6226,6 +6538,43 @@ export class HostedApi implements ComplyraApi {
       "obligation_signature",
       row!.id as string,
     );
+    if (item.kind === "pcsp" && item.documentVersionId) {
+      await this.signOwnSheetRow(session, item.documentVersionId, { ...signature, opened_at: String(row!.opened_at) });
+    }
+  }
+
+  /** T742: the plan signed on the chart has a signature sheet too; one signature files on both. */
+  private async signOwnSheetRow(
+    session: SessionUser,
+    documentVersionId: string,
+    signature: { signature_name: string; signature_mark: string; signed_at: string; opened_at: string },
+  ) {
+    const failed = "Your signature is saved on the chart, but not on the PCSP signature sheet. Open the sheet in Acknowledgments and sign it there.";
+    const { data: sheets, error: sheetError } = await this.client
+      .from("acknowledgment_packets")
+      .select("id, what_acknowledging")
+      .eq("document_version_id", documentVersionId)
+      .eq("status", "open");
+    if (sheetError) throw new Error(failed);
+    for (const sheet of sheets ?? []) {
+      const { data: filed, error } = await this.client
+        .from("acknowledgment_rows")
+        .update(signature)
+        .eq("packet_id", sheet.id)
+        .eq("user_id", session.userId)
+        .is("signed_at", null)
+        .select("id");
+      if (error) throw new Error(failed);
+      for (const row of filed ?? []) {
+        await this.audit(
+          session,
+          "acknowledgment.signed",
+          `${session.fullName} signed ${sheet.what_acknowledging} from the chart`,
+          "acknowledgment_row",
+          row.id as string,
+        );
+      }
+    }
   }
 
   async submitPlanPacket(individualId: string) {
@@ -6726,6 +7075,21 @@ export class HostedApi implements ComplyraApi {
       p_variance_reason: input.varianceReason?.trim() ? input.varianceReason.trim() : null,
     });
     throwIf(saveError, "Could not record the medication count.");
+  }
+
+  async markMedCountUnknown(input: { medicationId: string; reason: string }) {
+    const { session, med } = await this.p6medicationOrThrow(input.medicationId);
+    if (!canRecordDelivery(session.roleKey)) {
+      throw new Error("House manager, RN, or PM marks a medication count unknown.");
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new Error("Say why the count is unknown.");
+    // The database checks the role and reason again, and writes the audit row.
+    const { error } = await this.client.rpc("mark_medication_count_unknown", {
+      p_medication_id: med.id,
+      p_reason: reason,
+    });
+    throwIf(error, "Could not mark the count unknown.");
   }
 
   async logPrnDose(
@@ -7651,6 +8015,57 @@ export class HostedApi implements ComplyraApi {
     throwIf(error, "Could not change phone clock-in.");
   }
 
+  async clockLocationRequirement(): Promise<ClockLocationRequirement> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client.rpc("clock_location_required", {
+      p_agency_id: session.agencyId,
+    });
+    // Until the migration is applied there is no lock, so nobody is asked.
+    if (error && isMissingRpc(error)) return { required: false, houses: [] };
+    throwIf(error, "Could not check GPS clock-in.");
+    // The database decides the punch itself (hr_punches_b_geofence), so the
+    // house list stays on the server.
+    return { required: data === true, houses: [] };
+  }
+
+  async listHouseGpsPins(): Promise<HouseGpsPin[]> {
+    const session = await this.requireSession();
+    if (!seesHousePhoneClock(session)) return [];
+    const { data, error } = await this.client.rpc("list_site_gps_pins", {
+      p_agency_id: session.agencyId,
+    });
+    throwIf(error, "Could not load the house pins.");
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => mapHouseGpsPin(row, session));
+  }
+
+  async setHouseGpsPin(siteId: string, input: HouseGpsPinInput) {
+    const session = await this.requireSession();
+    if (!canChangeHousePhoneClock(session, siteId)) throw new Error(GEOFENCE_PIN_REFUSED_MESSAGE);
+    validateHousePin(input);
+    // The database checks timeclock.manage_remote_punch again and writes the
+    // audit row (site.gps_pin_changed).
+    const { error } = await this.client.rpc("set_site_gps_pin", {
+      p_site_id: siteId,
+      p_latitude: input.latitude,
+      p_longitude: input.longitude,
+      p_radius_m: input.radiusM,
+      p_gps_required: input.gpsRequired,
+      p_source: input.source,
+    });
+    if (error && (error as { code?: string }).code === "P0001") throw new Error(error.message);
+    throwIf(error, "Could not save the house pin.");
+  }
+
+  async geocodeHouseAddress(addressLine: string): Promise<GeocodeMatch | null> {
+    await this.requireSession();
+    const address = addressLine.trim();
+    if (!address) return null;
+    const result = await invokeEdgeFunction<{ match?: GeocodeMatch | null }>(this.client, "geocode-address", {
+      address,
+    });
+    return result?.match ?? null;
+  }
+
   async saveSiteFacts(siteId: string, facts: Partial<SiteFacts>) {
     const session = await this.requireSession();
     if (!canEditSiteReview(session.roleKey)) {
@@ -8084,6 +8499,7 @@ export class HostedApi implements ComplyraApi {
         fullName,
         dateOfBirth: input.dateOfBirth,
         dmhId: input.dmhId,
+        excludeDraftId: input.intakeDraftId ?? null,
       });
       if (matches.length > 0) throw new PossibleDuplicateError(matches);
     } else if (duplicateReason.length < DUPLICATE_REASON_MIN) {
@@ -8129,7 +8545,12 @@ export class HostedApi implements ComplyraApi {
     }
     if (personError && isPossibleDuplicateMessage(personError.message ?? "")) {
       throw new PossibleDuplicateError(
-        await this.checkIndividualDuplicates({ fullName, dateOfBirth: input.dateOfBirth, dmhId: input.dmhId }).catch(() => []),
+        await this.checkIndividualDuplicates({
+          fullName,
+          dateOfBirth: input.dateOfBirth,
+          dmhId: input.dmhId,
+          excludeDraftId: input.intakeDraftId ?? null,
+        }).catch(() => []),
       );
     }
     throwIf(personError, "Could not add that individual.");
@@ -8183,14 +8604,29 @@ export class HostedApi implements ComplyraApi {
   }
 
   // ===== Admission upgrade (20261219120000).
-  async checkIndividualDuplicates(input: { fullName: string; dateOfBirth: string; dmhId?: string }): Promise<DuplicateMatch[]> {
+  async checkIndividualDuplicates(input: {
+    fullName: string;
+    dateOfBirth: string;
+    dmhId?: string;
+    excludeDraftId?: string | null;
+  }): Promise<DuplicateMatch[]> {
     await this.requireSession();
     if (!input.fullName.trim() && !input.dmhId?.trim()) return [];
-    const { data, error } = await this.client.rpc("check_individual_duplicates", {
+    const identity = {
       p_full_name: input.fullName.trim(),
       p_date_of_birth: input.dateOfBirth || null,
       p_dmh_id: input.dmhId?.trim() || null,
+    };
+    // T565: live Individuals AND other open intake drafts
+    // (check_intake_duplicates, 20261221120000). Before that migration is
+    // applied, fall back to the live-Individual check.
+    let { data, error } = await this.client.rpc("check_intake_duplicates", {
+      ...identity,
+      p_exclude_draft_id: input.excludeDraftId ?? null,
     });
+    if (error && isMissingRpc(error)) {
+      ({ data, error } = await this.client.rpc("check_individual_duplicates", identity));
+    }
     // Before the migration is applied the RPC does not exist; the insert
     // trigger (once applied) is the enforcement either way.
     if (error && isMissingRpc(error)) return [];
@@ -8262,6 +8698,7 @@ export class HostedApi implements ComplyraApi {
               fullName: fields.fullName,
               dateOfBirth: fields.dateOfBirth,
               dmhId: fields.dmhId,
+              excludeDraftId: input.id ?? null,
             }).catch(() => [])
           : [],
       );
@@ -8407,6 +8844,22 @@ export class HostedApi implements ComplyraApi {
     }));
   }
 
+  async listAppointments(individualId: string): Promise<Appointment[]> {
+    const session = await this.requireSession();
+    const rows = await readAllRows(
+      (first, last) => this.client
+        .from("appointments")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("individual_id", individualId)
+        .order("starts_on", { ascending: true })
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load every appointment. Try again.",
+    );
+    return visibleAppointments(rows.map(mapAppointment), canManageAppointments(session.roleKey));
+  }
+
   async createAppointment(input: AppointmentDraft & { individualId: string }) {
     const session = await this.requireSession();
     if (!canManageAppointments(session.roleKey)) {
@@ -8419,9 +8872,13 @@ export class HostedApi implements ComplyraApi {
     const draft = validateAppointmentDraft(input);
     const { data, error } = await this.client
       .from("appointments")
-      .insert(this.appointmentRow(session.agencyId, person.id, session, draft))
+      .insert({
+        ...this.appointmentRow(session.agencyId, person.id, session, draft),
+        ...overlapConfirmation(input),
+      })
       .select("id")
       .single();
+    throwIfAppointmentOverlap(error);
     throwIf(error, "Could not save that appointment.");
     await this.audit(
       session,
@@ -8456,11 +8913,16 @@ export class HostedApi implements ComplyraApi {
         specialty: draft.specialty ?? "",
         reason: draft.reason ?? "",
         visit_address: draft.visitAddress ?? "",
+        reminders: draft.reminders ?? [],
+        // X6: only when the edit set or cleared the follow-up link.
+        ...followUpLinkColumn(draft, existing.followUpForFormId ?? null),
         updated_by: session.userId,
         updated_by_name: session.fullName,
+        ...overlapConfirmation(patch),
       })
       .eq("id", appointmentId)
       .eq("agency_id", session.agencyId);
+    throwIfAppointmentOverlap(error);
     throwIf(error, "Could not update that appointment.");
     await this.audit(
       session,
@@ -8654,6 +9116,44 @@ export class HostedApi implements ComplyraApi {
     return mapConsultationForm(data!);
   }
 
+  async listAppointmentFollowUps(
+    individualId?: string,
+    options: { includeBooked?: boolean } = {},
+  ): Promise<AppointmentFollowUp[]> {
+    const session = await this.requireSession();
+    if (!canSeeAppointments(session.roleKey)) return [];
+    // RLS: appointment_consultations_select / appointments follow chart
+    // read access, so only Individuals the user can read come back.
+    const formRows = await readAllRows((first, last) => {
+      let query = this.client
+        .from("appointment_consultations")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("follow_up_required", true)
+        .not("follow_up_date", "is", null);
+      if (individualId) query = query.eq("individual_id", individualId);
+      return query.order("id", { ascending: true }).range(first, last);
+    }, "Could not load follow-ups.");
+    const forms = formRows.map(mapConsultationForm);
+    if (forms.length === 0) return [];
+    // The Individuals' appointments: the visit each follow-up was recorded
+    // on, and the visit linked to it (follow_up_for_form_id) that books it.
+    // Every row is read: a list cut at 1,000 could miss the booking and show
+    // it as still open.
+    const individualIds = [...new Set(forms.map((form) => form.individualId))];
+    const appointmentRows = await readAllRows(
+      (first, last) => this.client
+        .from("appointments")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .in("individual_id", individualIds)
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load follow-ups.",
+    );
+    return appointmentFollowUps(forms, appointmentRows.map(mapAppointment), options);
+  }
+
   async recordConsultationPacketGenerated(appointmentId: string) {
     const session = await this.requireSession();
     if (!canSeeAppointments(session.roleKey)) {
@@ -8690,6 +9190,8 @@ export class HostedApi implements ComplyraApi {
       specialty: draft.specialty ?? "",
       reason: draft.reason ?? "",
       visit_address: draft.visitAddress ?? "",
+      reminders: draft.reminders ?? [],
+      ...followUpLinkColumn(draft),
       created_by: actor.userId,
       created_by_name: actor.fullName,
     };
@@ -9046,7 +9548,10 @@ export class HostedApi implements ComplyraApi {
       medications: Medication[];
       appointments: Appointment[];
       checklists: TrainingChecklist[];
-      versionLabelById: Map<string, string | null>;
+      documents: DocumentRecord[];
+      versions: DocumentVersion[];
+      packets: AcknowledgmentPacket[];
+      rows: AcknowledgmentRow[];
       orderReminderDays?: number[];
       /** T455: memberships + assignments for the current-house staff list. */
       houseStaff?: { memberships: HouseStaffMembership[]; assignments: HouseStaffAssignment[] };
@@ -9055,12 +9560,10 @@ export class HostedApi implements ComplyraApi {
     const items = input.obligations.filter((item) => item.individualId === person.id);
     const views = sortObligations(items).map((item) => {
       const itemSigs = input.signatures.filter((row) => row.obligationId === item.id);
-      return {
-        item,
-        mySignature: itemSigs.find((row) => row.userId === session.userId) ?? null,
-        signedCount: itemSigs.filter((row) => row.signedAt).length,
-        assignedCount: itemSigs.length,
-      };
+      return withSheetCounts(
+        { item, mySignature: itemSigs.find((row) => row.userId === session.userId) ?? null, ...countSignatures(itemSigs) },
+        input,
+      );
     });
     const required = views.filter((view) => view.item.mode === "required");
     const checked = views.filter((view) => view.item.mode === "checked");
@@ -9077,7 +9580,6 @@ export class HostedApi implements ComplyraApi {
     const checklistRows = input.checklists.filter((row) => row.individualId === person.id);
     const myChecklist =
       checklistRows.find((row) => row.staffUserId === session.userId) ?? null;
-    const pcsp = required.find((view) => view.item.kind === "pcsp" && view.item.enabled);
     return {
       individualId: person.id,
       individualName: person.fullName,
@@ -9105,17 +9607,16 @@ export class HostedApi implements ComplyraApi {
             }))
             .sort((a, b) => a.nextDueOn.localeCompare(b.nextDueOn))
         : [],
-      carePlan: pcsp
-        ? {
-            title: pcsp.item.title,
-            versionLabel: pcsp.item.documentVersionId
-              ? (input.versionLabelById.get(pcsp.item.documentVersionId) ?? null)
-              : null,
-            documentVersionId: pcsp.item.documentVersionId,
-            signedCount: pcsp.signedCount,
-            assignedCount: pcsp.assignedCount,
-          }
-        : null,
+      // T665: approving a PCSP on hosted activates the document and writes no
+      // obligation, so the document record answers, not the obligation.
+      carePlan: chartCarePlan(person.id, {
+        documents: input.documents,
+        versions: input.versions,
+        packets: input.packets,
+        rows: input.rows,
+        obligations: required.map((view) => ({ ...view.item, signedCount: view.signedCount, assignedCount: view.assignedCount })),
+      }),
+      carePlanWaiting: chartCarePlanWaiting(person.id, input),
       medications: canSeeMeds(session.roleKey)
         ? input.medications
             .filter((row) => row.individualId === person.id)
@@ -9207,7 +9708,8 @@ export class HostedApi implements ComplyraApi {
       .from("staff_assignments")
       .select("user_id, starts_on, ends_on")
       .eq("agency_id", session.agencyId)
-      .eq("individual_id", individualId);
+      // T699: this person, or their whole house (D68).
+      .or(`individual_id.eq.${individualId},and(individual_id.is.null,site_id.eq.${siteId})`);
     for (const assignment of assignments ?? []) {
       const active =
         String(assignment.starts_on).slice(0, 10) <= today &&
@@ -9216,14 +9718,18 @@ export class HostedApi implements ComplyraApi {
     }
     const { data: memberships } = await this.client
       .from("memberships")
-      .select("user_id, role_key, role, site_id")
+      .select("user_id, role_key, role, site_id, expires_on")
       .eq("agency_id", session.agencyId);
+    // T664: someone whose access has ended signs nothing new, assigned or not.
+    const left = new Set((memberships ?? [])
+      .filter((row) => accessEnded(row.expires_on as string | null, centralTodayIso()))
+      .map((row) => row.user_id as string));
     for (const membership of memberships ?? []) {
       if (!PLAN_SIGNER_ROLE_KEYS.includes(membership.role_key as never)) continue;
       if (membership.site_id && membership.site_id !== siteId) continue;
       ids.add(membership.user_id as string);
     }
-    return [...ids];
+    return [...ids].filter((id) => !left.has(id));
   }
 
   private async trainingRosterUserIds(
@@ -9248,13 +9754,15 @@ export class HostedApi implements ComplyraApi {
     }
     const { data: memberships } = await this.client
       .from("memberships")
-      .select("user_id")
-      .eq("agency_id", session.agencyId)
-      .eq("site_id", siteId);
+      .select("user_id, site_id, expires_on")
+      .eq("agency_id", session.agencyId);
+    const left = new Set<string>();
     for (const membership of memberships ?? []) {
-      ids.add(membership.user_id as string);
+      if (accessEnded(membership.expires_on as string | null, centralTodayIso())) left.add(membership.user_id as string);
+      else if (membership.site_id === siteId) ids.add(membership.user_id as string);
     }
-    return [...ids];
+    // T664: an open house assignment does not outlive the person's access.
+    return [...ids].filter((id) => !left.has(id));
   }
 
   private async syncObligationRoster(
@@ -9622,6 +10130,26 @@ export class HostedApi implements ComplyraApi {
       detail,
     });
     throwIf(error, "Could not write the audit event.");
+  }
+
+  /**
+   * An audit write that follows a record that is ALREADY saved. If it
+   * fails, the save must not be reported as failed (the person would
+   * re-enter it and create a duplicate); the failure is logged instead.
+   * Used for the T555 health-log create/edit Activity rows.
+   */
+  private async auditAfterSave(
+    session: SessionUser,
+    action: string,
+    detail: string,
+    targetType: string,
+    targetId?: string,
+  ) {
+    try {
+      await this.audit(session, action, detail, targetType, targetId);
+    } catch (err) {
+      console.error("[audit] could not write", action, err);
+    }
   }
 
   private async profileName(userId: string | null) {
@@ -10305,7 +10833,7 @@ export class HostedApi implements ComplyraApi {
       this.requirePermission(session, "hr.view_staff");
     const { data: memberRows, error: memberError } = await this.client
       .from("memberships")
-      .select("user_id, site_id")
+      .select("user_id, site_id, expires_on")
       .eq("agency_id", session.agencyId);
     throwIf(memberError, "Could not load staff training.");
     // Assignments only decide house membership for a site-scoped view; an
@@ -10322,6 +10850,7 @@ export class HostedApi implements ComplyraApi {
       memberships: ((memberRows ?? []) as Record<string, unknown>[]).map((row) => ({
         userId: String(row.user_id),
         siteId: (row.site_id as string | null) ?? null,
+        expiresOn: (row.expires_on as string | null | undefined) ?? null,
       })),
       assignments,
       individualSiteById: new Map(individualRefs.map((row) => [row.id, row.siteId])),
@@ -12713,6 +13242,8 @@ export class HostedApi implements ComplyraApi {
       fileName: (row.file_name as string) ?? null,
       enteredBy: row.entered_by as string,
       createdAt: row.created_at as string,
+      requirementId: (row.requirement_id as string) ?? null,
+      issuer: (row.issuer as string) ?? null,
     };
   }
 
@@ -12861,7 +13392,8 @@ export class HostedApi implements ComplyraApi {
     this.requireCertificateWrite(session);
     const row = await this.fetchCertificateRow(session, id);
     const cert = this.mapCertificate(row);
-    if (cert.filePath) {
+    // A file the staff member sent stays with their submission.
+    if (cert.filePath && !isSubmissionPath(cert.filePath)) {
       await this.client.storage.from("staff-certificates").remove([cert.filePath]);
     }
     const { error } = await this.client.from("staff_certificates").delete().eq("id", id);
@@ -12911,6 +13443,139 @@ export class HostedApi implements ComplyraApi {
       .createSignedUrl(cert.filePath, 300);
     throwIf(error, "Could not open the certificate file.");
     return data!.signedUrl;
+  }
+
+  // Staff-sent certificates (20261224150000). Both writes are one database
+  // call each: the record, its audit entry and its notices land together.
+  private mapSubmission(row: Record<string, unknown>): CertificateSubmission {
+    const text = (key: string) => (row[key] == null ? null : String(row[key]));
+    const day = (key: string) => text(key)?.slice(0, 10) ?? null;
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      userId: String(row.user_id),
+      staffName: (row.staff as { full_name?: string } | null)?.full_name ?? "Unknown staff",
+      status: row.status as CertificateSubmission["status"],
+      certName: String(row.cert_name),
+      requirementId: text("requirement_id"),
+      typeLabel: text("type_label"),
+      issuedOn: day("issued_on") ?? "",
+      expiresOn: day("expires_on"),
+      issuer: text("issuer"),
+      filePath: String(row.storage_path),
+      fileName: String(row.file_name),
+      fileSha256: String(row.file_sha256),
+      sameFileAsOther: row.same_file_as_other === true,
+      submittedAt: String(row.submitted_at),
+      decidedBy: text("decided_by"),
+      decidedAt: text("decided_at"),
+      decisionReason: text("decision_reason"),
+      certificateId: text("certificate_id"),
+    };
+  }
+
+  private submissionRows() {
+    return this.client
+      .from("staff_certificate_submissions")
+      .select("*, staff:profiles!staff_certificate_submissions_user_id_agency_id_fkey(full_name)");
+  }
+
+  async submitCertificate(input: SubmitCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "hub.access");
+    validateSubmission(input, centralTodayIso());
+    const id = crypto.randomUUID();
+    const path = submissionPath(session.agencyId, session.userId, id, input.file.name);
+    const sha = await fileSha256(await input.file.arrayBuffer());
+    const files = this.client.storage.from("staff-certificates");
+    const { error: uploadError } = await files.upload(path, input.file, {
+      contentType: input.file.type || "application/pdf",
+      upsert: false,
+    });
+    if (uploadError) throw new Error("Could not send the file. Check your connection and try again.");
+    const { error } = await this.client.rpc("submit_staff_certificate", {
+      p_id: id,
+      p_agency_id: session.agencyId,
+      p_cert_name: input.certName.trim(),
+      p_issued_on: input.issuedOn,
+      p_expires_on: input.expiresOn,
+      p_issuer: input.issuer,
+      p_requirement_id: input.requirementId,
+      p_type_label: input.typeLabel,
+      p_storage_path: path,
+      p_file_name: input.file.name.slice(-255),
+      p_file_sha256: sha,
+    });
+    if (error) {
+      // Refused (e.g. already sent). The database lets the sender remove only
+      // a file that never became a submission.
+      await files.remove([path]).catch(() => undefined);
+      throwIf(error, "Could not send the certificate.");
+    }
+  }
+
+  async listMyCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.submissionRows()
+      .eq("agency_id", session.agencyId)
+      .eq("user_id", session.userId)
+      .order("submitted_at", { ascending: false });
+    throwIf(error, "Could not load the certificates you sent.");
+    return (data ?? []).map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async listCertificateSubmissions(): Promise<CertificateSubmission[]> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    const [waiting, decided] = await Promise.all([
+      this.submissionRows().eq("agency_id", session.agencyId).eq("status", "pending")
+        .order("submitted_at", { ascending: true }),
+      this.submissionRows().eq("agency_id", session.agencyId).neq("status", "pending")
+        .order("decided_at", { ascending: false }).limit(30),
+    ]);
+    throwIf(waiting.error ?? decided.error, "Could not load certificates to review.");
+    return [...(waiting.data ?? []), ...(decided.data ?? [])]
+      .map((row) => this.mapSubmission(row as Record<string, unknown>));
+  }
+
+  async decideCertificateSubmission(input: DecideCertificateInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requireCertificateWrite(session);
+    validateDecision(input, centralTodayIso());
+    const { error } = await this.client.rpc("decide_staff_certificate", input.approve
+      ? {
+          p_id: input.submissionId,
+          p_approve: true,
+          p_cert_name: input.certName.trim(),
+          p_issued_on: input.issuedOn,
+          p_expires_on: input.expiresOn,
+          p_issuer: input.issuer,
+          p_requirement_id: input.requirementId,
+          p_replace_id: input.replaceCertificateId,
+        }
+      : { p_id: input.submissionId, p_approve: false, p_reason: input.reason.trim() });
+    throwIf(error, "Could not save your decision.");
+    notifyReadinessChanged();
+  }
+
+  async certificateSubmissionFile(id: string): Promise<CertificateFile> {
+    await this.requireSession();
+    const { data: row, error } = await this.client
+      .from("staff_certificate_submissions")
+      .select("storage_path, file_name")
+      .eq("id", id)
+      .maybeSingle();
+    throwIf(error, "Could not open the certificate file.");
+    if (!row) throw new Error("You do not have permission to do that.");
+    const file = row as { storage_path: string; file_name: string };
+    // Downloaded with the caller's own session: no shareable link is made.
+    const { data, error: fileError } = await this.client.storage.from("staff-certificates").download(file.storage_path);
+    if (fileError || !data) throw new Error("Could not open the certificate file.");
+    return {
+      bytes: new Uint8Array(await data.arrayBuffer()),
+      contentType: data.type || "application/pdf",
+      fileName: file.file_name,
+    };
   }
   // ===== AUDIT-READINESS HOSTED (corrective actions) =====
   // AUDIT-READINESS: corrective-action workflow (HostedApi, Supabase).
@@ -13310,24 +13975,49 @@ export class HostedApi implements ComplyraApi {
     if (!canAccessSite(session, report.siteId) && session.roleKey !== "nurse") {
       throw new Error("Event report not found.");
     }
+    // Reporter-only read for DSPs: a report they did not author is
+    // indistinguishable from one that does not exist.
+    if (!canReadGerReport(report, session)) {
+      throw new Error("Event report not found.");
+    }
     return report;
   }
 
-  async listGerReports(input: { siteId: string }): Promise<GerReport[]> {
+  async listGerReports(input: GerReportFilter): Promise<GerReport[]> {
     const session = await this.requireSession();
     if (!canViewGerReports(session)) return [];
     if (!canAccessSite(session, input.siteId) && session.roleKey !== "nurse") return [];
-    const { data, error } = await this.client
-      .from("ger_reports")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("site_id", input.siteId);
-    throwIf(error, "Could not load event reports.");
-    const rows = (data ?? []).map((row) =>
-      gerReportFromRow(row as Record<string, unknown>),
-    );
-    await this.queueGerOverdueAlerts(session, rows);
+    const { individualId, from, to } = input;
+    const found = await readAllRows((first, last) => {
+      let query = this.client
+        .from("ger_reports")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("site_id", input.siteId);
+      if (individualId) query = query.or(`individual_id.eq.${individualId},linked_individual_ids.cs.{${individualId}}`);
+      if (from) query = query.gte("event_date", from);
+      if (to) query = query.lte("event_date", to);
+      return query.order("event_date", { ascending: false }).order("id", { ascending: true }).range(first, last);
+    }, "Could not load every event report. Try again.");
+    const rows = found.map((row) => gerReportFromRow(row)).filter((row) => canReadGerReport(row, session));
+    // Overdue alerts go out when the home's list is opened, not when one person's month is printed.
+    if (!individualId) await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
+  }
+
+  /** T663: one report by id; null when it is gone or outside this person's access. */
+  async getGerReport(id: string): Promise<GerReport | null> {
+    const session = await this.requireSession();
+    if (!canViewGerReports(session)) return null;
+    // A mistyped address is a missing report, not a database error.
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    try {
+      return await this.fetchGerReportRow(session, id);
+    } catch (err) {
+      // A failed read must not look like a missing report.
+      if (err instanceof Error && err.message === "Event report not found.") return null;
+      throw err;
+    }
   }
 
   async listAgencyGerReports(): Promise<GerReport[]> {
@@ -13342,7 +14032,9 @@ export class HostedApi implements ComplyraApi {
     const rows = (data ?? [])
       .map((row) => gerReportFromRow(row as Record<string, unknown>))
       .filter(
-        (row) => canAccessSite(session, row.siteId) || session.roleKey === "nurse",
+        (row) =>
+          (canAccessSite(session, row.siteId) || session.roleKey === "nurse") &&
+          canReadGerReport(row, session),
       );
     await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
@@ -13553,6 +14245,9 @@ export class HostedApi implements ComplyraApi {
     if (!canDecideGerReport(report, session)) {
       throw new Error("Only a submitted report can be reviewed.");
     }
+    // The database refuses these too; this only saves the round trip.
+    const refusal = gerDecisionRefusal(report, session, decision, note ?? "");
+    if (refusal) throw new Error(refusal);
     const now = new Date().toISOString();
     const { data, error } = await this.client
       .from("ger_reports")
@@ -13586,6 +14281,9 @@ export class HostedApi implements ComplyraApi {
     const report = await this.fetchGerReportRow(session, id);
     if (report.status !== "submitted" && report.status !== "approved") {
       throw new Error("Follow-up starts once a report is submitted.");
+    }
+    if (isGerReporter(report, session) && (patch.resolutionStatus ?? report.resolutionStatus) === "resolved") {
+      throw new Error(GER_OWN_REPORT.close);
     }
     const errors = validateGerResolution(patch, report);
     if (errors.length > 0) throw new Error(errors[0]);
@@ -13627,6 +14325,80 @@ export class HostedApi implements ComplyraApi {
       updated.id,
     );
     return updated;
+  }
+
+  // T791: the database opens, closes and escalates these; the app reads them
+  // and sends a reason. An app ahead of its migration has no table yet.
+  async listFallPrompts(): Promise<FallPrompt[]> {
+    const session = await this.requireSession();
+    const { data, error } = await this.client
+      .from("fall_report_prompts")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("status", "open")
+      .order("due_at", { ascending: true });
+    if (fallPromptTableMissing(error)) return [];
+    throwIf(error, "Could not check for falls that need an event report.");
+    return (data ?? []).map((row) => fallPromptFromRow(row as Record<string, unknown>));
+  }
+
+  async getFallPrompt(id: string): Promise<FallPrompt | null> {
+    await this.requireSession();
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const { data, error } = await this.client.from("fall_report_prompts").select("*").eq("id", id).maybeSingle();
+    if (fallPromptTableMissing(error)) return null;
+    throwIf(error, "Could not load this reminder.");
+    return data ? fallPromptFromRow(data as Record<string, unknown>) : null;
+  }
+
+  async dismissFallPrompt(id: string, reason: string): Promise<void> {
+    await this.requireSession();
+    const { error } = await this.client.rpc("dismiss_fall_prompt", { p_prompt_id: id, p_reason: reason });
+    if (error) throw new Error(error.message || "Could not close this reminder.");
+  }
+
+  // T777: the database holds the rules, the record and the notices
+  // (20261224170000); its plain refusals are passed through as written.
+  async getGerHandoff(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("ger_handoff", { p_ger_id: id });
+    throwIf(error, "Could not load who was told about this report.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getGerOverdueNotices(ids: string[]): Promise<GerOverdueNotice[]> {
+    await this.requireSession();
+    if (ids.length === 0) return [];
+    const { data, error } = await this.client.rpc("ger_overdue_notices", { p_ger_ids: ids });
+    throwIf(error, "Could not load who was told about overdue reports.");
+    return gerOverdueNoticesFromRows(data);
+  }
+
+  async notifyGerOverdue(id: string): Promise<GerHandoffView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("notify_ger_overdue", { p_ger_id: id });
+    throwIf(error, "Could not send the overdue notices.");
+    return gerHandoffFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async getAdmissionOwner(individualId: string): Promise<AdmissionOwnerView> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc("admission_owner", { p_individual_id: individualId });
+    throwIf(error, "Could not load the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
+  }
+
+  async setAdmissionOwner(individualId: string, ownerUserId: string): Promise<AdmissionOwnerView> {
+    const session = await this.requireSession();
+    if (!canChooseAdmissionOwner(session.roleKey)) {
+      throw new Error("Only a program manager or administrator can choose the ISP admission owner.");
+    }
+    const { data, error } = await this.client.rpc("set_admission_owner", {
+      p_individual_id: individualId,
+      p_owner_user_id: ownerUserId,
+    });
+    throwIf(error, "Could not save the ISP admission owner.");
+    return admissionOwnerFromRow((data ?? {}) as Record<string, unknown>);
   }
 
   async deleteGerReport(id: string): Promise<void> {
@@ -13754,9 +14526,9 @@ export class HostedApi implements ComplyraApi {
       .eq("individual_id", individualId)
       .eq("kind", "intake");
     if (error) return;
-    const entries = (data ?? []).map((row) =>
-      healthTrackEntryFromRow(row as Record<string, unknown>),
-    );
+    const entries = (data ?? [])
+      .map((row) => healthTrackEntryFromRow(row as Record<string, unknown>))
+      .filter((entry) => !entry.voidedAt);
     const days = lowFluidDays(entries);
     if (days.length === 0) return;
     const person = await this.individualRecord(individualId);
@@ -13789,23 +14561,49 @@ export class HostedApi implements ComplyraApi {
   async listHealthTrackEntries(input: {
     individualId: string;
     kind?: HealthTrackKind;
+    range?: { from: string; to: string };
   }): Promise<HealthTrackEntry[]> {
     const session = await this.requireSession();
     if (!canViewHealthTrack(session)) return [];
     await this.assertBehaviorIndividual(session, input.individualId);
-    let query = this.client
-      .from("health_track_entries")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", input.individualId);
-    if (input.kind) query = query.eq("kind", input.kind);
-    const { data, error } = await query.order("occurred_on", {
-      ascending: false,
-    });
-    throwIf(error, "Could not load health records.");
-    const rows = (data ?? []).map((row) =>
-      healthTrackEntryFromRow(row as Record<string, unknown>),
+    const { range } = input;
+    const newestFirst = () => {
+      let query = this.client
+        .from("health_track_entries")
+        .select("*", range ? { count: "exact" } : undefined)
+        .eq("agency_id", session.agencyId)
+        .eq("individual_id", input.individualId);
+      if (input.kind) query = query.eq("kind", input.kind);
+      if (range) query = query.gte("occurred_on", range.from).lte("occurred_on", range.to);
+      return query.order("occurred_on", { ascending: false });
+    };
+    let data: unknown[] | null;
+    if (range) {
+      // T690: voided rows are dropped below, so the caller could not tell a full list from one cut at 1,000.
+      data = await readAllRows(
+        (first, last) => newestFirst().order("id", { ascending: true }).range(first, last),
+        "Could not load every health record in those dates. Try again.",
+      );
+    } else {
+      const read = await newestFirst();
+      throwIf(read.error, "Could not load health records.");
+      data = read.data;
+    }
+    // T493: voided entries stay on the record but leave the active list.
+    // Filtered here (not in SQL) so the read works before and after the
+    // void columns land on a database.
+    const active = (data ?? [])
+      .map((row) => healthTrackEntryFromRow(row as Record<string, unknown>))
+      .filter((entry) => !entry.voidedAt);
+    const names = await this.profileNames(
+      active.map((row) => row.recordedByUserId).filter(Boolean),
     );
+    const rows = active.map((row) => ({
+      ...row,
+      recordedByName: names.get(row.recordedByUserId) || "Staff member",
+    }));
+    // Printing one month raises no alerts; opening the records does.
+    if (range) return rows;
     for (const row of rows) {
       if (isImmunizationOverdue(row, rows)) await this.emitHealthAlert(session, row);
     }
@@ -13839,7 +14637,23 @@ export class HostedApi implements ComplyraApi {
       .select("*")
       .single();
     throwIf(error, "Could not save the health record.");
-    const entry = healthTrackEntryFromRow(data as Record<string, unknown>);
+    const entry: HealthTrackEntry = {
+      ...healthTrackEntryFromRow(data as Record<string, unknown>),
+      recordedByName: session.fullName,
+    };
+    // T555: the create lands in Activity (who, what; the row's time).
+    await this.auditAfterSave(
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.recorded,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "recorded",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
     if (healthEntryNeedsAlert(entry)) await this.emitHealthAlert(session, entry);
     // A backdated intake entry can complete a low-fluid day.
     if (entry.kind === "intake") {
@@ -13848,30 +14662,98 @@ export class HostedApi implements ComplyraApi {
     return entry;
   }
 
-  async deleteHealthTrackEntry(id: string): Promise<void> {
+  /**
+   * T493: void-with-reason replaces hard Remove. The database RPC is the
+   * enforcement point (same authorization as the correction path; stamps
+   * the voider and time server-side; voided rows become immutable).
+   */
+  async voidHealthTrackEntry(id: string, reason: string): Promise<void> {
     const session = await this.requireSession();
     this.requirePermission(session, "health.record");
-    const { data, error } = await this.client
+    const errors = validateHealthVoidReason(reason);
+    if (errors.length > 0) throw new Error(errors[0]);
+    // What is being voided, for the Activity sentence (T555). A failed
+    // read only means a less specific sentence; the RPC still decides.
+    const { data: before } = await this.client
       .from("health_track_entries")
-      .select("*")
+      .select("kind, occurred_on")
       .eq("id", id)
       .maybeSingle();
-    throwIf(error, "Could not load the health record.");
-    if (!data || (data as Record<string, unknown>).agency_id !== session.agencyId) {
-      throw new Error("Health record not found.");
-    }
-    const entry = healthTrackEntryFromRow(data as Record<string, unknown>);
-    if (
-      entry.recordedByUserId !== session.userId &&
-      session.permissions["ger.review"] !== true
-    ) {
-      throw new Error("You can only remove health records you recorded.");
-    }
-    const { error: deleteError } = await this.client
+    const { error } = await this.client.rpc("void_health_track_entry", {
+      p_entry_id: id,
+      p_reason: reason.trim(),
+    });
+    throwIf(error, "Could not void the health record.");
+    const beforeRow = (before ?? null) as { kind?: string; occurred_on?: string } | null;
+    await this.audit(
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.voided,
+      beforeRow?.kind
+        ? healthTrackActivityDetail({
+            actorName: session.fullName,
+            change: "voided",
+            kind: beforeRow.kind as HealthTrackKind,
+            occurredOn: String(beforeRow.occurred_on ?? ""),
+            reason,
+          })
+        : `${session.fullName} voided a health record — reason: ${reason.trim()}`,
+      "health_track_entry",
+      id,
+    );
+  }
+
+  async getHealthTrackAudit(input: {
+    individualId: string;
+    kind?: HealthTrackKind;
+  }): Promise<HealthTrackAudit> {
+    const session = await this.requireSession();
+    if (!canViewHealthTrack(session)) return { versions: [], voided: [] };
+    await this.assertBehaviorIndividual(session, input.individualId);
+    let versionQuery = this.client
+      .from("health_track_entry_history")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", input.individualId);
+    if (input.kind) versionQuery = versionQuery.eq("kind", input.kind);
+    const { data: versionRows, error } = await versionQuery.order("replaced_at", {
+      ascending: false,
+    });
+    throwIf(error, "Could not load health record history.");
+    let entryQuery = this.client
       .from("health_track_entries")
-      .delete()
-      .eq("id", id);
-    throwIf(deleteError, "Could not delete the health record.");
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", input.individualId);
+    if (input.kind) entryQuery = entryQuery.eq("kind", input.kind);
+    const { data: entryRows, error: entryError } = await entryQuery;
+    throwIf(entryError, "Could not load health record history.");
+    const versions = (versionRows ?? []).map((row) =>
+      healthTrackHistoryFromRow(row as Record<string, unknown>),
+    );
+    const voided = (entryRows ?? [])
+      .map((row) => healthTrackEntryFromRow(row as Record<string, unknown>))
+      .filter((entry) => Boolean(entry.voidedAt))
+      .sort((a, b) => (b.voidedAt ?? "").localeCompare(a.voidedAt ?? ""));
+    const names = await this.profileNames(
+      [
+        ...versions.map((row) => row.replacedByUserId ?? ""),
+        ...voided.map((row) => row.voidedByUserId ?? ""),
+        ...voided.map((row) => row.recordedByUserId ?? ""),
+      ].filter(Boolean),
+    );
+    const nameOf = (id: string | null | undefined) =>
+      (id && names.get(id)) || "Staff member";
+    return {
+      versions: versions.map((row) => ({
+        ...row,
+        replacedByName: nameOf(row.replacedByUserId),
+      })),
+      voided: voided.map((row) => ({
+        ...row,
+        recordedByName: nameOf(row.recordedByUserId),
+        voidedByName: nameOf(row.voidedByUserId),
+      })),
+    };
   }
 
   async correctHealthTrackEntry(
@@ -13891,6 +14773,9 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Health record not found.");
     }
     const existing = healthTrackEntryFromRow(data as Record<string, unknown>);
+    if (existing.voidedAt) {
+      throw new Error("A voided health record cannot be changed.");
+    }
     if (
       existing.recordedByUserId !== session.userId &&
       !canCorrectHealthTrackEntry(session.roleKey)
@@ -13916,13 +14801,34 @@ export class HostedApi implements ComplyraApi {
       },
     );
     throwIf(rpcError, "Could not save the correction.");
+    // T555: the edit lands in Activity with who and why.
+    await this.auditAfterSave(
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.edited,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "edited",
+        kind: draft.kind,
+        occurredOn: draft.occurredOn,
+        reason: rationale,
+      }),
+      "health_track_entry",
+      id,
+    );
     const { data: updated, error: reloadError } = await this.client
       .from("health_track_entries")
       .select("*")
       .eq("id", id)
       .single();
     throwIf(reloadError, "Could not load the corrected record.");
-    const entry = healthTrackEntryFromRow(updated as Record<string, unknown>);
+    const reloaded = healthTrackEntryFromRow(updated as Record<string, unknown>);
+    const authorNames = await this.profileNames(
+      [reloaded.recordedByUserId].filter(Boolean),
+    );
+    const entry: HealthTrackEntry = {
+      ...reloaded,
+      recordedByName: authorNames.get(reloaded.recordedByUserId) || "Staff member",
+    };
     if (healthEntryNeedsAlert(entry)) await this.emitHealthAlert(session, entry);
     return entry;
   }
@@ -14186,6 +15092,7 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .eq("user_id", input.hmUserId)
       .eq("role_key", "house_manager")
+      .or(`expires_on.is.null,expires_on.gte.${centralTodayIso()}`)
       .maybeSingle();
     if (!hmRow) {
       throw new Error("Checklists can only be assigned to a house manager.");
@@ -14700,9 +15607,10 @@ export class HostedApi implements ComplyraApi {
     ).map((row) => mapMedicationDelivery(row));
     // Delivery rows store only the recorder's user id; resolve display
     // names from profiles so count history never prints a raw id.
-    const recorderNames = await this.lifeEventNames(
-      rawDeliveries.map((row) => row.recordedBy),
-    );
+    const recorderNames = await this.lifeEventNames([
+      ...rawDeliveries.map((row) => row.recordedBy),
+      ...meds.flatMap((med) => (med.countUnknownBy ? [med.countUnknownBy] : [])),
+    ]);
     const deliveries = rawDeliveries.map((row) => ({
       ...row,
       recordedByName: recorderNames.get(row.recordedBy) ?? null,
@@ -14738,7 +15646,10 @@ export class HostedApi implements ComplyraApi {
     return meds
       .map((med) =>
         projectMedInventory({
-          med,
+          med: {
+            ...med,
+            countUnknownByName: recorderNames.get(med.countUnknownBy ?? "") ?? null,
+          },
           inventory: invByMed.get(med.id) ?? null,
           deliveries: deliveries.filter((row) => row.medicationId === med.id),
           prnDoses: prnByMed.get(med.id) ?? [],
@@ -14766,6 +15677,44 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Individual not found.");
     }
     return this.p6inventoryViews(session, individualId, todayIso());
+  }
+
+  // ===== Controlled medication count at shift change =====
+  /** The rules and both signatures are enforced by the database functions. */
+  private async controlledCountRpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    await this.requireSession();
+    const { data, error } = await this.client.rpc(name, args);
+    if (isMissingRpc(error)) throw new Error("The controlled count is not available yet. Ask your administrator.");
+    if ((error as { hint?: string } | null)?.hint === "reauth_required") throw new ReauthRequiredError(error!.message);
+    if (error?.hint === "explanation_required") {
+      throw new CountUnexplainedError(error.message, JSON.parse(error.details) as string[]);
+    }
+    throwIf(error, "The controlled count is unavailable.");
+    return data as T;
+  }
+
+  getControlledCount(siteId: string) {
+    return this.controlledCountRpc<ControlledCountView>("controlled_med_count_status", { p_site_id: siteId });
+  }
+
+  async submitControlledCount(input: SubmitControlledCountInput): Promise<void> {
+    await this.controlledCountRpc("submit_controlled_med_count", {
+      p_site_id: input.siteId, p_count_date: input.countDate, p_shift_block: input.shiftBlock, p_lines: input.lines,
+    });
+  }
+
+  async signControlledCount(countId: string): Promise<void> {
+    await this.controlledCountRpc("sign_controlled_med_count", { p_count_id: countId });
+  }
+
+  async resolveControlledDiscrepancy(lineId: string, finding: string): Promise<void> {
+    await this.controlledCountRpc("resolve_controlled_med_discrepancy", { p_line_id: lineId, p_finding: finding });
+  }
+
+  async setMedicationControlled(medicationId: string, controlled: boolean, reason?: string): Promise<void> {
+    await this.controlledCountRpc("set_medication_controlled", {
+      p_medication_id: medicationId, p_controlled: controlled, p_reason: reason?.trim() || null,
+    });
   }
 
   async getMedicationSupplyStatus(
@@ -14833,6 +15782,7 @@ export class HostedApi implements ComplyraApi {
     if (!canRecordDelivery(session.roleKey)) {
       throw new Error("House manager, RN, or PM adjusts medication inventory.");
     }
+    if (med.countUnknownAt) throw new Error(CORRECT_UNKNOWN_COUNT_MESSAGE);
     const reason = input.reason.trim();
     if (!reason) throw new Error("Give a reason for the count correction.");
     if (!Number.isFinite(input.quantityDelta) || input.quantityDelta === 0) {
@@ -15041,6 +15991,7 @@ export class HostedApi implements ComplyraApi {
       markedAt: String(row.marked_at ?? ""),
       late: row.late === true,
       lateReason: row.late_reason ? String(row.late_reason) : null,
+      correctionReason: row.correction_reason ? String(row.correction_reason) : null,
     };
   }
 
@@ -15112,7 +16063,8 @@ export class HostedApi implements ComplyraApi {
       .select("user_id, role_key")
       .eq("agency_id", session.agencyId)
       .eq("site_id", siteId)
-      .eq("role_key", "dsp");
+      .eq("role_key", "dsp")
+      .or(`expires_on.is.null,expires_on.gte.${centralTodayIso()}`);
     const writerIds = [
       ...new Set(((writerRows ?? []) as Array<{ user_id: string }>).map((r) => String(r.user_id))),
     ];
@@ -15131,6 +16083,9 @@ export class HostedApi implements ComplyraApi {
       .sort((a, b) => a.name.localeCompare(b.name));
 
     let shiftNoteItems: ReturnType<typeof computeShiftNoteDueItems> = [];
+    let noShiftsScheduled = false;
+    // T558: writers come from assignments only on a house never scheduled.
+    let writersFromSchedule = false;
     if (canSeeShiftNotes(session.roleKey) && peopleIds.length) {
       const { data: noteRows } = await this.client
         .from("shift_notes")
@@ -15194,6 +16149,23 @@ export class HostedApi implements ComplyraApi {
         .eq("agency_id", session.agencyId)
         .is("deleted_at", null)
         .in("individual_id", peopleIds);
+      // T558: a house "runs on a schedule" once it has ever had a shift.
+      // There, a day with no shift means nobody was on duty, so nobody owes
+      // a note. A house that has never been scheduled keeps the assigned-DSP
+      // fallback (scheduledShifts left undefined below).
+      const { data: anyShift } = await this.client
+        .from("hr_shifts")
+        .select("id")
+        .eq("agency_id", session.agencyId)
+        .eq("site_id", siteId)
+        .neq("status", "cancelled")
+        .limit(1);
+      const houseOnSchedule = (anyShift ?? []).length > 0 || scheduledShifts.length > 0;
+      writersFromSchedule = houseOnSchedule;
+      noShiftsScheduled =
+        houseOnSchedule &&
+        siteFacts.staffed24h !== false &&
+        !serviceDayHasShifts(scheduledShifts, serviceDate);
       shiftNoteItems = computeShiftNoteDueItems({
         serviceDate,
         now,
@@ -15204,7 +16176,7 @@ export class HostedApi implements ComplyraApi {
         individuals: people,
         requiredWriters,
         notes,
-        scheduledShifts,
+        scheduledShifts: houseOnSchedule ? scheduledShifts : undefined,
         aloneTime: ((aloneRows ?? []) as Array<Record<string, unknown>>).map((r) =>
           this.mapAloneTimeWindow(r),
         ),
@@ -15272,11 +16244,19 @@ export class HostedApi implements ComplyraApi {
       });
     }
 
+    // A failed read is reported, never taken for "nothing is due".
+    const controlledCount = canSeeControlledCounts(session.roleKey)
+      ? await this.getControlledCount(siteId).then((view) => controlledCountDueItems(view), () => null)
+      : [];
+
     return {
-      items: buildSiteDueItems(shiftNoteItems, medItems),
+      items: buildSiteDueItems(shiftNoteItems, medItems, controlledCount ?? []),
+      controlledCountUnavailable: controlledCount === null,
       shiftNoteCount: shiftNoteItems.length,
       medCount: medItems.length,
-      basedOnAssignedStaff: requiredWriters.length > 0,
+      // T558: see LocalApi — only a never-scheduled house names its staff.
+      basedOnAssignedStaff: requiredWriters.length > 0 && !writersFromSchedule,
+      noShiftsScheduled,
       serviceDate,
       doseDate: today,
     };
@@ -15694,19 +16674,22 @@ export class HostedApi implements ComplyraApi {
     if (!canSeeMeds(session.roleKey)) {
       throw new Error("You cannot view the medication record.");
     }
-    const { data, error } = await this.client
-      .from("med_dose_marks")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", individualId)
-      .gte("dose_date", fromDate.slice(0, 10))
-      .lte("dose_date", toDate.slice(0, 10))
-      .order("dose_date", { ascending: true })
-      .order("dose_time", { ascending: true });
-    throwIf(error, "Could not load the medication record.");
-    return ((data ?? []) as Array<Record<string, unknown>>).map((row) =>
-      this.mapMedDoseMark(row),
+    // T690: every mark, or an error. A short list would count given doses as having no record.
+    const rows = await readAllRows(
+      (first, last) => this.client
+        .from("med_dose_marks")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .eq("individual_id", individualId)
+        .gte("dose_date", fromDate.slice(0, 10))
+        .lte("dose_date", toDate.slice(0, 10))
+        .order("dose_date", { ascending: true })
+        .order("dose_time", { ascending: true })
+        .order("id", { ascending: true })
+        .range(first, last),
+      "Could not load the whole medication record. Try again.",
     );
+    return rows.map((row) => this.mapMedDoseMark(row));
   }
 
   async markMedDose(
@@ -15773,6 +16756,11 @@ export class HostedApi implements ComplyraApi {
       ) {
         throw new Error("You can correct only MAR entries you recorded. Ask your house manager or nurse.");
       }
+      // T616: a recorded dose is final; a correction says why. The
+      // database refuses a reason-less correction too.
+      if (!(input.correctionReason ?? "").trim()) {
+        throw new Error(MAR_CORRECTION_REASON_MESSAGE);
+      }
     }
     // A first mark recorded after the dose window ended is stamped Late
     // and must carry a brief reason; corrections keep the original stamp
@@ -15813,6 +16801,7 @@ export class HostedApi implements ComplyraApi {
         p_status: input.status,
         p_late: correctedLate,
         p_late_reason: correctedLateReason,
+        p_correction_reason: (input.correctionReason ?? "").trim(),
       });
       if (error && isDoseMarkConflict(error)) {
         // The race was lost: name the mark that is stored now.
@@ -15985,6 +16974,21 @@ export class HostedApi implements ComplyraApi {
       .order("created_at", { ascending: false });
     throwIf(error, "Could not load medication orders.");
     return ((data ?? []) as Record<string, unknown>[]).map(mapMedicationOrder);
+  }
+
+  async hasActiveMedicationOrder(): Promise<boolean> {
+    const session = await this.requireSession();
+    if (!canViewMedicationOrders(session.roleKey)) {
+      throw new Error("You cannot view medication orders.");
+    }
+    const { data, error } = await this.client
+      .from("medication_orders")
+      .select("id")
+      .eq("agency_id", session.agencyId)
+      .eq("status", "active")
+      .limit(1);
+    throwIf(error, "Could not check medication orders.");
+    return (data ?? []).length > 0;
   }
 
   async listMedicationOrderWorklist(): Promise<MedicationOrderView[]> {
@@ -18585,6 +19589,30 @@ export class HostedApi implements ComplyraApi {
     return mapTrackableItem(result.item);
   }
 
+  async placeTrackableItemOnChart(itemId: string): Promise<TrackableItem> {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("place_trackable_item_on_chart", { p_item_id: itemId });
+    throwIf(error, "Could not put this on the chart.");
+    if (!data) throw new Error("Could not put this on the chart.");
+    return mapTrackableItem(data as Record<string, unknown>);
+  }
+
+  async placePlanDates(uploadId: string) {
+    const session = await this.requireSession();
+    this.requirePermission(session, "documents.review");
+    const { data, error } = await this.client.rpc("place_plan_dates", { p_upload_id: uploadId });
+    throwIf(error, "Could not add the plan dates to the cover page.");
+    return (data ?? {}) as { implementationStart?: string; implementationEnd?: string };
+  }
+
+  async updatePacketRoster(packetId: string) {
+    const session = await this.requireSession();
+    this.requirePermission(session, "acknowledgments.manage");
+    const { error } = await this.client.rpc("sync_packet_roster", { p_packet_id: packetId });
+    throwIf(error, "Could not update the staff list.");
+  }
+
   async removePlacedRecord(itemId: string): Promise<TrackableItem> {
     const session = await this.requireSession();
     this.requirePermission(session, "documents.review");
@@ -19041,6 +20069,64 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
+  async operatorSetAgencyNoteDrafting(input: OperatorNoteDraftingInput): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const { error } = await this.client.rpc("operator_set_agency_note_drafting", {
+      p_agency_id: input.agencyId,
+      p_enabled: input.enabled,
+      p_monthly_cap_cents: Math.round(input.monthlyCapCents),
+    });
+    throwIf(error, "Could not save the agency's note drafting settings.");
+  }
+
+  async operatorSetDraftingModel(model: string): Promise<void> {
+    const session = await this.requireSession();
+    this.requirePlatformOperator(session);
+    const valid = validateAiModel(model);
+    if (!valid) throw new Error("Enter the drafting model.");
+    const { error } = await this.client.rpc("operator_set_drafting_model", { p_model: valid });
+    throwIf(error, "Could not save the drafting model.");
+  }
+
+  async getNoteDraftingStatus(): Promise<NoteDraftingStatus> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return { enabled: false, capReached: false, reason: "role" };
+    const { data, error } = await this.client.rpc("ai_note_drafting_status", { p_agency_id: session.agencyId });
+    // A database without this migration simply has drafting off. Any other
+    // failure is reported as one: "off" would be a wrong answer about the agency.
+    if (isMissingRpc(error)) return { enabled: false, capReached: false };
+    throwIf(error, "Could not check AI drafting.");
+    if (!data) throw new Error("Could not check AI drafting.");
+    const row = data as { enabled?: unknown; cap_reached?: unknown };
+    return { enabled: row.enabled === true, capReached: row.cap_reached === true };
+  }
+
+  async draftShiftNote(input: DraftShiftNoteInput): Promise<ShiftNoteDraft> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) throw new Error(AI_DRAFT_MESSAGES.notAllowed);
+    const result = await invokeEdgeFunction<{ ok?: boolean; draft?: ShiftNoteDraft }>(this.client, "draft-shift-note", {
+      individual_id: input.individualId,
+      program_id: input.programId,
+      input_text: input.inputText,
+      input_mode: input.inputMode,
+    });
+    if (!result?.draft) throw new Error(AI_DRAFT_MESSAGES.failed);
+    return result.draft;
+  }
+
+  async checkNoteNames(input: NoteNameCheckInput): Promise<NameRole[]> {
+    const session = await this.requireSession();
+    if (!canEnterShiftNotes(session.roleKey)) return [];
+    const result = await invokeEdgeFunction<{ ok?: boolean; roles?: NameRole[] }>(this.client, "draft-shift-note", {
+      action: "name_check",
+      individual_id: input.individualId,
+      program_id: input.programId,
+      text: input.text.slice(0, 8000),
+    });
+    return Array.isArray(result?.roles) ? result.roles : [];
+  }
+
   async setAgencyAiSettings(input: {
     enabled: boolean;
     model: string;
@@ -19150,6 +20236,31 @@ function mapHmDspReview(
   };
 }
 
+/** D71: one row of public.list_site_gps_pins. */
+function mapHouseGpsPin(
+  row: Record<string, unknown>,
+  session: Parameters<typeof canChangeHousePhoneClock>[0],
+): HouseGpsPin {
+  const source = row.pin_source;
+  return {
+    siteId: row.id as string,
+    name: row.name as string,
+    addressLine: formatSiteAddressLine({
+      address: row.address as string | null,
+      city: row.city as string | null,
+      zip: row.zip as string | null,
+      stateCode: row.state_code as string | null,
+    }),
+    latitude: row.latitude == null ? null : Number(row.latitude),
+    longitude: row.longitude == null ? null : Number(row.longitude),
+    radiusM: row.geofence_radius_m == null ? DEFAULT_GEOFENCE_RADIUS_M : Number(row.geofence_radius_m),
+    gpsRequired: row.gps_required !== false,
+    pinSource: source === "geocoded" || source === "device" || source === "manual" ? source : null,
+    pinSetAt: row.pin_set_at == null ? null : String(row.pin_set_at),
+    canChange: canChangeHousePhoneClock(session, row.id as string),
+  };
+}
+
 function mapSite(row: Record<string, unknown>): SiteRecord {
   return {
     id: row.id as string,
@@ -19182,6 +20293,12 @@ function mapProfile(row: Record<string, unknown>) {
     username: (row.username as string) ?? "",
     hiredOn: row.hired_on ? String(row.hired_on).slice(0, 10) : null,
     supervisorId: (row.supervisor_id as string | null | undefined) ?? null,
+    // T664: a row without these columns (older select lists) is active.
+    accountStatus: row.deactivated_at
+      ? ("deactivated" as const)
+      : row.active === false
+        ? ("not_started" as const)
+        : ("active" as const),
   };
 }
 
@@ -19205,9 +20322,10 @@ function mapVersion(row: Record<string, unknown>): DocumentVersion {
     storagePath: (row.storage_path as string) ?? null,
     contentHash: (row.content_hash as string) ?? null,
     pageCount: Number(row.page_count ?? 1),
-    effectiveOn: String(row.effective_on).slice(0, 10),
+    effectiveOn: row.effective_on ? String(row.effective_on).slice(0, 10) : "",
     expiresOn: row.expires_on ? String(row.expires_on).slice(0, 10) : null,
     createdBy: (row.created_by as string) ?? null,
+    createdAt: row.created_at ? String(row.created_at) : null,
   };
 }
 
@@ -19467,10 +20585,12 @@ async function signInErrorMessage(error: unknown): Promise<string> {
       if (body.code === "not_recognized" && body.error?.startsWith(LOGIN_FAILED_MESSAGE)) {
         return body.error;
       }
+      if (body.code === "not_recognized" || body.code === "invalid_input") return LOGIN_FAILED_MESSAGE;
     } catch {
-      /* fall through to the generic message */
+      /* fall through to the retry message */
     }
-    return LOGIN_FAILED_MESSAGE;
   }
+  // Anything else did not come from the function: the platform answers for it
+  // when it cannot start (BOOT_ERROR). That says nothing about the password.
   return LOGIN_RETRY_MESSAGE;
 }

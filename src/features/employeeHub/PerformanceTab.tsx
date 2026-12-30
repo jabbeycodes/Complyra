@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * Performance — Employee Hub tab (New Hire Binder build 3, 2026-10-30).
  *
@@ -12,6 +13,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Check, PenLine, Printer, Scale, Star } from "lucide-react";
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
 import { centralTodayIso } from "../../data/menuRecords";
 import PrintBrandHeader from "../../components/PrintBrandHeader";
 import { AppSelect } from "../../components/AppSelect";
@@ -41,20 +43,13 @@ function errMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
+/** Dates and signing times on the agency clock, whoever is looking (T1). */
 function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return iso ? formatAgencyDate(iso) : "—";
 }
 
 function fmtDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${fmtDate(iso)} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return iso ? `${formatAgencyDate(iso)} · ${formatAgencyTime(iso)}` : "—";
 }
 
 export function PerformanceTab({
@@ -354,7 +349,7 @@ export function PerformanceTab({
         </div>
         {review.state === "acknowledged" ? (
           <span className="hub-item-sub">
-            Acknowledged by {review.ackSignatureName} on{" "}
+            Acknowledged by {plainText(review.ackSignatureName ?? "")} on{" "}
             {fmtDateTime(review.ackAt)}.
           </span>
         ) : (
@@ -388,7 +383,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>
@@ -546,7 +541,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>
@@ -979,7 +974,7 @@ export function PerformanceTab({
               <p>{printEntry.review.goals}</p>
               {printEntry.review.state === "acknowledged" ? (
                 <p>
-                  Acknowledged by {printEntry.review.ackSignatureName} on{" "}
+                  Acknowledged by {plainText(printEntry.review.ackSignatureName ?? "")} on{" "}
                   {fmtDateTime(printEntry.review.ackAt)}.
                 </p>
               ) : (

@@ -1,17 +1,29 @@
-import { useState } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
+import { AppointmentOverlapWarning } from "./appointments/AppointmentOverlapWarning";
+import type { PrintOutcome } from "../data/openFile";
+import type { AppointmentOverlaps } from "../data/appointmentSafeguards";
+import { useEffect, useState } from "react";
+import { AlertTriangle, CalendarPlus, Link2, Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   APPOINTMENT_TIMEZONES,
   DEFAULT_APPOINTMENT_TIMEZONE,
+  formatAppointmentDate,
   formatAppointmentWhen,
   isAppointmentRemoved,
   type Appointment,
   type AppointmentDraft,
 } from "../data/appointments";
 import { centralTodayIso } from "../data/menuRecords";
-import type { ConsultationForm } from "../data/consultationForms";
+import { TimeField } from "../components/TimeField";
+import OrderForm, { useReturnFocus } from "./medicationOrders/OrderForm";
 import {
+  followUpBookingChoices,
+  type AppointmentFollowUp,
+  type ConsultationForm,
+} from "../data/consultationForms";
+import {
+  ALLERGY_SEVERITIES,
   allergiesUnchanged,
   allergyEditorRows,
   normalizeAllergies,
@@ -22,13 +34,17 @@ import {
 import {
   AppointmentActions,
   AppointmentStatusPill,
+  editButtonId,
   WhoWhen,
 } from "./appointments/appointmentUi";
+
+const NEW_APPOINTMENT_ID = "health-new-appointment";
 
 export default function HealthCard({
   individualName,
   defaultVisitAddress,
   appointments,
+  followUps,
   profile,
   canManage,
   canComplete,
@@ -40,25 +56,75 @@ export default function HealthCard({
   onOpenConsultation,
   onSaveAllergies,
   buildPacketFile,
+  overlapsFor,
+  startOnAppointments = false,
 }: {
   individualName: string;
   defaultVisitAddress: string;
   appointments: Appointment[];
+  /**
+   * Follow-ups recorded on this Individual's visits. The card lists the open
+   * ones; a booked one (bookedAppointmentId) names its booking.
+   */
+  followUps: FollowUpList;
   profile: IndividualProfile;
   canManage: boolean;
   canComplete: boolean;
-  onCreate: (draft: AppointmentDraft) => Promise<void>;
-  onUpdate: (id: string, draft: AppointmentDraft) => Promise<void>;
+  /** Resolves false when nothing was saved; the form then stays open. */
+  onCreate: (draft: AppointmentDraft) => Promise<boolean>;
+  onUpdate: (id: string, draft: AppointmentDraft) => Promise<boolean>;
+  /** T687: the visits this draft would clash with. */
+  overlapsFor: (id: string | null, draft: AppointmentDraft) => AppointmentOverlaps;
+  /** T688: open on Appointments (an appointment notice was followed here). */
+  startOnAppointments?: boolean;
   onDelete: (id: string) => Promise<void>;
-  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<void>;
+  onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<PrintOutcome>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenConsultation: (fileId: string) => Promise<void>;
   onSaveAllergies: (allergies: Allergy[]) => Promise<void>;
   buildPacketFile?: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
 }) {
-  const [tab, setTab] = useState<"overview" | "appointments">("overview");
+  const [tab, setTab] = useState<"overview" | "appointments">(startOnAppointments ? "appointments" : "overview");
+  useEffect(() => {
+    if (startOnAppointments) setTab("appointments");
+  }, [startOnAppointments]);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
+  // What New appointment opens with: blank, or a follow-up's booking.
+  const [newDraft, setNewDraft] = useState<AppointmentDraft>(() => blankDraft(defaultVisitAddress));
   const [editingAllergies, setEditingAllergies] = useState(false);
+  // Save, Cancel and Escape all go back to the button that opened the form.
+  const returnFocus = useReturnFocus(false);
+  const closeForm = (openerId: string) => {
+    returnFocus(openerId, NEW_APPOINTMENT_ID);
+    setEditingId(null);
+  };
+  const followUpRows = Array.isArray(followUps) ? followUps : [];
+  /** "Follow-up for the Neurology clinic visit (November 1, 2026)". */
+  const followUpLabel = (formId: string | null | undefined) => {
+    if (!formId) return null;
+    const source = followUpRows.find((row) => row.id === formId);
+    return source
+      ? `Follow-up for the ${source.consultant} visit (${formatAppointmentDate(source.visitOn)})`
+      : "Follow-up booking";
+  };
+  // X6: Book follow-up opens New appointment with the visit's consultant and
+  // the follow-up date, linked to the form; saving it closes the follow-up.
+  const bookFollowUp = (followUp: AppointmentFollowUp) => {
+    const visit = appointments.find((row) => row.id === followUp.appointmentId);
+    setNewDraft({
+      ...blankDraft(visit?.visitAddress || defaultVisitAddress),
+      startsOn: followUp.followUpOn,
+      startTime: visit?.startTime ?? "09:00",
+      endTime: visit?.endTime ?? "10:00",
+      timezone: visit?.timezone ?? DEFAULT_APPOINTMENT_TIMEZONE,
+      consultant: followUp.consultant,
+      specialty: followUp.specialty,
+      reason: followUp.details ? `Follow-up: ${followUp.details}`.slice(0, 500) : "Follow-up visit",
+      followUpForFormId: followUp.id,
+    });
+    setEditingId("new");
+    setTab("appointments");
+  };
 
   return (
     <section className="chart-widget health-widget" aria-labelledby="health-heading">
@@ -101,6 +167,15 @@ export default function HealthCard({
               setEditingAllergies(false);
             }}
           />
+          <FollowUpsBlock
+            followUps={followUps}
+            appointments={appointments}
+            canManage={canManage}
+            onBook={bookFollowUp}
+            onLink={(followUp, appointment) =>
+              onUpdate(appointment.id, { ...toDraft(appointment), followUpForFormId: followUp.id })
+            }
+          />
       </TabsPanel>
 
       <TabsPanel id="health-panel-appointments" value="appointments">
@@ -112,9 +187,13 @@ export default function HealthCard({
       <div className="chart-actions">
         {canManage && (
           <button
+            id={NEW_APPOINTMENT_ID}
             className="button primary"
             type="button"
-            onClick={() => setEditingId("new")}
+            onClick={() => {
+              setNewDraft(blankDraft(defaultVisitAddress));
+              setEditingId("new");
+            }}
           >
             <Plus size={16} /> New appointment
           </button>
@@ -122,12 +201,17 @@ export default function HealthCard({
       </div>
       {editingId === "new" && (
         <AppointmentForm
+          // A booking for another follow-up, or a blank visit, is a new form:
+          // it must not keep the last one's fields or its follow-up link.
+          key={newDraft.followUpForFormId ?? "blank"}
           title="New appointment"
-          initial={blankDraft(defaultVisitAddress)}
-          onCancel={() => setEditingId(null)}
+          followUpTitle="Book follow-up"
+          initial={newDraft}
+          followUpLabel={followUpLabel}
+          overlapsFor={(draft) => overlapsFor(null, draft)}
+          onCancel={() => closeForm(NEW_APPOINTMENT_ID)}
           onSave={async (draft) => {
-            await onCreate(draft);
-            setEditingId(null);
+            if (await onCreate(draft)) closeForm(NEW_APPOINTMENT_ID);
           }}
         />
       )}
@@ -148,14 +232,18 @@ export default function HealthCard({
             <p>{formatAppointmentWhen(row)}</p>
             {row.specialty ? <p>{row.specialty}</p> : null}
             {row.reason ? <p>{row.reason}</p> : null}
+            {row.followUpForFormId ? (
+              <p className="appointment-follow-up-for">{followUpLabel(row.followUpForFormId)}</p>
+            ) : null}
             {editingId === row.id ? (
               <AppointmentForm
                 title="Edit appointment"
                 initial={toDraft(row)}
-                onCancel={() => setEditingId(null)}
+                followUpLabel={followUpLabel}
+                overlapsFor={(draft) => overlapsFor(row.id, draft)}
+                onCancel={() => closeForm(editButtonId(row.id))}
                 onSave={async (draft) => {
-                  await onUpdate(row.id, draft);
-                  setEditingId(null);
+                  if (await onUpdate(row.id, draft)) closeForm(editButtonId(row.id));
                 }}
               />
             ) : (
@@ -178,6 +266,128 @@ export default function HealthCard({
       </TabsPanel>
       </Tabs>
     </section>
+  );
+}
+
+/** The list, or why there is none: an unread list is never shown as empty. */
+type FollowUpList = AppointmentFollowUp[] | "loading" | "failed";
+
+/**
+ * Follow-ups from signed consultation forms, until staff book one: Book
+ * follow-up opens New appointment linked to it, or a visit already on the
+ * calendar with that consultant can be linked. Nothing else closes one.
+ */
+function FollowUpsBlock({
+  followUps,
+  appointments,
+  canManage,
+  onBook,
+  onLink,
+}: {
+  followUps: FollowUpList;
+  appointments: Appointment[];
+  canManage: boolean;
+  onBook: (followUp: AppointmentFollowUp) => void;
+  onLink: (followUp: AppointmentFollowUp, appointment: Appointment) => Promise<boolean>;
+}) {
+  const today = centralTodayIso();
+  const open = Array.isArray(followUps) ? followUps.filter((row) => !row.bookedAppointmentId) : [];
+  const overdue = open.some((row) => row.followUpOn < today);
+  return (
+    <article className="obligation-card follow-up-card">
+      <header>
+        <span className={`kind-pill renewal ${overdue ? "overdue" : "current"}`}>
+          {overdue ? <><AlertTriangle size={12} aria-hidden="true" /> Overdue</> : "Follow-ups"}
+        </span>
+        <h3>Follow-ups</h3>
+      </header>
+      {followUps === "loading" ? (
+        <p>Loading follow-ups…</p>
+      ) : followUps === "failed" ? (
+        <p role="alert">Follow-ups could not be loaded. Reload the chart to try again.</p>
+      ) : open.length === 0 ? (
+        <p>No follow-ups waiting to be booked.</p>
+      ) : (
+        <ul className="allergy-list follow-up-list">
+          {open.map((row) => (
+            <li key={row.id}>
+              <strong>{row.consultant}</strong>
+              {` — by ${formatAppointmentDate(row.followUpOn)}`}
+              {row.followUpOn < today ? " (overdue)" : ""}
+              {row.details ? ` · ${row.details}` : ""}
+              {` · from the ${formatAppointmentDate(row.visitOn)} visit`}
+              {canManage ? (
+                <FollowUpBooking
+                  followUp={row}
+                  choices={followUpBookingChoices(row, appointments)}
+                  onBook={() => onBook(row)}
+                  onLink={(appointment) => onLink(row, appointment)}
+                />
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
+  );
+}
+
+function FollowUpBooking({
+  followUp,
+  choices,
+  onBook,
+  onLink,
+}: {
+  followUp: AppointmentFollowUp;
+  choices: Appointment[];
+  onBook: () => void;
+  onLink: (appointment: Appointment) => Promise<boolean>;
+}) {
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  const choice = choices.find((row) => row.id === picked);
+  return (
+    <div className="chart-actions follow-up-actions">
+      <button
+        className="button"
+        type="button"
+        onClick={onBook}
+        aria-label={`Book follow-up with ${followUp.consultant}`}
+      >
+        <CalendarPlus size={16} aria-hidden="true" /> Book follow-up
+      </button>
+      {choices.length > 0 ? (
+        <>
+          <label>
+            Or link a booked visit
+            <select value={picked} onChange={(e) => setPicked(e.target.value)}>
+              <option value="">Choose a visit</option>
+              {choices.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {formatAppointmentWhen(row)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="button"
+            type="button"
+            disabled={!choice || busy}
+            onClick={async () => {
+              if (!choice) return;
+              setBusy(true);
+              try {
+                if (await onLink(choice)) setPicked("");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Link2 size={16} aria-hidden="true" /> Link visit
+          </button>
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -219,7 +429,7 @@ function AllergiesBlock({
               {allergies.map((row) => (
                 <li key={`${row.allergen}-${row.status}`}>
                   <strong>{row.allergen}</strong>
-                  {` (${row.status})`}
+                  {` (${[row.status, row.severity].filter(Boolean).join(", ")})`}
                   {row.reaction ? ` — ${row.reaction}` : ""}
                 </li>
               ))}
@@ -303,6 +513,21 @@ export function AllergyForm({
             />
           </label>
           <label>
+            Severity
+            <select
+              value={row.severity ?? ""}
+              onChange={(e) => {
+                const severity = ALLERGY_SEVERITIES.find((option) => option.value === e.target.value)?.value;
+                setRows(rows.map((item, i) => (i === index ? { ...item, severity } : item)));
+              }}
+            >
+              <option value="">Not recorded</option>
+              {ALLERGY_SEVERITIES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
             Status
             <select
               value={row.status}
@@ -369,22 +594,34 @@ function toDraft(row: Appointment): AppointmentDraft {
     specialty: row.specialty,
     reason: row.reason,
     visitAddress: row.visitAddress,
+    reminders: row.reminders,
+    followUpForFormId: row.followUpForFormId ?? null,
   };
 }
 
 function AppointmentForm({
   title,
+  followUpTitle = title,
   initial,
+  overlapsFor,
+  followUpLabel,
   onSave,
   onCancel,
 }: {
+  overlapsFor: (draft: AppointmentDraft) => AppointmentOverlaps;
+  /** X6: names the follow-up a linked visit books. */
+  followUpLabel: (formId: string | null | undefined) => string | null;
   title: string;
+  /** The heading while the visit is linked to a follow-up. */
+  followUpTitle?: string;
   initial: AppointmentDraft;
   onSave: (draft: AppointmentDraft) => Promise<void>;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
+  // What it opened with, so Escape asks only when something was entered.
+  const [opened] = useState(() => JSON.stringify(draft));
   const zones = APPOINTMENT_TIMEZONES.includes(
     draft.timezone as (typeof APPOINTMENT_TIMEZONES)[number],
   )
@@ -392,10 +629,12 @@ function AppointmentForm({
     : ([draft.timezone, ...APPOINTMENT_TIMEZONES] as string[]);
 
   return (
-    <form
+    <OrderForm
+      busy={busy}
+      unsaved={JSON.stringify(draft) !== opened}
+      onClose={onCancel}
       className="renewal-upload appointment-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
+      onSubmit={async () => {
         setBusy(true);
         try {
           await onSave(draft);
@@ -404,7 +643,19 @@ function AppointmentForm({
         }
       }}
     >
-      <strong>{title}</strong>
+      <strong>{draft.followUpForFormId ? followUpTitle : title}</strong>
+      {draft.followUpForFormId ? (
+        <p className="appointment-follow-up-for">
+          {followUpLabel(draft.followUpForFormId)}.{" "}
+          <button
+            className="button"
+            type="button"
+            onClick={() => setDraft({ ...draft, followUpForFormId: null })}
+          >
+            Not a follow-up
+          </button>
+        </p>
+      ) : null}
       <label>
         Date
         <input
@@ -416,19 +667,19 @@ function AppointmentForm({
       </label>
       <label>
         Start
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="Start time"
           value={draft.startTime}
-          onChange={(e) => setDraft({ ...draft, startTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, startTime: next }))}
           required
         />
       </label>
       <label>
         End
-        <input
-          type="time"
+        <TimeField
+          ariaLabel="End time"
           value={draft.endTime}
-          onChange={(e) => setDraft({ ...draft, endTime: e.target.value })}
+          onChange={(next) => setDraft((current) => ({ ...current, endTime: next }))}
           required
         />
       </label>
@@ -445,6 +696,7 @@ function AppointmentForm({
           ))}
         </select>
       </label>
+      <AppointmentOverlapWarning overlaps={overlapsFor(draft)} />
       <label>
         Consultant
         <input
@@ -478,6 +730,10 @@ function AppointmentForm({
           placeholder="Defaults to the Individual’s home address"
         />
       </label>
+      <AppointmentReminderFields
+        value={draft.reminders}
+        onChange={(reminders) => setDraft({ ...draft, reminders })}
+      />
       <div className="chart-actions">
         <button className="button primary" type="submit" disabled={busy}>
           Save appointment
@@ -486,6 +742,6 @@ function AppointmentForm({
           Cancel
         </button>
       </div>
-    </form>
+    </OrderForm>
   );
 }

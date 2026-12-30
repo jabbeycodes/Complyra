@@ -219,7 +219,7 @@ export default function NurseHome({
               title="Medication orders awaiting review"
               basis="Prescriber orders for the Individuals at your sites: drafts waiting to be reviewed and activated, and active orders within 14 days of or past their end / review date — the Medication orders worklist."
               state={stateOf(orders)}
-              donut={{ segments: orderSegments, total: orderStatus.total, unit: "orders" }}
+              donut={{ segments: orderSegments, total: orderStatus.total }}
               lines={orderLines}
               drillLabel="Open Medication orders"
               onOpen={go("Medication orders")}
@@ -228,7 +228,7 @@ export default function NurseHome({
               title="MAR today"
               basis="Today's MAR marks (on time, late, missed) plus scheduled doses more than an hour past their time with no mark — the house due list."
               state={stateOf(marks, due)}
-              donut={{ segments: marSegments, total: mar.total, unit: "doses" }}
+              donut={{ segments: marSegments, total: mar.total }}
               lines={donutLines(marSegments, mar.total)}
               drillLabel="Open the house"
               onOpen={() => onOpenHouses(sites)}
@@ -255,7 +255,7 @@ export default function NurseHome({
               title="Delegation oversight"
               basis="Nursing delegations on the charts of the Individuals at your sites, in the Delegations page's status words."
               state="ready"
-              donut={{ segments: delegationSegments, total: delegationStatus.total, unit: "delegations" }}
+              donut={{ segments: delegationSegments, total: delegationStatus.total }}
               lines={donutLines(delegationSegments, delegationStatus.total)}
               drillLabel="Open Delegations"
               onOpen={go("Delegations")}
@@ -277,7 +277,7 @@ export default function NurseHome({
                   title={title}
                   basis={`One per Individual at your sites, from the chart's Health card renewal (due soon = within its reminder window). Recording the exam on the chart moves the next due date.`}
                   state="ready"
-                  donut={{ segments, total: tally.total, unit: "people" }}
+                  donut={{ segments, total: tally.total }}
                   lines={donutLines(segments, tally.total)}
                   next={nextLine(tally)}
                   drillLabel={tally.next ? "Open the chart" : "Open Individuals"}
@@ -291,7 +291,7 @@ export default function NurseHome({
               state={stateOf(shots)}
               donut={
                 immunizations
-                  ? { segments: tallySegments(immunizations), total: immunizations.total, unit: "vaccines" }
+                  ? { segments: tallySegments(immunizations), total: immunizations.total }
                   : undefined
               }
               lines={immunizations ? donutLines(tallySegments(immunizations), immunizations.total) : []}

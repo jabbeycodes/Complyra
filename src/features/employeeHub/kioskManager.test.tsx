@@ -255,6 +255,26 @@ describe("WhosHereNow", () => {
     assert.ok(!html.includes("<img"), "no photo thumbnails");
   });
 
+  it("names the shift a clock-in is for, not the person's first shift of the day", () => {
+    const at = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+    const html = renderToStaticMarkup(
+      <WhosHereNow
+        session={makeSession()}
+        store={makeKioskStore()}
+        staffList={staffList}
+        sites={sites}
+        // Early for the second of two shifts: worked the first, back 20 minutes ago.
+        initialOpenPunches={[punch({ id: "op-2", punchedAt: at(-1 / 3), shiftId: null })]}
+        initialShifts={[
+          shift({ id: "first", title: "Morning shift", startsAt: at(-10), endsAt: at(-6) }),
+          shift({ id: "second", title: "Evening shift", startsAt: at(0.5), endsAt: at(8) }),
+        ]}
+      />,
+    );
+    assert.ok(html.includes("Evening shift"), html);
+    assert.ok(!html.includes("Morning shift"));
+  });
+
   it("renders a setup note when the kiosk store surface is missing", () => {
     const store = {} as unknown as HrStore;
     assert.equal(isKioskStoreAvailable(store), false);
@@ -422,6 +442,9 @@ describe("PunchRulesConfig", () => {
     assert.ok(html.includes("for payroll only"), "rounding scope summary");
     assert.ok(html.includes("within 5 minutes of a shift start"), "grace summary");
     assert.ok(html.includes("30 minutes after their shift end"), "auto-clock-out summary");
+    // T640: the summary never claims an automatic clock-out that nothing performs.
+    assert.ok(html.includes("Nobody is clocked out automatically"), "no false auto-clock-out claim");
+    assert.ok(!html.includes("are clocked out automatically"), "no false auto-clock-out claim");
     assert.ok(html.includes("scoring 90 or higher"), "auto-approval summary");
   });
 
@@ -433,7 +456,7 @@ describe("PunchRulesConfig", () => {
       autoApprovalScoreThreshold: 0,
     });
     assert.ok(summary.includes("not rounded"));
-    assert.ok(summary.includes("Automatic clock-out is off"));
+    assert.ok(summary.includes("The still-clocked-in alert is off"));
     assert.ok(summary.includes("No timecard auto-approvals"));
   });
 

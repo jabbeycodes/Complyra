@@ -52,6 +52,17 @@ export interface Plan {
   effective: string;
   status: "Active" | "Pending review" | "Archived";
   pages: number;
+  /** T572/T598: the Individual the document belongs to (id), for the chart and the list. */
+  individualId?: string;
+  /** T572: when this version was uploaded (ISO), when the record knows it. */
+  uploadedAt?: string | null;
+  /** T675: whether the original file is stored with this version (some older records hold details only). */
+  hasFile?: boolean;
+  /** T785: what the document was filed as. */
+  kind?: import("./data/types").DocumentKind;
+  /** T785: when it expires (ISO day), and whether that is its own date or the chart's plan end date. */
+  expires?: string | null;
+  expiresFrom?: "document" | "chart";
 }
 export const DEMO_DATE = "2026-09-11";
 export const categories: Category[] = [

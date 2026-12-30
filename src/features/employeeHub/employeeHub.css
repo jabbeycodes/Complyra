@@ -13,6 +13,16 @@
   margin-bottom: 20px;
 }
 
+/* T754: the tabs' phone form (SectionPicker). */
+.hub-section-nav {
+  display: flex;
+  margin-bottom: 20px;
+  padding: 4px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card-lg);
+  background: var(--color-sheet);
+}
+
 .hub-tab {
   display: inline-flex;
   align-items: center;
@@ -64,7 +74,7 @@
   border-radius: 999px;
   background: var(--color-h-b56a4e);
   color: var(--color-h-fff);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -151,19 +161,19 @@
   margin-inline: auto;
 }
 @media (min-width: 861px) {
-  .hub-compliance-layout.has-donut {
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut {
     grid-template-columns: minmax(0, 1fr) 280px;
     grid-template-rows: auto 1fr;
     grid-template-areas:
       "verdict donut"
       "body donut";
   }
-  .hub-compliance-layout.has-donut .hub-compliance-donut {
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut .hub-compliance-donut {
     margin-bottom: 0;
   }
   /* The list column is narrower beside the donut: keep each status
      pill on one line so it still reads as one badge. */
-  .hub-compliance-layout.has-donut .hub-list-item > .hub-status {
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut .hub-list-item > .hub-status {
     flex: 0 0 auto;
     white-space: nowrap;
   }
@@ -184,6 +194,19 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+/* Back, this week, on: one line at any width. */
+.hub-week-nav {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 8px;
+}
+.hub-week-nav .hub-btn {
+  justify-content: center;
+  min-width: var(--tap-min);
+  padding-inline: 14px;
+  white-space: nowrap;
 }
 
 .hub-list {
@@ -220,6 +243,24 @@
   font-size: 0.88rem;
 }
 
+/* Sub-lines inside hub tables (shift labels, punch attribution) get the
+   same secondary treatment as list sub-lines, so they read as supporting
+   detail next to the primary cell value instead of competing with it. */
+.hub-table .hub-item-sub {
+  color: var(--muted, var(--color-h-4a4036));
+  font-size: 0.88rem;
+}
+
+/* Who changed a punch: its own quiet line under the time, on every width
+   (a stacked phone row prints the time as the card's bold title). */
+.hub-table .hub-punch-edit {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+}
+
 .hub-clock-btn {
   width: 100%;
   min-height: 72px;
@@ -233,6 +274,17 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
+}
+
+/* A plain note after a punch that worked (not an error). */
+.hub-clock-note {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: 1rem;
+  line-height: 1.5;
 }
 
 .hub-clock-btn.clock-out {
@@ -316,6 +368,13 @@
 }
 .hub-page .hub-head-band p {
   color: var(--band-muted);
+}
+/* T188/T475: the link's own moss disappeared into the band. */
+.hub-page .hub-head-band .how-scored-link {
+  color: var(--band-ink);
+}
+.hub-page .hub-head-band .how-scored-link:focus-visible {
+  outline-color: var(--band-ink);
 }
 
 /* Switching sections fades the new one in; nothing moves on first paint
@@ -544,20 +603,18 @@
     padding-block: 18px;
     padding-inline: var(--panel-inline);
   }
-  /* Tabs stay one sideways-scrolling row so labels never crush. */
-  .hub-tabs-wrap {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-  .hub-tab {
-    flex: none;
-  }
   .hub-page .hub-head-band {
     padding: 18px var(--panel-inline);
   }
   .hub-list-item {
     flex-direction: column;
     align-items: stretch;
+  }
+  .hub-list-item > .hub-status {
+    align-self: flex-start;
+  }
+  .hub-week-nav .hub-btn {
+    padding-inline: 8px;
   }
 }
 
@@ -840,9 +897,15 @@
 
 .hub-recurring-strip {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  /* T724: a day never shrinks below its own min-width. It used to, and the
+     seven days were drawn over each other on a phone. */
+  grid-template-columns: repeat(7, minmax(120px, 1fr));
   gap: 8px;
   overflow-x: auto;
+}
+/* In the phone view the week reads down the page, one day under another. */
+.app-shell.mobile-context .hub-recurring-strip {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .hub-recurring-day {
@@ -954,6 +1017,10 @@
 .hub-pay-card > .hub-row > h3,
 .hub-pay-card > h3 {
   margin: 0 0 8px;
+}
+/* On phones the button wraps under the heading and sat right on this text. */
+.hub-carryover > .hub-row + .hub-sub {
+  margin-top: 12px;
 }
 
 .hub-summary-box {
@@ -1239,7 +1306,7 @@
   padding: 1px 8px;
   border: 1px solid var(--color-rule);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1567,7 +1634,7 @@
 }
 
 .binder-editor-section-note {
-  font-size: 12.5px;
+  font-size: 13px;
   opacity: 0.7;
   margin: 6px 0 10px;
 }
@@ -1620,7 +1687,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   flex: 1 1 240px;
   min-width: 0;
@@ -1718,7 +1785,7 @@
   body[data-performance-print="1"] .topbar,
   body[data-performance-print="1"] .demo-banner,
   body[data-performance-print="1"] .page-heading,
-  body[data-performance-print="1"] .hub-tabs-wrap,
+  body[data-performance-print="1"] :is(.hub-tabs-wrap, .hub-section-nav),
   body[data-performance-print="1"] .performance-screen {
     display: none !important;
   }
@@ -1771,7 +1838,7 @@
     color: #000;
     padding-inline: 0;
   }
-  .hub-page .hub-head-band :is(.eyebrow, h1, p) {
+  .hub-page .hub-head-band :is(.eyebrow, h1, p, .how-scored-link) {
     color: #000;
   }
   .hub-page :is(.hub-card, .hub-list-item, .hub-summary-box, .binder-stat, .binder-person-card, .hub-table, .hub-table th, .hub-table td) {
@@ -1943,7 +2010,7 @@ button.hub-chip:focus-visible {
 /* POP-UPS — the dropdown list (UI SDK Select, rendered in place, no portal).
  * Solid warm sheet, rounded, 16px options on 48px rows. */
 .hub-page .app-select-popup {
-  background: var(--color-sheet);
+  --app-select-surface: var(--color-sheet);
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card-lg);
   padding: 6px;
@@ -1957,10 +2024,12 @@ button.hub-chip:focus-visible {
   border-radius: var(--radius-chip);
   color: var(--color-ink);
   font-size: 16px;
+  /* Long names take two lines, as on the phone's forms. */
+  white-space: normal;
 }
 
 .hub-page .app-select-option[data-highlighted] {
-  background: var(--color-sheet-soft);
+  background: var(--color-h-a571261a);
 }
 
 .hub-page .app-select-option[data-selected] {
@@ -1982,6 +2051,21 @@ button.hub-chip:focus-visible {
 .hub-inline-form > h3 {
   margin: 0;
   font-size: 1.1rem;
+}
+
+.hub-shift-form {
+  margin-bottom: 16px;
+}
+/* The chosen person or "Open shift (unassigned)" wraps on a narrow phone
+   instead of being cut short; the hidden sizer stays on one line. So do a
+   timecard's pay period, which ends with whether it is open, and its person. */
+:is(.hub-shift-form, .hub-timecard-filters, .hub-exc-filters) .app-select-value-stack > :not(.app-select-sizer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Focus brings the form's title and first label into view with the field. */
+.hub-shift-form input {
+  scroll-margin-top: 88px;
 }
 
 /* ---------------------------------------------------------------------------
@@ -2182,4 +2266,161 @@ button.hub-chip:focus-visible {
   align-items: center;
   gap: 6px;
   cursor: pointer;
+}
+
+/* A pay period: its dates and buttons share the first line; the lock / export
+   step, the reopen form and the timecards each get a full line under it. */
+@media (min-width: 641px) {
+  .payroll-period {
+    flex-wrap: wrap;
+  }
+  .payroll-period > .hub-item-main {
+    flex: 1 1 320px;
+  }
+  .payroll-period > :not(.hub-item-main, .hub-row) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+/* T638: the pay-period lock / export step. */
+.payroll-close {
+  margin-top: 12px;
+  border-style: solid;
+  background: var(--color-sheet);
+}
+.payroll-close h3 {
+  margin: 0;
+}
+.payroll-close-ok,
+.payroll-close-warn,
+.payroll-close-blockers li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  line-height: 1.45;
+}
+.payroll-close-ok {
+  color: var(--color-status-good);
+  background: var(--color-status-good-bg);
+  border-radius: var(--radius-chip);
+  padding: 12px 14px;
+}
+.payroll-close-ok svg,
+.payroll-close-warn svg,
+.payroll-close-blockers li svg {
+  flex: none;
+  margin-top: 2px;
+}
+.payroll-close-blockers {
+  display: grid;
+  gap: 10px;
+  background: var(--color-status-due-bg);
+  border-radius: var(--radius-chip);
+  padding: 12px 14px;
+}
+.payroll-close-blockers p {
+  margin: 0;
+}
+.payroll-close-blockers ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-ink);
+}
+.payroll-close-blockers li svg,
+.payroll-close-warn svg {
+  color: var(--color-status-due);
+}
+.payroll-close-blockers textarea {
+  width: 100%;
+  min-height: 72px;
+}
+.payroll-close-summary {
+  display: grid;
+  gap: 8px;
+}
+.payroll-close-summary p {
+  margin: 0;
+}
+.payroll-close-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.payroll-close-leftout {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.payroll-rules {
+  margin: 0 0 16px;
+}
+.payroll-close summary,
+.payroll-rules summary {
+  min-height: var(--tap-min);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.payroll-rules ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+@media (max-width: 480px) {
+  .payroll-close .hub-form-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .payroll-close .hub-form-actions .hub-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* T650: why an open shift can or cannot be taken. Icon + words. */
+.open-shift-why,
+.open-shift-pointer,
+.open-shift-candidates li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--color-ink);
+  line-height: 1.45;
+}
+.open-shift-why svg,
+.open-shift-pointer svg,
+.open-shift-candidates svg {
+  flex: none;
+  margin-top: 2px;
+}
+.open-shift-pointer {
+  margin-top: 24px;
+}
+.open-shift-pointer a {
+  display: inline-block;
+  padding: 12px 0;
+  color: var(--color-moss-deep);
+  font-weight: 700;
+}
+.open-shift-candidates {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+/* T670: the mobile view is a phone column at every window width, so the
+   hub keeps its phone form there, with 16px fields. */
+.app-shell.mobile-context .hub-page :is(input, select, textarea) {
+  font-size: 16px;
 }

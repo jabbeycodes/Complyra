@@ -39,6 +39,7 @@ function stubClient(rows: Record<string, unknown[]>) {
       in: () => q,
       is: () => q,
       not: () => q,
+      neq: () => q,
       lt: () => q,
       gt: () => q,
       order: () => q,

@@ -12,6 +12,7 @@
  */
 import { categories } from "../domain";
 import { notificationDestination } from "../features/notifications/notify";
+import { controlledCountsLink } from "../data/controlledCounts";
 
 /** One slug per page. The page label stays the in-app key. */
 export const PAGE_SLUGS: Record<string, string> = {
@@ -45,6 +46,7 @@ export const PAGE_SLUGS: Record<string, string> = {
   "Weekly checklist": "weekly-checklist",
   "Checklist assignments": "checklist-assignments",
   "Supply forecast": "supply-forecast",
+  "Controlled counts": "controlled-counts",
   "Medication orders": "medication-orders",
   Mileage: "mileage",
   "Employee Hub": "hub",
@@ -64,9 +66,38 @@ const PAGE_BY_SLUG: Record<string, string> = Object.fromEntries(
   Object.entries(PAGE_SLUGS).map(([page, slug]) => [slug, page]),
 );
 
+/**
+ * T658: the phone shell's own screens. They used to share the landing
+ * page's address, so a link, a bookmark or a new tab could only ever open
+ * Home. Each slug is one no desktop page uses (#/hub stays the full Employee
+ * Hub; the phone's hub is #/my-hub). Such an address parses to the Overview
+ * page plus `shellView`; on a computer App opens the matching desktop page
+ * (features/mobile/phoneRoutes.ts).
+ */
+export const PHONE_VIEW_SLUGS: Record<string, string> = {
+  tasks: "tasks",
+  people: "people",
+  health: "health",
+  mar: "medications",
+  notifications: "notifications",
+  hub: "my-hub",
+  timeclock: "time-clock",
+  quicklog: "quick-log",
+  eventreports: "event-reports",
+  isp: "isp-data",
+  housecard: "house-card",
+};
+
+const PHONE_VIEW_BY_SLUG: Record<string, string> = Object.fromEntries(
+  Object.entries(PHONE_VIEW_SLUGS).map(([view, slug]) => [slug, view]),
+);
+
 export type Route = {
   page: string;
+  /** T658: the phone shell screen the address names (PHONE_VIEW_SLUGS). */
+  shellView?: string;
   individualId?: string;
+  /** The house on "Site detail", or the home whose count "Controlled counts" opens. */
   siteId?: string;
   /** An element id to scroll to once the page renders. */
   anchor?: string;
@@ -76,6 +107,18 @@ export type Route = {
    * viewer; an id it cannot open falls back to the default tab.
    */
   hubTab?: string;
+  /**
+   * T592: the open conversation on the Messages page (`#/messages/<id>`).
+   * Absent = the conversation list. Whether the viewer may read the thread
+   * is decided by the messaging API (participants only), not here.
+   */
+  threadId?: string;
+  /** F-541-1: one PCSP review (`#/documents/extractions/<id>`). Absent = the review list. */
+  uploadId?: string;
+  /** F-541-1: one PCSP signature sheet (`#/acknowledgments/<id>`). Absent = the list. */
+  packetId?: string;
+  /** T663: the event report on the "Event report" page (`#/event-reports/<id>`). */
+  reportId?: string;
 };
 
 /** The Employee Hub's address segment shape for a tab id. */
@@ -91,6 +134,24 @@ export function routeHash(route: Route): string {
   }
   if (route.page === "Employee Hub" && route.hubTab && HUB_TAB_ID.test(route.hubTab)) {
     return `#/${PAGE_SLUGS["Employee Hub"]}/${route.hubTab}`;
+  }
+  if (route.page === "Messages" && route.threadId) {
+    return `#/${PAGE_SLUGS.Messages}/${encodeURIComponent(route.threadId)}`;
+  }
+  if (route.page === "Extraction review" && route.uploadId) {
+    return `#/${PAGE_SLUGS["Extraction review"]}/${encodeURIComponent(route.uploadId)}`;
+  }
+  if (route.page === "Acknowledgments" && route.packetId) {
+    return `#/${PAGE_SLUGS.Acknowledgments}/${encodeURIComponent(route.packetId)}`;
+  }
+  if (route.page === "Controlled counts" && route.siteId) {
+    return `#${controlledCountsLink(route.siteId)}`;
+  }
+  if (route.page === "Event report" && route.reportId) {
+    return `#/event-reports/${encodeURIComponent(route.reportId)}`;
+  }
+  if (route.shellView && PHONE_VIEW_SLUGS[route.shellView]) {
+    return `#/${PHONE_VIEW_SLUGS[route.shellView]}`;
   }
   const slug = PAGE_SLUGS[route.page];
   return slug ? `#/${slug}` : `#${encodeURIComponent(route.page)}`;
@@ -115,7 +176,7 @@ function decode(value: string): string | null {
  * Whether a token is valid is decided by each page and its RPC, not here.
  */
 export function isStandaloneHash(hash: string): boolean {
-  return /^#?\/(?:(?:clock\/k|candidate-intake|employee-activate|cover-sheet)\/|(?:family-activate|set-password|consent-sign)(?:\/|$)|setup\/?$)/.test(hash);
+  return /^#?\/(?:(?:clock\/k|employee-activate|cover-sheet)\/|(?:candidate-intake|family-activate|set-password|consent-sign)(?:\/|$)|setup\/?$)/.test(hash);
 }
 
 /** Parse a location hash into a route, or null when it is not a route. */
@@ -144,8 +205,42 @@ export function parseRouteHash(hash: string): Route | null {
     if (hubTab && HUB_TAB_ID.test(hubTab[1])) {
       return { page: "Employee Hub", hubTab: hubTab[1], anchor };
     }
+    // T592: a conversation has its own address, so a notification, a
+    // reload or Back reopens that thread instead of the inbox overview.
+    const thread = /^\/messages\/([^/]+)$/.exec(path);
+    if (thread) {
+      const id = decode(thread[1]);
+      return id ? { page: "Messages", threadId: id } : null;
+    }
+    // F-541-1: one review or one sheet. The database decides who may read it.
+    const review = /^\/documents\/extractions\/([^/]+)$/.exec(path);
+    if (review) {
+      const id = decode(review[1]);
+      return id ? { page: "Extraction review", uploadId: id } : null;
+    }
+    const sheet = /^\/acknowledgments\/([^/]+)$/.exec(path);
+    if (sheet) {
+      const id = decode(sheet[1]);
+      return id ? { page: "Acknowledgments", packetId: id } : null;
+    }
+    // T663: an event report has its own address, so a notification, a
+    // reload or a shared link opens that report. Who may read it is decided
+    // by the event report API, not here.
+    const report = /^\/event-reports\/([^/]+)$/.exec(path);
+    if (report) {
+      const id = decode(report[1]);
+      return id ? { page: "Event report", reportId: id } : null;
+    }
+    // One home's controlled count, so a notice about a home opens that home.
+    const count = /^\/controlled-counts\/([^/]+)$/.exec(path);
+    if (count) {
+      const id = decode(count[1]);
+      return id ? { page: "Controlled counts", siteId: id } : null;
+    }
     const exact = PAGE_BY_SLUG[path.slice(1)];
     if (exact) return { page: exact, anchor };
+    const shellView = PHONE_VIEW_BY_SLUG[path.slice(1)];
+    if (shellView) return { page: "Overview", shellView };
     // Older notification deep links (/meds, /audit, /corrective-actions…).
     const legacy = notificationDestination(raw);
     return legacy ? { page: legacy.page, anchor: legacy.hash?.slice(1) } : null;
@@ -255,6 +350,16 @@ export function breadcrumbTrail(input: {
     return [
       { label: "Sites & programs", page: "Sites & programs" },
       { label: siteName(detailSiteId) ?? "Site" },
+    ];
+  }
+  // T663: an event report belongs to its home, whatever page the reader was
+  // on when the notice came in.
+  if (page === "Event report") {
+    const home = siteName(detailSiteId);
+    return [
+      { label: "Sites & programs", page: "Sites & programs" },
+      ...(home && detailSiteId ? [{ label: home, page: "Site detail", siteId: detailSiteId }] : []),
+      { label: "Event report (GER)" },
     ];
   }
   if (isCategory) {

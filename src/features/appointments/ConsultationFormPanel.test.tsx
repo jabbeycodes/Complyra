@@ -168,4 +168,31 @@ describe("fillable consultation packet (rendered)", () => {
     assert.match(container.textContent ?? "", /sign-off recorded by Dee Staff/);
     root.unmount();
   });
+
+  it("says beside its buttons what became of the filled packet", async () => {
+    dom.window.HTMLAnchorElement.prototype.click = () => {};
+    URL.createObjectURL = () => "blob:packet";
+    URL.revokeObjectURL = () => {};
+    Object.defineProperty(navigator, "pdfViewerEnabled", { value: true, configurable: true });
+    dom.window.open = () => null;
+    const { container, root } = await mount(SIGNED);
+    const press = (text: string) =>
+      React.act(async () => {
+        button(container, text)!.click();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+    const lines = () =>
+      [...container.querySelectorAll('[role="status"], [role="alert"]')].map((el) => [
+        Boolean(el.closest(".chart-actions")),
+        el.getAttribute("role"),
+        el.textContent,
+      ]);
+    await press("Download filled");
+    assert.deepEqual(lines(), [[true, "status", "Downloaded."]]);
+    await press("Print filled");
+    assert.equal(lines().length, 1, "a blocked print is said once, and replaces the last result");
+    assert.deepEqual(lines()[0].slice(0, 2), [true, "alert"]);
+    assert.match(String(lines()[0][2]), /^Nothing was printed\. Your browser blocked the print page\./);
+    root.unmount();
+  });
 });

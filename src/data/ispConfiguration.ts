@@ -680,7 +680,10 @@ export function provenanceNote(acceptedByName: string, onDate: string): string {
 export type DistributionState =
   | "placed"
   | "already_on_chart"
+  /** Added before T697: not on the chart yet, a reviewer puts it there. */
   | "confirmed_only"
+  /** Kept on the review; nothing on the chart or in Training was made from it. */
+  | "recorded_only"
   | "pending_phase"
   | "declined"
   | "removed_after_placing";
@@ -711,7 +714,9 @@ export function distributionStatus(item: {
     return {
       state: "already_on_chart",
       label:
-        item.itemType === "medication"
+        d.existing_status === "resolved"
+          ? "On the chart as resolved. Ask the nurse whether it is active again."
+          : item.itemType !== "provider"
           ? "Already on chart — not duplicated."
           : "Already on the care team — not duplicated.",
     };
@@ -738,12 +743,19 @@ export function distributionStatus(item: {
         ? { state: "placed", label: "Added to physician orders and as a standing task in the draft ISP data." }
         : { state: "placed", label: "Added to the physician orders." };
     case "training_requirement":
-      return { state: "pending_phase", label: "Training assignment arrives with ISP phase 3." };
+      return { state: "pending_phase", label: "Not assigned to staff yet. Assign it in Training." };
     case "diagnosis":
+      return d.chart_entry
+        ? { state: "placed", label: "Added to the chart's diagnoses." }
+        : { state: "confirmed_only", label: "Not on the chart yet." };
     case "allergy":
-      return { state: "confirmed_only", label: "Confirmed from the plan. Update the chart yourself." };
+      return d.chart_entry
+        ? { state: "placed", label: "Added to the chart's allergies." }
+        : { state: "confirmed_only", label: "Not on the chart yet." };
+    case "deadline":
+      return { state: "recorded_only", label: "Kept with this review. It does not send a reminder." };
     default:
-      return { state: "placed", label: "Tracked." };
+      return { state: "recorded_only", label: "Kept with this review." };
   }
 }
 
@@ -917,17 +929,60 @@ export function groupConfigTasks<T extends Pick<IspProgramTask, "sortOrder"> & {
   }).filter((s) => s.groups.length > 0);
 }
 
-/** The levels staff score a task with: its own scale, else the program's. */
-export function levelsForTask(
+function methodForTask(
   task: Pick<IspProgramTask, "scoringMethodId">,
   program: Pick<IspProgram, "scoringMethodId">,
   methods: IspScoringMethod[],
-) {
-  const method =
+): IspScoringMethod | null {
+  return (
     methods.find((m) => m.id === task.scoringMethodId) ??
     methods.find((m) => m.id === program.scoringMethodId) ??
-    null;
-  return [...(method?.levels ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+    null
+  );
+}
+
+/** The levels staff score a task with: its own scale, else the program's. */
+export function levelsForTask(...args: Parameters<typeof methodForTask>) {
+  return [...(methodForTask(...args)?.levels ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+/**
+ * T792: the scales a plan's tasks are scored on, in task order. A PCSP plan
+ * sets a scale on each task; the plan's own method is only the default, so
+ * naming that one hides choices such as Partial assist. A plan with no tasks
+ * yet answers with its default.
+ */
+export function planScales(
+  program: Pick<IspProgramView, "scoringMethodId" | "scoringMethod" | "tasks">,
+  methods: IspScoringMethod[],
+): { method: IspScoringMethod; choices: string; taskCount: number }[] {
+  const all = program.scoringMethod ? [program.scoringMethod, ...methods] : methods;
+  const counts = new Map<IspScoringMethod, number>();
+  for (const task of [...program.tasks].sort((a, b) => a.sortOrder - b.sortOrder)) {
+    const method = methodForTask(task, program, all);
+    if (method) counts.set(method, (counts.get(method) ?? 0) + 1);
+  }
+  if (program.tasks.length === 0 && program.scoringMethod) counts.set(program.scoringMethod, 0);
+  return [...counts].map(([method, taskCount]) => ({
+    method,
+    taskCount,
+    choices: levelsForTask({ scoringMethodId: method.id }, program, all).map((level) => level.caption).join(" / "),
+  }));
+}
+
+/** The names of those scales, for one line of text. */
+export function planScaleNames(...args: Parameters<typeof planScales>): string {
+  return planScales(...args).map((scale) => scale.method.name).join(", ");
+}
+
+/** What a saved score says. The level can come from any task's scale, not only the plan's default. */
+export function scoreCaption(
+  levelId: string,
+  program: Pick<IspProgramView, "scoringMethod"> | null | undefined,
+  methods: IspScoringMethod[],
+): string {
+  return [...(program?.scoringMethod?.levels ?? []), ...methods.flatMap((method) => method.levels)]
+    .find((level) => level.id === levelId)?.caption ?? "Scored";
 }
 
 /** goalService line for a configuration: the outcomes it carries. */

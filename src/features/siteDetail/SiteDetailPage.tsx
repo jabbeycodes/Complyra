@@ -1,6 +1,8 @@
+import { plainText } from "../../data/plainText";
 import { housePool } from "../overview/houseCompliance";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { staffAtHouse } from "../../data/individualTransfer";
 import SiteTrainingReadiness from "../training/SiteTrainingReadiness";
 import {
   ArrowLeft,
@@ -21,6 +23,7 @@ import {
 } from "lucide-react";
 import { Avatar, Badge, Empty, formatDate } from "../../components";
 import StatusMixDonut from "../../components/StatusMixDonut";
+import QaScoreDonut from "../qa/QaScoreDonut";
 import { useData } from "../../data/DataProvider";
 import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
@@ -35,7 +38,7 @@ import {
 } from "../../data/siteReview";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { SERVICE_LOG_KIND_LABELS } from "../../data/hmChecklist";
-import { openPrintable } from "../../data/openFile";
+import { runPrintable } from "../../data/openFile";
 import { monthKeyOf, monthLabel } from "../../data/mileage";
 import HouseCardPanel from "../houseCard/HouseCardPanel";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
@@ -88,6 +91,7 @@ import {
   individualWorkItems,
   itemsBySubject,
   personInsight,
+  siteDueWorkItems,
 } from "../dashboards/workItems";
 import "./siteDetail.css";
 import { useScoreSet } from "../scores/useScoreSet";
@@ -97,11 +101,14 @@ import HowScoredLink from "../scoresGuide/HowScoredLink";
 interface SiteDetailPageProps {
   siteId: string;
   onBack: () => void;
+  /** The tab to open on; defaults to Overview. */
+  initialTab?: SiteDetailTabId;
   /** Back button text; defaults to "Back to sites". */
   backLabel?: string;
   onOpenIndividual: (name: string) => void;
   /** Open the matching full page so site tabs stay a summary, not a gutted copy. */
   onOpenPage?: (page: string) => void;
+  onOpenControlledCounts?: (siteId: string) => void;
   /** Open the Report Library scoped to this home. */
   onOpenReports?: (siteId: string) => void;
 }
@@ -145,6 +152,7 @@ export function dueItemCtaLabel(
   roleKey: string,
 ): string {
   if (item.kind === "medication") return "Open MAR";
+  if (item.kind === "controlled_count") return "Open count";
   const canAuthor =
     canEnterShiftNotes(roleKey) &&
     (item.shift?.staffUserId === userId ||
@@ -178,9 +186,11 @@ interface TrainingRow {
 export default function SiteDetailPage({
   siteId,
   onBack,
+  initialTab = "overview",
   backLabel = "Back to sites",
   onOpenIndividual,
   onOpenPage,
+  onOpenControlledCounts,
   onOpenReports,
 }: SiteDetailPageProps) {
   const { api, session, workspace } = useData();
@@ -188,7 +198,16 @@ export default function SiteDetailPage({
   // 2026-11-02): scored consent items join the site's requirement pool.
   const consentScore = useConsentScoreInput(workspace?.sites ?? []);
   const tabs = useMemo(() => getSiteDetailTabs(session), [session]);
-  const [tab, setTab] = useState<SiteDetailTabId>("overview");
+  const [tab, setTab] = useState<SiteDetailTabId>(initialTab);
+  // T663: opened for one tab, so bring the tabs up; they sit below the
+  // home's summary. Next frame, after the page change's own scroll to top.
+  const showStartTab = useCallback(
+    (strip: HTMLDivElement | null) => {
+      if (!strip || initialTab === "overview") return;
+      requestAnimationFrame(() => strip.scrollIntoView({ block: "start" }));
+    },
+    [initialTab],
+  );
   const [month, setMonth] = useState(() => monthKeyOf(todayIso()));
   // Issue #94: month filters for the rebuilt Checklists tab.
   const [checklistMonth, setChecklistMonth] = useState<string | "all">("all");
@@ -261,7 +280,8 @@ export default function SiteDetailPage({
     });
   }, [site, siteAddressLine]);
   const siteStaff = useMemo(
-    () => (workspace?.staff ?? []).filter((s) => s.siteId === siteId),
+    // T773: the rule the chart and the signature sheet use, so all three agree.
+    () => staffAtHouse(workspace?.staff ?? [], siteId, workspace?.houseStaffIds),
     [workspace, siteId],
   );
   const openRequirements = useMemo(
@@ -498,13 +518,21 @@ export default function SiteDetailPage({
   const heroWork = consentUnknown
     ? null
     : itemsBySubject(
-        individualWorkItems({
-          people: siteIndividuals,
-          sites: [site],
-          requirements: siteRequirements,
-          planStacks: workspace.planStacks,
-          today: todayIso(),
-        }),
+        [
+          ...individualWorkItems({
+            people: siteIndividuals,
+            sites: [site],
+            requirements: siteRequirements,
+            planStacks: workspace.planStacks,
+            today: todayIso(),
+          }),
+          // An open controlled count discrepancy flags the person it names.
+          ...siteDueWorkItems(
+            site,
+            { items: (dueItems?.items ?? []).filter((item) => item.kind === "controlled_count" && item.individualId) },
+            siteIndividuals,
+          ),
+        ],
       );
   const heroInsights = heroWork
     ? new Map(siteIndividuals.map((p) => [p.id, personInsight(heroWork.get(p.id) ?? [])] as const))
@@ -570,17 +598,9 @@ export default function SiteDetailPage({
     setExportBusy(key);
     setExportError("");
     try {
-      const file =
-        kind === "checklists"
-          ? await api.downloadHmChecklists({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            })
-          : await api.downloadServiceLogs({
-              siteId,
-              monthKey: monthKey === "all" ? null : monthKey,
-            });
-      await openPrintable(file.name, file.blob, mode);
+      const scope = { siteId, monthKey: monthKey === "all" ? null : monthKey };
+      await runPrintable(mode, () =>
+        kind === "checklists" ? api.downloadHmChecklists(scope) : api.downloadServiceLogs(scope));
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : "Could not prepare the document.",
@@ -644,6 +664,7 @@ export default function SiteDetailPage({
             items={siteRequirements}
             includesConsents={sitePopulation.includesConsents}
             pending={sitePopulation.final ? undefined : sitePopulation.status}
+            center={sitePopulation.assessed ? { value: `${sitePopulation.score}%`, label: "current" } : undefined}
           />
           <div className="site-hero-scores site-hero-kpis" aria-label={`${site.name} status`}>
             <div className="site-hero-score" aria-busy={sitePopulation.load === "loading"}>
@@ -764,7 +785,7 @@ export default function SiteDetailPage({
         value={activeTab}
         onValueChange={(value) => selectTab(value as SiteDetailTabId)}
       >
-      <div className="site-detail-tabstrip">
+      <div className="site-detail-tabstrip" ref={showStartTab}>
       <TabsList
         className="tabs site-detail-tabs"
         aria-label={`${site.name} sections`}
@@ -816,13 +837,27 @@ export default function SiteDetailPage({
               {dueItems &&
                 dueItems.basedOnAssignedStaff &&
                 dueItems.shiftNoteCount > 0 && (
-                  <p className="muted site-detail-note">Based on assigned house staff.</p>
+                  // T558: say plainly why staff are named when no schedule exists.
+                  <p className="site-detail-note due-items-no-shifts">
+                    No one is on the schedule at this home yet, so these Shift notes
+                    are asked of the staff assigned here.
+                  </p>
                 )}
+              {/* T558: a day nobody is scheduled names no one as owing notes. */}
+              {dueItems?.noShiftsScheduled && !loadingDue && (
+                <p className="site-detail-note due-items-no-shifts">
+                  No one is scheduled at this home today, so no Shift notes are owed.
+                  Add today&rsquo;s shifts in Scheduling to set who writes them.
+                </p>
+              )}
               {dueItemsError && <p role="alert">{dueItemsError}</p>}
+              {dueItems?.controlledCountUnavailable && (
+                <p role="alert">Controlled medication count status is unavailable.</p>
+              )}
               {overviewError && <p role="alert">{overviewError}</p>}
               {qaError && <p role="alert">QA review status is unavailable.</p>}
               {loadingDue && <p role="status">Loading due items…</p>}
-              {!loadingDue && !dueItemsError && !overviewError && !qaError && dueCount === 0 && (
+              {!loadingDue && !dueItemsError && !overviewError && !qaError && !dueItems?.controlledCountUnavailable && dueCount === 0 && (
                 <p className="muted due-items-empty">No open due items.</p>
               )}
               {dueCount > 0 && (
@@ -844,9 +879,9 @@ export default function SiteDetailPage({
                   {dueItems?.items.map((item) => (
                     <li key={item.id} className="record-row due-item-row">
                       <div className="due-item-body">
-                        <strong>{item.title}</strong>
-                        <span className="muted"> · {item.line2}</span>
-                        <p className="muted due-item-line3">{item.line3}</p>
+                        <strong>{plainText(item.title)}</strong>
+                        <span className="muted"> · {plainText(item.line2)}</span>
+                        <p className="muted due-item-line3">{plainText(item.line3)}</p>
                         {item.reason && (
                           <p className="muted due-item-why">{item.reason}</p>
                         )}
@@ -860,7 +895,11 @@ export default function SiteDetailPage({
                         <button
                           type="button"
                           className="button"
-                          onClick={() => onOpenIndividual(item.individualName)}
+                          onClick={() =>
+                            item.kind === "controlled_count"
+                              ? onOpenControlledCounts?.(site.id)
+                              : onOpenIndividual(item.individualName)
+                          }
                         >
                           {dueItemCtaLabel(item, session.userId, session.roleKey)}
                         </button>
@@ -934,12 +973,8 @@ export default function SiteDetailPage({
               <div className="panel qa-review-badge">
                 <h2>QA Review score</h2>
                 <HowScoredLink section="qa-audit" />
-                <div className="site-kpi-grid">
-                  <div>
-                    <strong>{latestQaPct}%</strong>
-                    <span>{latestQa ? auditPeriodLabel(latestQa) : "Latest review"}</span>
-                  </div>
-                </div>
+                <p className="site-detail-note">{latestQa ? auditPeriodLabel(latestQa) : "Latest review"}</p>
+                {latestQaScore && <QaScoreDonut score={latestQaScore} label="QA Review score" />}
                 {latestQaScore && (
                   <ul className="qa-badge-sections">
                     {QA_SECTIONS.map((s) => {
@@ -1113,7 +1148,6 @@ export default function SiteDetailPage({
             siteId={siteId}
             siteName={site.name}
             individuals={siteIndividuals}
-            staff={siteStaff}
           />
         )}
 
@@ -1342,7 +1376,7 @@ export default function SiteDetailPage({
                             <p>{log.detail}</p>
                             {(log.staffName || log.dateTime) && (
                               <span className="muted">
-                                {[log.staffName, log.dateTime ? formatDate(log.dateTime) : ""]
+                                {[plainText(log.staffName ?? ""), log.dateTime ? formatDate(log.dateTime) : ""]
                                   .filter(Boolean)
                                   .join(" · ")}
                               </span>
@@ -1367,6 +1401,10 @@ export default function SiteDetailPage({
                 siteName={siteName}
                 rows={trainingRows}
                 individualIds={siteIndividuals.map((person) => person.id)}
+                plans={siteIndividuals.flatMap((person) => {
+                  const plan = workspace?.planStacks.find((row) => row.individualId === person.id)?.carePlan;
+                  return plan ? [{ ...plan, individualId: person.id, name: plainText(person.name) }] : [];
+                })}
                 canAssign={!!session && can(session, "hr.view_staff")}
                 onChanged={(message) => {
                   setTrainingNotice(message);
@@ -1499,15 +1537,19 @@ export default function SiteDetailPage({
                     <strong>{medStatus.outCount}</strong>
                     <span>Out</span>
                   </div>
+                  <div>
+                    <strong>{medStatus.needsCount.length}</strong>
+                    <span>Needs a count</span>
+                  </div>
                 </div>
                 <p className="muted site-detail-note">
                   Checked {formatDate(medStatus.checkedOn)}
                   {medStatus.allClear ? " · everything stocked" : " · needs attention"}
                   {medStatus.summary ? ` · ${medStatus.summary}` : ""}
                 </p>
-                {!medStatus.allClear && medStatus.alerts.length > 0 && (
+                {medStatus.alerts.length + medStatus.needsCount.length > 0 && (
                   <ul className="record-list">
-                    {medStatus.alerts.map((alert) => {
+                    {[...medStatus.alerts, ...medStatus.needsCount].map((alert) => {
                       const person =
                         siteIndividuals.find((row) => row.id === alert.individualId)?.name ??
                         "Individual";
@@ -1519,12 +1561,16 @@ export default function SiteDetailPage({
                             </strong>
                             <span className="muted">
                               {" "}
-                              · {alert.strength} · {supplyAlertDetail(alert)}
+                              · {alert.strength} ·{" "}
+                              {alert.status === "unknown" && alert.lastCountedOn !== null
+                                ? "Needs a count · "
+                                : ""}
+                              {supplyAlertDetail(alert)}
                             </span>
                           </div>
                           <Badge
                             status={
-                              alert.status === "out" || alert.status === "critical"
+                              alert.status !== "low"
                                 ? "Needs attention"
                                 : "Due soon"
                             }
@@ -1656,7 +1702,7 @@ export default function SiteDetailPage({
                   <li key={note.id} className="record-row">
                     <div>
                       <strong>
-                        {note.individualName} · {note.noteDate} · {note.shift}
+                        {plainText(note.individualName)} · {note.noteDate} · {note.shift}
                         {isLateShiftNote(note)
                           ? ` · ${LATE_SHIFT_NOTE_LABEL}`
                           : ""}

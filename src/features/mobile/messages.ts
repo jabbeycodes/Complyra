@@ -8,11 +8,14 @@
  * between the two surfaces. Pure functions so the wording and the
  * picker rules are unit-tested without rendering.
  */
-import type {
-  MessageContact,
-  MessageThreadDetail,
-  MessageThreadView,
+import {
+  unreadTotal,
+  unreadTotalText,
+  type MessageContact,
+  type MessageThreadDetail,
+  type MessageThreadView,
 } from "../../data/messaging";
+import { canSendText } from "../messaging/composer";
 
 /** Desktop MessagesPage time label: "Oct 29, 9:15 AM". */
 export function messageTimeLabel(iso: string): string {
@@ -34,9 +37,7 @@ export function threadUnreadText(thread: MessageThreadView): string | null {
 
 /** Total unread across the visible threads (the list header summary). */
 export function totalUnreadText(threads: MessageThreadView[]): string | null {
-  const total = threads.reduce((sum, thread) => sum + thread.unreadCount, 0);
-  if (total === 0) return null;
-  return `${total} unread message${total === 1 ? "" : "s"}`;
+  return unreadTotalText(unreadTotal(threads));
 }
 
 /** Person search for the compose picker: name or role, case-insensitive. */
@@ -85,10 +86,13 @@ export function pickedNames(
 
 /** Desktop compose rule: at least one recipient and a non-blank first message. */
 export function canStartConversation(picked: string[], body: string): boolean {
-  return picked.length > 0 && body.trim().length > 0;
+  return picked.length > 0 && canSendText(body);
 }
 
-/** A reply can be sent when it has any non-blank text. */
+/**
+ * A reply can be sent when it has non-blank text within the limit (T596:
+ * over the limit Send waits instead of the box silently cutting the text).
+ */
 export function canSendReply(body: string): boolean {
-  return body.trim().length > 0;
+  return canSendText(body);
 }

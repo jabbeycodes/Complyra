@@ -33,9 +33,12 @@
 /* ---------------------------------------------------------------- *
  * 1. Header band — the desktop topbar becomes a frosted sticky band.
  * ---------------------------------------------------------------- */
+/* Pinned at 0, never at the inset: pinned lower, content showed through the
+ * strip above it, under the iPhone clock (founder report, 2026-12-22). The
+ * inset is padding inside the bar (styles.css), as in .msh-header. */
 .topbar {
   position: sticky;
-  top: env(safe-area-inset-top, 0px);
+  top: 0;
   z-index: 30;
   background: var(--glass-paper);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -115,7 +118,7 @@
     border-color: var(--color-line);
     background: var(--color-sheet-soft);
     color: var(--color-muted);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
   }
   /* Focus: the capsule lifts a step and takes the house focus ring. */
@@ -128,15 +131,104 @@
     transform: translateY(-1px);
   }
 }
-/* Phone: the focused, expanded field gets the same capsule. */
-@media (max-width: 720px) {
-  .global-search:focus-within {
-    height: var(--tap-min);
-    border-radius: var(--radius-pill);
-    background: var(--color-sheet);
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px var(--color-focus), var(--glass-depth);
+/* Compact form (T583/T584): the mobile view at any window width, and any
+ * phone-wide window. GlobalSearch sets both attributes. Closed it is one
+ * round 48px icon; open it takes a full row of its own under the header's
+ * controls, so the bell, its count and the avatar stay clear and usable. */
+.topbar .global-search[data-compact] {
+  flex: 0 0 auto;
+  justify-content: center;
+  width: var(--tap-min);
+  min-width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  cursor: pointer;
+}
+.topbar .global-search[data-compact] kbd {
+  display: none;
+}
+.topbar .global-search[data-compact]:not([data-expanded]) input {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  opacity: 0;
+}
+.topbar .global-search[data-compact][data-expanded] {
+  order: 9;
+  flex: 1 0 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  height: auto;
+  margin-block: 4px;
+  padding: 0 0 0 16px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-focus);
+  cursor: text;
+}
+.topbar .global-search[data-expanded] input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--tap-min);
+  font-size: 16px;
+}
+/* Just under the header (z-index 30): the page's taps land here. The
+ * pointer cursor also makes iOS Safari send it a click. */
+.global-search-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  cursor: pointer;
+}
+.global-search-open,
+.global-search-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.global-search-open:focus-visible,
+.global-search-close:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: -3px;
+}
+.topbar:has(.global-search[data-expanded]) {
+  flex-wrap: wrap;
+}
+/* The wide bar centres one 48px row in 73px. Two rows fill it, so the same
+ * 12px is held as padding, or the bell jumps up as the search opens. */
+@media (min-width: 721px) {
+  .topbar:has(.global-search[data-expanded]) {
+    padding-block: calc(12px + env(safe-area-inset-top, 0px)) 8px;
   }
+}
+.topbar:has(.global-search[data-expanded]) .topbar-actions {
+  display: contents;
+}
+.topbar:has(.global-search[data-expanded]) .notif-bell {
+  margin-inline-start: auto;
+}
+.topbar .global-search[data-expanded] .search-results {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  max-height: min(60dvh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* Results: a solid sheet (it is a list to read, so no glass behind the
@@ -279,7 +371,7 @@
   font-weight: 800;
 }
 .msh-nav-label {
-  font-size: 12px;
+  font-size: 13px;
 }
 .msh-nav-item:active {
   transform: scale(var(--press-scale));
@@ -288,31 +380,16 @@
   outline: 3px solid var(--color-accent);
   outline-offset: -3px;
 }
-/* The collapsed remnant: same glass, a 48px target, a spring when it
- * appears. */
-.msh-bottomnav-remnant {
-  min-height: var(--tap-min);
-  padding: 8px 20px;
-  font-size: 14px;
-  color: var(--color-ink-2);
-  background: var(--glass-sheet);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-hairline);
-  box-shadow: var(--glass-rim-top), var(--glass-depth);
-}
-
-/* The mobile shell header: a frosted band once content scrolls under it. */
+/* The mobile shell header: solid Paper, nothing shows through as Home
+   scrolls under it (founder ruling, 2026-12-23). */
 .msh-header {
-  background: var(--glass-paper);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  background: var(--color-paper);
   box-shadow: 0 1px 0 var(--glass-hairline);
 }
 
 /* ---------------------------------------------------------------- *
  * 5. Bottom sheets — solid body (sheets hold forms), glass edge light,
- *    a frosted scrim, and a frosted sticky title.
+ *    a frosted scrim, and a solid sticky title.
  * ---------------------------------------------------------------- */
 .msh-sheet-backdrop {
   background: var(--color-scrim);
@@ -320,9 +397,6 @@
   backdrop-filter: blur(6px) saturate(1.2);
 }
 .msh-sheet {
-  /* Keyboard focus and the drawer's initial focus scroll a row clear of
-   * the sticky glass title instead of tucking it underneath. */
-  scroll-padding-top: 76px;
   border-radius: 28px 28px 0 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.7),
@@ -330,17 +404,73 @@
     0 -18px 48px -12px rgba(36, 30, 24, 0.35);
 }
 .msh-sheet-title {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin: 0 -16px 12px;
-  padding: 8px 16px 12px;
-  background: var(--glass-paper);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  flex: none;
+  /* Above the body, so its line shows where the rows go under. */
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 26px 16px 12px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 0 var(--color-line);
+  background: var(--sand);
   border-radius: 28px 28px 0 0;
   font-family: var(--font-display);
   font-size: 20px;
+}
+/* Sign out, under the More list (T778). Its own tone, line and shade: on the
+ * list's paper its card read as one more row lying over the others. */
+.msh-sheet-foot {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--color-paper-2);
+  border-top: 1px solid var(--color-rule);
+  box-shadow: 0 -10px 18px -12px rgba(36, 30, 24, 0.35);
+}
+.msh-sheet:has(> .msh-sheet-foot) .msh-sheet-body {
+  padding-bottom: 14px;
+}
+/* A computer's scrollbar is a white strip that reads as outside the panel it
+ * belongs to. In the phone's panels the track is clear, so the panel's own
+ * paper shows behind the thumb. A phone draws its own over the content. */
+.msh-sheet-body,
+.sidebar.mobile-open {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-clay) transparent;
+}
+@media (prefers-contrast: more) {
+  .msh-sheet-body,
+  .sidebar.mobile-open {
+    scrollbar-color: var(--color-ink) transparent;
+  }
+}
+/* Title with a visible Close (the More sheet). It stays with the title, so
+ * the way out is on screen however long the list is. */
+.msh-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.msh-sheet-head h3 {
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
+}
+.msh-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-min);
+  padding: 0 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font: 700 16px var(--font-body);
+  cursor: pointer;
 }
 
 /* ---------------------------------------------------------------- *
@@ -459,7 +589,12 @@
  * ---------------------------------------------------------------- */
 .msh-header {
   min-height: calc(var(--tap-min) + 16px + env(safe-area-inset-top, 0px));
-  padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+  /* T574: the band stays full-bleed, but its contents sit inside the same
+     760px column as the screen below, so at a wide window the lockup and
+     the bell/avatar line up with the content instead of breaking out to
+     the window's edges. On a phone this is the plain 16px gutter. */
+  padding: calc(8px + env(safe-area-inset-top, 0px))
+    max(16px, calc((100% - 760px) / 2 + 16px)) 8px;
 }
 .msh-brand {
   gap: 10px;
@@ -477,7 +612,7 @@
 /* No logo: the initials are a round chip like the avatar beside it. */
 .msh-brand .agency-mark:not(.has-logo) {
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: 13px;
 }
 .msh-brand-agency {
   font-family: var(--font-display);
@@ -635,21 +770,32 @@
  *     line at 390px, and every item stays a 48px+ target.
  * ---------------------------------------------------------------- */
 .msh-bottomnav[data-count="5"] {
-  padding-inline: 8px;
+  /* "Dashboard" is wider than an equal fifth of a small phone: the pill cut
+   * through its name, and through it when a tab beside it was open. Its tab,
+   * always the second, takes this much more than the others. */
+  --nav-second-extra: 20px;
+  padding-inline: 5px;
 }
 .msh-bottomnav[data-count="5"] .msh-nav-bead {
-  --slot: calc((100% - 16px - 2px * (var(--nav-count) - 1)) / var(--nav-count));
-  left: calc(8px + var(--nav-index) * (var(--slot) + 2px));
-  right: calc(8px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px));
+  --slot: calc((100% - 10px - 2px * (var(--nav-count) - 1) - var(--nav-second-extra)) / var(--nav-count));
+  left: calc(5px + var(--nav-index) * (var(--slot) + 2px) + clamp(0, var(--nav-index) - 1, 1) * var(--nav-second-extra));
+  right: calc(5px + (var(--nav-count) - 1 - var(--nav-index)) * (var(--slot) + 2px) + clamp(0, 1 - var(--nav-index), 1) * var(--nav-second-extra));
 }
 .msh-bottomnav[data-count="5"] .msh-nav-item {
   min-width: 0;
   padding-inline: 0;
 }
+.msh-bottomnav[data-count="5"] .msh-nav-item:nth-of-type(2) {
+  flex-basis: var(--nav-second-extra);
+}
 .msh-bottomnav[data-count="5"] .msh-nav-label {
-  font-size: 11px;
-  letter-spacing: 0;
+  font-size: 13px;
+  letter-spacing: -0.03em;
   white-space: nowrap;
+}
+/* The bead and ink mark the open tab; one weight keeps "Dashboard" inside it. */
+.msh-bottomnav[data-count="5"] .msh-nav-item.active .msh-nav-label {
+  font-weight: 700;
 }
 
 /* Forced colors drop backgrounds and shadows, so the selection shapes

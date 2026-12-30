@@ -334,6 +334,12 @@ export interface UnattendedAgencyInput {
     startsAt: string;
     endsAt: string;
   }>;
+  /**
+   * T558: homes that run on a schedule (have ever had a shift). There, a day
+   * with no shift owes no note. Omitted: a home with no shift today keeps
+   * the assigned-DSP fallback (the pre-T558 behaviour).
+   */
+  scheduledSiteIds?: string[];
   aloneTime: AloneTimeWindow[];
   medications: Array<{ id: string; name: string; individualId: string; kind: string; strength: string }>;
   /** T119: firstDose* = the activated order's first scheduled dose (null = no cutoff). */
@@ -357,6 +363,17 @@ export interface UnattendedAgencyInput {
  * Central. The signed-in bell keeps its own clock and calls
  * operatingReminderNotices directly.
  */
+/**
+ * T558: the schedule a home's note detector reads. A home on a schedule gets
+ * its list even when empty (an empty day owes no note); a home never
+ * scheduled gets undefined, so its assigned DSPs still owe the notes.
+ */
+function shiftsForSite(input: UnattendedAgencyInput, siteId: string) {
+  const mine = (input.scheduledShifts ?? []).filter((shift) => shift.siteId === siteId);
+  if (mine.length > 0) return mine;
+  return input.scheduledSiteIds?.includes(siteId) ? mine : undefined;
+}
+
 export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[] {
   const clock = dueItemClock(input.now);
   const timeZone = input.timeZone ?? clock.timeZone;
@@ -393,7 +410,7 @@ export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[
           noteDate: note.noteDate.slice(0, 10),
           hrShiftId: note.hrShiftId ?? null,
         })),
-      scheduledShifts: (input.scheduledShifts ?? []).filter((shift) => shift.siteId === site.id),
+      scheduledShifts: shiftsForSite(input, site.id),
       aloneTime: input.aloneTime.filter((window) => peopleIds.has(window.individualId)),
     });
     const doses = input.medications

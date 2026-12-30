@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import {
   CalendarCheck,
   Clock,
@@ -13,6 +13,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
+import { startAtTop } from "../../navigation/scrollPlace";
 import type { SessionUser } from "../../data/types";
 import { createHrStore } from "../../data/hrStore";
 import { hasHubTeamPermission } from "../../data/permissions";
@@ -24,7 +25,7 @@ import {
 } from "../personalCompliance/personalCompliance";
 import { usePersonalCompliance } from "../personalCompliance/usePersonalCompliance";
 import ReadinessDonut from "../personalCompliance/ReadinessDonut";
-import MobileTimeClock from "./MobileTimeClock";
+import { useMyCertificates } from "../certificates/MyCertificateUploads";
 import MobileTimeOff from "./MobileTimeOff";
 import MobileBinder from "./MobileBinder";
 import { PointsPanel } from "../employeeHub/PointsPanel";
@@ -35,7 +36,7 @@ import MobilePerformance from "./MobilePerformance";
 import MobileDocuments from "./MobileDocuments";
 import type { ComplyraApi } from "../../data/localApi";
 
-export type HubSection = "home" | "compliance" | "timeclock" | "timeoff" | "binder" | "points" | "performance" | "documents" | "scores";
+export type HubSection = "home" | "compliance" | "timeoff" | "binder" | "points" | "performance" | "documents" | "scores";
 
 /**
  * Mobile Employee Hub — the employee's self-service hub on the phone:
@@ -67,6 +68,7 @@ export default function MobileHub({
   onOpenFullHub,
   onOpenHubTab,
   startSection,
+  onOpenTimeClock,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -81,13 +83,16 @@ export default function MobileHub({
    * on every entry, so each arrival honors the latest intent.
    */
   startSection?: HubSection;
+  /** T658: the time clock is a shell screen with its own address. */
+  onOpenTimeClock: () => void;
 }) {
   const store = useMemo(
     () => createHrStore({ agencyId: session.agencyId, userId: session.userId }),
     [session.agencyId, session.userId],
   );
-  const phoneClockCheck = useCallback(() => api.phoneClockAllowed(), [api]);
   const [section, setSection] = useState<HubSection>(startSection ?? "home");
+  // Each hub section is its own screen, so it starts at its top.
+  useLayoutEffect(startAtTop, [section]);
   const isAuditor = session.roleKey === "auditor";
   /** Scores guide: which section to land on, and where Back returns. */
   const [guide, setGuide] = useState<{ anchor: string | null; from: HubSection }>({ anchor: null, from: "home" });
@@ -106,16 +111,6 @@ export default function MobileHub({
     );
   }
 
-  if (section === "timeclock") {
-    return (
-      <MobileTimeClock
-        store={store}
-        session={session}
-        phoneClockAllowed={phoneClockCheck}
-        onBack={() => setSection("home")}
-      />
-    );
-  }
   if (section === "timeoff" && !isAuditor) {
     return (
       <MobileTimeOff
@@ -175,7 +170,7 @@ export default function MobileHub({
   }
 
   const rows: {
-    id: HubSection;
+    id: HubSection | "timeclock";
     icon: LucideIcon;
     label: string;
     hint: string;
@@ -291,7 +286,11 @@ export default function MobileHub({
               key={row.id}
               type="button"
               className="msh-row"
-              onClick={() => (row.id === "scores" ? openGuide("home")(undefined) : setSection(row.id))}
+              onClick={() => {
+                if (row.id === "scores") openGuide("home")(undefined);
+                else if (row.id === "timeclock") onOpenTimeClock();
+                else setSection(row.id);
+              }}
             >
               <span className="msh-tile-icon" aria-hidden="true">
                 <Icon size={22} />
@@ -367,6 +366,7 @@ function ComplianceDetail({
 }) {
   const state = usePersonalCompliance(session);
   const { loading, error, items, summary } = state;
+  const certificates = useMyCertificates(session, state.readiness);
   return (
     <div>
       <button type="button" className="msh-text-button" onClick={onBack}>
@@ -395,6 +395,7 @@ function ComplianceDetail({
           }
         />
       )}
+      {loading || error ? null : certificates.panel}
       {loading || error ? null : items.length === 0 ? (
         <p className="msh-empty">{NO_ITEMS_ASSIGNED_TEXT}</p>
       ) : (
@@ -417,6 +418,7 @@ function ComplianceDetail({
                     {item.dueOn ? ` · due ${formatDueDate(item.dueOn)}` : ""}
                   </small>
                   {item.evidenceNote && <small>{item.evidenceNote}</small>}
+                  {certificates.rowAction(item)}
                 </span>
               </div>
             ))}

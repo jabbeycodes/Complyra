@@ -10,8 +10,10 @@
 import type {
   ChecklistAnswer,
   ChecklistItem,
+  HmWeeklyChecklist,
   ServiceLogKind,
 } from "./types";
+import { zonedWallTimeMs } from "./dueItems";
 
 /** Stable keys for the 26 checklist rows: "c1" .. "c26". */
 export const ITEM_21_KEY = "c21";
@@ -511,4 +513,124 @@ export function assignedNotificationDedupeKey(checklistId: string): string {
 
 export function lateNotificationDedupeKey(checklistId: string): string {
   return `checklist.late:${checklistId}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Due state + answered/total (T551–T553)                              */
+/* ------------------------------------------------------------------ */
+
+const CHECKLIST_TIME_ZONE = "America/Chicago";
+
+/**
+ * The instant a week's checklist is due under the stated rule ("Due
+ * Monday by 4:00 p.m.", CHECKLIST_DEADLINE_TEXT): 4:00 p.m. Central on
+ * the Monday of that week. Every Due cell and due line reads this one
+ * instant, so a row can never show a dash (T552) or a second, different
+ * deadline from the heading above it.
+ */
+export function checklistDeadlineMs(weekOfSunday: string): number {
+  return zonedWallTimeMs(deadlineMondayIso(weekOfSunday), 16 * 60, CHECKLIST_TIME_ZONE);
+}
+
+/** "Mon, Dec 21, 2026 · 4:00 PM CT" — the due moment, in words. */
+export function checklistDueLabel(weekOfSunday: string): string {
+  const monday = deadlineMondayIso(weekOfSunday);
+  return `Mon, ${formatShortDate(monday)} · 4:00 PM CT`;
+}
+
+export type ChecklistDueStateKind =
+  | "submitted_on_time"
+  | "submitted_late"
+  | "due"
+  | "overdue"
+  | "missed";
+
+export interface ChecklistDueState {
+  kind: ChecklistDueStateKind;
+  /** The due moment ("Mon, Dec 21, 2026 · 4:00 PM CT"). */
+  dueLabel: string;
+  /** The state in plain words ("Submitted on time", "Overdue", …). */
+  stateText: string;
+}
+
+/**
+ * The real due state of one week's checklist (T552). Submitted rows are
+ * on time or late (late when submitted after the deadline, or flagged
+ * late on the record). Unsubmitted rows are due (deadline ahead), overdue
+ * (deadline passed, week still running) or missed (the week is over and
+ * it was never submitted). `now` is injectable for tests.
+ */
+export function checklistDueState(
+  checklist: Pick<HmWeeklyChecklist, "weekOf" | "submittedAt" | "late">,
+  now: Date = new Date(),
+): ChecklistDueState {
+  const deadline = checklistDeadlineMs(checklist.weekOf);
+  const dueLabel = checklistDueLabel(checklist.weekOf);
+  if (checklist.submittedAt) {
+    const at = new Date(checklist.submittedAt).getTime();
+    const late = checklist.late || (!Number.isNaN(at) && at > deadline);
+    return late
+      ? { kind: "submitted_late", dueLabel, stateText: "Submitted late" }
+      : { kind: "submitted_on_time", dueLabel, stateText: "Submitted on time" };
+  }
+  const weekEnd = zonedWallTimeMs(addDaysIso(checklist.weekOf, 7), 0, CHECKLIST_TIME_ZONE);
+  const t = now.getTime();
+  if (t >= weekEnd) return { kind: "missed", dueLabel, stateText: "Missed — never submitted" };
+  if (t >= deadline) return { kind: "overdue", dueLabel, stateText: "Overdue — not submitted yet" };
+  return { kind: "due", dueLabel, stateText: "Not submitted yet" };
+}
+
+/** Answered items over all items — "18 of 26 answered" (T551/T553). */
+export function checklistAnsweredCount(
+  items: readonly Pick<ChecklistItem, "answer">[],
+): { answered: number; total: number } {
+  return {
+    answered: items.filter((item) => item.answer != null).length,
+    total: items.length,
+  };
+}
+
+export function checklistAnsweredLabel(
+  items: readonly Pick<ChecklistItem, "answer">[],
+): string {
+  const { answered, total } = checklistAnsweredCount(items);
+  return `${answered} of ${total} answered`;
+}
+
+/** Plain words for a stored answer in the read-only viewer. */
+export function checklistAnswerText(answer: ChecklistAnswer | null): string {
+  if (answer === "Y") return "Yes";
+  if (answer === "N") return "No";
+  if (answer === "N/A") return "Not applicable";
+  return "Not answered";
+}
+
+/**
+ * Homes (site ids) with an active house manager — the homes the weekly
+ * rollover opens a checklist for (T551). Homes with an active house manager get a row the
+ * moment anyone with oversight opens the board (the rollover is the
+ * same idempotent routine the HM page runs); homes without one show
+ * "No house manager" instead of an unexplained "Not assigned".
+ */
+export function homesWithHouseManager(
+  staff: readonly {
+    roleKey?: string | null;
+    siteId?: string | null;
+    site?: string | null;
+    expiresOn?: string | null;
+  }[],
+  sites: readonly { id: string; name: string }[],
+  today: string,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const member of staff) {
+    if (member.roleKey !== "house_manager") continue;
+    if (member.expiresOn && member.expiresOn < today) continue;
+    if (member.siteId) ids.add(member.siteId);
+    else if (member.site) {
+      const site = sites.find((s) => s.name === member.site);
+      if (site) ids.add(site.id);
+    }
+  }
+  return ids;
 }

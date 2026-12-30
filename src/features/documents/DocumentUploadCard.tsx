@@ -26,6 +26,7 @@ import { useData } from "../../data/DataProvider";
 import {
   AI_BAA_REQUIRED_COPY,
   DOCUMENT_TYPES,
+  IDENTITY_DOCUMENTS_ROUTE,
   canUploadDocuments,
   documentTypeLabel,
   getDocumentsApi,
@@ -369,6 +370,7 @@ export default function DocumentUploadCard({
                     </option>
                   ))}
                 </select>
+                <span className="stack-help">{IDENTITY_DOCUMENTS_ROUTE}</span>
               </label>
               <label>
                 File (PDF or DOCX, up to 15 MB)

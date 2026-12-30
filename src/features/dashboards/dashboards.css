@@ -6,7 +6,7 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
@@ -99,7 +99,7 @@
 }
 .house-roster-name small {
   color: var(--color-text-quiet);
-  font-size: 12px;
+  font-size: 13px;
 }
 .house-roster-go {
   display: inline-flex;
@@ -183,10 +183,10 @@
   font-size: 13px;
 }
 
-.fill-attention { background: var(--color-clay); stroke: var(--color-clay); }
-.fill-dueSoon { background: var(--color-h-c49c60); stroke: var(--color-h-c49c60); }
-.fill-upcoming { background: var(--color-h-6f815c); stroke: var(--color-h-6f815c); }
-.fill-complete { background: var(--color-moss-deep); stroke: var(--color-moss-deep); }
+.fill-attention { background: var(--meter-missing); }
+.fill-dueSoon { background: var(--meter-due); }
+.fill-upcoming { background: var(--meter-later); }
+.fill-complete { background: var(--meter-good); }
 
 /* Status tags: icon + text, always. */
 .work-status {
@@ -195,7 +195,7 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
@@ -224,7 +224,8 @@
 .dash-row,
 .dash-legend-row,
 .dash-house-pick,
-.dash-column,
+.dash-due-alert,
+.dash-due-bar,
 .dash-type-bar,
 .dash-trend-column,
 .dash-manager-house,
@@ -237,13 +238,13 @@
   text-align: left;
   transition: background var(--dur-quick) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
-:is(.dash-kpi, .dash-chip, .dash-row, .dash-legend-row, .dash-house-pick, .dash-column, .dash-type-bar,
+:is(.dash-kpi, .dash-chip, .dash-row, .dash-legend-row, .dash-house-pick, .dash-due-alert, .dash-due-bar, .dash-type-bar,
   .dash-trend-column, .dash-manager-house, .dash-icon-button, .dash-clear):focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  :is(.dash-row, .dash-legend-row, .dash-house-pick, .dash-column, .dash-type-bar, .dash-manager-house,
+  :is(.dash-row, .dash-legend-row, .dash-house-pick, .dash-due-bar, .dash-type-bar, .dash-manager-house,
     .dash-icon-button):hover {
     background: var(--color-sheet-soft);
   }
@@ -260,6 +261,7 @@
 /* ── Filters ── */
 .dash-filters {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 14px var(--panel-inline, 18px);
 }
@@ -286,6 +288,7 @@
   gap: 8px;
   padding: 0 12px;
   flex: 1 1 14rem;
+  min-width: 0;
   color: var(--color-muted);
 }
 .dash-filter-search input {
@@ -390,7 +393,7 @@
   font-variant-numeric: tabular-nums;
 }
 .dash-kpi small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 @container role-dashboard (min-width: 640px) {
@@ -437,25 +440,6 @@
   height: 150px;
   flex: none;
 }
-.dash-donut-track {
-  fill: none;
-  stroke: var(--color-sheet-soft);
-  stroke-width: 16;
-}
-.dash-donut-arc {
-  fill: none;
-  stroke-width: 16;
-}
-.dash-donut-value {
-  font-family: var(--font-display);
-  font-size: 28px;
-  font-weight: 800;
-  fill: var(--color-ink);
-}
-.dash-donut-unit {
-  font-size: 12px;
-  fill: var(--color-text-quiet);
-}
 .dash-legend {
   list-style: none;
   margin: 0;
@@ -477,6 +461,7 @@
 }
 .dash-legend-row strong { font-variant-numeric: tabular-nums; }
 .dash-legend-row small {
+  font-size: 13px;
   color: var(--color-text-quiet);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -487,8 +472,66 @@
   border-radius: 4px;
 }
 
-/* Due timeline columns */
-.dash-columns-chart,
+/* When it falls due: the overdue count, then bars for the work ahead */
+.dash-due { display: grid; gap: 8px; }
+.dash-due-alert,
+.dash-due-clear {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: var(--radius-chip);
+  font-size: 16px;
+}
+.dash-due-alert {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+.dash-due-alert strong {
+  font-size: 26px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.dash-due-clear {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+.dash-due-note { margin: 0; font-size: 14px; color: var(--color-muted); }
+.dash-due-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.dash-due-bar {
+  display: grid;
+  grid-template-columns: 5.25rem minmax(0, 1fr) 2.5em;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 4px;
+  border-radius: var(--radius-chip);
+  font-size: 15px;
+}
+.dash-due-bar strong { text-align: right; font-variant-numeric: tabular-nums; }
+.dash-due-track {
+  height: 14px;
+  border-radius: 4px;
+  background: var(--meter-track);
+}
+.dash-due-fill {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: 4px;
+  /* The later tint is close to the track, so every bar wears an edge. */
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+}
+
 .dash-trend-columns {
   list-style: none;
   margin: 0;
@@ -497,39 +540,6 @@
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 6px;
-}
-.dash-column {
-  display: grid;
-  grid-template-rows: auto 120px auto;
-  justify-items: center;
-  gap: 4px;
-  width: 100%;
-  min-height: var(--tap-min);
-  padding: 6px 2px;
-  border-radius: var(--radius-chip);
-}
-.dash-column-value {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.dash-column-track {
-  position: relative;
-  width: min(36px, 80%);
-  height: 100%;
-  border-radius: 8px 8px 4px 4px;
-  background: var(--color-sheet-soft);
-  overflow: hidden;
-}
-.dash-column-fill {
-  position: absolute;
-  inset: auto 0 0 0;
-  border-radius: 8px 8px 4px 4px;
-}
-.dash-column-label {
-  font-size: 12px;
-  color: var(--color-muted);
-  text-align: center;
-  line-height: 1.25;
 }
 
 /* Stacked bars (houses compared, manager houses) */
@@ -565,7 +575,7 @@
 }
 .dash-house-counts,
 .dash-manager-house small {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 .dash-stack {
@@ -625,7 +635,28 @@
   background: var(--color-accent);
 }
 .dash-type-bar strong { grid-area: count; text-align: right; font-variant-numeric: tabular-nums; }
-.dash-type-bar small { grid-area: foot; font-size: 12px; color: var(--color-text-quiet); }
+.dash-type-bar small { grid-area: foot; font-size: 13px; color: var(--color-text-quiet); }
+
+/* A narrow card (any phone, or two cards across): the name and count share a
+   line and the bar takes the full width under them (T748). Beside the name it
+   had 26px at best, and nothing at all in the type chart. The card's own width
+   decides, not the page's. */
+.dash-chart { container: dash-chart / inline-size; }
+@container dash-chart (max-width: 420px) {
+  /* The panel is already padded; a second inset only shortens the bars. */
+  .dash-chart > :is(.dash-due, .dash-type-bars) { margin-inline: 0; }
+  .dash-due-bar,
+  .dash-type-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 4px 8px;
+    padding: 6px 4px;
+  }
+  .dash-due-bar { grid-template-areas: "label count" "track track"; }
+  .dash-type-bar { grid-template-areas: "label count" "track track" "foot foot"; }
+  .dash-due-track { grid-area: track; }
+  .dash-due-bar strong { grid-area: count; }
+}
 
 /* Completion trend */
 .dash-trend { display: grid; gap: 6px; }
@@ -652,7 +683,7 @@
   justify-content: space-between;
   gap: 8px;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-quiet);
 }
 
@@ -682,7 +713,7 @@
 }
 .dash-row-main strong { font-size: 15px; }
 .dash-row-title { font-size: 14px; color: var(--color-ink-2); }
-.dash-row-main small { font-size: 12px; color: var(--color-text-quiet); }
+.dash-row-main small { font-size: 13px; color: var(--color-text-quiet); }
 .dash-row-detail { overflow-wrap: anywhere; }
 .dash-person {
   display: flex;
@@ -721,6 +752,9 @@
   .dash-person-counts { justify-content: flex-start; }
   .dash-row { flex-wrap: wrap; }
   .dash-row .work-status { order: 3; }
+  /* The words take the first line with the arrow (16px + gap), so the status
+     wraps under them instead of squeezing them. */
+  .dash-row-main { flex-basis: calc(100% - 26px); }
 }
 
 /* ── House managers and their houses ── */
@@ -762,7 +796,13 @@
   font-family: var(--font-display);
   font-size: 16px;
 }
-.dash-manager-name small { font-size: 12px; color: var(--color-text-quiet); }
+.dash-manager-name small { font-size: 13px; color: var(--color-text-quiet); }
+/* As the rows above: the name has the line beside its 36px icon, and Focus
+   goes under it. */
+@container role-dashboard (max-width: 520px) {
+  .dash-manager-head { flex-wrap: wrap; }
+  .dash-manager-name { flex-basis: calc(100% - 46px); }
+}
 .dash-manager-houses {
   list-style: none;
   margin: 0;

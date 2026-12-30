@@ -1581,6 +1581,12 @@ function addConsultationForms(db: LocalDatabase) {
   );
   if (harperVisit && !has(harperVisit.id)) {
     const signedAt = `${harperVisit.startsOn}T16:20:00.000Z`;
+    // X6: the follow-up is booked because staff linked her next visit with
+    // the same clinic to this form, not because that visit exists.
+    const harperNext = db.appointments.find(
+      (row) => row.id === SHOWCASE_APPOINTMENT_IDS["Harper Soto"].next && !row.deletedAt,
+    );
+    if (harperNext && !harperNext.followUpForFormId) harperNext.followUpForFormId = "cf-showcase-harper";
     forms.push({
       id: "cf-showcase-harper",
       agencyId: harperVisit.agencyId,
@@ -1595,7 +1601,7 @@ function addConsultationForms(db: LocalDatabase) {
       medicationChanges: "No changes. Continue lisinopril 10 mg once daily in the morning.",
       comments: "Staff to keep logging weekly blood pressures. No sulfa products.",
       followUpRequired: true,
-      followUpDate: addDaysIso(harperVisit.startsOn, 90),
+      followUpDate: harperNext?.startsOn ?? addDaysIso(harperVisit.startsOn, 90),
       followUpDetails: "Primary care, same clinic. Bring the blood pressure log and lab slip.",
       providerName: "Dr. Grace Ibarra",
       providerSignature: DEMO_PROVIDER_SIGNATURE,
@@ -2495,6 +2501,12 @@ function addMedicationOrders(db: LocalDatabase) {
   ];
   for (const spec of specs) {
     const id = `order-showcase-${spec.slug}`;
+    // T746: an active order's route and directions show on the MAR.
+    const fed = db.medications.find((row) => row.id === spec.medicationId);
+    if (fed) {
+      fed.route ??= "Oral";
+      fed.directions ??= spec.schedule;
+    }
     if (db.medicationOrders.some((row) => row.id === id)) continue;
     const order: MedicationOrder = {
       id,

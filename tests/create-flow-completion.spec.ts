@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "./fixtures";
 import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
-import { activateEmployee } from "./employee-activation";
+import { activateEmployee, shownActivationLink } from "./employee-activation";
 
 // Wave 7G — create-flow completion (simulation batches 2 + 3).
 //
@@ -71,7 +71,7 @@ test("batch 2: staff list shows a member invited after adding a site and activat
   await dialog.getByLabel("Username").fill("completion.staffer");
   await dialog.getByLabel("Contact email").fill("staffer@example.invalid");
   await dialog.getByRole("button", { name: "Create activation invitation" }).click();
-  const link = await dialog.getByLabel("Activation link").inputValue();
+  const link = await shownActivationLink(dialog);
   await page.getByRole("button", { name: "Close dialog" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await activateEmployee(page, link, "Completion!123");

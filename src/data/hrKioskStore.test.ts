@@ -10,7 +10,7 @@
  * PII anywhere — the last 4, token, employee number and names are obviously
  * fictional fixtures.
  */
-import { describe, test, beforeEach, mock } from "node:test";
+import { describe, test, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildSubmitKioskPunchParams,
@@ -807,6 +807,15 @@ describe("punch rules", () => {
 });
 
 describe("suggestKioskShift", () => {
+  // The shift below is today's 08:00 to 16:00. Once it has ended it can only
+  // be written as a correction, so the clock stays inside it at any run time.
+  beforeEach(() => {
+    mock.timers.enable({ apis: ["Date"], now: Date.parse(todayAt(9)) });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+  });
+
   test("returns null when nothing is scheduled", async () => {
     const store = makeStore();
     const suggestion = await store.suggestKioskShift(SEED.staffId, SEED.siteId);
@@ -832,9 +841,22 @@ describe("suggestKioskShift", () => {
 });
 
 describe("settled time stays settled, and nobody decides their own", () => {
+  // The fixtures below punch at 07:00–12:00 agency time on "today". Against
+  // the real clock those punches are still in the future every morning, so a
+  // manager punch is refused ("A punch cannot be in the future.") and the
+  // suite failed on any tree before noon Central. Pin the clock to a fixed
+  // instant late in the agency day — 17:00 CST on 2026-01-14 (23:00Z, the
+  // same calendar day in UTC and Central, no DST) — so every fixture is
+  // settled past time, whatever hour the suite runs. The product's
+  // future-punch rule is unchanged and still applies against this clock.
+  const PINNED_NOW = Date.parse("2026-01-14T23:00:00Z");
   let store: HrStore;
   beforeEach(() => {
+    mock.timers.enable({ apis: ["Date"], now: PINNED_NOW });
     store = makeStore();
+  });
+  afterEach(() => {
+    mock.timers.reset();
   });
 
   const period = () => store.createPayPeriod(todayStamp(), todayStamp());
@@ -891,7 +913,8 @@ describe("settled time stays settled, and nobody decides their own", () => {
     const p = await period();
     const c = await store.requestPunchCorrection(punch.id, {
       requestedKind: "in", requestedAt: todayAt(7), reason: "Earlier" });
-    await store.lockPayPeriod(p.id);
+    // T638: today's period hasn't ended, so locking it needs a stated reason.
+    await store.lockPayPeriod(p.id, { overrideReason: "Locking a running period for this test" });
     await assert.rejects(() => store.decidePunchCorrection(c.id, true), /locked/);
     await assert.rejects(() => store.submitTimecard(p.id), /locked/);
     // D64 / T443: a reopen needs a reason.
@@ -913,6 +936,11 @@ describe("settled time stays settled, and nobody decides their own", () => {
       const p = await reviewer().createPayPeriod(todayStamp(), todayStamp());
       await reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "in", punchedAt: todayAt(8), reason: "Shift" });
       await reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "out", punchedAt: todayAt(12), reason: "Shift" });
+      // The pinned clock does not switch the future-punch rule off.
+      await assert.rejects(
+        () => reviewer().addPunchForStaff({ staffId: SEED.staffId, kind: "in", punchedAt: todayAt(18), reason: "Shift" }),
+        /A punch cannot be in the future/,
+      );
       await assert.rejects(() => reviewer().decideTimecard(p.id, SEED.staffId, "approved"), /hasn't been submitted yet/);
       await shared.as(SEED.staffId).submitTimecard(p.id);
       await reviewer().decideTimecard(p.id, SEED.staffId, "approved");
@@ -922,8 +950,11 @@ describe("settled time stays settled, and nobody decides their own", () => {
       );
       // D64: a period is locked before it is exported (the database refuses open → exported).
       await assert.rejects(() => reviewer().markPayPeriodExported(p.id), /Lock the pay period/);
-      await reviewer().lockPayPeriod(p.id);
-      await reviewer().markPayPeriodExported(p.id);
+      // T638: today's period hasn't ended, so locking it needs a stated reason.
+      await reviewer().lockPayPeriod(p.id, { overrideReason: "Locking a running period for this test" });
+      // T638: the manual punches carry no house, so the export names a blank pay rate first.
+      await assert.rejects(() => reviewer().markPayPeriodExported(p.id), /blank pay rate/);
+      await reviewer().markPayPeriodExported(p.id, { overrideReason: "No rate needed for this test" });
       await assert.rejects(
         () => reviewer().decideTimecard(p.id, SEED.staffId, "changes_requested", "x"),
         /sent to payroll/,

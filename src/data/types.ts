@@ -33,6 +33,7 @@ export interface Agency extends Partial<AgencyIdentity> {
   status: AgencyStatus;
   monthlyDue?: import("./monthlyChecks").MonthlyDueSettings;
   logoPath?: string | null;
+  idleTimeoutMinutes?: number | null;
 }
 
 export interface Program {
@@ -62,6 +63,15 @@ export interface SiteRecord {
   zip?: string;
   /** House phone clock: staff whose home this is may clock in from their phone. Missing = on. */
   phoneClockEnabled?: boolean;
+  /* D71 house pin (GPS clock-in lock). Missing latitude = no pin. */
+  latitude?: number | null;
+  longitude?: number | null;
+  /** Meters; missing = 150. */
+  geofenceRadiusM?: number;
+  /** Per-house GPS lock switch; missing = on (applies once a pin is set). */
+  gpsRequired?: boolean;
+  pinSource?: "geocoded" | "device" | "manual" | null;
+  pinSetAt?: string | null;
 }
 
 export interface Profile {
@@ -83,6 +93,8 @@ export interface Profile {
   supervisorId?: string | null;
   /** Set when the person deleted their account (Apple 5.1.1(v)). */
   deletedAt?: string | null;
+  /** T664: set while the account is deactivated (sign-in off, records kept). */
+  deactivatedAt?: string | null;
 }
 
 export interface Membership {
@@ -156,6 +168,8 @@ export interface DocumentVersion {
   effectiveOn: string;
   expiresOn: string | null;
   createdBy: string | null;
+  /** T572: upload time of this version (hosted rows carry created_at). */
+  createdAt?: string | null;
 }
 
 export interface RequirementRecord {
@@ -173,6 +187,11 @@ export interface RequirementRecord {
   status: Status;
   evidenceNote: string;
   completedAt?: string;
+}
+
+export interface PcspAcknowledgmentApproval {
+  approvedBy: string | null;
+  approvedAt: string;
 }
 
 export interface AcknowledgmentPacket {
@@ -282,6 +301,9 @@ export interface PendingAgency {
   stateCode: string;
   provisionedBy: AgencyProvisionedBy;
   status: AgencyStatus;
+  /** T646: how the reviewer reaches the applicant, when they gave it. */
+  email?: string;
+  phone?: string;
 }
 
 export interface PacketDetail {
@@ -295,8 +317,9 @@ export interface PacketDetail {
 
 export interface UploadDocumentInput {
   individualId: string;
+  /** May be left out for a PCSP only; anything else must be named (T785). */
   title?: string;
-  kind?: DocumentKind;
+  kind: DocumentKind;
   file: File;
   pageCount: number;
   effectiveOn: string;
@@ -1036,6 +1059,9 @@ export interface StaffCertificate {
   filePath: string | null; // Supabase Storage path (bucket: staff-certificates)
   fileName: string | null;
   enteredBy: string; // userId of the HR member who recorded it
+  /** The readiness requirement HR approved it for; absent = matched by name. */
+  requirementId?: string | null;
+  issuer?: string | null;
   createdAt: string; // ISO timestamp
 }
 
@@ -1190,9 +1216,25 @@ export interface HmWeeklyChecklist {
   updatedAt: string;
 }
 // ===== LIFEPATH-P6 TYPES (med inventory) =====
-export type MedInventoryStatus = "ok" | "low" | "critical" | "out";
+/**
+ * "unknown" = no figure to band: never counted, marked unknown by staff, or a
+ * count too old to trust. It is never shown as stocked and never as out.
+ */
+export type MedInventoryStatus = "ok" | "low" | "critical" | "out" | "unknown";
 
-/** Refused / held / wasted dose events that subtract pills from the supply forecast. */
+/** Staff said the count cannot be relied on. The next real count clears it. */
+export interface MedCountUnknown {
+  /** ISO timestamp the count was marked unknown. */
+  markedAt: string;
+  /** Resolved at read time; null falls back to "Staff member" (never a raw id). */
+  markedByName: string | null;
+  reason: string;
+}
+
+/**
+ * Refused / held / wasted dose events (reason + pills). T615: only Wasted
+ * pills leave the bottle — refused and held pills stay on hand.
+ */
 export type DoseExceptionKind = "refused" | "held" | "wasted";
 
 export interface MedDoseException {
@@ -1286,6 +1328,9 @@ export interface MedInventory extends MedInventoryRecord {
   medicationName: string;
   /** D61: the medication's prescription (script) on the chart; null when none is on file. */
   prescriptionFileId?: string | null;
+  /** T746: route and directions as ordered; null when no order supplied them. */
+  route?: string | null;
+  directions?: string | null;
   strength: string;
   kind: "scheduled" | "prn";
   dosesPerDay: number;
@@ -1306,6 +1351,8 @@ export interface MedInventoryView extends MedInventory, MedInventoryProjection {
    * projectMedInventory; optional so hand-built views in tests may omit it.
    */
   lastCountedOn?: string | null;
+  /** Set while the count is marked unknown; null/absent when it is not. */
+  countUnknown?: MedCountUnknown | null;
 }
 
 /** Aggregate supply picture for one home — read by the HM weekly checklist. */
@@ -1318,8 +1365,10 @@ export interface MedSupplyStatus {
   lowCount: number;
   criticalCount: number;
   outCount: number;
-  /** True when every medication at the home is "ok". */
+  /** True only when every medication has a count to rely on and it is "ok". */
   allClear: boolean;
+  /** Never counted, marked unknown, or too old to trust: these need a count. */
+  needsCount: MedInventoryView[];
   /** Non-ok meds, worst first. */
   alerts: MedInventoryView[];
   summary: string;
@@ -1482,10 +1531,19 @@ export interface AloneTimeWindowView extends AloneTimeWindow {
 
 /**
  * Issue #76 — a MAR check-off status for a single scheduled dose. Any of the
- * four statuses "marks" the dose and clears the unmarked-overdue due item; an
+ * statuses "marks" the dose and clears the unmarked-overdue due item; an
  * absent row is the due item. One row per (medication × date × scheduled time).
  */
-export type MedDoseMarkStatus = "given" | "missed" | "loa" | "on_hold";
+export type MedDoseMarkStatus =
+  | "given"
+  | "missed"
+  | "loa"
+  | "on_hold"
+  | "refused"
+  | "held"
+  | "wasted";
+/** T545/T614: dose outcomes that also log a med_dose_exceptions row (reason, pills, refusal streak). */
+export const MAR_EXCEPTION_MARKS = ["refused", "held", "wasted"] as const;
 
 export interface MedDoseMark {
   id: string;
@@ -1504,6 +1562,8 @@ export interface MedDoseMark {
   late?: boolean;
   /** Brief reason recorded with a late mark; null when not late. */
   lateReason?: string | null;
+  /** T616: why the latest correction changed this mark; null for a first mark. */
+  correctionReason?: string | null;
 }
 
 /**
