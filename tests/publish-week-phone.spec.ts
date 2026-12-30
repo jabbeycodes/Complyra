@@ -73,7 +73,15 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844]] as const) {
       await expect(page.getByText("Not published yet")).toBeVisible();
       await expect(page.getByText(/Nothing to publish/)).toHaveCount(0);
 
+      // T808: the gaps are named beside the button and again in the review, inside the card.
+      const warning = page.locator(".coverage-board .sched-uncovered");
+      await expect(warning).toContainText(/Not covered: \d+ shifts/);
+      await expect(publish).toHaveAccessibleDescription(/Not covered: \d+ shifts/);
+      const said = (await warning.boundingBox())!;
+      expect(said.x + said.width).toBeLessThanOrEqual(edge.x + edge.width + 1);
+
       await publish.click();
+      await expect(page.getByRole("dialog").locator(".sched-uncovered")).toContainText(/Not covered: \d+ shifts/);
       const tick = page.getByRole("dialog").getByRole("checkbox").first();
       await expect(tick).toBeVisible();
       // Both boxes in one read: the dialog is still sliding in, and two reads
@@ -93,6 +101,7 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844]] as const) {
       await expect(card.getByText(/Nothing to publish/)).toBeVisible();
       await card.getByRole("button", { name: /^Next week/ }).click();
       await expect(card.getByRole("button", { name: "Review and publish 1 draft" })).toBeVisible();
+      await expect(card.locator(".sched-uncovered")).toContainText(/Not covered: \d+ shifts across \d+ houses/);
       await expect(card.getByText(/Nothing to publish/)).toHaveCount(0);
       expect(await page.evaluate(() => document.scrollingElement!.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     });

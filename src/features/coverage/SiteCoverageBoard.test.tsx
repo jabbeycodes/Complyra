@@ -298,6 +298,24 @@ describe("SiteCoverageBoard (X7)", () => {
     }
   });
 
+  it("T808: an empty week names its uncovered shifts beside Publish week, before and after the press", async () => {
+    const { api } = recordingApi();
+    const board = await mount(api);
+    try {
+      // Three usual blocks a day, all of next week still ahead, nobody on any of them.
+      const warning = document.querySelector(".sched-uncovered");
+      assert.match(warning?.textContent ?? "", /Not covered: 21 shifts/);
+      assert.ok(warning?.querySelector("svg"), "an icon beside the words");
+      const publish = buttonByText(document, "Publish week");
+      assert.equal(publish.getAttribute("aria-describedby"), warning?.id, "the button is read with its warning");
+      assert.equal(publish.disabled, false);
+      await click(publish);
+      assert.match(document.querySelector(".coverage-notice")?.textContent ?? "", /Not covered: 21 shifts/);
+    } finally {
+      await board.cleanup();
+    }
+  });
+
   it("(a) a week that did not load is never called empty by Publish week", async () => {
     const { api } = recordingApi();
     const board = await mount(api);
@@ -312,6 +330,7 @@ describe("SiteCoverageBoard (X7)", () => {
       assert.match(document.body.textContent ?? "", /The schedule could not be read/);
       await click(buttonByText(document, "Publish week"));
       assert.doesNotMatch(document.body.textContent ?? "", /nothing to publish/i, "an unread week is not an empty one");
+      assert.equal(document.querySelector(".sched-uncovered"), null, "and its hours are not called uncovered");
       assert.match(document.body.textContent ?? "", /The schedule could not be read/, "the failed read stays on screen");
     } finally {
       store.listShifts = working;
@@ -344,6 +363,9 @@ describe("SiteCoverageBoard (X7)", () => {
       await click(buttonByText(document, "Publish week"));
       // Main's publish gate reviews the drafts first (T586); the open draft is clear.
       assert.ok(document.body.textContent?.includes("Ready to publish (1)"), "the gate's review lists the draft");
+      // T808: the review names what publishing leaves uncovered, and still publishes.
+      const review = document.querySelector('[role="dialog"], dialog')!;
+      assert.match(review.querySelector(".sched-uncovered")?.textContent ?? "", /Not covered: \d+ shifts/);
       await click(buttonByText(document, "Publish 1 shift and notify staff"));
       const rows = await allShifts();
       assert.ok(rows.every((row) => row.status === "published"), "every shift on the week is published");

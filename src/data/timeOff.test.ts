@@ -20,6 +20,7 @@ import {
   pendingTimeOffHours,
   sumRequestDayHours,
   overBalanceWarning,
+  timeOffNeedingDecision,
   timeOffBalanceView,
   validateTimeOffRequest,
   type HrAccrualLedgerEntry,
@@ -180,8 +181,19 @@ test("time-off domain: a request past the balance is warned about; reaching zero
   assert.equal(overBalanceWarning({ projectedHours: 0 }, "Earned Time Off"), null);
   assert.match(
     overBalanceWarning({ projectedHours: -8 }, "Earned Time Off") ?? "",
-    /more than your available Earned Time Off — submitting will be blocked/,
+    /more than your available Earned Time Off, so it can't be sent/,
   );
+});
+
+test("T805: only a pending request someone else sent needs this viewer's decision", () => {
+  const rows = [
+    requestFixture({ id: "theirs", status: "pending" }),
+    requestFixture({ id: "own", status: "pending", staffId: "mgr-1" }),
+    requestFixture({ id: "approved", status: "approved" }),
+    requestFixture({ id: "denied", status: "denied" }),
+    requestFixture({ id: "cancelled", status: "cancelled" }),
+  ];
+  assert.deepEqual(timeOffNeedingDecision(rows, "mgr-1").map((row) => row.id), ["theirs"]);
 });
 
 test("time-off domain: transition guards", () => {
