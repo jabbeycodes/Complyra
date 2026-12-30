@@ -201,6 +201,9 @@ test.describe("GPS clock-in on the phone", () => {
       if (c.name === "allowed, at the house") {
         // Leaving first and clocking out down the road is kept, and flagged.
         await context.setGeolocation(AWAY);
+        // The test clock stands still. Two punches at one instant have no order,
+        // and the clock-out was read as the first about half the time.
+        await page.clock.setFixedTime(new Date("2026-09-12T12:01:00-05:00"));
         await page.getByRole("button", { name: "Clock out", exact: true }).click();
         await expect(page.getByText("You are clocked out.")).toBeVisible();
         await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
