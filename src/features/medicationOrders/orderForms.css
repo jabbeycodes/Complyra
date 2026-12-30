@@ -9,3 +9,22 @@
   min-height: var(--tap-min);
   align-content: center;
 }
+
+/* Where a form's start comes to rest when it opens on a phone (OrderForm):
+   under the page header. Up to 720px the page's own scroll padding already
+   clears that. On the chart it is under the Sections bar as well, and the
+   chart has no scroll padding on a phone (chartRefresh.css, T778). */
+.app-shell.mobile-context .order-form,
+.app-shell.mobile-context .order-form > :first-child {
+  scroll-margin-top: calc(84px + env(safe-area-inset-top, 0px));
+}
+@media (max-width: 720px) {
+  .app-shell.mobile-context .order-form,
+  .app-shell.mobile-context .order-form > :first-child {
+    scroll-margin-top: 10px;
+  }
+}
+.app-shell.mobile-context .individual-chart .order-form,
+.app-shell.mobile-context .individual-chart .order-form > :first-child {
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 12px);
+}

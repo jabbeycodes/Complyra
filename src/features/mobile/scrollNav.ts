@@ -13,6 +13,8 @@
  *   nothing to gain screen space from up there.
  * - restore() (the remnant tap) re-anchors at the tap position, so the
  *   nav stays up until the user scrolls a full dead-zone downward again.
+ * - settle() re-anchors without a verdict: the page moved itself (a form
+ *   opened and came to the top), which is not the reader scrolling.
  *
  * The machine is deliberately DOM-free: callers feed it scroll positions
  * (the app shell scrolls on the window) and render from its verdict.
@@ -29,6 +31,8 @@ export interface ScrollCollapse {
   update: (scrollY: number) => boolean;
   /** The remnant was tapped; expands and re-anchors. Returns false. */
   restore: (scrollY: number) => boolean;
+  /** The page moved itself; re-anchors and keeps the state. Returns it. */
+  settle: (scrollY: number) => boolean;
   collapsed: () => boolean;
 }
 
@@ -71,5 +75,11 @@ export function createScrollCollapse(
     return isCollapsed;
   }
 
-  return { update, restore, collapsed: () => isCollapsed };
+  function settle(rawY: number): boolean {
+    anchor = Math.max(0, rawY);
+    started = true;
+    return isCollapsed;
+  }
+
+  return { update, restore, settle, collapsed: () => isCollapsed };
 }

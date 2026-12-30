@@ -75,3 +75,16 @@ test("custom dead zone and top zone are honored", () => {
   // 35px from the anchor crosses the custom zone.
   assert.equal(machine.update(125), true);
 });
+
+test("settle (the page moved itself) re-anchors and leaves the nav as it was", () => {
+  const machine = createScrollCollapse();
+  machine.update(0);
+  // A form opening below brings itself to the top of the screen.
+  assert.equal(machine.settle(600), false);
+  assert.equal(machine.update(605), false);
+  // The reader's own scroll from there counts as before.
+  assert.equal(machine.update(620), true);
+  // And a jump while collapsed does not pop the nav open.
+  assert.equal(machine.settle(100), true);
+  assert.equal(machine.update(85), false);
+});
