@@ -80,7 +80,7 @@ async function allowPhoneClock(page: Page) {
 }
 
 /** The house manager reads the same punch in words, never coordinates. */
-async function managerSeesNoLocation(page: Page) {
+async function managerReads(page: Page, attendance: RegExp, exception: RegExp, name: string) {
   await page.getByRole("button", { name: /^Account menu/ }).click();
   await page.getByRole("menuitem", { name: /^Sign out/ }).click();
   await expect(page.getByLabel("Provider code")).toBeVisible();
@@ -99,11 +99,13 @@ async function managerSeesNoLocation(page: Page) {
   await page.reload();
   await page.locator(".sidebar").getByRole("button", { name: "Employee Hub", exact: true }).click();
   await page.getByRole("tab", { name: "Attendance" }).click();
-  await expect(page.getByText(/^In .*: No location shared$/)).toBeVisible();
+  await expect(page.getByText(attendance)).toBeVisible();
   await page.getByRole("tab", { name: "Exceptions" }).click();
-  await expect(page.getByText(/^Clocked in at .*\. The phone did not share a location\.$/)).toBeVisible();
+  await expect(page.getByText(exception)).toBeVisible();
+  // A question to ask, never something that holds up the timecard.
+  await expect(page.getByRole("button", { name: "0 Critical exceptions" })).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText(String(AT_HOUSE.latitude));
-  await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/gps-clock-manager-exceptions.png` });
+  await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/gps-clock-manager-${name}.png` });
 }
 
 test.describe("GPS clock-in on the phone", () => {
@@ -193,7 +195,18 @@ test.describe("GPS clock-in on the phone", () => {
       await page.screenshot({
         path: `${process.env.WALKTHROUGH_DIR}/gps-clock-${c.width}-${c.name.replace(/\W+/g, "-")}.png`,
       });
-      if (c.name === "refused by the person") await managerSeesNoLocation(page);
+      if (c.name === "refused by the person") {
+        await managerReads(page, /^In .*: No location shared$/, /^Clocked in at .*\. The phone did not share a location\.$/, "no-location");
+      }
+      if (c.name === "allowed, at the house") {
+        // Leaving first and clocking out down the road is kept, and flagged.
+        await context.setGeolocation(AWAY);
+        await page.getByRole("button", { name: "Clock out", exact: true }).click();
+        await expect(page.getByText("You are clocked out.")).toBeVisible();
+        await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+        await expect(page.locator(".msh-row", { hasText: "Clocked out" })).toHaveCount(1);
+        await managerReads(page, /^Out .*: About 0\.4 miles from Willow House$/, /^Clocked out at .*, about 0\.4 miles from Willow House\.$/, "away-clock-out");
+      }
     });
   }
 });

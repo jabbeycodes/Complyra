@@ -5,6 +5,8 @@ import React from "react";
 import { AppSelect } from "../../components/AppSelect";
 import { EmployeeHubShell, type HubSite, type HubStaffEntry } from "./EmployeeHubPage";
 import { PunchExceptions } from "./PunchExceptions";
+import { centralTodayIso } from "../../data/menuRecords";
+import { chicagoShiftInstants } from "../coverage/coverageWeek";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 import type { HrPayPeriod, HrPunch } from "../../data/hr";
@@ -1033,6 +1035,43 @@ describe("Hub selects migration (slice 11b)", () => {
     assert.ok(container.textContent?.includes("Still clocked in after their shift (1)"), "the person is listed");
     assert.ok(container.textContent?.includes("no clock-out yet"));
     assert.doesNotMatch(container.textContent ?? "", /closes at|auto[- ]clock-?out/i, "no claim that anything closes by itself");
+    await unmount(root, container);
+  });
+
+  it("a finished overnight is not flagged when its own evening is the day picked", async () => {
+    const day = (back: number) => centralTodayIso(new Date(Date.now() - back * 86_400_000));
+    const night = chicagoShiftInstants(day(3), "23:00", "07:00");
+    const punches = [
+      { id: "n-in", kind: "in", punchedAt: night.startsAt },
+      { id: "n-out", kind: "out", punchedAt: night.endsAt },
+      // The next day's work belongs to the next day.
+      { id: "d-in", kind: "in", punchedAt: chicagoShiftInstants(day(2), "15:00", "23:00").startsAt },
+    ].map((p) => ({ ...p, agencyId: "agency-1", siteId: "site-1", staffId: staffList[0].userId, source: "web", note: null, shiftId: null }));
+    const store = {
+      listPunches: async (staffId: string, from: string, to: string) =>
+        punches.filter((p) => p.staffId === staffId && p.punchedAt >= from && p.punchedAt <= to),
+      listShifts: async (from: string, to: string) =>
+        [{ id: "night", agencyId: "agency-1", siteId: "site-1", staffId: staffList[0].userId, title: "Night", ...night, status: "published", notes: null }]
+          .filter((s) => s.startsAt >= from && s.startsAt <= to),
+      getPunchRules: async () => ({
+        agencyId: "agency-1", roundingMinutes: 5, roundingScope: "payroll", graceMinutes: 5, autoClockoutBufferMinutes: 30, autoApprovalMinScore: 90,
+      }),
+      updatePunchRules: async () => null,
+    };
+    const { container, root } = await mount(
+      <PunchExceptions session={makeSession(reviewer)} store={store as unknown as HrStore} staffList={staffList} sites={sites} />,
+    );
+    await settleAll();
+    const date = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(date, day(3));
+      date.dispatchEvent(new Event("input", { bubbles: true }));
+      date.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settleAll();
+    assert.equal(date.value, day(3));
+    assert.doesNotMatch(container.textContent ?? "", /Still clocked in after their shift|never clocked out/);
+    assert.ok(container.textContent?.includes("All (0)"), container.textContent ?? "");
     await unmount(root, container);
   });
 
