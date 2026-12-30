@@ -141,7 +141,7 @@ function NextStep({ row, manage }: { row: CoverageRow; manage: boolean }) {
     const expiring = row.problems.filter(p => p.badge.status === 'expiring');
     const steps: string[] = [];
     if (row.rights.kind === 'never_signed') steps.push(row.rights.packet ? 'Record the Rights packet signature (or file the signed paper copy).' : 'Start this year\u2019s Rights packet.');
-    if (row.rights.kind === 'signed_overdue' || row.rights.kind === 'signed_renewal_due') steps.push('Start the Rights packet renewal.');
+    if (row.rights.kind === 'signed_overdue' || row.rights.kind === 'signed_renewal_due') steps.push(row.openRights ? 'Record the Rights packet renewal signature (or file the signed paper copy).' : 'Start the Rights packet renewal.');
     if (gaps.length && row.openRequests.length === 0) steps.push(`${gaps.length} required consent${gaps.length === 1 ? ' is' : 's are'} not current. One consent packet covers all of them \u2014 prepare it and send the signing link.`);
     if (gaps.length && row.openRequests.length > 0) steps.push(`A consent packet is open${row.outstandingRequests ? ' and overdue \u2014 follow up with the signer or issue a replacement link' : ' \u2014 waiting for the signer'}.`);
     if (!gaps.length && expiring.length) steps.push(`${expiring.length} consent${expiring.length === 1 ? ' expires' : 's expire'} soon. Renew in the table below, or include ${expiring.length === 1 ? 'it' : 'them'} in this year\u2019s packet.`);
