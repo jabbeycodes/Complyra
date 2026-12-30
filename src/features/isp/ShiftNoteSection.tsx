@@ -14,9 +14,11 @@ import {
   clinicianProvider,
   clinicianTimes,
   clocksFromShiftLabel,
+  currentNoteShift,
   formatDurationHhmm,
   formatMonthLabel,
   isLateShiftNote,
+  openingDateFor,
   LATE_SHIFT_NOTE_LABEL,
   monthsWithNotes,
   progressNoteName,
@@ -29,7 +31,6 @@ import {
   type IspProgramView,
   type ShiftNoteView,
 } from "../../data/shiftNotes";
-import { centralTodayIso } from "../../data/menuRecords";
 import { currentPlanYear, type IspChartData } from "./useIspData";
 import { ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
 import { canAddPlanGoal, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
@@ -95,11 +96,15 @@ function NoteForm({
   const choices = initial?.shift && !shiftOptions.includes(initial.shift)
     ? [initial.shift, ...shiftOptions]
     : shiftOptions;
-  const seededClock = clocksFromShiftLabel(initial?.shift ?? choices[0] ?? "");
-  const [noteDate, setNoteDate] = useState(initial?.noteDate ?? centralTodayIso());
-  const [shift, setShift] = useState(initial?.shift ?? choices[0] ?? "");
+  // A new note opens on the shift running now, dated the day it began (T801).
+  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions)));
+  const seededClock = opening ?? clocksFromShiftLabel(initial?.shift ?? choices[0] ?? "");
+  // Null until someone picks a date; a half-typed one is "".
+  const [pickedDate, setNoteDate] = useState<string | null>(initial?.noteDate ?? null);
+  const [shift, setShift] = useState(initial?.shift ?? opening?.shift ?? choices[0] ?? "");
   const [beginTime, setBeginTime] = useState(initial?.beginTime || seededClock?.begin || "");
   const [endTime, setEndTime] = useState(initial?.endTime || seededClock?.end || "");
+  const noteDate = pickedDate ?? openingDateFor(opening, beginTime);
   const [location, setLocation] = useState(initial?.location || defaultLocation);
   const [waiverService, setWaiverService] = useState(
     initial?.waiverService || defaultWaiverService || "",
