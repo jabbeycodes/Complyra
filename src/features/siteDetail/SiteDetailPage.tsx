@@ -1145,6 +1145,7 @@ export default function SiteDetailPage({
 
         {activeTab === "reporting" && (
           <GerTab
+            key={siteId}
             siteId={siteId}
             siteName={site.name}
             individuals={siteIndividuals}

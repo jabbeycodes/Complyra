@@ -108,8 +108,21 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.cc-result:empty {
+.cc-result:empty,
+.cc-blocked:empty {
   display: none;
+}
+/* Why the sheet cannot be signed yet, right above the button it explains. */
+.cc-blocked {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-ink);
+}
+.cc-blocked svg {
+  flex: none;
+  margin-top: 0.2em;
 }
 .cc-explain {
   grid-column: 1 / -1;

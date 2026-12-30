@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CalendarDays, Download, FilePenLine, Pencil, Printer, Trash2, Upload } from "lucide-react";
+import { CalendarClock, CalendarDays, Download, FilePenLine, Pencil, Printer, Trash2, TriangleAlert, Upload } from "lucide-react";
 import ConsultationFormPanel from "./ConsultationFormPanel";
 import { AppointmentReminderLine } from "./AppointmentReminders";
 import type { ConsultationForm } from "../../data/consultationForms";
@@ -9,12 +9,15 @@ import "../../components/printDownload.css";
 import {
   appointmentStatus,
   appointmentStatusLabel,
+  completedBeforeVisit,
   formatAppointmentWhen,
   formatCompletedBy,
   formatLoggedBy,
   formatRemovedBy,
   formatUpdatedBy,
   isAppointmentRemoved,
+  visitAheadText,
+  visitIsAhead,
   type Appointment,
 } from "../../data/appointments";
 
@@ -94,6 +97,9 @@ export function AppointmentActions({
 }) {
   const removed = isAppointmentRemoved(appointment);
   const completed = Boolean(appointment.completedAt);
+  // T797: a visit is completed from its own day on, never before it.
+  const ahead = !removed && !completed && canComplete && visitIsAhead(appointment);
+  const aheadId = `appointment-ahead-${appointment.id}`;
   const [completing, setCompleting] = useState(false);
   const [filling, setFilling] = useState(false);
   const [generating, setGenerating] = useState<"download" | "print" | null>(null);
@@ -125,6 +131,16 @@ export function AppointmentActions({
       {!removed && !completed && <AppointmentReminderLine reminders={appointment.reminders} />}
       {appointment.visitComments ? <p>{appointment.visitComments}</p> : null}
       <WhoWhen stamp={appointment} />
+      {!removed && completedBeforeVisit(appointment) && (
+        <p className="appointment-day-note is-warning">
+          <TriangleAlert size={16} aria-hidden="true" /> Completed before the visit date. Check the date.
+        </p>
+      )}
+      {ahead && !filling && (
+        <p className="appointment-day-note" id={aheadId}>
+          <CalendarClock size={16} aria-hidden="true" /> {visitAheadText(appointment)}
+        </p>
+      )}
       {filling && buildPacketFile && !removed ? (
         <ConsultationFormPanel
           appointment={appointment}
@@ -134,7 +150,7 @@ export function AppointmentActions({
           onComplete={onComplete}
           onClose={() => setFilling(false)}
         />
-      ) : completing && !removed && !completed ? (
+      ) : completing && !removed && !completed && !ahead ? (
         <CompleteForm
           onCancel={() => setCompleting(false)}
           onSave={async (file, comments) => {
@@ -191,6 +207,8 @@ export function AppointmentActions({
             <button
               className={buildPacketFile ? "button" : "button primary"}
               type="button"
+              disabled={ahead}
+              aria-describedby={ahead ? aheadId : undefined}
               onClick={() => setCompleting(true)}
             >
               <Upload size={16} /> Upload consultation form

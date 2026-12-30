@@ -989,8 +989,15 @@
 }
 
 .hub-balance-warn {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
   color: var(--color-status-missing);
   font-weight: 700;
+}
+.hub-balance-warn svg {
+  flex: none;
+  margin-top: 2px;
 }
 
 .hub-leave-badge {

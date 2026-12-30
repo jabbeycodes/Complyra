@@ -485,6 +485,60 @@ describe("An open appointment form keeps what was typed", () => {
     });
   }
 
+  it("T797: a visit ahead cannot be completed or signed yet, and says from when; today's can", async () => {
+    const today = centralTodayIso();
+    const { root, container } = await renderPage(async (api) => {
+      await addVisit(api, today, "Dr. Today");
+      await addVisit(api, addCalendarDays(today, 6), "Dr. Ahead");
+    });
+    const card = (consultant: string) =>
+      [...container.querySelectorAll(".appointment-card")].find((el) => el.textContent?.includes(consultant))!;
+    assert.equal(buttonNamed(card("Dr. Today"), "Upload consultation form").disabled, false);
+    const upload = buttonNamed(card("Dr. Ahead"), "Upload consultation form");
+    assert.equal(upload.disabled, true);
+    const reason = document.getElementById(upload.getAttribute("aria-describedby") ?? "");
+    assert.match(reason?.textContent ?? "", /It can be completed from that day/);
+    await click(buttonNamed(card("Dr. Ahead"), "Fill in packet"));
+    assert.equal(buttonNamed(card("Dr. Ahead"), "Sign and save to chart").disabled, true);
+    assert.match(card("Dr. Ahead").textContent ?? "", /It can be completed from that day/);
+    assert.equal(buttonNamed(card("Dr. Ahead"), "Save draft").disabled, false);
+    await React.act(async () => root.unmount());
+  });
+
+  it("T797: the count line accounts for days marked outside the range", async () => {
+    const today = centralTodayIso();
+    const { root, container } = await renderPage();
+    const marked = () =>
+      [...container.querySelectorAll('[role="gridcell"].muted')]
+        .reduce((sum, cell) => sum + Number(/, (\d+) appointment/.exec(cell.getAttribute("aria-label") ?? "")?.[1] ?? 0), 0);
+    // A month before the range: everything marked there is outside it.
+    await click(buttonNamed(container, "Previous month"));
+    const line = container.querySelector(".appointments-calendar .stack-help")!;
+    if (marked() === 0) assert.doesNotMatch(line.textContent!, /more marked/);
+    else assert.match(line.textContent!, new RegExp(`\\b${marked()} more marked in `));
+    // A one-day range today leaves next month's visits outside.
+    const to = [...container.querySelectorAll<HTMLInputElement>('input[aria-label="To date"]')][0];
+    await type(to, today);
+    await click(buttonNamed(container, "Next month"));
+    await click(buttonNamed(container, "Next month"));
+    if (marked() > 0) assert.match(line.textContent!, new RegExp(`\\b${marked()} more marked in `));
+    await React.act(async () => root.unmount());
+  });
+
+  it("T797: a visit already completed before its date says so", async () => {
+    const day = addCalendarDays(centralTodayIso(), 6);
+    const { root, container } = await renderPage(async (api) => {
+      await addVisit(api, day, "Dr. Early");
+      const row = (api as unknown as { store: { db: { appointments: { consultant: string; completedAt: string | null; completedByName: string }[] } } })
+        .store.db.appointments.find((item) => item.consultant === "Dr. Early")!;
+      row.completedAt = new Date().toISOString();
+      row.completedByName = "Staff A";
+    });
+    const card = [...container.querySelectorAll(".appointment-card")].find((el) => el.textContent?.includes("Dr. Early"))!;
+    assert.match(card.textContent ?? "", /Completed before the visit date\. Check the date/);
+    await React.act(async () => root.unmount());
+  });
+
   async function openEdit(container: Element, consultant: string) {
     const card = [...container.querySelectorAll(".appointment-card")].find((el) =>
       el.textContent?.includes(consultant),

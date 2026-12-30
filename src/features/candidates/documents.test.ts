@@ -18,6 +18,7 @@ import {
   IDENTITY_REQUIREMENT_KEY,
   missingRequirements,
 } from "./documents";
+import { documentRequestState, documentRequestStateLabels } from "./documentRequests";
 
 const keys = (items: { key: string }[]) => items.map((item) => item.key);
 
@@ -254,5 +255,21 @@ describe("T676 one status per candidate row", () => {
   it("the card of a candidate record says the same status", () => {
     const record = { submitted_at: null, link_sent_at: past, opened_at: null, revoked_at: past, expires_at: future };
     assert.equal(candidateRecordState(record, now), candidateStage(row({ ...record, pipeline: "link_sent" }), now));
+  });
+
+  it("T809: a filter's count is every row whose card carries that filter's words", () => {
+    const more = [...rows, row({ follow_up: true, revoked_at: past }), row({ follow_up: true, expires_at: past })];
+    const counts = candidateStageCounts(more, now);
+    const shown = more.map((entry) => entry.follow_up
+      ? documentRequestStateLabels[documentRequestState({ id: "r", ...entry }, now)]
+      : candidateStageLabels[candidateStage(entry, now)]);
+    for (const stage of ["revoked", "expired"] as const) {
+      const label = candidateStageLabels[stage];
+      assert.equal(shown.filter((words) => words === label).length, counts[stage], label);
+    }
+    // A request's own words never repeat a filter's: it is counted under Document requests.
+    const filters = Object.values(candidateStageLabels);
+    for (const label of Object.values(documentRequestStateLabels)) assert.ok(!filters.includes(label), label);
+    assert.equal(counts.document_request, more.filter((entry) => entry.follow_up).length);
   });
 });

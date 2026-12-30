@@ -66,6 +66,13 @@ const CANDIDATES = [
   application("app-2", "hired"),
   row("req-1", { follow_up: true, candidate_name: LONG_NAME, application_id: APPLICATION, issued_at: EARLIER,
     request_fields: { cpr_certificate: "required", education_certificate: "optional" } }),
+  // T809: revoked application links and revoked request links, side by side.
+  record("rec-4", { pipeline: "link_sent", link_sent_at: EARLIER, revoked_at: EARLIER }),
+  record("rec-5", { pipeline: "link_sent", link_sent_at: EARLIER, revoked_at: EARLIER }),
+  row("req-2", { follow_up: true, candidate_name: LONG_NAME, application_id: "app-2", issued_at: EARLIER, revoked_at: EARLIER,
+    request_fields: { cpr_certificate: "required" } }),
+  row("req-3", { follow_up: true, candidate_name: LONG_NAME, application_id: "app-2", issued_at: EARLIER, revoked_at: EARLIER,
+    request_fields: { education_certificate: "required" } }),
 ];
 const upload = (fileName: string) => ({ contentType: "application/pdf", fileName });
 const DETAIL = {

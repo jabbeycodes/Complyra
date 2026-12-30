@@ -99,6 +99,19 @@ test("two different people sign, each with a fresh password", async (t) => {
   assert.equal(med.remainingPills, 12);
 });
 
+test("a signature with no usable count is refused and leaves nothing behind", async (t) => {
+  const { store, api, siteId, submit } = await setup(t);
+  await api.verifySigningPassword(DEMO_PASSWORD);
+  // What a caller that skips the page could send.
+  for (const bad of [null, undefined, "", "12", NaN, Infinity, -1, 100001]) {
+    await assert.rejects(submit(bad as number, "a reason does not stand in for a count"), /Enter a valid count for /, String(bad));
+  }
+  const { slot } = await api.getControlledCount(siteId);
+  await assert.rejects(api.submitControlledCount({ siteId, ...slot, lines: [] }), /Count every controlled medication/);
+  assert.equal(store.db.controlledMedCounts?.length ?? 0, 0);
+  assert.equal(store.db.audit.filter((row) => row.action.startsWith("controlled_count.")).length, 0);
+});
+
 test("a difference is explained, flagged, sent at once, and stays open until someone else closes it", async (t) => {
   const { store, api, as, siteId, med, submit } = await setup(t);
   await api.verifySigningPassword(DEMO_PASSWORD);

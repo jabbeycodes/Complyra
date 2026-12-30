@@ -771,25 +771,27 @@ export default function MobileIsp({
               </p>
               <PlanGoalList program={program} onAddGoal={addGoal} />
               {ackError && <p className="msh-error" role="alert">{ackError}</p>}
-              <button
-                type="button"
-                className="msh-button primary block"
-                disabled={acknowledging}
-                onClick={async () => {
-                  setAcknowledging(true);
-                  setAckError("");
-                  try {
-                    await api.acknowledgeIspProgram(program.id);
-                    await reload();
-                  } catch (err) {
-                    setAckError((err as Error).message ?? "Could not record the acknowledgement.");
-                  } finally {
-                    setAcknowledging(false);
-                  }
-                }}
-              >
-                {acknowledging ? "Saving…" : "I have read the plan and tasks"}
-              </button>
+              <div className="clear-of-nav">
+                <button
+                  type="button"
+                  className="msh-button primary block"
+                  disabled={acknowledging}
+                  onClick={async () => {
+                    setAcknowledging(true);
+                    setAckError("");
+                    try {
+                      await api.acknowledgeIspProgram(program.id);
+                      await reload();
+                    } catch (err) {
+                      setAckError((err as Error).message ?? "Could not record the acknowledgement.");
+                    } finally {
+                      setAcknowledging(false);
+                    }
+                  }}
+                >
+                  {acknowledging ? "Saving…" : "I have read the plan and tasks"}
+                </button>
+              </div>
             </div>
           )}
           {canEnter && planStatus(program, todayIso).selectable && entryUnlocked && (

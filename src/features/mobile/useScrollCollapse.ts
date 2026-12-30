@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { createScrollCollapse, type ScrollCollapse } from "./scrollNav";
 
+let pageMoves = false;
+/**
+ * Call just before the app scrolls the page itself. The next reading is that
+ * move, not the reader's, so it leaves the navigation as it is.
+ */
+export const pageMovesItself = () => {
+  pageMoves = true;
+};
+
 /**
  * Drives the platform pill's collapse state from window scrolling.
  *
@@ -28,7 +37,8 @@ export function useScrollCollapse(): {
       ticking = true;
       window.requestAnimationFrame(() => {
         ticking = false;
-        setCollapsed(machine.update(window.scrollY));
+        setCollapsed(pageMoves ? machine.settle(window.scrollY) : machine.update(window.scrollY));
+        pageMoves = false;
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
