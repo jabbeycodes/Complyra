@@ -49,9 +49,10 @@ export function useConsentCoverage() {
 
     useEffect(() => { void load(); }, [load, session?.userId]);
 
-    // T798: a DSP cannot see packets, so they are unknown, not missing: an
-    // empty list here counted every Individual as needing action.
     const rows = useMemo(() => register
+        // Roles that cannot read rights packets (DSPs) pass null, never an
+        // empty list: null is the "no verdict" state, while [] would read as
+        // never_signed and falsely flag every Individual they can see.
         ? coverageRows({ register, rightsPackets: seesPackets ? rights : null, consentPackets: requests, roleKey: role })
         : [], [register, rights, requests, role, seesPackets]);
 

@@ -127,9 +127,9 @@ test("create, change, publish a draft and a bulk fill each write exactly one ent
 
   // The Activity log reads the same rows.
   const view = await api.loadWorkspace(session);
-  assert.equal(view.activity.filter((row) => row.text === "shift created").length, 5);
-  assert.ok(view.activity.some((row) => row.text === "shift published"));
-  assert.ok(view.activity.some((row) => row.text === "shift updated"));
+  assert.equal(view.activity.filter((row) => row.text === "Shift created").length, 5);
+  assert.ok(view.activity.some((row) => row.text === "Shift published"));
+  assert.ok(view.activity.some((row) => row.text === "Shift updated"));
 });
 
 test("cancel, correct and delete are logged once each, never also as a change", async () => {

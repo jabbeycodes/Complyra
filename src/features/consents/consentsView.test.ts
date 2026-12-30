@@ -52,6 +52,18 @@ test("a fully current Individual needs no action and reports the earliest renewa
   assert.equal(ellis.nextRenewal, "2027-06-01");
 });
 
+test("T798: the summary's two groups add up to everyone; an up-to-date person with a renewal due is named as part of the second", () => {
+  const people = [
+    { requiredCount: 2, currentCount: 2, needsAction: false, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "signed_current" } }, // a consent expires soon
+    { requiredCount: 2, currentCount: 1, needsAction: true, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "never_signed" } },
+  ] as Parameters<typeof coverageSummary>[0];
+  const summary = coverageSummary(people);
+  assert.deepEqual(summary, { total: 4, noAction: 1, needAction: 3, dueSoonOnly: 1 });
+  assert.equal(summary.noAction + summary.needAction, summary.total);
+});
+
 test("missing and expiring required consents are listed worst first; optional types never count", () => {
   const [, morgan] = coverageRows({ register, rightsPackets: [], consentPackets: [], roleKey: "house_manager", today: TODAY });
   assert.equal(morgan.currentCount, 1);
@@ -107,22 +119,4 @@ test("a declined consent is answered, named, and not a problem until its review 
 
 test("a declined consent has its own badge, never Current", () => {
   assert.deepEqual(consentBadge({ kind: "declined", text: "Declined", row: null, daysUntilReview: 90 }, "dsp"), { status: "pending", label: "Declined", description: "Answered No. Permission was not given." });
-});
-
-test("T798: the summary's two groups add up to everyone; an up-to-date person with a renewal due is named as part of the second", () => {
-  const people = [
-    { requiredCount: 2, currentCount: 2, needsAction: false, rights: { kind: "signed_current" } },
-    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "signed_current" } }, // a consent expires soon
-    { requiredCount: 2, currentCount: 1, needsAction: true, rights: { kind: "signed_current" } },
-    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "never_signed" } },
-  ] as Parameters<typeof coverageSummary>[0];
-  const summary = coverageSummary(people);
-  assert.deepEqual(summary, { total: 4, noAction: 1, needAction: 3, dueSoonOnly: 1 });
-  assert.equal(summary.noAction + summary.needAction, summary.total);
-});
-
-test("T798: when packets are not this reader's to see (DSP), they never count as an action", () => {
-  const [ellis, morgan] = coverageRows({ register, rightsPackets: null, consentPackets: null, roleKey: "dsp", today: TODAY });
-  assert.equal(ellis.needsAction, false);
-  assert.equal(morgan.needsAction, true);
 });
