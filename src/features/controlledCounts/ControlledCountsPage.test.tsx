@@ -87,8 +87,6 @@ describe("Controlled counts page", () => {
     });
     assert.doesNotMatch(screen.container.textContent!, /18/);
     const sign = () => tl.fireEvent.click(screen.getByRole("button", { name: "Sign as the outgoing staff" }));
-    sign();
-    assert.ok(screen.getByText("Enter the number you counted."));
     tl.fireEvent.change(screen.getByLabelText(/Clonazepam/), { target: { value: "17" } });
     assert.doesNotMatch(screen.container.textContent!, /match|expected/, "typing a number reveals nothing");
     sign();
@@ -98,13 +96,79 @@ describe("Controlled counts page", () => {
     await screen.findByText("Does not match the records");
     assert.equal(sent.length, 0);
     assert.doesNotMatch(screen.container.textContent!, /18|expected/);
-    // Signing the same figure again still needs a reason.
-    sign();
-    assert.equal(sent.length, 0);
+    // The same figure again still needs a reason; a recount does not.
+    const button = () => screen.getByRole("button", { name: "Sign as the outgoing staff" }) as HTMLButtonElement;
+    assert.equal(button().disabled, true);
+    assert.ok(screen.getByText("Count Person One’s Clonazepam again, or say what you know, to sign."));
+    tl.fireEvent.change(screen.getByLabelText(/Clonazepam/), { target: { value: "16" } });
+    assert.equal(button().disabled, false);
+    tl.fireEvent.change(screen.getByLabelText(/Clonazepam/), { target: { value: "17" } });
+    tl.fireEvent.change(screen.getByLabelText(/say what you know/), { target: { value: "  " } });
+    assert.equal(button().disabled, true);
     tl.fireEvent.change(screen.getByLabelText(/say what you know/), { target: { value: "One short" } });
     sign();
     await tl.waitFor(() => assert.equal(sent.length, 1));
     assert.deepEqual(sent[0].lines, [{ medicationId: "m1", counted: 17, explanation: "One short" }]);
+    screen.unmount();
+  });
+
+  // T823: the button looked ready to sign with nothing counted.
+  const twoMeds: ControlledCountView = {
+    ...base,
+    medications: [...base.medications, { ...base.medications[0], medicationId: "m2", name: "Lorazepam", strength: "1 mg" }],
+  };
+  const signButton = (screen: Awaited<ReturnType<typeof open>>) =>
+    screen.getByRole("button", { name: "Sign as the outgoing staff" }) as HTMLButtonElement;
+  const describedBy = (element: HTMLElement) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent?.trim();
+
+  it("cannot be signed until every medication has a count, and says what is left", async () => {
+    const sent: SubmitControlledCountInput[] = [];
+    const screen = await open("dsp", "u1", twoMeds, { submitControlledCount: async (input) => { sent.push(input); } });
+    assert.equal(signButton(screen).disabled, true);
+    assert.equal(describedBy(signButton(screen)), "Enter a count for every medication to sign. 2 left.");
+    // The Enter key takes the form's own path, not the button's.
+    tl.fireEvent.submit(screen.container.querySelector("form")!);
+    assert.equal(sent.length, 0);
+
+    tl.fireEvent.change(screen.getByLabelText(/Clonazepam/), { target: { value: "18" } });
+    assert.equal(signButton(screen).disabled, true);
+    assert.equal(describedBy(signButton(screen)), "Enter the count for Person One’s Lorazepam to sign.");
+
+    // None left in the bottle is a count.
+    tl.fireEvent.change(screen.getByLabelText(/Lorazepam/), { target: { value: "0" } });
+    assert.equal(signButton(screen).disabled, false);
+    assert.equal(signButton(screen).getAttribute("aria-describedby"), null);
+    tl.fireEvent.click(signButton(screen));
+    await tl.waitFor(() => assert.equal(sent.length, 1));
+    assert.deepEqual(sent[0].lines.map((row) => row.counted), [18, 0]);
+
+    screen.unmount();
+  });
+
+  it("cannot be signed with something that is not a count, and says so at the field", async () => {
+    const sent: SubmitControlledCountInput[] = [];
+    const screen = await open("dsp", "u1", base, { submitControlledCount: async (input) => { sent.push(input); } });
+    const input = screen.getByLabelText(/Clonazepam/) as HTMLInputElement;
+    for (const bad of ["seventeen", "-1", "17.555", "100001", " "]) {
+      tl.fireEvent.change(input, { target: { value: bad } });
+      assert.equal(signButton(screen).disabled, true, bad);
+      tl.fireEvent.submit(screen.container.querySelector("form")!);
+    }
+    assert.equal(sent.length, 0);
+
+    // No error while the figure is still being typed; one on leaving the field.
+    tl.fireEvent.change(input, { target: { value: "" } });
+    tl.fireEvent.blur(input);
+    tl.fireEvent.change(input, { target: { value: "17." } });
+    assert.equal(input.getAttribute("aria-invalid"), null);
+    tl.fireEvent.blur(input);
+    assert.equal(input.getAttribute("aria-invalid"), "true");
+    assert.equal(describedBy(input), "Enter the count as a number, like 28 or 28.5.");
+    tl.fireEvent.change(input, { target: { value: "17.5" } });
+    assert.equal(input.getAttribute("aria-invalid"), null);
+    assert.equal(signButton(screen).disabled, false);
+    tl.fireEvent.change(input, { target: { value: "" } });
+    assert.equal(signButton(screen).disabled, true, "clearing the count takes the signature away again");
     screen.unmount();
   });
 

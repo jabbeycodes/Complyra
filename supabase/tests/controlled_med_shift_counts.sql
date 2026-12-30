@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(68);
+select plan(72);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- Controlled medication count at every shift change: the outgoing and the
@@ -94,6 +94,10 @@ set local role authenticated;
 -- ---------------- refusals ----------------
 select throws_ok($$select pg_temp.submit(pg_temp.lines(18,10) - 1)$$, 'P0001', 'Count every controlled medication on the list before signing.', 'a medication cannot be left out');
 select throws_ok($$select pg_temp.submit(pg_temp.lines(-1,10))$$, 'P0001', 'Enter a valid count for Clonazepam.', 'a negative count is refused');
+select throws_ok($$select pg_temp.submit(pg_temp.lines(null,10,'a reason does not stand in for a count'))$$, 'P0001', 'Enter a valid count for Clonazepam.', 'an empty count is refused');
+select throws_ok($$select pg_temp.submit(jsonb_set(pg_temp.lines(18,10), '{0,counted}', '""'))$$, 'P0001', 'Enter a valid count for Clonazepam.', 'blank text is not a count');
+select throws_ok($$select pg_temp.submit(pg_temp.lines(100001,10))$$, 'P0001', 'Enter a valid count for Clonazepam.', 'an impossible count is refused');
+select is((select count(*) from controlled_med_counts), 0::bigint, 'a refused count signs nothing');
 select throws_ok($$select pg_temp.submit(pg_temp.lines(17,10))$$, 'P0001', 'The count does not match the records: Clonazepam. Count again. If it is still off, write what you know.', 'a difference needs an explanation, and the refusal does not give the figure');
 select throws_ok($$select pg_temp.submit(pg_temp.lines(17,9))$$, 'P0001', 'The count does not match the records: Clonazepam, Lorazepam. Count again. If it is still off, write what you know.', 'every medication that is off is named at once');
 select throws_ok($$select public.submit_controlled_med_count('c9300000-0000-0000-0000-000000000001', current_date-3, 'day', pg_temp.lines(18,10))$$, 'P0001', 'This shift''s count has closed. Reload to see the count that is due now.', 'an earlier shift cannot be filled in later');

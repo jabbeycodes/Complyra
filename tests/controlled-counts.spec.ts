@@ -27,8 +27,13 @@ test("two people sign the shift count, and a difference stays open", async ({ pa
   await openCounts(page);
   const lorazepam = page.getByLabel(/Lorazepam/);
   await expect(page.locator(".cc-sheet")).not.toContainText("expected");
+  const sign = page.getByRole("button", { name: "Sign as the outgoing staff" });
+  await expect(sign).toBeDisabled();
   await lorazepam.fill("1");
+  await expect(sign).toBeDisabled();
+  await expect(page.getByText(/Enter the count for .+ Oxycodone to sign\.$/)).toBeVisible();
   await page.getByLabel(/Oxycodone/).fill("1");
+  await expect(sign).toBeEnabled();
   await expect(page.locator(".cc-sheet")).not.toContainText("match");
   await page.getByRole("button", { name: "Sign as the outgoing staff" }).click();
   await confirmPassword(page);
