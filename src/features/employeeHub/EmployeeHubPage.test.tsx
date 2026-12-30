@@ -1823,6 +1823,84 @@ describe("schedule reads after a reload (T168)", () => {
     });
   });
 
+  // The board's Publish week was corrected in X7's review; Team Schedule kept
+  // its own sentence, and its reload cleared the reason before anyone saw it.
+  for (const { refused, says, alert } of [
+    {
+      refused: ["draft-a", "draft-b"],
+      says: undefined,
+      alert: /^Nothing was published\. 2 shifts could not be published and stay drafts\. .+The schedule could not be stored/,
+    },
+    {
+      refused: ["draft-b"],
+      says: "Published 1 shift. 1 staff member was notified just now. 1 shift could not be published and stays a draft; the reason is shown above.",
+      alert: /The schedule could not be stored/,
+    },
+  ]) {
+    // Said as a refusal with no tick when nothing went out, and never as "Published 0 shifts".
+    it(`X7: Team Schedule says what a refused publish did (${refused.length} of 2 refused)`, async () => {
+      await withDom(async () => {
+        const { createRoot } = await import("react-dom/client");
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        // Next Wednesday, so both drafts are always ahead of now; one each, so nobody is double booked.
+        const day = new Date();
+        day.setUTCDate(day.getUTCDate() + 7 + ((3 - day.getUTCDay() + 7) % 7));
+        const iso = day.toISOString().slice(0, 10);
+        const base = makeStubStore();
+        const rows = (["draft-a", "draft-b"] as const).map((id, i) => ({
+          id, agencyId: "agency-1", siteId: "site-1", staffId: i === 0 ? "user-alex" : null, title: "Coverage",
+          startsAt: `${iso}T15:00:00.000Z`, endsAt: `${iso}T23:00:00.000Z`, status: "scheduled" as HrShift["status"], notes: null, createdBy: "user-pat",
+        }));
+        const store: HrStore = {
+          ...base,
+          listShifts: async () => rows.map((row) => ({ ...row })),
+          updateShift: async (id, patch) => {
+            if (refused.includes(id)) throw new Error("The schedule could not be stored.");
+            const row = rows.find((item) => item.id === id)!;
+            Object.assign(row, patch);
+            return { ...row };
+          },
+        };
+        const button = (name: RegExp) =>
+          Array.from(document.querySelectorAll("button")).find((b) => name.test(b.getAttribute("aria-label") ?? b.textContent?.trim() ?? ""));
+        const click = (name: RegExp) =>
+          React.act(async () => {
+            const found = button(name);
+            assert.ok(found, `button ${name}`);
+            found.click();
+            await wait(150);
+          });
+        await React.act(async () => {
+          root.render(
+            <EmployeeHubShell session={pmSession} store={store} staffList={staffList} sites={sites} initialTab="team-schedule" />,
+          );
+          await wait(200);
+        });
+        for (let i = 0; i < 2 && !button(/^Review and publish/); i += 1) await click(/^Next week/);
+        await click(/^Review and publish 2 drafts/);
+        // Alex's record is not ready in this stub, so that shift needs its reason.
+        const tick = document.querySelector<HTMLInputElement>(".sched-check input");
+        if (tick) {
+          await React.act(async () => tick.click());
+          const reason = document.querySelector<HTMLTextAreaElement>(".sched-reason textarea")!;
+          await React.act(async () => {
+            Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "Working beside a senior staff member");
+            reason.dispatchEvent(new window.Event("input", { bubbles: true }));
+          });
+        }
+        await click(/^Publish 2 shifts/);
+        const section = container.querySelector('section[aria-label="Team schedule"]')!;
+        assert.equal(section.querySelector(".sched-saved")?.textContent?.trim(), says);
+        assert.match(section.querySelector('[role="alert"]')?.textContent ?? "", alert, "the reason stays on screen");
+        assert.equal(rows.filter((row) => row.status === "scheduled").length, refused.length, "a refused shift is still a draft");
+        await React.act(async () => root.unmount());
+        container.remove();
+      });
+    });
+  }
+
   it("a fresh mount over the same records (a reload) shows the same week", async () => {
     const read = () =>
       withDom(async () => {

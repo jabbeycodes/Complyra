@@ -430,6 +430,9 @@ describe("SiteCoverageBoard (X7)", () => {
       assert.doesNotMatch(notice, /already published/i, "a refused publish is not an already-published week");
       assert.match(notice, /Nothing was published\. 1 shift could not be published and stays a draft/);
       assert.match(document.body.textContent ?? "", /The schedule could not be stored/, "the refusal is listed");
+      const why = Array.from(document.querySelectorAll('[role="alert"]')).find((el) => /could not be stored/.test(el.textContent ?? ""))!;
+      assert.ok(why.compareDocumentPosition(document.querySelector(".coverage-notice")!) & 4, "the reason stands above the notice");
+      assert.match(notice, /the reason is shown above/, "and the notice points there");
       assert.equal((await allShifts())[0].status, "scheduled", "the draft is still a draft");
       assert.equal(activity.filter((row) => row.action === "shift.published").length, 0, "nothing published, nothing logged");
 
