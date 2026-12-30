@@ -78,7 +78,7 @@ import EventReportPage from "./features/ger/EventReportPage";
 import type { SiteDetailTabId } from "./features/siteDetail/siteTabs";
 import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
-import { landOnSection, movedByHistory, startAtTop } from "./navigation/scrollPlace";
+import { landOnSection, movedByHistory, openAtSection, startAtTop } from "./navigation/scrollPlace";
 import { leftBehind, markLeftBehind } from "./navigation/leftBehind";
 import { DrawerMenuButton, NavDrawer, setDrawerOpen, WhileDrawerClosed } from "./navigation/NavDrawer";
 import ShellReturnButton from "./features/mobile/ShellReturnButton";
@@ -965,7 +965,7 @@ function WorkspaceApp() {
       if (!route.anchor && window.location.hash !== canonical) {
         window.history.replaceState(null, "", canonical);
       }
-      if (route.anchor) landOnSection(route.anchor);
+      if (route.anchor) openAtSection(route.anchor);
     };
     applyHash();
     window.addEventListener("hashchange", applyHash);

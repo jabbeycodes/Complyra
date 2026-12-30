@@ -223,6 +223,57 @@ for (const [name, size, mode] of [
   });
 }
 
+/** Leaves the chart part-way down, comes Back, and is still being kept there. */
+async function backToChart(page: Page) {
+  await expect(page.locator(".chart-section-nav")).toBeVisible({ timeout: 60_000 });
+  await page.waitForTimeout(500);
+  await page.mouse.move(Math.round(page.viewportSize()!.width / 2), 600);
+  await page.mouse.wheel(0, 1500);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(1000);
+  await page.waitForTimeout(300);
+  const left = await page.evaluate(() => scrollY);
+  await page.evaluate(() => { location.hash = "#/staff"; });
+  await expect(page.locator(".chart-section-nav")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator(".chart-section-nav")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(left);
+  // The app turns scroll anchoring off only while it is keeping the page.
+  expect(await page.evaluate(() => document.documentElement.style.overflowAnchor)).toBe("none");
+}
+
+test("T817: Back to a chart, then MAR without scrolling, lands on MAR (computer)", async ({ page }) => {
+  await openDesktop(page, `#/plans/${ELLIS}`);
+  await backToChart(page);
+  const chip = page.locator(".chart-section-chip", { hasText: /^MAR$/ });
+  // At its place on screen: a scroll to reach it would hand the page back by itself.
+  const box = (await chip.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await lateCard(page, ".mar-card");
+  await expect.poll(() => gapUnderBar(page, ".mar-card")).toBeLessThan(80);
+  expect(await gapUnderBar(page, ".mar-card")).toBeGreaterThanOrEqual(0);
+  await expect(chip).toHaveAttribute("aria-current", "location");
+  // The reader's own scroll still ends it.
+  await page.mouse.move(900, 600);
+  await page.mouse.wheel(0, -4000);
+  await expect(chip).not.toHaveAttribute("aria-current", "location");
+});
+
+test("T817: Back to a chart, then MAR from the sheet, lands on MAR (phone)", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto(`/#/plans/${ELLIS}`);
+  await fillSignIn(page, "sarah.mitchell");
+  await backToChart(page);
+  const bar = page.locator(".chart-section-nav");
+  await bar.getByRole("button", { name: /^Section/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "MAR", exact: true }).click();
+  await expect(bar).toContainText("MAR");
+  await page.waitForTimeout(300);
+  await lateCard(page, ".mar-card");
+  await expect.poll(() => gapUnderBar(page, ".mar-card")).toBeLessThan(80);
+  expect(await gapUnderBar(page, ".mar-card")).toBeGreaterThanOrEqual(0);
+  await expect(bar).toContainText("MAR");
+});
+
 async function signOutDesktop(page: Page) {
   await page.getByRole("button", { name: "Sign out", exact: true }).first().click();
   await expect(page.getByLabel("Provider code")).toBeVisible();

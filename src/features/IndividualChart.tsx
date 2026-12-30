@@ -25,7 +25,7 @@ import {
   unchartedDosesSinceCount,
 } from "../data/medInventory";
 import { APPOINTMENTS_TAB_ID } from "./sectionLinks";
-import { landOnSection } from "../navigation/scrollPlace";
+import { landOnSection, openAtSection } from "../navigation/scrollPlace";
 import { formatCentralTime } from "./mobile/mar";
 import type {
   MedDoseMark,
@@ -372,7 +372,7 @@ export default function IndividualChart({
   // one, some of them above the section, so it is kept in view until they are
   // in or the person moves the page.
   useEffect(() => {
-    if (initialSection) return landOnSection(initialSection);
+    if (initialSection) return openAtSection(initialSection);
   }, [initialSection, individualId]);
 
   // T455: "Move to another house". After a move the chart reloads; if the
