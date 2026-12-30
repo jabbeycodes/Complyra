@@ -6004,6 +6004,9 @@ th {
   align-items: center;
   gap: 8px 12px;
 }
+.cover-save button.button {
+  min-height: 48px;
+}
 .cover-save-note {
   display: inline-flex;
   align-items: center;

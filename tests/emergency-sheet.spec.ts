@@ -46,6 +46,25 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test(`T824: Cancel changes puts the cover page back at ${width}px`, async ({ page }) => {
+    await openChart(page, width);
+    const kept = page.getByLabel("Where the signed order is kept");
+    const cancel = page.getByRole("button", { name: "Cancel changes" });
+    const before = await kept.inputValue();
+    await expect(cancel).toBeDisabled();
+    await kept.fill("Typed by mistake");
+    await expect(cancel).toBeEnabled();
+    expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    await cancel.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR ?? "playwright-report/screenshots"}/t824-cover-${width}.png` });
+    await cancel.click();
+    await expect(kept).toHaveValue(before);
+    await expect(page.getByText("Changes cancelled.")).toBeVisible();
+    await expect(cancel).toBeDisabled();
+  });
+}
+
 test("T689: code status and allergy severity are recorded on the chart and reach the sheet", async ({ page }) => {
   await openChart(page, 1440);
   await page.getByLabel("Code status").selectOption({ label: "DNR: Do not resuscitate" });

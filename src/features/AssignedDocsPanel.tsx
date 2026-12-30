@@ -141,6 +141,16 @@ export default function AssignedDocsPanel({
     }
   }
 
+  // T824: an edit not yet saved. After a save both hold the same saved copy.
+  const coverEdited = profile !== null && profile !== coverBaseline;
+
+  /** Put the fields back to the copy on file. A refused save may have saved a part, so the message claims no more. */
+  function cancelCover() {
+    setProfile(null);
+    setCoverBaseline(null);
+    setCoverStatus({ tone: "ok", text: "Changes cancelled." });
+  }
+
   async function saveCover() {
     const draft = activeProfile;
     setCoverSaving(true);
@@ -391,6 +401,17 @@ export default function AssignedDocsPanel({
             >
               {coverSaving ? "Saving…" : "Save cover page"}
             </button>
+            {/* A refused save has a newer copy on file: "Show the latest" is the way back. */}
+            {!coverStatus?.stale && (
+              <button
+                type="button"
+                className="button ghost"
+                disabled={!coverEdited || coverSaving || coverReloading}
+                onClick={cancelCover}
+              >
+                Cancel changes
+              </button>
+            )}
             {coverStatus?.tone === "ok" && (
               <p className="signed-flag cover-save-note" role="status">
                 <Check size={16} aria-hidden="true" /> {coverStatus.text}
