@@ -3,7 +3,7 @@
  * navigation/routes.ts): who may open one from a link, which screen "back"
  * goes to, and what the same link means on a computer.
  */
-import { PHONE_VIEW_SLUGS, type Route } from "../../navigation/routes";
+import { PHONE_PERSON_SLUGS, PHONE_VIEW_SLUGS, type Route } from "../../navigation/routes";
 
 /** The tile that offers each screen. Tasks and notices are on every phone. */
 const TILE_FOR_VIEW: Record<string, string> = {
@@ -17,21 +17,44 @@ const TILE_FOR_VIEW: Record<string, string> = {
   housecard: "houseCard",
   people: "individuals",
   qa: "qaReview",
+  reports: "reports",
+};
+/** The tiles whose screens lead to each screen about one person. */
+const TILES_FOR_PERSON_VIEW: Record<string, readonly string[]> = {
+  spending: ["health", "quickLog"],
+  careplans: ["health"],
+  consents: ["health"],
+  lifeevents: ["health"],
+};
+/** The same record on a computer: a section of the person's chart. */
+const CHART_ANCHOR_FOR_VIEW: Record<string, string> = {
+  spending: "chart-spending",
+  careplans: "chart-care-plans",
+  consents: "chart-consents",
+  lifeevents: "chart-life-events",
 };
 const ALWAYS_OPEN = new Set(["tasks", "notifications"]);
 
-type Viewer = { tiles: readonly string[]; canSeeMeds: boolean };
+type Viewer = {
+  tiles: readonly string[];
+  canSeeMeds: boolean;
+  /** The screens about one person that this role may read. */
+  personScreens?: readonly string[];
+};
 
 /** True when the person's own tiles offer the screen. */
 export function phoneViewOffered(view: string, who: Viewer): boolean {
   if (ALWAYS_OPEN.has(view)) return true;
   if (view === "mar" && !who.canSeeMeds) return false;
+  if (TILES_FOR_PERSON_VIEW[view]) {
+    return Boolean(who.personScreens?.includes(view)) && TILES_FOR_PERSON_VIEW[view].some((tile) => who.tiles.includes(tile));
+  }
   return who.tiles.includes(TILE_FOR_VIEW[view]);
 }
 
 /** A link opens a screen only when it has an address and their tiles offer it. */
 export function phoneViewAllowed(view: string, who: Viewer): boolean {
-  return Boolean(PHONE_VIEW_SLUGS[view]) && phoneViewOffered(view, who);
+  return Boolean(PHONE_VIEW_SLUGS[view] ?? PHONE_PERSON_SLUGS[view]) && phoneViewOffered(view, who);
 }
 
 /**
@@ -67,9 +90,16 @@ export function phoneParentOf(view: string): "home" | "health" | "hub" {
 export function desktopRouteForPhoneView(
   view: string,
   who: { canPage: (page: string) => boolean; landingPage: string },
+  individualId?: string,
 ): Route {
   const route: Route =
-    view === "timeclock"
+    individualId && CHART_ANCHOR_FOR_VIEW[view]
+      ? { page: "Individual chart", individualId, anchor: CHART_ANCHOR_FOR_VIEW[view] }
+      : view === "reports"
+      ? { page: "Report Library" }
+      : view === "qa"
+      ? { page: "QA Review" }
+      : view === "timeclock"
       ? { page: "Employee Hub", hubTab: "timeclock" }
       : view === "hub"
         ? { page: "Employee Hub" }

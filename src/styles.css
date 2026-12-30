@@ -10327,6 +10327,19 @@ html:has(.app-shell.mobile-context) {
   margin: 0 0 10px;
   font-size: 15px;
 }
+.staff-access > section:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+.staff-assignment-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.staff-assignment-links .button {
+  min-height: 48px;
+}
 .table-note {
   margin: 0;
   padding: 10px 24px 12px;

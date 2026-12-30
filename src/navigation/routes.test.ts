@@ -255,3 +255,10 @@ test("T663: an event report has its own address and sits under its home", () => 
     ["Sites & programs", "Event report (GER)"],
   );
 });
+
+test("T803: one staff member's assignments have an address on the Staff page", () => {
+  assert.equal(routeHash({ page: "Staff", staffId: "s-1" }), "#/staff/s-1/assignments");
+  assert.deepEqual(parseRouteHash("#/staff/s-1/assignments"), { page: "Staff", staffId: "s-1" });
+  assert.equal(initialPageForHash("#/staff/s-1/assignments"), "Staff");
+  assert.equal(routeHash({ page: "Staff" }), "#/staff");
+});

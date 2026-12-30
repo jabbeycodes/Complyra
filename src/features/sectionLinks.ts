@@ -13,6 +13,8 @@
  * place.
  */
 
+import { landOnSection } from "../navigation/scrollPlace";
+
 /** Chart board actions and the section each one must land on. */
 export const CHART_SECTION_IDS = {
   medicationBoard: "chart-meds",
@@ -29,12 +31,10 @@ export function chartSectionId(action: ChartBoardAction): string {
   return CHART_SECTION_IDS[action];
 }
 
-/** The browser scroll: bring the section into view if it is rendered. */
+/** Bring the section into view, and keep it there while the page loads. */
 export function scrollToSectionId(id: string): void {
   if (typeof document === "undefined") return;
-  document
-    .getElementById(id)
-    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  landOnSection(id);
 }
 
 /**

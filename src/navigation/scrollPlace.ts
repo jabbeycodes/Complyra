@@ -116,6 +116,15 @@ function entryKey(): string {
   return navigationKey() ?? stateEntryKey(window.location.hash, window.history.state);
 }
 
+/**
+ * True while handling a move that Back or Forward made, not a followed link.
+ * Read during popstate (installScrollPlace sets it first).
+ */
+export function movedByHistory(): boolean {
+  return arrivedByHistory;
+}
+let arrivedByHistory = false;
+
 /** The page is being kept somewhere until the person moves it. */
 let hold: { stop: () => void; returning: boolean } | null = null;
 
@@ -147,7 +156,7 @@ export function movedByPerson(y: number, expected: number, maxTop: number): bool
 }
 
 /** Moves the page now and at each change of its size, until the person moves it. */
-function holdPage(move: () => void, returning: boolean): () => void {
+function holdPage(move: () => void, returning: boolean, onRelease?: (top: number) => void): () => void {
   hold?.stop();
   let expected = window.scrollY;
   const settle = () => {
@@ -167,7 +176,9 @@ function holdPage(move: () => void, returning: boolean): () => void {
     resized.disconnect();
     root.style.overflowAnchor = "";
     window.removeEventListener("scroll", onScroll, true);
-    if (hold?.stop === stop) hold = null;
+    if (hold?.stop !== stop) return;
+    hold = null;
+    onRelease?.(expected);
   };
   hold = { stop, returning };
   // Capture: runs before the listener that notes places, so the person's own
@@ -187,15 +198,27 @@ function returnTo(top: number): void {
  * the cards above it load. One scroll was not enough: rows that arrived after
  * it pushed the section thousands of pixels down the page. Coming back to the
  * screen is not opening it, so the place it was left at wins. Returns a stop.
+ *
+ * Every jump to a section goes through here (T817): the chart's section bar
+ * and its in-page links scrolled once on their own, and cards still loading
+ * above pushed the section away while the bar went on naming it. `section` is
+ * an element id, or a function that finds the element. `onRelease` gets the
+ * place the app last put the page when it is handed back.
  */
-export function landOnSection(id: string): () => void {
+export function landOnSection(
+  section: string | (() => Element | null | undefined),
+  onRelease?: (top: number) => void,
+): () => void {
   if (returningToPlace()) return () => {};
-  const move = () => document.getElementById(id)?.scrollIntoView({ behavior: "instant", block: "start" });
+  const find = typeof section === "string" ? () => document.getElementById(section) : section;
+  const move = () => find()?.scrollIntoView({ behavior: "instant", block: "start" });
+  // Now, so what follows (focus, a phone jump's own gap) sees it in place.
+  move();
   if (typeof ResizeObserver === "undefined") {
-    move();
+    onRelease?.(window.scrollY);
     return () => {};
   }
-  return holdPage(move, false);
+  return holdPage(move, false, onRelease);
 }
 
 /** Installed once, before the app renders. */
@@ -218,7 +241,8 @@ export function installScrollPlace(): void {
   window.addEventListener(
     "popstate",
     () => {
-      if (openedByLink()) {
+      arrivedByHistory = !openedByLink();
+      if (!arrivedByHistory) {
         hold?.stop();
         startAtTop();
       } else returnTo(places.get(entryKey()) ?? 0);

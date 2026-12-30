@@ -1634,9 +1634,7 @@ export default function IndividualChart({
         <ChartDocuments
           individualId={individualId}
           personName={chartPerson.name}
-          onOpenConsents={() =>
-            document.getElementById("chart-consents")?.scrollIntoView({ behavior: "smooth", block: "start" })
-          }
+          onOpenConsents={() => landOnSection("chart-consents")}
         />
       </div>
 
