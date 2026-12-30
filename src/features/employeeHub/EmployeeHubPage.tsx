@@ -335,7 +335,7 @@ import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
 import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
-import { loadSwapsWithShifts, swapClaimBlocker, swapExpiredReason, swapOffer, swapOfferNote } from "../../data/swapEligibility";
+import { loadSwapsWithShifts, swapClaimBlocker, swapExpiredReason, swapOffer, swapOfferNote, swapStillPending } from "../../data/swapEligibility";
 import { createOpenShiftStore, type OpenShiftStore } from "../../data/openShiftStore";
 import type { HrOpenShift } from "../../data/openShifts";
 import { scheduledVsActual } from "./punchInsights";
@@ -1648,9 +1648,8 @@ function SwapBoard({
   const expiredReason = (s: HrShiftSwap) => swapExpiredReason({ swap: s, shifts });
   const openSwaps = swaps.filter(
     (s) =>
-      s.status === "pending" &&
       (s.targetStaffId === null || s.targetStaffId === session.userId) &&
-      !expiredReason(s),
+      swapStillPending({ swap: s, shifts }),
   );
   // T807: whoever was asked keeps the record of it. One left open to everyone
   // stays with its owner, below, and with the manager.
@@ -5104,7 +5103,7 @@ function SwapApprovalList({
   const shiftById = new Map(shifts.map((s) => [s.id, s]));
   // T807: past its shift a swap is no longer pending, though nobody decided it.
   const expired = swaps.filter((s) => swapExpiredReason({ swap: s, shifts }));
-  const pending = swaps.filter((s) => s.status === "pending" && !expired.includes(s));
+  const pending = swaps.filter((s) => swapStillPending({ swap: s, shifts }));
 
   /** T832: every note starts blank, so one written for another swap is never sent. */
   const openDecision = (id: string | null) => {
