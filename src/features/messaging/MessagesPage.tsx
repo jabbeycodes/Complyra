@@ -34,6 +34,9 @@
  *     a house group says its name follows the house (D67).
  *   T784 — the list and the open conversation keep up with the badge
  *     (useLiveInbox), so a new message shows its row as unread at once.
+ *
+ * Dec 30 sim, T839: "Leave group" ends the person's membership (enforced in
+ * the data layer); "Hide" still only tidies their own list.
  */
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -41,11 +44,13 @@ import { EyeOff, MessageSquare, Plus, Search, Send, UserPlus } from "lucide-reac
 import { Empty } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { plainErrorMessage } from "../../data/plainErrors";
+import { showToast } from "../../components/AppToast";
 import {
   HOUSE_GROUP_MEMBERSHIP_NOTE,
   MESSAGE_SEARCH_MIN,
   SITE_GROUP_NAME_MESSAGE,
   THREAD_SUBJECT_MAX,
+  canLeaveThread,
   canRenameThread,
   filterThreads,
   houseGroupIntroText,
@@ -60,6 +65,7 @@ import {
   type MessageThreadView,
 } from "../../data/messaging";
 import { announceThreadRead, announceUnreadTotal } from "./messageEvents";
+import LeaveGroup from "./LeaveGroup";
 import RenameGroup from "./RenameGroup";
 import { useLiveInbox } from "./useLiveInbox";
 import { canSendText, composerLength, readDraft, writeDraft } from "./composer";
@@ -317,6 +323,19 @@ export default function MessagesPage({
     return run(async () => {
       await api.renameMessageThread(id, name);
       await loadThread(id, { focus: false });
+    });
+  }
+
+  async function leaveGroup(id: string) {
+    await run(async () => {
+      await api.leaveMessageThread(id);
+      writeDraft(session, id, "");
+      // Leftover "New message" notices would open a conversation they left.
+      announceThreadRead(id);
+      setDetail(null);
+      onThreadChange(null, { replace: true });
+      showToast("You left the group.");
+      await reloadThreads();
     });
   }
 
@@ -638,6 +657,13 @@ export default function MessagesPage({
                   buttonClass="button"
                   primaryClass="button primary"
                   noteClass="stack-help"
+                />
+              )}
+              {canLeaveThread(detail) && (
+                <LeaveGroup
+                  busy={busy}
+                  onLeave={() => void leaveGroup(detail.id)}
+                  buttonClass="button"
                 />
               )}
               <button

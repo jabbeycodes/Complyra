@@ -165,7 +165,11 @@ import {
 import {
   GROUP_NAME_NEEDS_GROUP,
   SITE_GROUP_NAME_MESSAGE,
+  canLeaveThread,
   canRenameThread,
+  GROUP_LEAVE_NEEDS_GROUP,
+  SITE_GROUP_LEAVE_MESSAGE,
+  threadLeftBody,
   threadRenamedBody,
   unreadTotal,
   validateGroupName,
@@ -1072,6 +1076,8 @@ export interface ComplyraApi {
   /** T783: name a staff-started group (blank = show people's names). */
   renameMessageThread(threadId: string, name: string): Promise<void>;
   hideMessageThread(threadId: string): Promise<void>;
+  /** T839: end the signed-in person's membership of a staff-started group. */
+  leaveMessageThread(threadId: string): Promise<void>;
   listMessageContacts(): Promise<import("./messaging").MessageContact[]>;
   listIndividualMessageThreads(
     individualId: string,
@@ -6366,6 +6372,36 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  async leaveMessageThread(threadId: string) {
+    const session = assertSession(this.store);
+    assertMessaging(session);
+    this.ensureMessaging();
+    await this.syncMessagingForSession(session);
+    const { thread } = this.requireParticipant(threadId, session);
+    if (isSiteGroup(thread)) throw new Error(SITE_GROUP_LEAVE_MESSAGE);
+    if (!canLeaveThread({ ...thread, participants: this.threadParticipants(threadId) })) {
+      throw new Error(GROUP_LEAVE_NEEDS_GROUP);
+    }
+    const db = this.store.db;
+    db.messageParticipants = db.messageParticipants!.filter(
+      (row) => !(row.threadId === threadId && row.userId === session.userId),
+    );
+    this.pushSystemNote(thread, threadLeftBody(session.fullName));
+    // No group name in the log, as for a rename (mirrors leave_message_thread).
+    db.audit.unshift({
+      id: crypto.randomUUID(),
+      agencyId: session.agencyId,
+      actorId: session.userId,
+      action: "message_group.member_left",
+      targetType: "message_thread",
+      targetId: thread.id,
+      detail: `${session.fullName} left a staff group conversation.`,
+      createdAt: new Date().toISOString(),
+      metadata: { thread_id: thread.id, user_id: session.userId, actor: "staff", source: "member_leave" },
+    });
+    await persistMeta(this.store);
+  }
+
   async listIndividualMessageThreads(individualId: string) {
     const session = assertSession(this.store);
     if (!canUseMessaging(session)) return [];
@@ -6400,7 +6436,7 @@ export class LocalApi implements ComplyraApi {
     if (normalizeSearchQuery(query).length < MESSAGE_SEARCH_MIN) return [];
     const threads = await this.listMessageThreads();
     const messages = threads.flatMap((thread) => this.threadMessages(thread.id));
-    return messageSearchHits(threads, messages, query);
+    return messageSearchHits(threads, messages, query, (userId) => this.staffName(userId));
   }
 
   async getSession() {

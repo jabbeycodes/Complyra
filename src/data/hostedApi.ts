@@ -332,6 +332,7 @@ import {
   MESSAGE_SEARCH_MIN,
   normalizeSearchQuery,
   sortThreads,
+  threadPeopleIds,
   validateMessageBody,
   validateRecipientIds,
   validateThreadSubject,
@@ -2991,7 +2992,7 @@ export class HostedApi implements ComplyraApi {
     const bundle = await this.messageBundle(session, threadIds);
     const people = await this.messagePeople(
       session,
-      bundle.participants.map((row) => row.userId),
+      threadPeopleIds(bundle.participants, bundle.messages),
     );
     const individualIds = [...new Set(
       bundle.threads.map((row) => row.individualId).filter(Boolean) as string[],
@@ -3031,7 +3032,7 @@ export class HostedApi implements ComplyraApi {
     const messages = bundle.messages.filter((row) => row.threadId === threadId);
     const people = await this.messagePeople(
       session,
-      participants.map((row) => row.userId),
+      threadPeopleIds(participants, messages),
     );
     let individualName: string | null = null;
     if (thread.individualId) {
@@ -3240,6 +3241,15 @@ export class HostedApi implements ComplyraApi {
     throwMessagingIf(error, "Could not hide the conversation.");
   }
 
+  async leaveMessageThread(threadId: string) {
+    const session = await this.requireSession();
+    this.assertMessaging(session);
+    // T839: participants have no DELETE policy; the RPC removes only the
+    // caller's own row, and writes the note and the Activity entry with it.
+    const { error } = await this.client.rpc("leave_message_thread", { p_thread_id: threadId });
+    throwMessagingIf(error, "Couldn't leave that group. Please try again.");
+  }
+
   async listIndividualMessageThreads(individualId: string) {
     const session = await this.requireSession();
     if (!canUseMessaging(session)) return [];
@@ -3263,7 +3273,7 @@ export class HostedApi implements ComplyraApi {
     );
     const people = await this.messagePeople(
       session,
-      bundle.participants.map((row) => row.userId),
+      threadPeopleIds(bundle.participants, bundle.messages),
     );
     const person = await this.individualRecord(individualId);
     const views = bundle.threads
@@ -3309,7 +3319,8 @@ export class HostedApi implements ComplyraApi {
       .limit(MESSAGE_SEARCH_LIMIT);
     throwMessagingIf(error, "Could not search messages.");
     const rows = (data ?? []).map((row) => this.messageFromRow(row as Record<string, unknown>));
-    return messageSearchHits(threads, rows, text);
+    const { names } = await this.messagePeople(session, threadPeopleIds([], rows));
+    return messageSearchHits(threads, rows, text, (userId) => names.get(userId) ?? "");
   }
 
   watchSessionLoss(onLoss: () => void) {

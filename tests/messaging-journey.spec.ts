@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "./fixtures";
 
 /**
@@ -459,6 +460,71 @@ test("T783 phone: rename a group; the new name is in the list", async ({ page })
   await expect(threadTitle(page)).toHaveText("Weekend cover");
   await page.getByRole("button", { name: "‹ Conversations" }).click();
   await expect(page.locator(".msh-list .msh-row").filter({ hasText: "Weekend cover" })).toBeVisible();
+});
+
+/**
+ * Dec 30 sim, T839: a group can be left, after a confirm step. The
+ * conversation leaves the list and its old link no longer opens it.
+ */
+async function leaveGroup(page: Page, title: Locator, shot: string, width: number) {
+  await expect(title).toHaveText("Weekend team");
+  const link = page.url();
+  const leave = page.getByRole("button", { name: "Leave group" });
+  await expect(page.getByRole("button", { name: "Hide conversation" })).toBeVisible();
+  await leave.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `test-results/t839-${shot}-thread.png` });
+  await leave.click();
+  const ask = page.getByRole("alertdialog", { name: "Leave this group?" });
+  await expect(ask).toContainText("The group keeps the messages, including yours.");
+  const stay = ask.getByRole("button", { name: "Stay in group" });
+  const confirm = ask.getByRole("button", { name: "Leave group" });
+  for (const target of [stay, confirm]) {
+    const box = (await target.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(48);
+    expect(box.x + box.width, "inside the screen").toBeLessThanOrEqual(width);
+  }
+  await page.screenshot({ path: `test-results/t839-${shot}-confirm.png` });
+  await stay.click();
+  await expect(ask).toHaveCount(0);
+  await expect(title).toHaveText("Weekend team");
+  expect((await leave.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+
+  await leave.click();
+  await confirm.click();
+  await expect(page).toHaveURL(/#\/messages$/);
+  await expect(page.getByText("You left the group.")).toBeVisible();
+  await expect(title).toHaveCount(0);
+  await expect(page.locator(".message-thread-row, .msh-list .msh-row").first()).toBeVisible();
+  await expect(page.locator(".message-thread-row, .msh-list .msh-row").filter({ hasText: "Weekend team" })).toHaveCount(0);
+  await page.goto(link);
+  await expect(page).toHaveURL(/#\/messages$/, { timeout: 30_000 });
+  await expect(title).toHaveCount(0);
+}
+
+test("T839 desktop: leave a group", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signInDesktop(page);
+  await page.locator(".sidebar").getByRole("button", { name: /^Messages/ }).click();
+  await page.getByRole("button", { name: "New conversation" }).first().click();
+  const form = page.locator(".message-new-form");
+  await form.getByRole("checkbox").nth(0).check();
+  await form.getByRole("checkbox").nth(1).check();
+  await form.getByLabel("Group name (optional)").fill("Weekend team");
+  await form.getByLabel("First message").fill("Who is on Saturday?");
+  await form.getByRole("button", { name: "Start conversation" }).click();
+  await leaveGroup(page, page.locator("#thread-heading"), "desktop", 1280);
+});
+
+test("T839 phone: leave a group", async ({ page }) => {
+  await signInPhoneInbox(page);
+  await page.getByRole("button", { name: "New conversation" }).click();
+  const people = page.locator(".msh-list .msh-row");
+  await people.nth(0).click();
+  await people.nth(1).click();
+  await page.getByLabel("Group name (optional)").fill("Weekend team");
+  await page.getByLabel("First message").fill("Who is on Saturday?");
+  await page.getByRole("button", { name: "Start conversation" }).click();
+  await leaveGroup(page, threadTitle(page), "phone", 390);
 });
 
 /**

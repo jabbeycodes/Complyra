@@ -8,6 +8,7 @@ import {
   MESSAGE_SEARCH_MIN,
   SITE_GROUP_NAME_MESSAGE,
   THREAD_SUBJECT_MAX,
+  canLeaveThread,
   canRenameThread,
   filterThreads,
   houseGroupIntroText,
@@ -22,12 +23,14 @@ import {
   type MessageThreadView,
 } from "../../data/messaging";
 import { announceThreadRead, announceUnreadTotal } from "../messaging/messageEvents";
+import LeaveGroup from "../messaging/LeaveGroup";
 import RenameGroup from "../messaging/RenameGroup";
 import { useLiveInbox } from "../messaging/useLiveInbox";
 import { composerLength, readDraft, writeDraft } from "../messaging/composer";
 import MessagePrivacyNote from "../messaging/MessagePrivacyNote";
 import { canUseMessaging } from "../../data/permissions";
 import { plainErrorMessage } from "../../data/plainErrors";
+import { showToast } from "../../components/AppToast";
 import { AppSelect } from "../../components/AppSelect";
 import {
   addableContacts,
@@ -69,6 +72,7 @@ type Mode = "list" | "thread" | "new";
  *     marked "Search match", like the desktop.
  *
  * Dec 24 sim: T783 group names and T784 live unread, as on the desktop page.
+ * Dec 30 sim: T839 leaving a group, as on the desktop page.
  */
 export default function MobileMessages({
   api,
@@ -361,6 +365,19 @@ export default function MobileMessages({
     });
   }
 
+  async function leaveGroup(id: string) {
+    await run(async () => {
+      await api.leaveMessageThread(id);
+      writeDraft(session, id, "");
+      // Leftover "New message" notices would open a conversation they left.
+      announceThreadRead(id);
+      setDetail(null);
+      onThreadChange(null, { replace: true });
+      showToast("You left the group.");
+      await reloadThreads();
+    });
+  }
+
   async function hideThread() {
     if (!detail) return;
     const threadId = detail.id;
@@ -457,6 +474,13 @@ export default function MobileMessages({
               primaryClass="msh-button primary"
               fieldClass="msh-field"
               noteClass="msh-section-note"
+            />
+          )}
+          {canLeaveThread(detail) && (
+            <LeaveGroup
+              busy={busy}
+              onLeave={() => void leaveGroup(detail.id)}
+              buttonClass="msh-chip-button"
             />
           )}
           <button
