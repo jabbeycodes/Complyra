@@ -591,7 +591,7 @@ function PlanAcknowledgement({
         Read this Individual&apos;s plan tasks below. Data entry opens for you once you acknowledge them.
       </p>
       <PlanGoalList program={program} withInstructions onAddGoal={onAddGoal} />
-      <div className="chart-actions">
+      <div className="chart-actions clear-of-nav">
         <button
           type="button"
           className="button primary"
