@@ -101,6 +101,26 @@ test('DSP: no discovery section on Settings', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Open (Pay settings|Binder templates|Consent types)/ })).toHaveCount(0);
 });
 
+// T814: a DSP who types the Settings address gets their own account and none
+// of the agency's settings.
+for (const [view, width] of [['desktop', 1440], ['mobile', 390], ['mobile', 320]] as const) {
+  test(`DSP: #/settings shows only their own account (${view}, ${width}px)`, async ({ page }) => {
+    await signIn(page, 'alex.morgan');
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript((mode) => localStorage.setItem('complyrer.viewMode', mode), view);
+    await page.goto('/#/settings');
+    await page.reload();
+    const sections = page.locator('.settings-section');
+    await expect(page.getByRole('region', { name: 'Your account' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Open your account' })).toBeVisible();
+    await expect(page.locator('section[id^="settings-"]')).toHaveCount(1);
+    await expect(sections.getByText(/Provider code|Agency logo|Monthly check due dates|Idle session timeout|Electronic signature methods|Clock in and out from the phone/)).toHaveCount(0);
+    await expect(page.getByText('An administrator manages your agency’s settings.')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/dsp-${width}.png` });
+  });
+}
+
 test('Settings discovery rows hold up at phone width', async ({ page }) => {
   await signIn(page);
   await openSettings(page);

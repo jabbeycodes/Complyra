@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import Disclosure from "../../components/Disclosure";
 import { PageHeading } from "../../components";
 import type { SessionUser } from "../../data/types";
-import { settingsSections, type SettingsSectionId } from "./settingsSections";
+import { readsAgencySettings, settingsSections, type SettingsSectionId } from "./settingsSections";
 import "./settings.css";
 
 export default function AgencySettings({
@@ -23,11 +23,12 @@ export default function AgencySettings({
   phone?: boolean;
 }) {
   const sections = settingsSections(session, { phone });
+  const only = sections.length === 1;
   return (
     <>
       <PageHeading title="Settings" description={session.agencyName} />
       <div className={`agency-settings${phone ? " phone" : ""}`}>
-        {!phone && <nav className="settings-jump" aria-label="Settings sections">
+        {!phone && !only && <nav className="settings-jump" aria-label="Settings sections">
           {sections.map((s) => (
             <button
               key={s.id}
@@ -46,12 +47,15 @@ export default function AgencySettings({
         </nav>}
         {sections.map((s) => (
           <section key={s.id} id={`settings-${s.id}`} className="panel settings-section" aria-label={s.title}>
-            <Disclosure key={String(phone)} label={s.title} summary={s.scope} defaultOpen={!phone && s.id !== "rules"}>
+            <Disclosure key={String(phone)} label={s.title} summary={s.scope} defaultOpen={only || (!phone && s.id !== "rules")}>
               <p className="settings-hint">{s.hint}</p>
               {content[s.id]}
             </Disclosure>
           </section>
         ))}
+        {!readsAgencySettings(session) && (
+          <p className="settings-hint">An administrator manages your agency’s settings.</p>
+        )}
         {footer}
       </div>
     </>

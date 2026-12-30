@@ -13,6 +13,20 @@ export interface SettingsSection {
   scope: SettingsScope;
 }
 
+/**
+ * T814: the roles that read the agency-wide settings (each section's own
+ * editor still decides who may change it). Anyone else, a DSP or a role this
+ * page does not know, gets their own account, plus only the sections a named
+ * permission opens. A section left out is never mounted, so it loads nothing.
+ */
+const AGENCY_SETTINGS_ROLES: readonly string[] = [
+  "administrator", "compliance_admin", "program_manager", "house_manager", "nurse", "hr", "auditor",
+];
+
+export function readsAgencySettings(session: Pick<SessionUser, "roleKey">): boolean {
+  return AGENCY_SETTINGS_ROLES.includes(session.roleKey);
+}
+
 const section = (id: SettingsSectionId, title: string, hint: string, scope: SettingsScope): SettingsSection => ({ id, title, hint, scope });
 
 /**
@@ -20,17 +34,18 @@ const section = (id: SettingsSectionId, title: string, hint: string, scope: Sett
  * agency's, and the one section every person needs was at the very bottom.
  */
 export function settingsSections(session: SessionUser, options: { phone?: boolean } = {}): SettingsSection[] {
+  const agency = readsAgencySettings(session);
   const all: Array<[boolean, SettingsSection]> = [
-    [true, section("organization", "Organization and branding", "Provider code and logo", "Whole agency")],
-    [true, section("session", "Session security", "Automatic sign-out on shared devices", "Whole agency")],
+    [agency, section("organization", "Organization and branding", "Provider code and logo", "Whole agency")],
+    [agency, section("session", "Session security", "Automatic sign-out on shared devices", "Whole agency")],
     [hasPermission(session, "roles.manage") || hasPermission(session, "members.invite"),
       section("access", "People and access", "Roles and new members", "Whole agency")],
-    [true, section("compliance", "Compliance and documentation", "Due dates, templates and consent types", "Whole agency")],
+    [agency, section("compliance", "Compliance and documentation", "Due dates, templates and consent types", "Whole agency")],
     [session.roleKey === "administrator",
       section("rules", "Agency rules", "Documentation, medication, hours and reminders", "Whole agency")],
     [settingsDiscoveryLinks(session).some((l) => l.area === "hr"),
       section("hr", "HR, scheduling and pay", "Overtime pay, time off and the clock", "Whole agency")],
-    [true, section("signatures", "Signatures", "How staff may sign", "Whole agency")],
+    [agency, section("signatures", "Signatures", "How staff may sign", "Whole agency")],
     // D64 ripple: the phone clock-in switches live here, so a holder of
     // timeclock.manage_remote_punch (HR by default, or anyone granted it)
     // sees Homes too.
