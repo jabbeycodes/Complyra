@@ -9,7 +9,20 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
-  "routes": [{ "pattern": "secure.complyrer.com", "custom_domain": true }],
+  // qa-*: one test address per role, so a saved login for one QA seat cannot
+  // fill in for another. Same app, same sign-in, same access rules. List them
+  // here: a deploy replaces the Worker's domains with this list.
+  // See docs/qa-seat-addresses.md.
+  "routes": [
+    { "pattern": "secure.complyrer.com", "custom_domain": true },
+    { "pattern": "qa-administrator.complyrer.com", "custom_domain": true },
+    { "pattern": "qa-house-manager.complyrer.com", "custom_domain": true },
+    { "pattern": "qa-program-manager.complyrer.com", "custom_domain": true },
+    { "pattern": "qa-dsp.complyrer.com", "custom_domain": true },
+    { "pattern": "qa-nurse.complyrer.com", "custom_domain": true },
+    { "pattern": "qa-hr.complyrer.com", "custom_domain": true },
+    { "pattern": "qa-auditor.complyrer.com", "custom_domain": true }
+  ],
   // Used only to build the app's Content-Security-Policy for responses the
   // Worker returns itself (audit S4). Must match VITE_SUPABASE_URL.
   "vars": { "SUPABASE_URL": "https://ynjthbdfuzkqrbvjuvwd.supabase.co" }
