@@ -80,6 +80,18 @@ export async function publishGatedDrafts<T extends HrShift>(input: {
   return { published, held, failures };
 }
 
+/** The usual hours still ahead this week that no shift and no posting covers. */
+export interface UncoveredWeek {
+  count: number;
+  /** How many houses they are at. */
+  houses: number;
+}
+
+/** T808: "Not covered: 13 shifts." Said before publishing, and when there is nothing to publish. */
+export function uncoveredCountText({ count, houses }: UncoveredWeek): string {
+  return `Not covered: ${count} shift${count === 1 ? "" : "s"}${houses > 1 ? ` across ${houses} houses` : ""}.`;
+}
+
 /**
  * What the board says after Publish week. It says what publishing did:
  * the shifts are no longer drafts, so staff can see them (the converse of
@@ -97,6 +109,8 @@ export function publishWeekNotice(input: {
   notified?: number;
   /** The reasons follow this text, instead of standing above it. */
   reasonsFollow?: boolean;
+  /** T808: usual hours nobody covers, said when there was nothing to publish. */
+  uncovered?: number;
 }): string {
   const held = input.held ?? 0;
   const failed = input.failed ?? 0;
@@ -115,7 +129,8 @@ export function publishWeekNotice(input: {
     return `Published ${input.published} ${one ? "shift" : "shifts"} for this week. Staff can see ${one ? "it" : "them"} on their schedule now.${heldLine}${failedLine}`;
   }
   if (held > 0 || failed > 0) return `Nothing was published.${heldLine}${failedLine}`;
-  return input.weekHasShifts
+  const nothing = input.weekHasShifts
     ? "Nothing to publish: every shift on this week is already published."
     : "Nothing to publish yet: this week has no shifts. Add someone, fill the open hours, or use last week first.";
+  return input.uncovered ? `${nothing} ${uncoveredCountText({ count: input.uncovered, houses: 1 })}` : nothing;
 }

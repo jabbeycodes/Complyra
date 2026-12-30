@@ -65,6 +65,27 @@
   line-height: 1.4;
 }
 
+.sched-uncovered,
+.sched-week-banner .sched-uncovered {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip, 10px);
+  background: var(--color-status-due-bg, #f5eacb);
+  color: var(--color-ink, #241e18);
+  line-height: 1.45;
+}
+
+/* Its own full-width row in the banner; the icon, words and button keep row one. */
+.sched-week-banner .sched-uncovered {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  border: 1px solid var(--color-status-due, #76520f);
+}
+.sched-uncovered svg { flex: none; margin-top: 2px; color: var(--color-status-due, #76520f); }
+
 .sched-hold svg { flex: none; margin-top: 2px; color: var(--color-status-due, #76520f); }
 .sched-hold.is-past,
 .sched-hold.is-not_ready { background: var(--color-status-missing-bg, #f6ddd6); }

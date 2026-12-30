@@ -4,7 +4,7 @@
  * carries an icon AND words (never color alone), every control is at
  * least 48px tall, and every sentence is short enough to read aloud.
  */
-import { useState } from "react";
+import { useId, useState } from "react";
 import { AlertTriangle, BellRing, CalendarCheck2, CalendarClock, CalendarOff, CheckCircle2, CircleSlash, MapPin, ShieldQuestion } from "lucide-react";
 import { Modal } from "../../components";
 import type { HrShift } from "../../data/hr";
@@ -15,16 +15,50 @@ import {
   type PublishHold,
   type WeekPublishState,
 } from "../../data/shiftSafeguards";
+import { uncoveredCountText, type UncoveredWeek } from "../coverage/publishWeek";
 import "./scheduling.css";
+
+/* -------------------------- uncovered hours (T808) ------------------------- */
+
+/** Undefined = not read yet, null = could not be read. */
+export type UncoveredRead = UncoveredWeek | null | undefined;
+
+const warnsUncovered = (uncovered: UncoveredRead) => uncovered === null || Boolean(uncovered?.count);
+
+/**
+ * What publishing this week leaves uncovered. It warns and never blocks: a
+ * week with gaps is still published so staff can see the shifts it has.
+ */
+export function UncoveredWeekWarning({ id, uncovered }: { id: string; uncovered: UncoveredRead }) {
+  if (!warnsUncovered(uncovered)) return null;
+  return (
+    <p id={id} className="sched-uncovered">
+      <AlertTriangle size={18} aria-hidden="true" />
+      <span>
+        {uncovered ? (
+          <>
+            <strong>{uncoveredCountText(uncovered)}</strong> These are usual hours still ahead this week with nobody
+            scheduled. Publishing does not fill them.
+          </>
+        ) : (
+          "We could not check which shifts are not covered this week. Check Scheduling before you publish."
+        )}
+      </span>
+    </p>
+  );
+}
 
 /* ---------------------------- week status (T590) --------------------------- */
 
 export function WeekPublishBanner({
   state,
+  uncovered,
   busy,
   onPublish,
 }: {
   state: WeekPublishState;
+  /** T808: named beside the publish control, before it is pressed. */
+  uncovered?: UncoveredRead;
   busy?: boolean;
   /**
    * Given when the viewer may publish. With drafts it reads "Review and
@@ -34,6 +68,7 @@ export function WeekPublishBanner({
    */
   onPublish?: () => void;
 }) {
+  const warningId = useId();
   const tone = state.level === "complete" ? "good" : state.level === "partial" ? "due" : "missing";
   const Icon = state.level === "complete" ? CheckCircle2 : state.level === "partial" ? CalendarClock : AlertTriangle;
   const heading =
@@ -54,11 +89,13 @@ export function WeekPublishBanner({
           <p className="sched-week-hint">Staff see a shift on their schedule once it is published.</p>
         )}
       </div>
+      {onPublish && <UncoveredWeekWarning id={warningId} uncovered={uncovered} />}
       {onPublish && (
         <button
           type="button"
           className={`hub-btn sched-tap${state.drafts > 0 ? " primary" : ""}`}
           disabled={busy}
+          aria-describedby={warnsUncovered(uncovered) ? warningId : undefined}
           onClick={onPublish}
         >
           <BellRing size={18} aria-hidden="true" />{" "}
@@ -108,6 +145,7 @@ export function PublishReviewDialog<T extends HrShift>({
   clear,
   held,
   describe,
+  uncovered,
   checking,
   busy,
   onPublish,
@@ -116,6 +154,8 @@ export function PublishReviewDialog<T extends HrShift>({
   clear: T[];
   held: Array<{ shift: T; holds: PublishHold[] }>;
   describe: (shift: T) => string;
+  /** T808: what stays uncovered once these are published. */
+  uncovered?: UncoveredRead;
   /** Readiness is still loading: nothing can be judged yet. */
   checking?: boolean;
   busy?: boolean;
@@ -125,6 +165,7 @@ export function PublishReviewDialog<T extends HrShift>({
   const overridable = held.filter((row) => row.holds.every((hold) => hold.overridable));
   const [chosen, setChosen] = useState<string[]>([]);
   const [reason, setReason] = useState("");
+  const warningId = useId();
   const needsReason = chosen.length > 0 && !reason.trim();
   const total = clear.length + chosen.length;
   if (checking) {
@@ -197,11 +238,13 @@ export function PublishReviewDialog<T extends HrShift>({
           </section>
         )}
         {needsReason && <p className="form-error" role="alert">Write the reason before publishing the ticked shifts.</p>}
+        <UncoveredWeekWarning id={warningId} uncovered={uncovered} />
         <div className="sched-actions">
           <button
             type="button"
             className="hub-btn primary sched-tap"
             disabled={busy || total === 0 || needsReason}
+            aria-describedby={warnsUncovered(uncovered) ? warningId : undefined}
             onClick={() => onPublish({ overrideIds: chosen, reason: reason.trim() })}
           >
             <BellRing size={18} aria-hidden="true" /> Publish {total} shift{total === 1 ? "" : "s"} and notify staff

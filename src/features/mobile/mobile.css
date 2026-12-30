@@ -2495,6 +2495,15 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   color: var(--purple-dark);
   font-weight: 600;
 }
+.msh-over-balance {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.msh-over-balance svg {
+  flex: none;
+  margin-top: 2px;
+}
 
 /* Money quick-entry — the House Card and Personal Spending phone
  * views. Design follows the expense-tracker research (amount-first
