@@ -335,7 +335,7 @@ import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
 import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
-import { swapClaimBlocker, swapOffer, swapOfferNote } from "../../data/swapEligibility";
+import { loadSwapsWithShifts, swapClaimBlocker, swapExpiredReason, swapOffer, swapOfferNote } from "../../data/swapEligibility";
 import { createOpenShiftStore, type OpenShiftStore } from "../../data/openShiftStore";
 import type { HrOpenShift } from "../../data/openShifts";
 import { scheduledVsActual } from "./punchInsights";
@@ -1588,19 +1588,10 @@ function SwapBoard({
   const load = () => {
     setLoading(true);
     setError("");
-    const now = Date.now();
-    Promise.all([
-      store.listShiftSwaps(),
-      store
-        .listShifts(
-          new Date(now - 7 * 86_400_000).toISOString(),
-          new Date(now + 60 * 86_400_000).toISOString(),
-        )
-        .catch(() => [] as HrShift[]),
-    ])
-      .then(([sw, sh]) => {
-        setSwaps(sw);
-        setShifts(sh);
+    loadSwapsWithShifts(store, (s) => s.status === "pending" || s.requesterId === session.userId)
+      .then((read) => {
+        setSwaps(read.swaps);
+        setShifts(read.shifts);
         setLoading(false);
       })
       .catch((err) => {
@@ -1654,11 +1645,16 @@ function SwapBoard({
   const forStaff = posterId !== session.userId;
   const offer = swapOffer({ shifts, swaps, staffId: posterId });
   const offerNote = swapOfferNote(offer, forStaff ? staffName(staffList, posterId) : null);
+  const expiredReason = (s: HrShiftSwap) => swapExpiredReason({ swap: s, shifts });
   const openSwaps = swaps.filter(
     (s) =>
       s.status === "pending" &&
-      (s.targetStaffId === null || s.targetStaffId === session.userId),
+      (s.targetStaffId === null || s.targetStaffId === session.userId) &&
+      !expiredReason(s),
   );
+  // T807: whoever was asked keeps the record of it. One left open to everyone
+  // stays with its owner, below, and with the manager.
+  const expiredForMe = swaps.filter((s) => s.targetStaffId === session.userId && expiredReason(s));
   const myRequests = swaps.filter((s) => s.requesterId === session.userId);
 
   const notifyManagers = (swapId: string, offered: HrShift | undefined) => {
@@ -1927,6 +1923,7 @@ function SwapBoard({
           })}
         </ul>
       )}
+      {!loading && <ExpiredSwaps heading="Expired swaps offered to you" swaps={expiredForMe} shifts={shifts} staffList={staffList} />}
       <h3 style={{ marginTop: 20 }}>My swap requests</h3>
       {loading ? (
         <p>Loading…</p>
@@ -1934,7 +1931,9 @@ function SwapBoard({
         <p className="hub-sub">You haven't posted any swaps.</p>
       ) : (
         <ul className="hub-list">
-          {myRequests.map((s) => (
+          {myRequests.map((s) => {
+            const expired = expiredReason(s);
+            return (
             <li className="hub-list-item" key={s.id}>
               <div className="hub-item-main">
                 <span className="hub-item-title">
@@ -1948,22 +1947,74 @@ function SwapBoard({
                       : "Open claim"}
                   {s.decisionNote ? ` · Manager: ${s.decisionNote}` : ""}
                 </span>
+                {expired && <ExpiredWhy reason={expired} />}
               </div>
               <div className="hub-row">
-                <span className={statusClass(s.status)}>{s.status}</span>
-                {!readOnlyAuditor && s.status === "pending" && s.requesterId === session.userId && (
+                <span className={statusClass(expired ? "expired" : s.status)}>{expired ? "Expired" : s.status}</span>
+                {!readOnlyAuditor && !expired && s.status === "pending" && s.requesterId === session.userId && (
                   <button className="hub-btn" disabled={busy} onClick={() => cancel(s.id)}>
                     <X size={16} /> Cancel
                   </button>
                 )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>
   );
 }
+
+/** T807: said beside every swap that can no longer go ahead. Icon and words. */
+function ExpiredWhy({ reason }: { reason: string }) {
+  return <span className="open-shift-why"><Clock size={18} aria-hidden="true" /> {reason}</span>;
+}
+
+/** Swaps whose shift passed with no decision: kept to read, nothing left to press. */
+function ExpiredSwaps({
+  heading,
+  swaps,
+  shifts,
+  staffList,
+}: {
+  heading: string;
+  swaps: HrShiftSwap[];
+  shifts: HrShift[];
+  staffList: HubStaffEntry[];
+}) {
+  const [all, setAll] = useState(false);
+  if (swaps.length === 0) return null;
+  const shiftOf = (id: string) => shifts.find((shift) => shift.id === id);
+  return (
+    <>
+      <h3 style={{ marginTop: 20 }}>{heading} ({swaps.length})</h3>
+      <ul className="hub-list">
+        {(all ? swaps : swaps.slice(0, EXPIRED_SWAPS_SHOWN)).map((s) => (
+          <li className="hub-list-item" key={s.id}>
+            <div className="hub-item-main">
+              <span className="hub-item-title">
+                {staffName(staffList, s.requesterId)} offered {describeShift(shiftOf(s.offeredShiftId))}
+              </span>
+              <span className="hub-item-sub">
+                {s.requestedShiftId ? `Asked for in exchange: ${describeShift(shiftOf(s.requestedShiftId))}` : "No exchange requested"}
+                {s.targetStaffId
+                  ? ` · ${staffName(staffList, s.targetStaffId)} ${s.acceptedAt ? "accepted" : "was asked"}`
+                  : " · Nobody claimed it"}
+              </span>
+              <ExpiredWhy reason={swapExpiredReason({ swap: s, shifts }) ?? ""} />
+            </div>
+            <span className={statusClass("expired")}>Expired</span>
+          </li>
+        ))}
+      </ul>
+      {!all && swaps.length > EXPIRED_SWAPS_SHOWN && (
+        <button className="hub-btn" onClick={() => setAll(true)}>Show all {swaps.length} expired swaps</button>
+      )}
+    </>
+  );
+}
+const EXPIRED_SWAPS_SHOWN = 5;
 
 /* --------------------------------- Staffing --------------------------------- */
 
@@ -4550,7 +4601,7 @@ function TeamScheduleTab({
       setShowForm(false);
       setEditing(null);
       load();
-      await refreshScheduleActivity(refreshWorkspace);
+      void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) {
         setTimeOff((rows) => [...rows, timeOffForShift(form.staffId, span)]);
@@ -4581,7 +4632,7 @@ function TeamScheduleTab({
       );
       setRemoving(null);
       load();
-      await refreshScheduleActivity(refreshWorkspace);
+      void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not cancel the shift."));
     } finally {
@@ -4662,7 +4713,7 @@ function TeamScheduleTab({
     if (published === 0 && why) setSaved("", `${publishWeekNotice({ ...result, reasonsFollow: true })} ${why}`);
     else setSaved(publishWeekNotice(result), why);
     load();
-    if (published > 0) await refreshScheduleActivity(refreshWorkspace);
+    if (published > 0) void refreshScheduleActivity(refreshWorkspace);
   };
 
   const statusWords = (status: HrShift["status"]) =>
@@ -5036,19 +5087,10 @@ function SwapApprovalList({
   const load = () => {
     setLoading(true);
     setError("");
-    const now = Date.now();
-    Promise.all([
-      store.listShiftSwaps(),
-      store
-        .listShifts(
-          new Date(now - 7 * 86_400_000).toISOString(),
-          new Date(now + 60 * 86_400_000).toISOString(),
-        )
-        .catch(() => [] as HrShift[]),
-    ])
-      .then(([sw, sh]) => {
-        setSwaps(sw);
-        setShifts(sh);
+    loadSwapsWithShifts(store, (s) => s.status === "pending")
+      .then((read) => {
+        setSwaps(read.swaps);
+        setShifts(read.shifts);
         setLoading(false);
       })
       .catch((err) => {
@@ -5060,7 +5102,15 @@ function SwapApprovalList({
   useEffect(load, [store]);
 
   const shiftById = new Map(shifts.map((s) => [s.id, s]));
-  const pending = swaps.filter((s) => s.status === "pending");
+  // T807: past its shift a swap is no longer pending, though nobody decided it.
+  const expired = swaps.filter((s) => swapExpiredReason({ swap: s, shifts }));
+  const pending = swaps.filter((s) => s.status === "pending" && !expired.includes(s));
+
+  /** T832: every note starts blank, so one written for another swap is never sent. */
+  const openDecision = (id: string | null) => {
+    setDecidingId(id);
+    setDecisionNote("");
+  };
 
   const decide = async (swap: HrShiftSwap, approve: boolean) => {
     setBusy(true);
@@ -5087,11 +5137,10 @@ function SwapApprovalList({
           }),
         );
       }
-      setDecidingId(null);
-      setDecisionNote("");
+      openDecision(null);
       load();
       // X7 (d): an approved swap is a schedule change, so its entries show at once.
-      if (approve) await refreshScheduleActivity(refreshWorkspace);
+      if (approve) void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Could not decide the swap."));
     } finally {
@@ -5107,7 +5156,7 @@ function SwapApprovalList({
       {loading ? (
         <p>Loading swaps…</p>
       ) : pending.length === 0 ? (
-        <Empty title="No pending swaps" text="All swap requests have been decided." mark="check" />
+        <Empty title="No pending swaps" text={expired.length ? "Nothing is waiting for your decision." : "All swap requests have been decided."} mark="check" />
       ) : (
         <ul className="hub-list">
           {pending.map((s) => (
@@ -5145,7 +5194,6 @@ function SwapApprovalList({
                       <input
                         value={decisionNote}
                         onChange={(e) => setDecisionNote(e.target.value)}
-                        placeholder="Coverage confirmed"
                       />
                     </label>
                     <div className="hub-form-actions">
@@ -5155,12 +5203,12 @@ function SwapApprovalList({
                       <button className="hub-btn danger" disabled={busy} onClick={() => decide(s, false)}>
                         <X size={16} /> Deny
                       </button>
-                      <button className="hub-btn" onClick={() => setDecidingId(null)}>Cancel</button>
+                      <button className="hub-btn" onClick={() => openDecision(null)}>Cancel</button>
                     </div>
                   </div>
                 ) : (
                   <div>
-                    <button className="hub-btn" onClick={() => setDecidingId(s.id)}>
+                    <button className="hub-btn" onClick={() => openDecision(s.id)}>
                       Decide
                     </button>
                   </div>
@@ -5171,6 +5219,7 @@ function SwapApprovalList({
           ))}
         </ul>
       )}
+      {!loading && <ExpiredSwaps heading="Expired swaps, never decided" swaps={expired} shifts={shifts} staffList={staffList} />}
     </section>
   );
 }

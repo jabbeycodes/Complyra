@@ -275,7 +275,7 @@ export default function MobileScheduling({
           : "Shift cancelled.",
       );
       await load(siteId, weekStart);
-      await refreshScheduleActivity(refreshWorkspace);
+      void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not cancel this shift.",
@@ -321,7 +321,7 @@ export default function MobileScheduling({
       });
       setNotice(said);
       await load(siteId, weekStart);
-      await refreshScheduleActivity(refreshWorkspace);
+      void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not offer this shift to staff.");
     } finally {
@@ -363,7 +363,7 @@ export default function MobileScheduling({
           : `${nameById.get(staffId) ?? "Staff member"} is on the shift now.`,
       );
       await load(siteId, weekStart);
-      await refreshScheduleActivity(refreshWorkspace);
+      void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(err instanceof TimeOffConflictError ? PHONE_TIME_OFF_REFUSAL : err instanceof Error ? err.message : "Could not save the assignment.");
     } finally {

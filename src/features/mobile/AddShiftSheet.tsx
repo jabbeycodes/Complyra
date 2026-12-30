@@ -104,7 +104,8 @@ export default function AddShiftSheet({
   const spanProblem = span
     ? hrShiftSpanProblem(span.startsAt, span.endsAt)
     : "Choose two different shift times.";
-  // Hours already over go on the record as a correction, with a reason.
+  // Hours already over go on the record as a correction, with a reason. This
+  // sheet only adds shifts, so its words never call it one (T806).
   const correcting = Boolean(span && shiftHasEnded(span.endsAt));
   const picks = span
     ? staffPicksForShift({
@@ -210,7 +211,7 @@ export default function AddShiftSheet({
       });
       onSaved(
         correcting
-          ? `Past shift corrected: ${shiftWhen(span.startsAt, span.endsAt)}, ${person.name}. The reason is in the activity log.`
+          ? `Past shift added: ${shiftWhen(span.startsAt, span.endsAt)}, ${person.name}. The reason is in the activity log.`
           : `Saved and published: ${shiftWhen(span.startsAt, span.endsAt)}. ${person.name} was notified just now and will get reminders before it starts.`,
       );
     } catch (err) {
@@ -328,7 +329,7 @@ export default function AddShiftSheet({
         )}
         {needsReason && check?.blockers.length === 0 && (
           <label className="msh-field">
-            <span>{correcting ? "Reason for the correction (kept with the shift)" : "Reason (kept with the shift)"}</span>
+            <span>{correcting ? "Reason for adding a past shift (kept with the shift)" : "Reason (kept with the shift)"}</span>
             <textarea rows={2} required value={reason} onChange={(event) => setReason(event.target.value)} />
           </label>
         )}
@@ -342,7 +343,7 @@ export default function AddShiftSheet({
             Cancel
           </button>
           <button type="submit" className="msh-button primary" disabled={!canSave}>
-            {busy ? "Saving…" : correcting ? "Save correction" : "Save shift"}
+            {busy ? "Saving…" : correcting ? "Save past shift" : "Save shift"}
           </button>
         </div>
       </form>
