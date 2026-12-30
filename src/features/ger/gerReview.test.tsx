@@ -232,6 +232,20 @@ describe("event report review screens", () => {
     await view.done();
   });
 
+  it("T836: changing the event type clears answers from the previous type", async () => {
+    const view = await render("report", report({ status: "draft", eventType: "Fall", severity: "Low", typeDetails: {
+      hurt: "No", head: "Yes", vitals: "No", vitalsWhy: "Refused", nurse: "No", guardian: "No guardian or family",
+    } }), handoff());
+    await React.act(async () => view.button("Edit report")!.click());
+    const form = view.container.querySelector("form.ger-form")!;
+    assert.ok(form.querySelector(".ger-asks input:checked"), "the original fall has answers");
+    const type = [...form.querySelectorAll("select")].find((s) => s.value === "Fall")!;
+    await React.act(async () => { type.value = "Injury"; type.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+    assert.equal(form.querySelectorAll(".ger-asks input:checked").length, 0, "shared answers must not carry to a different event");
+    assert.equal(form.querySelector<HTMLTextAreaElement>(".ger-asks textarea")?.value, "");
+    await view.done();
+  });
+
   it("T796: the home's list searches and filters what was loaded, and says when nothing matches", async () => {
     const rows = [
       report({ id: "g1", eventType: "Fall", severity: "Low", description: "Slipped by the sink." }),
