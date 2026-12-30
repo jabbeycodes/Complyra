@@ -44,6 +44,7 @@ import {
   isUnread,
   notificationCategory,
   notificationCategoryCounts,
+  bellUnread,
   unreadBadgeText,
   type NotificationCategory,
 } from "../notifications/notify";
@@ -684,6 +685,7 @@ export default function MobileShell({
   // T562: one source with the desktop — same rows, same unread count.
   const notifRows = notifications.notifications;
   const unreadCount = notifications.unread;
+  const bell = bellUnread(unreadCount, notifications.unreadState, "Notifications");
   const refreshNotifications = notifications.refresh;
   const markNotificationsRead = (ids: string[]) => notifications.markManyRead(ids);
   // T652: one type at a time. T660: search and an unread filter over it.
@@ -908,11 +910,7 @@ export default function MobileShell({
             type="button"
             className="msh-bell"
             aria-current={view === "notifications" ? "page" : undefined}
-            aria-label={
-              unreadCount > 0
-                ? `Notifications, ${unreadCount} unread`
-                : "Notifications"
-            }
+            aria-label={bell.label}
             onClick={() => {
               setMenuOpen(false);
               setView("notifications");
@@ -920,11 +918,11 @@ export default function MobileShell({
             }}
           >
             <Bell size={21} aria-hidden="true" />
-            {unreadCount > 0 && (
+            {bell.badge && (
               // Same cap as the desktop bell (99+); the label keeps the
               // exact count.
-              <span className="msh-bell-badge" aria-hidden="true">
-                {unreadBadgeText(unreadCount)}
+              <span className={`msh-bell-badge${bell.known ? "" : " is-unknown"}`} aria-hidden="true">
+                {bell.badge}
               </span>
             )}
           </button>
@@ -1513,7 +1511,7 @@ export default function MobileShell({
           <div>
             <div className="msh-notif-head">
               <p className="msh-section-note">
-                <strong className="msh-notif-count" role="status">{unreadLine(unreadCount)}</strong>
+                <strong className="msh-notif-count" role="status">{unreadLine(unreadCount, notifications.unreadState)}</strong>
                 Reminders and updates for you at {session.agencyName}. The
                 list updates by itself.
               </p>

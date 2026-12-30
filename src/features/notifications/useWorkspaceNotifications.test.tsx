@@ -17,7 +17,7 @@
  *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/features/notifications/useWorkspaceNotifications.test.tsx
  */
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { JSDOM } from "jsdom";
@@ -89,7 +89,7 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     reject: (err: Error) => void;
   };
 
-  async function mount() {
+  async function mount({ failMarks = false }: { failMarks?: boolean } = {}) {
     const { DataContext } = await import("../../data/DataProvider");
     const { useWorkspaceNotifications } = await import("./useWorkspaceNotifications");
     const calls: Call[] = [];
@@ -101,6 +101,10 @@ describe("useWorkspaceNotifications (jsdom)", () => {
         }),
       markNotificationsRead: async (ids: string[]) => {
         marks.push(ids);
+        if (!failMarks) return;
+        // After a beat, like a real save: the list has already redrawn as read.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        throw new Error("offline");
       },
     };
     const valueFor = (agencyId: string) =>
@@ -192,6 +196,91 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     await act(async () => calls[1].resolve([row("a"), row("b")]));
     assert.equal(state.current!.unread, 1, "the stale read does not bring it back");
     await unmount();
+  });
+
+  /** Runs `body` with the reads' own time limits held, to be fired by hand. */
+  async function withHeldLimits(ms: number, body: (fire: () => Promise<void>) => Promise<void>) {
+    const real = globalThis.setTimeout;
+    const limits: (() => void)[] = [];
+    const patched = mock.method(globalThis, "setTimeout", ((fn: () => void, wait?: number, ...rest: unknown[]) => {
+      if (wait !== ms) return real(fn, wait, ...rest);
+      limits.push(fn);
+      return real(() => {}, 0);
+    }) as never);
+    try {
+      await body(async () => {
+        assert.ok(limits.length > 0, "the read has a time limit");
+        await act(async () => limits.splice(0).forEach((fn) => fn()));
+      });
+    } finally {
+      patched.mock.restore();
+    }
+  }
+
+  it("T818: nothing remembered and no answer yet is 'loading', never a known zero", async () => {
+    window.localStorage.clear();
+    const { calls, state, unmount } = await mount();
+    assert.equal(state.current!.unreadState, "loading");
+    await act(async () => calls[0].resolve(Array.from({ length: 254 }, (_, i) => row(`n${i}`))));
+    assert.equal(state.current!.unreadState, "ready");
+    assert.equal(state.current!.unread, 254);
+    assert.equal(state.current!.notifications.filter((n) => !n.read_at).length, 254, "badge and list agree");
+    await unmount();
+  });
+
+  it("T818: a remembered zero is not proof of zero while the first read runs", async () => {
+    window.localStorage.setItem("complyrer.bellUnread:a:u", "0");
+    const { calls, state, unmount } = await mount();
+    assert.equal(state.current!.unreadState, "loading");
+    await act(async () => calls[0].resolve([]));
+    assert.equal(state.current!.unreadState, "ready", "an empty answer is a real zero");
+    assert.equal(state.current!.unread, 0);
+    await unmount();
+    window.localStorage.clear();
+  });
+
+  it("T818: a failed first read says so, and the next good read clears it", async () => {
+    window.localStorage.clear();
+    const { calls, state, unmount } = await mount();
+    await act(async () => calls[0].reject(new Error("offline")));
+    assert.equal(state.current!.unreadState, "failed");
+    await act(async () => calls[1].resolve([row("a")]));
+    assert.equal(state.current!.unreadState, "ready");
+    assert.equal(state.current!.unread, 1);
+    await unmount();
+  });
+
+  it("T818: a first read that never answers ends as failed, and opening the bell reads again", async () => {
+    window.localStorage.clear();
+    const { NOTIFICATION_READ_LIMIT_MS } = await import("./useWorkspaceNotifications");
+    await withHeldLimits(NOTIFICATION_READ_LIMIT_MS, async (fire) => {
+      const { calls, state, unmount } = await mount();
+      await fire();
+      assert.equal(state.current!.unreadState, "failed");
+      assert.equal(state.current!.loading, false, "the list stops saying Loading");
+      assert.ok(state.current!.error);
+      const before = calls.length;
+      await act(async () => void state.current!.refresh());
+      assert.equal(calls.length, before + 1, "a new read, not the stuck one");
+      assert.equal(calls[before].sweep, false);
+      await act(async () => calls[before].resolve([row("a"), row("b")]));
+      assert.equal(state.current!.unread, 2);
+      await unmount();
+    });
+  });
+
+  it("T818: a mark-read that fails puts the count back even when the re-read fails too", async () => {
+    window.localStorage.clear();
+    const { calls, state, unmount } = await mount({ failMarks: true });
+    await act(async () => calls[0].resolve([row("a"), row("b"), row("c", "2026-12-20T13:00:00.000Z")]));
+    await act(async () => void state.current!.markAllAsRead());
+    assert.equal(state.current!.unread, 0, "optimistic");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    await act(async () => calls.at(-1)!.reject(new Error("offline")));
+    assert.equal(state.current!.unread, 2, "nothing was saved, so nothing is read");
+    assert.equal(window.localStorage.getItem("complyrer.bellUnread:a:u"), "2");
+    await unmount();
+    window.localStorage.clear();
   });
 });
 

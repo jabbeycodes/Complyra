@@ -2,16 +2,36 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { onThreadRead, unreadMessageNoticeIds } from "../messaging/messageEvents";
 import { forgetUnread, rememberedUnread, rememberUnread } from "../../data/bellMemory";
-import { unreadCount, type NotificationRow } from "./notify";
+import { settleWithin } from "../../data/settleWithin";
+import { unreadCount, type NotificationRow, type UnreadState } from "./notify";
 
 export { forgetUnread, rememberedUnread, rememberUnread };
 
 /** How often the full (swept) read runs while the app is open. */
 export const NOTIFICATION_SWEEP_INTERVAL_MS = 60_000;
 
+/**
+ * T818: how long one read may hold its slot. Without a limit, a read that
+ * never answered was joined by every later open and every later sweep, so the
+ * count stayed unknown until a reload. The sweeps can take minutes on a full
+ * agency, so theirs is long.
+ */
+export const NOTIFICATION_READ_LIMIT_MS = 30_000;
+export const NOTIFICATION_SWEEP_LIMIT_MS = 5 * 60_000;
+
 /** The badge count: the settled list's count, or the remembered one until then. */
 export function badgeUnread(settled: boolean, listUnread: number, remembered: number | null): number {
   return settled ? listUnread : remembered ?? listUnread;
+}
+
+/**
+ * T818: whether the badge count is known. A remembered count above zero still
+ * stands in while the first read runs (T622); a remembered zero does not,
+ * because "no unread notifications" must come from a read that answered.
+ */
+export function unreadStateOf(settled: "pending" | "ok" | "failed", remembered: number | null): UnreadState {
+  if (settled === "pending") return remembered ? "ready" : "loading";
+  return settled === "failed" ? "failed" : "ready";
 }
 
 /**
@@ -76,7 +96,10 @@ export function useWorkspaceNotifications() {
       const request = scope.current;
       const run: Promise<void> = (async () => {
         try {
-          const rows = await api.listNotifications({ sweep });
+          const rows = await settleWithin(
+            api.listNotifications({ sweep }),
+            sweep ? NOTIFICATION_SWEEP_LIMIT_MS : NOTIFICATION_READ_LIMIT_MS,
+          );
           if (scope.current !== request) return;
           setNotifications(applyLocalReads(rows, localReads.current));
           setAnswer({ owner: answerOwner.current, status: "ok" });
@@ -169,6 +192,11 @@ export function useWorkspaceNotifications() {
     } catch (err) {
       if (scope.current !== request) return;
       for (const id of ids) localReads.current.delete(id);
+      // Nothing was saved: undo the optimistic read here, so the count is right
+      // even if the re-read below fails too.
+      setNotifications((rows) =>
+        rows.map((row) => (row.read_at === now && ids.includes(row.id) ? { ...row, read_at: null } : row)),
+      );
       setError(err instanceof Error ? err.message : "Could not mark notifications read.");
       await read(false);
     }
@@ -186,6 +214,7 @@ export function useWorkspaceNotifications() {
   return {
     notifications,
     unread: badgeUnread(settled !== "pending", listUnread, remembered),
+    unreadState: unreadStateOf(settled, remembered),
     loading,
     error,
     refresh,

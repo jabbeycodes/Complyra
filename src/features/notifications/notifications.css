@@ -38,6 +38,10 @@
   border: 2px solid var(--color-h-fff);
   pointer-events: none;
 }
+/* T818: the count is not known (still reading, or the read failed). */
+.notif-badge.is-unknown {
+  background: var(--color-muted);
+}
 
 /* The bell lives inside the app Modal, which provides the dialog frame. */
 .notif-panel {

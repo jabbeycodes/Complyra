@@ -3,6 +3,7 @@ import { addIsoDays } from "../coverage/coverageWeek";
 import {
   groupNotifications,
   isUnread,
+  type UnreadState,
   type NotificationGroup,
   type NotificationRow,
 } from "../notifications/notify";
@@ -70,6 +71,8 @@ export function filterNotices(
 }
 
 /** The exact count in words; the bell's badge stops at 99+. */
-export function unreadLine(unread: number): string {
+export function unreadLine(unread: number, state: UnreadState = "ready"): string {
+  if (state === "loading") return "Checking for unread…";
+  if (state === "failed") return "Unread count could not be loaded";
   return unread > 0 ? `${unread} unread` : "Nothing unread";
 }

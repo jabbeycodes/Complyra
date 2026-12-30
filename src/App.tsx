@@ -1044,7 +1044,7 @@ function WorkspaceApp() {
     phoneLayout &&
     !session.mustChangePassword &&
     session.agencyStatus === "active" ? (
-      <MobileLoading agencyName={session.agencyName} unread={notifications.unread} />
+      <MobileLoading agencyName={session.agencyName} unread={notifications.unread} unreadState={notifications.unreadState} />
     ) : (
       <BrandLoader status="Loading workspace…" />
     );
@@ -2126,7 +2126,7 @@ function WorkspaceApp() {
               }}
             />
             <span className="topbar-divider" />
-            <NotificationBell unread={notifications.unread} onOpen={() => {
+            <NotificationBell unread={notifications.unread} unreadState={notifications.unreadState} onOpen={() => {
               setModal("notifications");
               void notifications.refresh();
             }} />
