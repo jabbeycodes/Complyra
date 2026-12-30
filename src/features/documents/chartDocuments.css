@@ -36,6 +36,7 @@
   flex: 1 1 14rem;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
   max-width: 28rem;
   padding: 0 1rem;
   border: 1px solid var(--color-line);
@@ -215,13 +216,9 @@
   height: 1.5rem;
 }
 
-/* At 320px the signing-link button's one-line label set the column's width,
-   and the whole section ran past its card. */
+/* At 320px the search field's own width stretched the column, and the whole
+   section ran past its card. The column is the card's width, and the field
+   shrinks to it. */
 .chart-documents.chart-widget {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.chart-documents .chart-documents-action {
-  max-width: 100%;
-  white-space: normal;
 }

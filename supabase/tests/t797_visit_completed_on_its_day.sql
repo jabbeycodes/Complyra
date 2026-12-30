@@ -43,7 +43,7 @@ select throws_ok($$insert into appointments(agency_id,individual_id,starts_on,st
   '23514', null, 'It cannot be added already completed');
 select lives_ok($$update appointments set completed_at=now() where id='f7970000-0000-0000-0000-000000000001'$$, 'A visit today completes');
 select lives_ok($$update appointments set completed_at=now() where id='f7970000-0000-0000-0000-000000000004'$$, 'A past visit completes');
-select throws_ok($update appointments set starts_on=(select d+5 from day_today) where id='f7970000-0000-0000-0000-000000000004'$,
+select throws_ok($$update appointments set starts_on=(select d+5 from day_today) where id='f7970000-0000-0000-0000-000000000004'$$,
   '23514', null, 'A completed visit cannot be moved past the day it was completed');
 select lives_ok($$update appointments set starts_on=(select d-4 from day_today) where id='f7970000-0000-0000-0000-000000000004'$$, 'It can be corrected to an earlier day');
 select lives_ok($$update appointments set starts_on=(select d+7 from day_today) where id='f7970000-0000-0000-0000-000000000002'$$, 'An open visit still moves');
