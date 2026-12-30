@@ -479,8 +479,9 @@ async function leaveGroup(page: Page, title: Locator, shot: string, width: numbe
   const stay = ask.getByRole("button", { name: "Stay in group" });
   const confirm = ask.getByRole("button", { name: "Leave group" });
   for (const target of [stay, confirm]) {
+    // The dialog scales in as it opens; measure it once it has settled.
+    await expect.poll(async () => (await target.boundingBox())!.height).toBeGreaterThanOrEqual(48);
     const box = (await target.boundingBox())!;
-    expect(box.height).toBeGreaterThanOrEqual(48);
     expect(box.x + box.width, "inside the screen").toBeLessThanOrEqual(width);
   }
   await page.screenshot({ path: `test-results/t839-${shot}-confirm.png` });
