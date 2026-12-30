@@ -511,7 +511,7 @@ export default function GerTab({
                 <select
                   value={draft.eventType}
                   onChange={(e) => {
-                    setDraft({ ...draft, eventType: e.target.value as GerReportDraft["eventType"] });
+                    setDraft({ ...draft, eventType: e.target.value as GerReportDraft["eventType"], typeDetails: {} });
                     setBlankTries(0);
                   }}
                 >
