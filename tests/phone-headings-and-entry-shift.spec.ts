@@ -119,16 +119,21 @@ for (const { name, now, phone, desk } of TIMES) {
       await expect(form.getByText("cannot begin in the future")).toHaveCount(0);
       await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/isp-entry-${width}-${phone[2].slice(0, 2)}.png` });
       if (phone[2] === "23:00") {
-        // A long-open draft keeps the service date it opened with.
-        await page.clock.setFixedTime(new Date("2026-09-13T23:10:00-05:00"));
-        await form.getByLabel("Start time").fill("23:01");
-        await expect(form.getByLabel("Date (Central)")).toHaveValue("2026-09-12");
         // A start after midnight is today's; a date someone picks is kept.
         await form.getByLabel("Start time").fill("00:30");
         await expect(form.getByLabel("Date (Central)")).toHaveValue("2026-09-13");
         await form.getByLabel("Date (Central)").fill("2026-09-11");
         await form.getByLabel("Start time").fill("23:00");
         await expect(form.getByLabel("Date (Central)")).toHaveValue("2026-09-11");
+      }
+      if (phone[2] === "23:00") {
+        // A long-open draft keeps the date it opened with. Last: a clock this far on also signs people out.
+        await form.getByRole("button", { name: "Back", exact: true }).click();
+        await page.getByRole("button", { name: "Create entry" }).click();
+        await expect(form.getByLabel("Date (Central)")).toHaveValue("2026-09-12");
+        await page.clock.setFixedTime(new Date("2026-09-13T23:10:00-05:00"));
+        await form.getByLabel("Start time").fill("23:01");
+        await expect(form.getByLabel("Date (Central)")).toHaveValue("2026-09-12");
       }
     });
   }
@@ -146,17 +151,18 @@ for (const { name, now, phone, desk } of TIMES) {
     await expect(form.getByLabel("End time")).toHaveValue(desk[3]);
     await expect(form.getByText("cannot begin in the future")).toHaveCount(0);
     await form.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/isp-note-desktop-${desk[2].slice(0, 2)}.png` });
-    if (desk[2] === "22:00") {
-      await page.clock.setFixedTime(new Date("2026-09-13T23:10:00-05:00"));
-      await form.getByLabel("Begin time").fill("22:01");
-      await expect(form.getByLabel("Date", { exact: true })).toHaveValue("2026-09-12");
-    }
     // Picking another shift brings that shift's hours with it.
     for (const [shift, begin, end] of [["Day", "06:00", "14:00"], ["Evening", "14:00", "22:00"], ["Overnight", "22:00", "06:00"]]) {
       const counts = form.getByLabel("Counts toward");
       await counts.selectOption((await counts.locator("option", { hasText: shift }).textContent())!);
       await expect(form.getByLabel("Begin time")).toHaveValue(begin);
       await expect(form.getByLabel("End time")).toHaveValue(end);
+    }
+    if (desk[2] === "22:00") {
+      // A long-open draft keeps the date it opened with. Last: a clock this far on also signs people out.
+      await page.clock.setFixedTime(new Date("2026-09-13T23:10:00-05:00"));
+      await form.getByLabel("Begin time").fill("22:01");
+      await expect(form.getByLabel("Date", { exact: true })).toHaveValue("2026-09-12");
     }
   });
 }
