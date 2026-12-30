@@ -278,6 +278,7 @@ export function TimeExceptionQueue({
   initialRows,
   initialFilter,
   onOpenTimecard,
+  onChanged,
 }: {
   session: SessionUser;
   store: HrStore;
@@ -288,6 +289,8 @@ export function TimeExceptionQueue({
   initialFilter?: TimeExceptionFilter;
   /** "Fix on the timecard": open the Timecards tab on this person, in the pay period of that day. */
   onOpenTimecard?: (staffId: string, workDate: string) => void;
+  /** Something was acknowledged or decided: the tab's count is out of date. */
+  onChanged?: () => void;
 }) {
   const today = centralTodayIso();
   const canDecide = hasHubTeamPermission(session, "hub.review_timecards");
@@ -408,6 +411,7 @@ export function TimeExceptionQueue({
       setOpenKey(null);
       setMode(null);
       setReloadKey((k) => k + 1);
+      onChanged?.();
     } catch (err) {
       setError(errMessage(err, "Could not acknowledge the exception."));
     } finally {
@@ -428,6 +432,7 @@ export function TimeExceptionQueue({
       setOpenKey(null);
       setMode(null);
       setReloadKey((k) => k + 1);
+      onChanged?.();
     } catch (err) {
       setError(errMessage(err, "Could not decide the missed-punch report."));
     } finally {

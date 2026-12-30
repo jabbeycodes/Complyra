@@ -395,6 +395,50 @@ describe("the counts and the queue they open look at the same days", () => {
     }
   });
 
+  it("Fix on the timecard says so when no pay period holds that day, and opens nobody's wrong card", async () => {
+    const store = Object.assign(hub(), { listPayPeriods: async () => periods.slice(0, 2) }) as HrStore;
+    const view = await mount(<EmployeeHubShell session={managerSession} store={store} staffList={staffList} sites={[]} />);
+    try {
+      await click(tab(view.container, "Exceptions"));
+      await click(button(view.container, "Fix on the timecard"));
+      const review = () => view.container.querySelector('[aria-label="Timecard review"]')!.textContent ?? "";
+      assert.match(review(), /No pay period includes/);
+      assert.match(review(), /HR or an administrator/, "a house manager cannot add one");
+      assert.doesNotMatch(review(), /No punches in this period|Timecard score/, "no card for other days stands in for it");
+      // Opening Timecards by itself afterwards is an ordinary visit: today's period.
+      await click(tab(view.container, "Exceptions"));
+      await click(tab(view.container, "Timecards"));
+      assert.doesNotMatch(review(), /No pay period includes/);
+      assert.ok([...view.container.querySelectorAll('[role="combobox"]')].some((p) => (p.textContent ?? "").includes(describePayPeriod(periods[0] as HrPayPeriod))));
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it("the tab's count drops as soon as an exception is acknowledged in the queue", async () => {
+    const seen = new Set<string>();
+    const store = hub();
+    const list = store.listTimeExceptions!.bind(store);
+    Object.assign(store, {
+      listTimeExceptions: async (r: { from: string; to: string }) =>
+        (await list(r)).map((x) => (seen.has(x.key) ? { ...x, status: "acknowledged" as const } : x)),
+      acknowledgeTimeException: async (key: string) => void seen.add(key),
+    });
+    const view = await mount(<EmployeeHubShell session={managerSession} store={store} staffList={staffList} sites={[]} />);
+    try {
+      const badge = () => tab(view.container, "Exceptions")!.querySelector(".hub-badge")?.textContent;
+      await click(tab(view.container, "Exceptions"));
+      assert.equal(badge(), "3");
+      await click(button(view.container.querySelector(".hub-exc-row")!, "Acknowledge"));
+      await type(view.container.querySelector(".hub-exc-row textarea") as HTMLTextAreaElement, "Checked the house log");
+      await click(button(view.container, "Save acknowledgment"));
+      assert.deepEqual(tiles(view.container), ["2", "0", "1"]);
+      assert.equal(badge(), "2");
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it("a count tapped while a pay period is showing goes back to the days it counted", async () => {
     const view = await mount(<TimeExceptionQueue session={managerSession} store={hub()} staffList={staffList} sites={[]} />);
     try {

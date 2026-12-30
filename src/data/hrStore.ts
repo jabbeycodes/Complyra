@@ -4644,6 +4644,10 @@ export class SupabaseHrStore implements HrStore {
       .eq("agency_id", this.agencyId)
       .select()
       .single();
+    // No row to change: someone else's answer landed between our read and this.
+    if (error?.code === "PGRST116") {
+      throw new Error("This swap changed while you were answering. It may have been accepted, withdrawn or decided already.");
+    }
     throwIf(error, "Could not claim the shift swap");
     return mapShiftSwap(data as Record<string, unknown>);
   }
