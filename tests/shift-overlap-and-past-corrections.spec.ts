@@ -182,7 +182,7 @@ test("Team Schedule corrects a past shift only with a reason", async ({ page }) 
   // Notes alone need no reason, and no correction is claimed.
   await expect(schedule.getByTestId("shift-correction")).toHaveCount(0);
   await schedule.getByPlaceholder("Bring keys").fill("Keys returned");
-  await schedule.getByRole("button", { name: "Save shift" }).click();
+  await schedule.getByRole("button", { name: "Save correction" }).click();
   await expect(page.getByText("Saved. Who worked and when did not change.")).toBeVisible();
   expect(await stored(page, "past")).toMatchObject({ notes: "Keys returned", correctionReason: null });
   await schedule.getByRole("button", { name: "Correct past shift Past day" }).click();
@@ -194,6 +194,32 @@ test("Team Schedule corrects a past shift only with a reason", async ({ page }) 
   await schedule.getByRole("button", { name: "Save correction" }).click();
   await expect(page.getByText("Past shift corrected. The reason is in the activity log.")).toBeVisible();
   expect(await stored(page, "past")).toMatchObject({ correctionReason: "Left an hour early" });
+});
+
+test("Team Schedule adds a past shift to the record, with its reason", async ({ page }) => {
+  await signIn(page, "desktop");
+  const schedule = await openTeamSchedule(page);
+  await schedule.getByRole("button", { name: "Add shift" }).click();
+  // This morning, already over at noon.
+  await schedule.getByLabel("Start", { exact: true }).fill("07:00");
+  await schedule.getByLabel("End", { exact: true }).fill("11:00");
+  const save = schedule.getByRole("button", { name: "Save past shift" });
+  await expect(save).toBeVisible();
+  // Yesterday evening.
+  await schedule.getByLabel("Date").fill(YESTERDAY);
+  await schedule.getByLabel("Start", { exact: true }).fill("16:00");
+  await schedule.getByLabel("End", { exact: true }).fill("20:00");
+  await schedule.getByLabel("Assign to").click();
+  await page.getByRole("option", { name: /Alex Morgan/ }).click();
+  await save.click();
+  await expect(schedule.getByText("Write the reason for adding a past shift.")).toBeVisible();
+  expect(await shiftCount(page)).toBe(SHIFTS.length);
+  await schedule.getByLabel(/Reason for adding a past shift/).fill("Left off the schedule");
+  await schedule.locator(".hub-shift-form").screenshot({ path: `${process.env.WALKTHROUGH_DIR}/team-schedule-add-past.png` });
+  expect(Math.round((await save.boundingBox())!.height)).toBeGreaterThanOrEqual(48);
+  await save.click();
+  await expect(schedule.getByRole("status").filter({ hasText: /Past shift added: .*Alex Morgan/ })).toBeVisible();
+  expect(await shiftCount(page)).toBe(SHIFTS.length + 1);
 });
 
 async function openPhoneScheduling(page: Page, width: number) {

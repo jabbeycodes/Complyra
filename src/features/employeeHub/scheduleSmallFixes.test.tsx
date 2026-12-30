@@ -1,5 +1,5 @@
 /**
- * T831, T832 and T807 on Team Schedule and the swap board, over the real local
+ * T831, T832, T806 and T807 on Team Schedule and the swap board, over the real local
  * store. The workspace reload is held open where that is what matters: on a
  * full agency it takes seconds, and nothing on the schedule waits for it.
  */
@@ -43,7 +43,11 @@ before(() => {
   });
 });
 after(() => dom.window.close());
-beforeEach(() => dom.window.localStorage.clear());
+beforeEach(() => {
+  dom.window.localStorage.clear();
+  // The schedule remembers which week was open.
+  dom.window.history.replaceState(null, "");
+});
 afterEach(async () => {
   await close?.();
   close = null;
@@ -69,10 +73,11 @@ async function openTab(who: SessionUser, tab: string, store: HrStore = storeOf(w
 const region = (name: string) => document.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
 const named = (name: RegExp, within: ParentNode = document) =>
   [...within.querySelectorAll("button")].find((el) => name.test(el.getAttribute("aria-label") ?? el.textContent?.trim() ?? ""));
-async function type(field: HTMLInputElement, value: string) {
+async function type(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const React = await import("react");
+  const kind = field.tagName === "TEXTAREA" ? dom.window.HTMLTextAreaElement : dom.window.HTMLInputElement;
   await React.act(async () => {
-    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    Object.getOwnPropertyDescriptor(kind.prototype, "value")!.set!.call(field, value);
     field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   });
 }
@@ -154,6 +159,124 @@ for (const surface of ["phone schedule", "house board"] as const) {
     assert.equal(next.disabled, false);
   });
 }
+
+/* ---------------------------------- T806 ---------------------------------- */
+
+const shiftForm = () => document.querySelector<HTMLElement>(".hub-shift-form")!;
+const field = (label: RegExp) =>
+  [...shiftForm().querySelectorAll("label")].find((el) => label.test(el.textContent?.trim() ?? ""))!;
+const input = (label: RegExp) => field(label).querySelector("input")!;
+const saveButton = () => shiftForm().querySelector<HTMLButtonElement>(".hub-form-actions .primary")!;
+/** A Central calendar day this many days from today. */
+async function dayFromToday(days: number) {
+  const { centralTodayIso } = await import("../../data/menuRecords");
+  return new Date(Date.parse(`${centralTodayIso()}T12:00:00Z`) + days * 24 * HOUR).toISOString().slice(0, 10);
+}
+async function pickPerson(name: RegExp) {
+  await click(field(/^Assign to/).querySelector<HTMLElement>('[role="combobox"]')!);
+  await settle();
+  await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => name.test(el.textContent ?? ""))!);
+  await settle();
+}
+/** Every row the form sent to the store, saved for real. */
+function recorded(store: HrStore) {
+  const sent: Array<Parameters<HrStore["createShift"]>[0]> = [];
+  const create = store.createShift.bind(store);
+  store.createShift = (row) => {
+    sent.push(row);
+    return create(row);
+  };
+  return { store, sent };
+}
+
+test("T806: a shift whose hours are over is added to the record, with its reason", async () => {
+  const { store, sent } = recorded(storeOf(PM));
+  await openTab(PM, "team-schedule", store);
+  await click(named(/^Add shift$/));
+  assert.equal(input(/^Date/).min, "", "the date picker offers past days");
+  await type(input(/^Date/), await dayFromToday(-2));
+  assert.equal(saveButton().textContent?.trim(), "Save past shift");
+  assert.doesNotMatch(shiftForm().textContent ?? "", /Choose today or a later day/);
+  assert.equal(field(/^Status/), undefined, "it goes on the record: there is no draft to publish later");
+
+  await click(saveButton());
+  assert.match(shiftForm().querySelector(".hub-error")?.textContent ?? "", /Choose who worked this shift/);
+  await pickPerson(/Test owner/);
+  await click(saveButton());
+  assert.match(shiftForm().querySelector(".hub-error")?.textContent ?? "", /Write the reason/);
+  assert.equal(sent.length, 0);
+
+  await type(shiftForm().querySelector("textarea")!, "Left off the schedule");
+  await click(saveButton());
+  await settle();
+  assert.match(document.querySelector(".sched-saved")?.textContent ?? "", /Past shift added: .*Test owner\. The reason is in the activity log\./);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].status, "published");
+  assert.equal(sent[0].correctionReason, "Left off the schedule");
+});
+
+test("T806: a reason typed for a past shift is not carried to one still to come", async () => {
+  const { store, sent } = recorded(storeOf(PM));
+  await openTab(PM, "team-schedule", store);
+  await click(named(/^Add shift$/));
+  await type(input(/^Date/), await dayFromToday(-2));
+  await type(shiftForm().querySelector("textarea")!, "Left off the schedule");
+  await type(input(/^Date/), await dayFromToday(3));
+  assert.equal(saveButton().textContent?.trim(), "Save shift");
+  assert.ok(field(/^Status/), "a shift to come is a draft or published, as before");
+  await type(input(/^Date/), await dayFromToday(-2));
+  assert.equal(shiftForm().querySelector("textarea")!.value, "");
+  await type(input(/^Date/), await dayFromToday(3));
+  await click(saveButton());
+  await settle();
+  assert.match(document.querySelector(".sched-saved")?.textContent ?? "", /Saved as a draft/);
+  assert.equal(sent[0].status, "scheduled");
+  assert.equal(sent[0].correctionReason, undefined);
+});
+
+test("T806: a shift under way is still refused, and says what to do", async () => {
+  const { shiftFormFromSpan } = await import("../../data/shiftForm");
+  const { store, sent } = recorded(storeOf(PM));
+  await openTab(PM, "team-schedule", store);
+  await click(named(/^Add shift$/));
+  const now = shiftFormFromSpan(inHours(-1), inHours(1));
+  await type(input(/^Date/), now.date);
+  await type(input(/^Start/), now.start);
+  await type(input(/^End/), now.end);
+  assert.equal(saveButton().textContent?.trim(), "Save shift");
+  await click(saveButton());
+  assert.match(shiftForm().querySelector(".hub-error")?.textContent ?? "", /has already started\. Choose a later start, or add it once it has ended\./);
+  assert.equal(sent.length, 0);
+});
+
+test("T806: a past shift never puts one person on two shifts", async () => {
+  const { chicagoShiftInstants } = await import("../coverage/coverageWeek");
+  const day = await dayFromToday(-2);
+  const { store, sent } = recorded(storeOf(PM));
+  await store.createShift({
+    siteId: "site-1", staffId: OWNER.userId, title: "Worked", ...chicagoShiftInstants(day, "12:00", "20:00"),
+    status: "published", notes: null, correctionReason: "Seed",
+  });
+  sent.length = 0;
+  await openTab(PM, "team-schedule", store);
+  await click(named(/^Add shift$/));
+  await type(input(/^Date/), day);
+  await type(input(/^End/), "10:00");
+  await pickPerson(/Test owner/);
+  await type(shiftForm().querySelector("textarea")!, "Left off the schedule");
+  await type(input(/^End/), "16:00");
+  assert.match(shiftForm().querySelector('[data-testid="shift-overlap-warning"]')?.textContent ?? "", /cannot work two shifts at once/);
+  assert.equal(saveButton().disabled, true);
+  assert.equal(sent.length, 0);
+});
+
+test("T806: correcting a past shift says Save correction from the start", async () => {
+  await openTab(PM, "team-schedule", seeded(PM, [shift("worked", -1 / 30, -1 / 60)], []));
+  await settle(20);
+  await click(named(/^Correct past shift/));
+  assert.match(shiftForm().querySelector("h3")?.textContent ?? "", /Correct a past shift/);
+  assert.equal(saveButton().textContent?.trim(), "Save correction");
+});
 
 /* ------------------------------ T832 and T807 ----------------------------- */
 
