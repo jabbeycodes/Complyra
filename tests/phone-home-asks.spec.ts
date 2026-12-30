@@ -14,8 +14,8 @@ test.use({ viewport: { width: 390, height: 844 } });
 type Screen = {
   title: string;
   ask: string;
-  /** Its address; QA Review shares the landing page's. */
-  slug?: string;
+  /** Its address. */
+  slug: string;
   /** Its row: in More, or its own button on the bottom bar. */
   row?: { in: "More" | "bar"; name: RegExp };
   /** What the screen shows once Cedar House is picked. */
@@ -43,7 +43,7 @@ const SCREENS: Screen[] = [
     shows: (page) => main(page).getByRole("heading", { name: "Event reports (GER) — Cedar House" }),
   },
   {
-    title: "QA Review", ask: "Pick a home to see its QA reviews", row: { in: "More", name: /^QA Review/ },
+    title: "QA Review", ask: "Pick a home to see its QA reviews", slug: "qa-review", row: { in: "More", name: /^QA Review/ },
     shows: (page) => main(page).getByText(/^Quarterly QA audits for Cedar House/),
   },
 ];
@@ -86,7 +86,7 @@ async function expectRowMarked(page: Page, row: NonNullable<Screen["row"]>) {
 }
 
 async function expectAddress(page: Page, screen: Screen) {
-  if (screen.slug) await expect(page).toHaveURL(new RegExp(`#/${screen.slug}$`));
+  await expect(page).toHaveURL(new RegExp(`#/${screen.slug}$`));
 }
 
 async function expectAsks(page: Page, screen: Screen) {
@@ -108,19 +108,17 @@ async function expectOpen(page: Page, screen: Screen) {
 for (const screen of SCREENS) {
   const { row, slug } = screen;
 
-  if (slug) {
-    test(`${screen.title}: a link with no home picked asks in place, through a reload, then opens`, async ({ page }) => {
-      await signIn(page, `/#/${slug}`);
-      await expectAsks(page, screen);
-      if (row) await expectRowMarked(page, row);
-      await page.reload();
-      await expectAsks(page, screen);
-      await cedar(page).click();
-      await expectOpen(page, screen);
-      await page.reload();
-      await expectOpen(page, screen);
-    });
-  }
+  test(`${screen.title}: a link with no home picked asks in place, through a reload, then opens`, async ({ page }) => {
+    await signIn(page, `/#/${slug}`);
+    await expectAsks(page, screen);
+    if (row) await expectRowMarked(page, row);
+    await page.reload();
+    await expectAsks(page, screen);
+    await cedar(page).click();
+    await expectOpen(page, screen);
+    await page.reload();
+    await expectOpen(page, screen);
+  });
 
   if (row) {
     test(`${screen.title}: its row with no home picked asks in place, and reload and Back hold it`, async ({ page }) => {

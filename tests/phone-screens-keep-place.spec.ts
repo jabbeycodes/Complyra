@@ -15,7 +15,7 @@ type Screen = {
   title: string;
   /** Its row: in More, or its own button on the bottom bar. */
   row: { in: "More" | "bar"; name: RegExp };
-  /** The address it carries; Report Library shares the landing page's. */
+  /** The address it carries. */
   address: string;
   /** Something only the open screen shows. */
   shows: (page: Page) => ReturnType<Page["locator"]>;
@@ -30,7 +30,7 @@ const SCREENS: Screen[] = [
   { title: "My Tasks", row: { in: "bar", name: /^Tasks/ }, address: "tasks", shows: (page) => main(page).getByText(/^Your due and priority work/) },
   { title: "Messages", row: { in: "More", name: /^Messages/ }, address: "messages", shows: (page) => main(page).getByText(/^Conversations with other staff/) },
   { title: "My Hub", row: { in: "More", name: /^My Hub/ }, address: "my-hub", shows: (page) => main(page).getByText(/^Your employee hub at/) },
-  { title: "Report Library", row: { in: "More", name: /^Report Library/ }, address: "overview", shows: (page) => main(page).getByLabel("Search reports") },
+  { title: "Report Library", row: { in: "More", name: /^Report Library/ }, address: "report-library", shows: (page) => main(page).getByLabel("Search reports") },
   { title: "Scheduling", row: { in: "More", name: /^Scheduling/ }, address: "scheduling", shows: (page) => main(page).getByRole("group", { name: "Week" }) },
   { title: "Time clock", row: { in: "More", name: /^Time Clock/ }, address: "time-clock", shows: (page) => main(page).getByRole("heading", { name: "Today's punches" }) },
 ];
@@ -117,14 +117,12 @@ for (const screen of SCREENS) {
     await expectOpen(page, screen);
   });
 
-  if (screen.address !== "overview") {
-    test(`${screen.title}: a link opens it, through a reload`, async ({ page }) => {
-      await signIn(page, `/#/${screen.address}`);
-      await expectOpen(page, screen);
-      await page.reload();
-      await expectOpen(page, screen);
-    });
-  }
+  test(`${screen.title}: a link opens it, through a reload`, async ({ page }) => {
+    await signIn(page, `/#/${screen.address}`);
+    await expectOpen(page, screen);
+    await page.reload();
+    await expectOpen(page, screen);
+  });
 }
 
 test("a Report Library link opens the full page at its own address, through a reload", async ({ page }) => {
