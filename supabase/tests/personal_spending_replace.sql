@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(19);
+select plan(40);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -89,6 +89,89 @@ select throws_ok($$select public.replace_personal_spending_entry('f4100000-0000-
 set local role anon;
 select throws_ok($$select public.replace_personal_spending_entry('f4100000-0000-0000-0000-000000000003','x',current_date,'spend','Target','New shoes',1,'',null)$$,
   '42501', null, 'Signed-out callers cannot run it');
+
+-- ---------------- Who may run it ----------------
+-- The refusal above can also come from the table, which signed-out callers
+-- cannot read, so the grant on the function itself is pinned here. A grant
+-- to PUBLIC would show up as an anon privilege too.
+reset role;
+select function_privs_are('public','replace_personal_spending_entry',array['uuid','text','date','text','text','text','integer','text','jsonb'],'anon',array[]::text[],
+  'Signed-out callers hold no execute grant, directly or through PUBLIC');
+select function_privs_are('public','replace_personal_spending_entry',array['uuid','text','date','text','text','text','integer','text','jsonb'],'authenticated',array['EXECUTE'],
+  'Signed-in staff hold the execute grant');
+
+-- ---------------- Lowering a spend (follow-up to PR #393) ----------------
+-- Person B: $100.00 in, $60.00 out, $40.00 left. Correcting the spend to
+-- $50.00 is more than the $40.00 left, so it is accepted only if the entry
+-- being replaced stops counting before the $0 floor is checked.
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update profiles set full_name='DSP One' where id='d4100000-0000-0000-0000-000000000001';
+update profiles set full_name='Manager One' where id='d4100000-0000-0000-0000-000000000003';
+insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
+ ('e4100000-0000-0000-0000-000000000002','a4100000-0000-0000-0000-000000000001','c4100000-0000-0000-0000-000000000001','Person B','1980-01-01');
+insert into staff_assignments(agency_id,user_id,individual_id,site_id) values
+ ('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000002','c4100000-0000-0000-0000-000000000001');
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4100000-0000-0000-0000-000000000003"}',true);
+insert into personal_spending_entries(agency_id,site_id,individual_id,entry_date,kind,location,purpose,amount_cents,recorded_by) values
+ ('a4100000-0000-0000-0000-000000000001','c4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000002',current_date,'deposit','Monthly personal funds','',10000,'d4100000-0000-0000-0000-000000000003');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4100000-0000-0000-0000-000000000001"}',true);
+insert into personal_spending_entries(id,agency_id,site_id,individual_id,entry_date,kind,location,purpose,amount_cents,recorded_by) values
+ ('f4100000-0000-0000-0000-000000000012','a4100000-0000-0000-0000-000000000001','c4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000002',current_date,'spend','Store','Coat',6000,'d4100000-0000-0000-0000-000000000001');
+
+select lives_ok($$select public.replace_personal_spending_entry('f4100000-0000-0000-0000-000000000012','Receipt says 50',current_date,'spend','Store','Coat',5000,'',null)$$,
+  'A spend can be lowered to an amount above the balance left');
+select is((select sum(case when kind='deposit' then amount_cents else -amount_cents end)::int from personal_spending_entries where individual_id='e4100000-0000-0000-0000-000000000002' and voided_at is null),5000,
+  'Lowering $60.00 to $50.00 gives back $10.00, once');
+select lives_ok($$select public.replace_personal_spending_entry((select e.id from personal_spending_entries e where e.individual_id='e4100000-0000-0000-0000-000000000002' and e.kind='spend' and e.voided_at is null),'Receipt says 30',current_date,'spend','Store','Coat',3000,'',null)$$,
+  'A spend can be lowered to an amount below the balance left');
+select is((select sum(case when kind='deposit' then amount_cents else -amount_cents end)::int from personal_spending_entries where individual_id='e4100000-0000-0000-0000-000000000002' and voided_at is null),7000,
+  'Lowering $50.00 to $30.00 gives back $20.00, once');
+select throws_ok($$select public.replace_personal_spending_entry((select e.id from personal_spending_entries e where e.individual_id='e4100000-0000-0000-0000-000000000002' and e.kind='spend' and e.voided_at is null),'One cent too much',current_date,'spend','Store','Coat',10001,'',null)$$,
+  'P0001','That spend would take the Individual''s balance below $0.','A correction one cent past the deposits is refused');
+select is((select sum(case when kind='deposit' then amount_cents else -amount_cents end)::int from personal_spending_entries where individual_id='e4100000-0000-0000-0000-000000000002' and voided_at is null),7000,
+  'The refused correction leaves the entry counting and the balance unmoved');
+select lives_ok($$select public.replace_personal_spending_entry((select e.id from personal_spending_entries e where e.individual_id='e4100000-0000-0000-0000-000000000002' and e.kind='spend' and e.voided_at is null),'All of it',current_date,'spend','Store','Coat',10000,'',null)$$,
+  'A correction may bring the balance to exactly $0');
+select is((select sum(case when kind='deposit' then amount_cents else -amount_cents end)::int from personal_spending_entries where individual_id='e4100000-0000-0000-0000-000000000002' and voided_at is null),0,
+  'The balance is exactly $0 after it');
+
+-- ---------------- Who recorded the replacement ----------------
+-- A manager corrects the DSP's entry: the replacement is the manager's, and
+-- the original still says who first recorded it.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d4100000-0000-0000-0000-000000000003"}',true);
+create temp table before_edit on commit drop as select (select e.id from personal_spending_entries e where e.individual_id='e4100000-0000-0000-0000-000000000002' and e.kind='spend' and e.voided_at is null) as id;
+select lives_ok($$select public.replace_personal_spending_entry((select id from before_edit),'Checked with the store',current_date,'spend','Store','Coat',2500,'',null)$$,
+  'A house manager corrects an entry a DSP recorded');
+select results_eq($$select n.recorded_by::text, n.recorded_by_name, n.recorded_by_role from personal_spending_entries n where n.replaces_entry_id=(select id from before_edit)$$,
+  $$values ('d4100000-0000-0000-0000-000000000003'::text,'Manager One'::text,'house_manager'::text)$$,
+  'The replacement is stamped with the manager''s id, name and role');
+select results_eq($$select o.recorded_by::text, o.recorded_by_name, o.recorded_by_role from personal_spending_entries o where o.id=(select id from before_edit)$$,
+  $$values ('d4100000-0000-0000-0000-000000000001'::text,'DSP One'::text,'dsp'::text)$$,
+  'The original keeps the DSP''s id, name and role');
+select results_eq($$select o.voided_by::text, o.void_reason, o.voided_at is not null from personal_spending_entries o where o.id=(select id from before_edit)$$,
+  $$values ('d4100000-0000-0000-0000-000000000003'::text,'Checked with the store'::text,true)$$,
+  'The original''s void names the manager and the reason');
+
+-- ---------------- A void moves the balance once ----------------
+select is((select sum(case when kind='deposit' then amount_cents else -amount_cents end)::int from personal_spending_entries where individual_id='e4100000-0000-0000-0000-000000000002' and voided_at is null),7500,
+  'The manager''s correction moved the balance once');
+create temp table before_void on commit drop as select (select e.id from personal_spending_entries e where e.individual_id='e4100000-0000-0000-0000-000000000002' and e.kind='spend' and e.voided_at is null) as id;
+select lives_ok($$update personal_spending_entries set voided_at=now(), void_reason='Returned to the store' where id=(select id from before_void)$$,
+  'The corrected entry can be voided');
+select is((select sum(case when kind='deposit' then amount_cents else -amount_cents end)::int from personal_spending_entries where individual_id='e4100000-0000-0000-0000-000000000002' and voided_at is null),10000,
+  'The void gives back the corrected $25.00 only, and no earlier version counts again');
+select throws_ok($$update personal_spending_entries set voided_at=now(), void_reason='Again' where id=(select id from before_void)$$,
+  'P0001','A voided personal spending entry cannot be changed.','A second void is refused');
+select throws_ok($$select public.replace_personal_spending_entry((select id from before_void),'After the void',current_date,'spend','Store','Coat',100,'',null)$$,
+  'P0001','That entry is already voided.','A voided entry cannot be corrected');
+select is((select sum(case when kind='deposit' then amount_cents else -amount_cents end)::int from personal_spending_entries where individual_id='e4100000-0000-0000-0000-000000000002' and voided_at is null),10000,
+  'Neither refusal moved the balance');
+-- The month close adds up the ledger itself, whatever figure is sent.
+insert into personal_spending_month_closes(agency_id,site_id,individual_id,month,closing_balance_cents,signature_text,printed_name,signed_by,individual_signoff)
+ values ('a4100000-0000-0000-0000-000000000001','c4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000002',to_char(current_date,'YYYY-MM'),1,'Manager One','Manager One','d4100000-0000-0000-0000-000000000003','individual_signed');
+select is((select closing_balance_cents::int from personal_spending_month_closes where individual_id='e4100000-0000-0000-0000-000000000002'),10000,
+  'The signed month balance counts each correction and void once');
 
 reset role;
 select * from finish();
