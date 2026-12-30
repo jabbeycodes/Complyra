@@ -69,10 +69,14 @@ the administrator is using, so change its host to the new seat's address before
 opening it. Otherwise the new account would sign in at the administrator's
 address.
 
+Password reset links, whether from "Forgot password" or made by an
+administrator, open on `secure.complyrer.com`. Change the host to the seat's
+address before opening one, or the browser may save that seat's password over
+the login kept for `secure`.
+
 Supabase needs no change: staff sign-in does not use redirects, and the edge
-functions accept any origin. "Forgot password" links still open on
-`secure.complyrer.com`. Other links copied inside the app, such as a password
-reset or signing link, also open at the address they were copied from.
+functions accept any origin. Signing links copied inside the app open at the
+address they were copied from.
 
 ## Removing an address
 
