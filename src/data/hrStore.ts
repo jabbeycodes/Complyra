@@ -3822,18 +3822,10 @@ export class SupabaseHrStore implements HrStore {
     throwIf(error, "Could not decide the time-off request");
     const decided = mapTimeOff(data as Record<string, unknown>, prev.days);
     await this.appendTimeOffEvent(decided, approve ? "approved" : "denied", decided.decisionNote);
-    // Ledger integration: approving a paid request debits the balance by
-    // the request's total hours. Decisions are final — a reversal goes
-    // through cancelTimeOffRequest, which posts the restoring adjustment.
-    if (approve && leaveTypeDebitsBalance(prev.kind)) {
-      await this.postLedgerEntry({
-        staffId: prev.staffId,
-        leaveType: prev.kind,
-        used: prev.totalHours,
-        note: `time-off ${prev.id}`,
-        submissionKey: `time-off:${prev.id}:debit`,
-      });
-    }
+    // Approving a paid request debits the balance by the request's total
+    // hours. Decisions are final — a reversal goes through
+    // cancelTimeOffRequest, which posts the restoring adjustment.
+    if (approve) await this.settleTimeOffLedger(prev, "debit");
     return (await this.fetchTimeOffRequest(id)) ?? decided;
   }
 
@@ -3865,16 +3857,34 @@ export class SupabaseHrStore implements HrStore {
     const cancelled = mapTimeOff(data as Record<string, unknown>, prev.days);
     await this.appendTimeOffEvent(cancelled, "cancelled", reason);
     // Cancelling an approved paid request restores the debited hours.
-    if (prev.status === "approved" && leaveTypeDebitsBalance(prev.kind)) {
-      await this.postLedgerEntry({
-        staffId: prev.staffId,
-        leaveType: prev.kind,
-        adjustment: prev.totalHours,
-        note: `time-off restored ${prev.id}`,
-        submissionKey: `time-off:${prev.id}:restore`,
-      });
-    }
+    if (prev.status === "approved") await this.settleTimeOffLedger(prev, "restore");
     return (await this.fetchTimeOffRequest(id)) ?? cancelled;
+  }
+
+  /**
+   * Make sure a decided request is on the ledger, once. The database posts it
+   * with the decision (20261230230000); until that migration is applied the
+   * app posts it, under the same submission key. Hours that were never
+   * charged are not given back.
+   */
+  private async settleTimeOffLedger(request: HrTimeOffRequest, step: "debit" | "restore"): Promise<void> {
+    if (!leaveTypeDebitsBalance(request.kind)) return;
+    const key = `time-off:${request.id}`;
+    const posted = new Set(
+      (await this.listLedgerEntries(request.staffId, { leaveType: request.kind })).map((e) => e.submissionKey),
+    );
+    if (posted.has(`${key}:${step}`) || (step === "restore" && !posted.has(`${key}:debit`))) return;
+    try {
+      await this.postLedgerEntry({
+        staffId: request.staffId,
+        leaveType: request.kind,
+        ...(step === "debit" ? { used: request.totalHours } : { adjustment: request.totalHours }),
+        note: step === "debit" ? `time-off ${request.id}` : `time-off restored ${request.id}`,
+        submissionKey: `${key}:${step}`,
+      });
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== LEDGER_DUPLICATE_ERROR) throw error;
+    }
   }
 
   async listReadinessRequirements(): Promise<HrReadinessRequirement[]> {
