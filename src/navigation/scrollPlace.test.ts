@@ -158,3 +158,17 @@ test("T817: a section in the address does not move a page Back returned to", (t)
   assert.equal(page.scrollY, 4000, "opened, not returned to: the section wins");
   letGo();
 });
+
+test("T837: a screen that closes after Back took over does not disturb the returned place", (t) => {
+  const { page, letGo } = returnedPage(t);
+  letGo();
+  const leaveChart = landOnSection("chart-mar");
+  page.dispatchEvent(new Event("popstate"));
+  const { style } = document.documentElement;
+  assert.equal(style.overflowAnchor, "none", "the browser does not move the page while rows arrive");
+  leaveChart();
+  assert.equal(style.overflowAnchor, "none");
+  assert.equal(returningToPlace(), true);
+  letGo();
+  assert.equal(style.overflowAnchor, "", "handed back");
+});

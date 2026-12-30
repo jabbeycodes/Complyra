@@ -32,6 +32,7 @@ import { ADMISSION_LONG_MAX } from "../data/admission";
 import SignaturePad from "./SignaturePad";
 import PhysicianOrdersList from "./medicationOrders/PhysicianOrdersList";
 import TrainingSignCard from "./TrainingSignCard";
+import { MY_TRAINING_SECTION, taskSectionId } from "../data/taskQueue";
 import { SignatureField } from "./signatures/SignatureField";
 import { delegationFormPayload } from "./signatures/documentPayloads";
 
@@ -920,19 +921,21 @@ function RequiredList({
         training item. Then sign the other required documents and submit.
       </p>
       {training && (
-        <TrainingSignCard
-          row={training}
-          canCheck={canCheckTraining}
-          canSignStaff={canSignTrainingStaff}
-          canSignHm={canSignTrainingHm}
-          onInitial={(lineId) => onInitialLine(training.checklist.id, lineId)}
-          onDownload={() => {
-            void onOpenTraining("download");
-          }}
-          onPrint={() => {
-            void onOpenTraining("print");
-          }}
-        />
+        <div id={MY_TRAINING_SECTION} className="chart-anchor">
+          <TrainingSignCard
+            row={training}
+            canCheck={canCheckTraining}
+            canSignStaff={canSignTrainingStaff}
+            canSignHm={canSignTrainingHm}
+            onInitial={(lineId) => onInitialLine(training.checklist.id, lineId)}
+            onDownload={() => {
+              void onOpenTraining("download");
+            }}
+            onPrint={() => {
+              void onOpenTraining("print");
+            }}
+          />
+        </div>
       )}
       {visible.map((view) => {
         const mine = view.mySignature;
@@ -946,7 +949,7 @@ function RequiredList({
           isObligationActive(view.item) &&
           view.item.mode === "required";
         return (
-          <article key={view.item.id} className="obligation-card">
+          <article key={view.item.id} id={taskSectionId(view.item.id)} className="obligation-card chart-anchor">
             <header>
               <span className={`kind-pill ${view.item.kind}`}>{view.item.kind.replace("_", " ")}</span>
               <h3>{view.item.title}</h3>

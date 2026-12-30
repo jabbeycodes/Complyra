@@ -1,4 +1,5 @@
 import type { WorkspaceView } from "../../data/localApi";
+import type { PersonalWorkItem } from "../../data/dashboard";
 import type { SessionUser } from "../../data/types";
 
 /** The workspace Individual row the shell passes around (id + profile). */
@@ -6,11 +7,13 @@ export type WorkspaceIndividual = WorkspaceView["individuals"][number];
 
 /** Deep-link callbacks into the existing desktop surfaces. */
 export interface MobileNav {
-  /** `fromTasks`: opened from My Tasks, so the navigation keeps Tasks marked. */
-  openPage: (page: string, fromTasks?: boolean) => void;
+  openPage: (page: string) => void;
   /** Opens an Individual's chart; `sectionId` deep-links to a chart
    * section (e.g. the medication board) instead of the chart top. */
-  openPersonChart: (name: string, sectionId?: string, fromTasks?: boolean) => void;
+  openPersonChart: (name: string, sectionId?: string) => void;
+  /** T837: opens one of the signed-in person's tasks where it is finished.
+   *  `fromTasks`: opened from My Tasks, so the navigation keeps Tasks marked. */
+  openTask: (item: PersonalWorkItem, fromTasks?: boolean) => void;
   openSite: (siteId: string) => void;
   /** Opens the controlled count of one home. */
   openControlledCounts?: (siteId: string) => void;

@@ -74,7 +74,8 @@ import {
 } from "./today";
 import { centralNowHhmm } from "./mar";
 import { startAtTop } from "../../navigation/scrollPlace";
-import { taskHouseSuffix } from "./taskText";
+import MobileTasks from "./MobileTasks";
+import { centralTodayIso } from "../../data/menuRecords";
 import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
 import { homeAskFor, phoneParentOf, phoneViewAllowed, phoneViewOffered } from "./phoneRoutes";
 import { canSeeMeds } from "../../data/chart";
@@ -192,12 +193,6 @@ const VIEW_TITLES: Partial<Record<ShellView, string>> = {
   reports: "Report Library",
   qa: "QA Review",
   notifications: "Notifications",
-};
-
-const TONE_LABELS: Record<PersonalWorkItem["tone"], string> = {
-  overdue: "Overdue",
-  due: "Due",
-  review: "Needs review",
 };
 
 function siteStorageKey(userId: string) {
@@ -839,11 +834,7 @@ export default function MobileShell({
       nav.openPage(checklistsTilePage((page) => pageVisible(session, page)));
   };
 
-  const openQueueItem = (item: PersonalWorkItem) => {
-    const fromTasks = view === "tasks";
-    if (item.personName) nav.openPersonChart(item.personName, undefined, fromTasks);
-    else nav.openPage("Overview", fromTasks);
-  };
+  const openQueueItem = (item: PersonalWorkItem) => nav.openTask(item, view === "tasks");
 
   const goNav = (id: BottomNavId) => {
     if (id === "more") {
@@ -1461,36 +1452,12 @@ export default function MobileShell({
         )}
 
         {view === "tasks" && (
-          <div>
-            <p className="msh-section-note">
-              Your due and priority work across {session.agencyName}.
-            </p>
-            <div className="msh-list">
-              {queueItems.length === 0 && (
-                <p className="msh-empty">Nothing due for you right now.</p>
-              )}
-              {queueItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="msh-row"
-                  onClick={() => openQueueItem(item)}
-                >
-                  <span className="msh-row-main">
-                    <strong>{item.title}</strong>
-                    <small>{item.detail}</small>
-                    <small className="msh-status-text">
-                      {TONE_LABELS[item.tone]}
-                      {taskHouseSuffix(item)}
-                    </small>
-                  </span>
-                  <span className="msh-chevron" aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <MobileTasks
+            items={queueItems}
+            agencyName={session.agencyName}
+            today={centralTodayIso()}
+            onOpen={openQueueItem}
+          />
         )}
 
         {view === "people" && scopedSite && (

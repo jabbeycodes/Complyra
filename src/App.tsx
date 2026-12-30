@@ -246,7 +246,8 @@ import FamilyView from "./features/family/FamilyView";
 import { furthestReminderDay } from "./data/rules";
 import { useOperatingRules } from "./features/employeeHub/useOvertimeLines";
 import { individualsInScope } from "./data/siteCapacity";
-import { individualsAtSite, isAgencyWideViewer, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
+import { individualsAtSite, isAgencyWideViewer, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo, type PersonalWorkItem } from "./data/dashboard";
+import { taskTarget } from "./data/taskQueue";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import StaffAssignmentsDialog from "./features/roles/StaffAssignmentsDialog";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
@@ -484,6 +485,13 @@ function WorkspaceApp() {
   // Wave 6 item 2: a pending chart section deep-link (e.g. the mobile
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
+  // T837: the month an equipment check is owed for, when a task opened the chart.
+  const [chartMonth, setChartMonth] = useState<string | undefined>();
+  // T837: the home panel a task opened on Sites & programs.
+  const [siteTask, setSiteTask] = useState<{ siteName: string; section: string; monthKey?: string } | null>(null);
+  useEffect(() => {
+    if (siteTask && page === "Sites & programs") return openAtSection(siteTask.section);
+  }, [siteTask, page]);
   const [detailSiteId, setDetailSiteId] = useState<string | null>(null);
   // T663: the event report (GER) the address names.
   const [eventReportId, setEventReportId] = useState<string | null>(
@@ -938,6 +946,9 @@ function WorkspaceApp() {
       // links drop it on a page change, as navigate() does; it used to
       // filter the next list down to nothing.
       if (route.page !== pageRef.current) setQuery("");
+      // T837: requirement details belong to the page they were opened on. Left
+      // open under the phone's own screens, they came up on the next page.
+      setSelectedId(null);
       if (route.page === "Individual chart" || route.page === "Site detail") {
         setPendingRoute(route);
         return;
@@ -990,6 +1001,7 @@ function WorkspaceApp() {
       if (match && pageVisible(session, "Individual chart")) {
         setPerson(match.name);
         setChartSection(pendingRoute.anchor ?? null);
+        setChartMonth(undefined);
         setDetailSiteId(null);
         setPage("Individual chart");
       } else {
@@ -1382,6 +1394,7 @@ function WorkspaceApp() {
     if (next !== "Individual chart") setPerson(null);
     if (next !== "Individual chart") setChartSection(null);
     if (next !== "Site detail") setDetailSiteId(null);
+    setSiteTask(null);
     if (next === "Messages") setMessageThreadId(null);
     // T671: on a phone #/scheduling is the shell's own screen (T653). The
     // menu used to open the desktop board under that same address, so a
@@ -1548,6 +1561,7 @@ function WorkspaceApp() {
     name = plainText(name);
     setPerson(name);
     setChartSection(sectionId ?? null);
+    setChartMonth(undefined);
     setPage("Individual chart");
     setQuery("");
     setDrawerOpen(false);
@@ -1604,6 +1618,52 @@ function WorkspaceApp() {
     setSelectedId(r.id);
     setEvidence("");
     setFormError("");
+  }
+  /**
+   * T837: opens one of the signed-in person's tasks where it is finished, and
+   * returns the page that opened. Each place decides on its own who may act;
+   * one this person cannot open falls back to the person's chart as before.
+   */
+  function openTask(item: PersonalWorkItem, overShell = false): string {
+    const target = taskTarget(item);
+    if (target.to === "requirement") {
+      const row = visibleRequirements.find((entry) => entry.id === target.requirementId);
+      if (row && (!overShell || pageVisible(session!, "Requirements"))) {
+        // The phone has no page under the details, so its list comes with them.
+        if (overShell) navigate("Requirements");
+        selectRequirement(row);
+        return overShell ? "Requirements" : page;
+      }
+    } else if (target.to === "sheet") {
+      const sheet = packetsVisibleTo(session!, workspace!.packets).find((row) => row.packet.id === target.packetId);
+      if (sheet && pageVisible(session!, "Acknowledgments")) {
+        // One history entry for the sheet, like a message thread.
+        navigate("Acknowledgments");
+        setPacket(sheet);
+        window.history.replaceState(
+          window.history.state,
+          "",
+          routeHash({ page: "Acknowledgments", packetId: target.packetId }),
+        );
+        return "Acknowledgments";
+      }
+    } else if (target.to === "chart") {
+      openPersonChart(target.personName, target.section, overShell);
+      setChartMonth(target.monthKey);
+      return "Individual chart";
+    } else if (target.to === "site") {
+      setSite(target.siteName);
+      navigate("Sites & programs");
+      setSiteTask(target);
+      return "Sites & programs";
+    }
+    if (item.personName) {
+      openPersonChart(item.personName, undefined, overShell);
+      return "Individual chart";
+    }
+    const landing = defaultLandingPage(session!);
+    navigate(landing);
+    return landing;
   }
   function notify(message: string) {
     showToast(message);
@@ -1894,10 +1954,14 @@ function WorkspaceApp() {
           scheduleRouted={page === "Scheduling"}
           onScheduleRoute={(open) => setPage(open ? "Scheduling" : defaultLandingPage(session))}
           nav={{
-            openPage: (next, fromTasks) => {
+            openPage: (next) => {
               setForceDesktop(true);
               navigate(next);
-              if (fromTasks) setTaskPage(next);
+            },
+            openTask: (item, fromTasks) => {
+              setForceDesktop(true);
+              const opened = openTask(item, true);
+              if (fromTasks) setTaskPage(opened);
             },
             openMyCompliance: () => {
               setForceDesktop(true);
@@ -1908,10 +1972,9 @@ function WorkspaceApp() {
               setHubFocusTab(tab);
               navigate("Employee Hub");
             },
-            openPersonChart: (name, sectionId, fromTasks) => {
+            openPersonChart: (name, sectionId) => {
               setForceDesktop(true);
               openPersonChart(name, sectionId, true);
-              if (fromTasks) setTaskPage("Individual chart");
             },
             openSite: (siteId) => {
               setForceDesktop(true);
@@ -2201,6 +2264,7 @@ function WorkspaceApp() {
               individuals={individuals}
               site={site}
               personalItems={personalItems}
+              onOpenTask={openTask}
               snapshotLabel={overviewSnapshotLabel(session)}
               // A house manager runs one home: their Overview opens already
               // focused on it (their visible sites are just that home), and
@@ -2506,6 +2570,7 @@ function WorkspaceApp() {
                     ""
                   }
                   initialSection={chartSection}
+                  initialMonth={chartMonth}
                   onBack={closePersonChart}
                   backLabel={chartBackLabel(chartReturn, sites)}
                   onOpenMessageThread={(threadId) => openMessageThread(threadId)}
@@ -2590,7 +2655,11 @@ function WorkspaceApp() {
                       .map((row) => (
                         <div key={row.id}>
                           <SiteReviewPanel siteId={row.id} />
-                          <SiteMonthlyChecks siteId={row.id} />
+                          <SiteMonthlyChecks
+                            key={siteTask?.monthKey}
+                            siteId={row.id}
+                            startMonth={siteTask?.siteName === row.name ? siteTask.monthKey : undefined}
+                          />
                         </div>
                       ))}
                 </>

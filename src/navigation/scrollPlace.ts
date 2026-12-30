@@ -173,10 +173,13 @@ function holdPage(move: () => void, returning: boolean, onRelease?: (top: number
   root.style.overflowAnchor = "none";
   const resized = new ResizeObserver(settle);
   const stop = () => {
+    // Already stopped: a screen that closes stops its hold again, and by then
+    // the anchoring below belongs to the hold that took over (T837: Back from
+    // a chart opened at a section left a slow list at its end).
+    if (hold?.stop !== stop) return;
     resized.disconnect();
     root.style.overflowAnchor = "";
     window.removeEventListener("scroll", onScroll, true);
-    if (hold?.stop !== stop) return;
     hold = null;
     onRelease?.(expected);
   };
