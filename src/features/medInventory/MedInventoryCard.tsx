@@ -364,6 +364,7 @@ export default function MedInventoryCard({
               {canManage && (
                 <button
                   className="button"
+                  id={`record-count-${view.medicationId}`}
                   onClick={() => setOpenMed(recordOpen ? null : `record-${view.medicationId}`)}
                   aria-expanded={recordOpen}
                 >
@@ -427,18 +428,21 @@ export default function MedInventoryCard({
                   defaultPerDay={view.dosesPerDay}
                   scheduled={view.kind === "scheduled"}
                   expectedPills={countEntryExpected(onHand)}
+                  onCancel={() => {
+                    setOpenMed(null);
+                    document.getElementById(`record-count-${view.medicationId}`)?.focus();
+                  }}
                   onMarkUnknown={
                     view.countUnknown
                       ? undefined
-                      : (reason) => {
+                      : (reason) =>
                           run(() =>
                             api.markMedCountUnknown({ medicationId: view.medicationId, reason }),
                           ).then((ok) => {
                             if (ok) setOpenMed(null);
-                          });
-                        }
+                          })
                   }
-                  onSave={(remainingPills, pillsPerDay, varianceReason) => {
+                  onSave={(remainingPills, pillsPerDay, varianceReason) =>
                     run(() =>
                       api.recordMedDelivery({
                         medicationId: view.medicationId,
@@ -448,8 +452,8 @@ export default function MedInventoryCard({
                       }),
                     ).then((ok) => {
                       if (ok) setOpenMed(null);
-                    });
-                  }}
+                    })
+                  }
                 />
               </div>
             )}

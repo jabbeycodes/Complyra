@@ -6183,7 +6183,8 @@ th {
 .renewal-upload :is(.checkbox-row, .button) {
   min-height: var(--tap-min);
 }
-.renewal-upload button {
+.renewal-upload button,
+.renewal-upload > .count-actions {
   grid-column: 1 / -1;
   justify-self: start;
 }

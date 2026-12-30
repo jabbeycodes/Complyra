@@ -2991,7 +2991,8 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   margin: 0 0 14px;
 }
 /* The row's own padding sits in the space the card already has. */
-.msh-ack > .clear-of-nav {
+.msh-ack > .clear-of-nav,
+.app-shell.mobile-context .isp-ack-panel > .clear-of-nav {
   margin-bottom: -10px;
 }
 .msh-ack-status {

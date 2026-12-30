@@ -703,7 +703,7 @@ function RefillCountForm({
       </div>
     </form>
     {!med.countUnknown && (
-      <CountUnknownForm phone onMark={(reason) => void markUnknown(reason)} />
+      <CountUnknownForm phone onMark={markUnknown} />
     )}
     </>
   );
