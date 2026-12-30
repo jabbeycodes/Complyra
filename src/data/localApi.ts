@@ -49,7 +49,7 @@ import {
 } from "./admission";
 import { normalizeAgencyIdentity, type AgencyIdentity } from "./agencyIdentity";
 import { buildConsentPacketPdf } from '../pdf/consentPacketPdf';
-import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature } from './consentPackets';
+import { PACKET_ITEMS, PACKET_SECTIONS, PACKET_COPY_VERSION, itemSignature, packetSignedOn, HEALTH_SCOPE, newPacketToken, tokenHash, assertPacketDates, assertPacketTypes, validatePacketSubmission, validatePacketReceipt, packetRightsReceiptStatus, packetSignerDate, packetFile, packetOutstanding, type ConsentPacket, type PacketCreateInput, type PacketPublicView, type PacketEvidence, type PacketChoices, type PacketSignature, type ReceiptSignature } from './consentPackets';
 import { DEFAULT_CONSENT_TYPES, consentOnFile, assertSingleConsentActivation, consentDraftFields, assertConsentRole, canConfigureConsentTypes, canManageConsents, consentAlertEntityIds, consentAlertPairs, consentAlerts, consentStatus, isConsentInForce, isStaleConsentNotification, splitConsentPeople, validateConsentDraft, validateConsentTypes, type ConsentDraft, type ConsentRegister, type ConsentType } from "./consents";
 import { RIGHTS_PACKET_COPY_VERSION, rightsCompletionFields, rightsPacketAlerts, rightsTrackingFor, validateRightsCompletion, validateRightsPacketStart, type RightsPacket, type RightsPacketCompletion } from "./rightsPackets";
 import { emptyCareData, canViewCare, canViewScreening, canManageCare, canApproveCare, canAcknowledgeCare, validateCareDraft, validateScreening, overdueCare, screeningStatus, type CareAction, type CareScreeningData } from "./careScreening";
@@ -1006,6 +1006,9 @@ export interface ComplyraApi {
   generateConsentPacket(id: string): Promise<void>;
   sendConsentPacket(id: string, expiresInDays: number): Promise<string>;
   filePaperConsentPacket(id: string, choices: PacketChoices, signer: PacketSignature, file: File): Promise<void>;
+  /** `file` is the signed receipt page; it is kept as evidence and cannot be replaced. */
+  recordConsentPacketRightsReceipt(id: string, receipt: ReceiptSignature, file: File): Promise<void>;
+  getConsentPacketReceiptEvidence(id: string): Promise<PacketEvidence>;
   getConsentPacketEvidence(id: string): Promise<PacketEvidence>;
   openConsentPacket(token: string): Promise<PacketPublicView>;
   signConsentPacket(token: string, choices: PacketChoices, signer: PacketSignature): Promise<PacketEvidence>;
@@ -3096,7 +3099,7 @@ async function logoDataUrlFor(store: MemoryStore, agencyId: string) {
  * workspace. Stubs written before this change that still carry inline
  * base64 keep working: they are returned as stored.
  */
-function packetEvidencePath(kind: "consent" | "rights", id: string) {
+function packetEvidencePath(kind: "consent" | "rights" | "receipt", id: string) {
   return `packet-evidence/${kind}/${id}`;
 }
 
@@ -3113,7 +3116,7 @@ export const packetEvidenceWriter = {
 };
 
 async function storePacketEvidenceBytes(
-  kind: "consent" | "rights",
+  kind: "consent" | "rights" | "receipt",
   id: string,
   evidence: PacketEvidence,
 ): Promise<void> {
@@ -3127,7 +3130,7 @@ async function storePacketEvidenceBytes(
 }
 
 async function loadPacketEvidence(
-  kind: "consent" | "rights",
+  kind: "consent" | "rights" | "receipt",
   id: string,
   stored: PacketEvidence,
 ): Promise<PacketEvidence | null> {
@@ -5402,6 +5405,57 @@ export class LocalApi implements ComplyraApi {
         await storePacketEvidenceBytes('consent', packet.id, evidence);
         this.applyLocalPacket(packet, choices, signer, evidence, false);
         await persistMeta(this.store);
+    }
+    /**
+     * The corrective action for a packet the secure link filed: the link
+     * cannot collect the Individual's booklet receipt, so a manager records
+     * it from the paper copy afterwards. Signed packets stay immutable —
+     * the receipt and its signed page are stored alongside, never folded
+     * into the signer or the link filing's evidence.
+     */
+    async recordConsentPacketRightsReceipt(id: string, receipt: ReceiptSignature, file: File) {
+        const evidence = await packetFile(file);
+        // Fail fast before any write; checked again after the await.
+        this.receiptForWrite(id, receipt);
+        await storePacketEvidenceBytes('receipt', id, evidence);
+        const { packet, session } = this.receiptForWrite(id, receipt);
+        packet.rightsReceipt = structuredClone(receipt);
+        packet.rightsReceiptRecordedAt = new Date().toISOString();
+        packet.rightsReceiptRecordedBy = session.fullName;
+        packet.rightsReceiptEvidenceName = evidence.name;
+        this.store.db.consentPacketReceiptEvidence ??= {};
+        this.store.db.consentPacketReceiptEvidence[id] = packetEvidenceStub(evidence);
+        this.packetAudit(id, 'rights_receipt_recorded');
+        await persistMeta(this.store);
+    }
+    private receiptForWrite(id: string, receipt: ReceiptSignature) {
+        const session = assertSession(this.store);
+        assertConsentRole(session, true);
+        const packet = this.store.db.consentPackets?.find(p => p.id === id && p.agencyId === session.agencyId);
+        if (!packet)
+            throw new Error('Packet not found.');
+        accessibleIndividual(this.store, session, packet.individualId);
+        if (!packet.signedAt)
+            throw new Error('Packet unavailable or not yet signed.');
+        const state = packetRightsReceiptStatus(packet);
+        if (state === 'not_required')
+            throw new Error('This packet has no booklet receipt to record.');
+        if (state === 'recorded')
+            throw new Error('The booklet receipt is already recorded.');
+        validatePacketReceipt(receipt, packet.snapshot);
+        packetSignerDate(receipt.signedOn);
+        if (receipt.signedOn > packet.snapshot.reviewOn)
+            throw new Error('Signing date is after the packet review date.');
+        return { packet, session };
+    }
+    async getConsentPacketReceiptEvidence(id: string) {
+        if (!(await this.listConsentPackets()).some(p => p.id === id))
+            throw new Error('Packet not found.');
+        const stored = this.store.db.consentPacketReceiptEvidence?.[id];
+        const evidence = stored ? await loadPacketEvidence('receipt', id, stored) : null;
+        if (!evidence)
+            throw new Error('No signed receipt page is on file.');
+        return evidence;
     }
     async getConsentPacketEvidence(id: string) {
         if (!(await this.listConsentPackets()).some(p => p.id === id))

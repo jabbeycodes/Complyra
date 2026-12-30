@@ -18,7 +18,10 @@ import {
 } from "../../data/consents";
 import {
   evidenceBlob,
+  packetAuditActor,
+  packetDisplaySigner,
   packetOutstanding,
+  packetReceiptPending,
   packetStatus,
   type ConsentPacket,
   type PacketChoices,
@@ -475,7 +478,17 @@ export default function MobileConsents({
                   <strong>
                     {packetStatus(packet)}
                     {packetOutstanding(packet) ? " — Outstanding" : ""}
+                    {packetReceiptPending(packet)
+                      ? " — Booklet receipt pending"
+                      : ""}
                   </strong>
+                  {packetReceiptPending(packet) && (
+                    <small>
+                      Filed without the Individual’s Rights booklet receipt —
+                      corrective action required. A manager records it on the
+                      packet in Rights &amp; consents.
+                    </small>
+                  )}
                   <small>
                     Expected signer {packet.snapshot.signerName}. Follow up
                     after {packet.outstandingAfterDays} days.
@@ -488,7 +501,7 @@ export default function MobileConsents({
                     {packet.filedAt ? agencyDay(packet.filedAt) : "—"}
                   </small>
                   {packet.signer && (
-                    <PacketSigners snapshot={packet.snapshot} signer={packet.signer} />
+                    <PacketSigners snapshot={packet.snapshot} signer={packetDisplaySigner(packet)!} />
                   )}
                   {packet.audit && packet.audit.length > 0 && (
                     <Collapsible
@@ -504,9 +517,8 @@ export default function MobileConsents({
                         {packet.audit.map((entry, index) => (
                           <small key={index}>
                             {entry.event} — {agencyDay(entry.at)}
-                            {entry.signerName
-                              ? ` — ${entry.signerName}; ${entry.authority ?? ""}`
-                              : ""}
+                            {packetAuditActor(packet, entry) &&
+                              ` — ${packetAuditActor(packet, entry)}`}
                           </small>
                         ))}
                       </CollapsiblePanel>
@@ -531,7 +543,7 @@ export default function MobileConsents({
                         className="msh-chip-button"
                         load={async () => ({
                           name: "Consent packet.pdf",
-                          blob: buildConsentPacketPdf(packet.snapshot, packet.choices, packet.signer, { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
+                          blob: buildConsentPacketPdf(packet.snapshot, packet.choices, packetDisplaySigner(packet), { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
                         })}
                       />
                     )}
@@ -579,6 +591,22 @@ export default function MobileConsents({
                           File signed paper copy
                         </button>
                       </>
+                    )}
+                    {packet.rightsReceiptEvidenceName && (
+                      <button
+                        type="button"
+                        className="msh-chip-button"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            const evidence =
+                              await api.getConsentPacketReceiptEvidence(packet.id);
+                            downloadBlob(evidence.name, evidenceBlob(evidence));
+                          }, { saves: false })
+                        }
+                      >
+                        Download signed booklet receipt
+                      </button>
                     )}
                     {packet.signedAt && (
                       <button

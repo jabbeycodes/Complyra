@@ -8,3 +8,4 @@
 .packet-section label.packet-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .packet-section label.packet-check input { min-height: 0; width: 20px; height: 20px; flex: none; }
 .packet-signers { margin: 8px 0; padding-left: 18px; overflow-wrap: anywhere; }
+.packet-late-note { display: block; color: var(--color-muted); }
