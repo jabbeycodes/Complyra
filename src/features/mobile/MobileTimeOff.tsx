@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
 import {
@@ -48,7 +49,8 @@ export default function MobileTimeOff({
 }) {
   const [mine, setMine] = useState<HrTimeOffRequest[]>([]);
   const [policies, setPolicies] = useState<HrAccrualPolicy[]>([]);
-  const [ledger, setLedger] = useState<HrAccrualLedgerEntry[]>([]);
+  // Null = not read. An unread balance is not a 0 hour balance (T813).
+  const [ledger, setLedger] = useState<HrAccrualLedgerEntry[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -67,7 +69,7 @@ export default function MobileTimeOff({
     Promise.all([
       store.listTimeOffRequests({ staffId: session.userId }),
       store.listAccrualPolicies().catch(() => [] as HrAccrualPolicy[]),
-      store.listLedgerEntries(session.userId).catch(() => [] as HrAccrualLedgerEntry[]),
+      store.listLedgerEntries(session.userId).catch(() => null),
     ])
       .then(([requests, pols, entries]) => {
         setMine(requests);
@@ -84,7 +86,7 @@ export default function MobileTimeOff({
   useEffect(load, [load]);
 
   const cards = useMemo(
-    () => timeOffBalanceCards(policies, ledger, mine, session.userId),
+    () => (ledger ? timeOffBalanceCards(policies, ledger, mine, session.userId) : []),
     [policies, ledger, mine, session.userId],
   );
 
@@ -277,7 +279,7 @@ function RequestForm({
 }: {
   store: HrStore;
   session: SessionUser;
-  ledger: HrAccrualLedgerEntry[];
+  ledger: HrAccrualLedgerEntry[] | null;
   mine: HrTimeOffRequest[];
   onClose: () => void;
   onSubmitted: (created: HrTimeOffRequest) => void;
@@ -297,11 +299,12 @@ function RequestForm({
   const chosenDays = formDays.filter((day) => day.hours > 0);
   const chosenHours = chosenDays.reduce((sum, day) => sum + day.hours, 0);
   const debits = leaveTypeDebitsBalance(kind);
-  const preview = debits
+  const preview = debits && ledger
     ? timeOffBalanceView(ledger, mine, session.userId, kind, chosenHours)
     : null;
 
   const overBalance = overBalanceWarning(preview, LEAVE_TYPE_LABELS[kind]);
+  const overBalanceId = useId();
 
   // Submit is always on screen, so a refusal can land below it: bring it up.
   const refusal = useRef<HTMLParagraphElement>(null);
@@ -336,7 +339,7 @@ function RequestForm({
       className="msh-record-card msh-time-off-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && chosenHours > 0) void submit();
+        if (!busy && chosenHours > 0 && !overBalance) void submit();
       }}
     >
       <strong>Request time off</strong>
@@ -400,9 +403,13 @@ function RequestForm({
             : ""}
         </p>
       )}
+      {debits && !ledger && (
+        <p className="msh-status-text">We could not read your balance, so it is checked when you submit.</p>
+      )}
       {overBalance && (
-        <p className="msh-sched-warn" role="status">
-          {overBalance}
+        <p id={overBalanceId} className="msh-sched-warn msh-over-balance" role="status">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{overBalance}</span>
         </p>
       )}
       <p className="msh-status-text">Total: {chosenHours}h</p>
@@ -418,7 +425,8 @@ function RequestForm({
         <button
           type="submit"
           className="msh-button primary"
-          disabled={busy || chosenHours <= 0}
+          disabled={busy || chosenHours <= 0 || overBalance !== null}
+          aria-describedby={overBalance ? overBalanceId : undefined}
         >
           {busy ? "Submitting…" : "Submit request"}
         </button>

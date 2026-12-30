@@ -2611,15 +2611,25 @@ export function timeOffBalanceView(
 }
 
 /**
- * What the request form says when the hours pass what is available. Submit
- * stays open: the store holds the balance of record and refuses the request.
+ * Why the request form will not send hours past what is available (T813), or
+ * null when they fit. Only ever asked of a balance that was read: an unread
+ * one is not 0 hours, so the form then sends and the store, which holds the
+ * balance of record, decides.
  */
 export function overBalanceWarning(
   view: Pick<TimeOffBalanceView, "projectedHours"> | null,
   leaveLabel: string,
 ): string | null {
   if (!view || view.projectedHours >= 0) return null;
-  return `This is more than your available ${leaveLabel} — submitting will be blocked unless a manager adjusts your balance first.`;
+  return `This is more than your available ${leaveLabel}, so it can't be sent. Lower the hours, choose another type, or ask a manager to adjust your balance first.`;
+}
+
+/** T805: the requests this viewer can decide now. Their own waits on someone else. */
+export function timeOffNeedingDecision<T extends Pick<HrTimeOffRequest, "status" | "staffId">>(
+  requests: readonly T[],
+  viewerId: string,
+): T[] {
+  return requests.filter((request) => request.status === "pending" && request.staffId !== viewerId);
 }
 
 /** Only a pending request can be decided; decisions are final. */

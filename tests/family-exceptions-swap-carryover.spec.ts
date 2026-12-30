@@ -302,6 +302,8 @@ for (const width of [320, 390]) {
     await shot(page, `coverage-escape-${width}`);
     await ask.getByRole("button", { name: "Close without saving" }).click();
     await expect(form).toHaveCount(0);
+    // The dialog takes any press beside it until it has faded out.
+    await expect(ask).toHaveCount(0);
     await expect(page.getByText("Nothing posted yet")).toBeVisible();
     await opener.click();
     await expect(form.getByLabel("Name")).toHaveValue("");

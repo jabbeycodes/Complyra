@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { moveVisitToToday, test, expect, type Page } from "./fixtures";
 
 /**
  * X6: a follow-up written on the signed consultation form reaches the
@@ -46,6 +46,7 @@ for (const { width, followUpOn, words, pill } of [
 
     // Fill and sign the packet for the visit, with a follow-up.
     await health.getByRole("tab", { name: "Appointments" }).click();
+    await moveVisitToToday(health);
     await health
       .locator(".appointment-card")
       .filter({ has: page.getByRole("button", { name: "Fill in packet" }) })

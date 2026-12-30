@@ -41,6 +41,7 @@ describe("MobileEventReports", () => {
       window: dom.window,
       document: dom.window.document,
       HTMLElement: dom.window.HTMLElement,
+      HTMLFieldSetElement: dom.window.HTMLFieldSetElement,
       IS_REACT_ACT_ENVIRONMENT: true,
     });
   });
@@ -73,6 +74,13 @@ describe("MobileEventReports", () => {
           assert.ok(button, `button ${name}`);
           button.click();
         }),
+      type: (label: string, value: string) =>
+        act(async () => {
+          const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+          assert.ok(input, `field ${label}`);
+          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+          input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        }),
       close: () => act(async () => root.unmount()),
     };
   }
@@ -100,6 +108,26 @@ describe("MobileEventReports", () => {
     const short = await show(async () => many.slice(0, 8));
     assert.doesNotMatch(short.text(), /Showing 8 of/);
     await short.close();
+  });
+
+  it("T796: search reaches the reports the short list leaves out, and says when nothing matches", async () => {
+    const many = [
+      ...Array.from({ length: 10 }, (_, n) => ({ ...REPORT, id: `r-${n}` })),
+      { ...REPORT, id: "r-late", eventType: "Elopement/Wandering", description: "Left by the side gate." } as GerReport,
+    ];
+    let reads = 0;
+    const screen = await show(async () => { reads += 1; return many; });
+    assert.doesNotMatch(screen.host.querySelector(".msh-list")!.textContent!, /Elopement/);
+    await screen.type("Search event reports", "side gate");
+    assert.match(screen.host.querySelector(".msh-list")!.textContent!, /Elopement\/Wandering — Fixture Person/);
+    assert.match(screen.text(), /1 of 11 reports/);
+    await screen.type("Search event reports", "nothing like this");
+    assert.match(screen.text(), /No event reports match/);
+    assert.doesNotMatch(screen.text(), /have not filed a report/);
+    await screen.press("Clear filters");
+    assert.match(screen.text(), /Showing 8 of 11/);
+    assert.equal(reads, 1, "searching never asks the server for more");
+    await screen.close();
   });
 
   it("T791: asks for the report a shift note's fall still needs", async () => {

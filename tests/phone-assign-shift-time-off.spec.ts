@@ -173,34 +173,47 @@ for (const [width, height] of SIZES) {
   });
 }
 
-test("time off over the balance is warned about, then refused, as on the desktop", async ({ page }) => {
+test("time off over the balance cannot be sent, and a refused request is said in view", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await toMore(page, /My Hub/);
   await page.getByRole("button", { name: /Time off/i }).first().click();
-  await page.getByRole("button", { name: "Request time off" }).click();
+  const open = page.getByRole("button", { name: "Request time off" });
+  await open.click();
   const form = page.locator("form.msh-record-card");
   const warning = form.getByText(/This is more than your available Earned Time Off/);
-  // Twenty-four hours a day for two weeks is past any seeded balance.
-  await form.getByLabel("Last day").fill("2026-09-25");
-  for (const hours of await form.getByLabel(/^Hours on/).all()) await hours.fill("24");
-  await expect(warning).toContainText("submitting will be blocked unless a manager adjusts your balance first");
   const submit = form.getByRole("button", { name: "Submit request" });
-  await expect(submit).toBeEnabled();
-  // Sent from the top of the form, the refusal still comes into view, clear of the held row.
+  const fillFortnight = async (each: string) => {
+    await form.getByLabel("Last day").fill("2026-09-25");
+    for (const hours of await form.getByLabel(/^Hours on/).all()) await hours.fill(each);
+  };
+  // Twenty-four hours a day for two weeks is past any seeded balance (T813).
+  await fillFortnight("24");
+  await expect(warning).toContainText("so it can't be sent");
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveAccessibleDescription(/ask a manager to adjust your balance/);
+  await form.getByLabel("Reason").press("Enter");
+  await expect(page.getByText("Request submitted")).toHaveCount(0);
+
+  // Unpaid time draws on no balance: no warning, and it is sent.
+  const unpaid = async () => {
+    await form.getByRole("combobox", { name: "Type" }).click();
+    await page.getByRole("option", { name: "Unpaid" }).click();
+    await expect(warning).toHaveCount(0);
+  };
+  await unpaid();
+  await submit.click();
+  await expect(page.getByText("Request submitted")).toBeVisible();
+
+  // The same request again is refused by the store. Sent from the top of the
+  // form, the refusal still comes into view, clear of the held row.
+  await open.click();
+  await fillFortnight("24");
+  await unpaid();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await submit.click();
   const refusal = form.getByRole("alert");
-  await expect(refusal).toContainText(/balance/i);
+  await expect(refusal).toContainText(/matching pending time-off request/i);
   await expect(refusal).toBeInViewport({ ratio: 1 });
   const said = (await refusal.boundingBox())!;
   expect(said.y + said.height).toBeLessThanOrEqual((await form.locator(".msh-form-actions").boundingBox())!.y + 1);
-  await expect(page.getByText("Request submitted")).toHaveCount(0);
-
-  // Unpaid time draws on no balance: no warning, and the refusal is gone once it is sent.
-  await form.getByRole("combobox", { name: "Type" }).click();
-  await page.getByRole("option", { name: "Unpaid" }).click();
-  await expect(warning).toHaveCount(0);
-  await submit.click();
-  await expect(page.getByText("Request submitted")).toBeVisible();
-  await expect(page.locator(".msh-alert")).toHaveCount(0);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import "./coverage.css";
 import { can } from "../../data/status";
 import { useData } from "../../data/DataProvider";
@@ -41,7 +41,7 @@ import {
   type OverlapShift,
 } from "../../data/shiftSafeguards";
 import { outsideHouseNote, shiftCandidates, type CandidateGroup } from "../../data/shiftEligibility";
-import { ConfirmShiftRemoval, PublishReviewDialog, ShiftAckLine } from "../scheduling/ShiftSafeguards";
+import { ConfirmShiftRemoval, PublishReviewDialog, ShiftAckLine, UncoveredWeekWarning } from "../scheduling/ShiftSafeguards";
 import { useMinuteClock } from "../scheduling/useMinuteClock";
 import {
   shiftBlocksForSite,
@@ -204,6 +204,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   // X7 (a): the week's drafts, sorted by the publish gate (T586), waiting
   // on the review dialog.
   const [publishReview, setPublishReview] = useState<GateResult<HrShift> | null>(null);
+
+  const uncoveredId = useId();
 
   const canEdit = Boolean(
     session && (canEditSiteReview(session.roleKey) || can(session, "hub.manage_schedule")),
@@ -488,6 +490,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     ...day,
     summary: compactOwed(day.owed, day.shifts.length + day.openings.length > 0),
   }));
+
+  // T808: named beside Publish week and in its review; it never blocks one.
+  const uncoveredCount = weekLoaded ? days.reduce((sum, day) => sum + day.uncovered.length, 0) : 0;
+  const uncovered = { count: uncoveredCount, houses: 1 };
 
   function openDraft(date: string, shift?: HrShift) {
     const clock = facts ? shiftClockFromFacts(facts) : null;
@@ -892,7 +898,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
     setError("");
     const drafts = draftShiftsToPublish(shifts, dates);
     if (drafts.length === 0) {
-      setNotice(publishWeekNotice({ published: 0, weekHasShifts: live.length > 0 }));
+      setNotice(publishWeekNotice({ published: 0, weekHasShifts: live.length > 0, uncovered: uncoveredCount }));
       return;
     }
     // Nothing publishes past a check that could not be read.
@@ -1042,9 +1048,10 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             <div className="coverage-bulk">
               <button type="button" className="button" disabled={busy || !weekLoaded || Boolean(bulkUnread)} onClick={() => void fillWeek()}>Fill open hours</button>
               <button type="button" className="button" disabled={busy || !weekLoaded || Boolean(bulkUnread)} onClick={() => void copyLastWeek()}>Use last week</button>
-              <button type="button" className="button primary" disabled={busy} onClick={() => void openPublishWeek()}>Publish week</button>
+              <button type="button" className="button primary" disabled={busy} aria-describedby={uncoveredCount > 0 ? uncoveredId : undefined} onClick={() => void openPublishWeek()}>Publish week</button>
             </div>
           </div>
+          <UncoveredWeekWarning id={uncoveredId} uncovered={uncovered} />
           <p className="coverage-hours">{shiftScheduleSummary(shiftClockFromFacts(facts))}</p>
           {!weekLoaded && !error && (
             <p className="coverage-loading" role="status">Loading this week&rsquo;s coverage…</p>
@@ -1185,6 +1192,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
             <PublishReviewDialog
               clear={publishReview.clear}
               held={publishReview.held}
+              uncovered={uncovered}
               describe={(shift) => `${shiftWhen(shift.startsAt, shift.endsAt)} · ${shift.staffId ? nameOf(shift.staffId) : "Open shift"}`}
               busy={busy}
               onPublish={(choice) => void publishWeek(publishReview, choice)}

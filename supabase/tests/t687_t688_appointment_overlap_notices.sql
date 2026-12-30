@@ -107,6 +107,8 @@ select is((select count(*)::int from told where user_id='d6870000-0000-0000-0000
 insert into appointments(id,agency_id,individual_id,starts_on,start_time,end_time,consultant) values
  ('96870000-0000-0000-0000-000000000004','a6870000-0000-0000-0000-000000000001','e6870000-0000-0000-0000-000000000001','2020-01-06','09:00','10:00','Dr. Past');
 select is((select count(*)::int from told where visit='96870000-0000-0000-0000-000000000004'), 0, 'A visit written down after the fact tells nobody');
+-- Dated 2099, so nobody is signed in for this one: staff cannot complete a visit before its day (T797).
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 update appointments set completed_at=now() where id='96870000-0000-0000-0000-000000000003';
 select is((select count(*)::int from told where visit='96870000-0000-0000-0000-000000000003' and type<>'appointment.scheduled'), 0, 'Completing a visit is not a change');
 select is(private.appointment_zone('Nowhere/Else'), 'America/Chicago', 'An unknown zone is read as Central');

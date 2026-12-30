@@ -9904,7 +9904,11 @@ html:has(.app-shell.mobile-context) {
 }
 /* While someone is typing in a field, the floating nav steps aside so it
    can never sit over the field or the on-screen keyboard's view of it.
-   It comes back as soon as the field loses focus. */
+   It comes back as soon as the field loses focus.
+   A pinned Save row keeps its place meanwhile (.clear-of-nav), so on a page
+   with one the strip the nav leaves stays, as blank paper (T800, T804).
+   Without it the form's next fields showed under the row, which then read as
+   the middle of the form. */
 .app-shell.mobile-context:has(
     :is(
         input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="range"], [type="color"]),
@@ -9913,7 +9917,12 @@ html:has(.app-shell.mobile-context) {
         [contenteditable="true"]
       ):focus
   )
-  :is(.msh-bottomnav, .msh-bottomnav-dock, .msh-bottomnav-remnant) {
+  :is(
+    .msh-bottomnav,
+    .msh-bottomnav-dock:not(.app-shell:has(.clear-of-nav) *),
+    .msh-bottomnav-remnant:not(.app-shell:has(.clear-of-nav) *),
+    .msh-bottomnav-remnant > *
+  ) {
   display: none;
 }
 

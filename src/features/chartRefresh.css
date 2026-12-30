@@ -185,6 +185,18 @@ body:has(.individual-chart),
   }
 }
 
+/* The same clearance in the phone view on a wide window (T800): Date took
+   focus behind the bar there. */
+.app-shell.mobile-context .individual-chart .chart-archive-body :is(a, button, input, select, textarea, summary) {
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 12px);
+}
+.app-shell.mobile-context
+  .individual-chart
+  .chart-archive-body
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 36px);
+}
+
 /* ---- Grid: cards keep their own height ---- */
 .individual-chart .chart-grid {
   align-items: start;

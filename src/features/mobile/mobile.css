@@ -1970,9 +1970,11 @@ html:has(.msh-bottomnav-remnant) {
 .app-shell.mobile-context .panel:has(.clear-of-nav) {
   overflow: clip;
 }
-/* A field reached by keyboard stops above the row, not behind it. */
+/* A field reached by keyboard stops above the row, not behind it: the row's
+   69px, and what a text box has below the line being typed (the browser brings
+   that line into sight, not the box's edge). */
 html:has(.app-shell.mobile-context .clear-of-nav) {
-  scroll-padding-bottom: calc(var(--nav-room) + 82px);
+  scroll-padding-bottom: calc(var(--nav-room) + 104px);
 }
 /* An opened report, or a control reached by keyboard, stops right under the
    pinned Home row (T752). Up to 720px the page's own scroll padding already
@@ -2495,6 +2497,15 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   color: var(--purple-dark);
   font-weight: 600;
 }
+.msh-over-balance {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.msh-over-balance svg {
+  flex: none;
+  margin-top: 2px;
+}
 
 /* Money quick-entry — the House Card and Personal Spending phone
  * views. Design follows the expense-tracker research (amount-first
@@ -2979,6 +2990,10 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   padding: 14px 16px;
   margin: 0 0 14px;
 }
+/* The row's own padding sits in the space the card already has. */
+.msh-ack > .clear-of-nav {
+  margin-bottom: -10px;
+}
 .msh-ack-status {
   margin: 0 0 8px;
   font-weight: 600;
@@ -3138,6 +3153,16 @@ html:has(.app-shell.mobile-context .clear-of-nav) {
   flex: 1 1 auto;
   justify-content: center;
   white-space: nowrap;
+}
+/* Both buttons on one line on the smallest phone: on two, the row held a fifth
+   of the screen and a field reached by keyboard stopped behind it (T800). */
+@media (max-width: 359px) {
+  .app-shell.mobile-context .phone-form-actions {
+    gap: 6px;
+  }
+  .app-shell.mobile-context .phone-form-actions > button {
+    padding-inline: 6px;
+  }
 }
 .app-shell.mobile-context .panel .phone-form-actions {
   background: var(--color-h-faf6ef);

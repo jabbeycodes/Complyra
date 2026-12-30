@@ -1,5 +1,4 @@
 import { plainText } from "../../data/plainText";
-import { everyStaff } from "../../data/staffDeactivation";
 import { EmergencySheetGapsFor } from "../emergencySheet/EmergencySheetGaps";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Eye, Printer, Search } from "lucide-react";
@@ -17,6 +16,7 @@ import {
 import {
   listReportRecordOptions,
   type ReportRecordOption,
+  reportStaff,
   type ReportRunContext,
 } from "./reportRunners";
 import { printFieldsFor, type PrintChoicesState, type PrintFields } from "../../data/printChoices";
@@ -260,7 +260,7 @@ function ReportEntryCard({
             Staff member
             <select value={staffUserId} onChange={(event) => setStaffUserId(event.target.value)}>
               <option value="">Choose a staff member</option>
-              {everyStaff(workspace).map((member) => (
+              {reportStaff(ctx).map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name} · {member.role}
                 </option>

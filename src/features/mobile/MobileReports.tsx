@@ -1,4 +1,3 @@
-import { everyStaff } from "../../data/staffDeactivation";
 import { EmergencySheetGapsFor } from "../emergencySheet/EmergencySheetGaps";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
@@ -17,6 +16,7 @@ import {
 import {
   listReportRecordOptions,
   type ReportRecordOption,
+  reportStaff,
   type ReportRunContext,
 } from "../reports/reportRunners";
 import { useReportRun, type ReportRunMode } from "../reports/useReportRun";
@@ -314,7 +314,7 @@ function ReportScopeForm({
             onChange={(next) => setStaffUserId(next)}
             options={[
               { value: "", label: "Choose a staff member" },
-              ...everyStaff(workspace).map((member) => ({
+              ...reportStaff(ctx).map((member) => ({
                 value: member.id,
                 label: `${member.name} · ${member.role}`,
               })),

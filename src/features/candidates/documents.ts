@@ -211,8 +211,8 @@ export function candidatePipeline(row: PipelineFields): PipelineState | null {
 export type RecordState = PipelineState | "expired" | "revoked";
 export const recordStateLabels: Record<RecordState, string> = {
   ...pipelineLabels,
-  expired: "Link expired",
-  revoked: "Link revoked",
+  expired: "Application link expired",
+  revoked: "Application link revoked",
 };
 
 export function candidateRecordState(row: PipelineFields & { revoked_at: string | null; expires_at: string }, now = Date.now()): RecordState | null {
@@ -246,7 +246,9 @@ export type ApplicationStatus = keyof typeof applicationStatusLabels;
  * T676: the one status of a row in the candidate list. The summary, the
  * filter chips and the cards all read it through candidateStage, so a
  * revoked link can no longer be counted as "Link sent" beside a card that
- * says "Link revoked". Every row has exactly one stage, so the counts add
+ * says it was revoked. A document request is counted under Document requests,
+ * and its card names its own link (T809), so no card carries the words of a
+ * filter it is not counted in. Every row has exactly one stage, so the counts add
  * up to the number of records. How far a hired person's onboarding has got
  * is a separate fact, counted over the Employee onboarding list only.
  */

@@ -41,7 +41,7 @@ describe("event report review screens", () => {
     setGlobal("document", dom.window.document);
     setGlobal("navigator", dom.window.navigator);
     for (const name of ["HTMLElement", "Element", "Node", "ShadowRoot", "DocumentFragment", "HTMLInputElement",
-      "HTMLButtonElement", "HTMLSelectElement", "HTMLTextAreaElement", "HTMLFormElement", "MutationObserver", "Event",
+      "HTMLButtonElement", "HTMLSelectElement", "HTMLTextAreaElement", "HTMLFormElement", "HTMLFieldSetElement", "MutationObserver", "Event",
       "MouseEvent", "KeyboardEvent", "FocusEvent", "CustomEvent", "getComputedStyle"]) {
       setGlobal(name, (dom.window as unknown as Record<string, unknown>)[name]);
     }
@@ -196,5 +196,46 @@ describe("event report review screens", () => {
     assert.match(view.text, /Who was notified could not be loaded/);
     assert.doesNotMatch(view.text, /Nobody has been notified|not notified/);
     await view.done();
+  });
+
+  it("T796: the home's list searches and filters what was loaded, and says when nothing matches", async () => {
+    const rows = [
+      report({ id: "g1", eventType: "Fall", severity: "Low", description: "Slipped by the sink." }),
+      report({ id: "g2", eventType: "Illness", severity: "High", description: "Fever overnight." }),
+    ];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const asked: unknown[] = [];
+    const api = {
+      listGerReports: async (scope: unknown) => { asked.push(scope); return rows; },
+      listFallPrompts: async () => [], getGerOverdueNotices: async () => [], getGerHandoff: async () => handoff(),
+    };
+    const session = { userId: "me", roleKey: "administrator", agencyId: "a", agencyName: "A", permissions: {} };
+    const workspace = { individuals: [], staff: [], sites: [], branding: {} };
+    await React.act(async () => {
+      root.render(React.createElement(DataContext.Provider, { value: { api, session, workspace } as never },
+        React.createElement(GerTab, { siteId: "s", siteName: "Home A", individuals: [{ id: "p", name: "Person One" }] })));
+    });
+    await React.act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    const listed = () => [...container.querySelectorAll(".record-list strong")].map((row) => row.textContent);
+    const set = (el: HTMLInputElement | HTMLSelectElement, value: string) => React.act(async () => {
+      const proto = el.tagName === "SELECT" ? dom.window.HTMLSelectElement.prototype : dom.window.HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+      el.dispatchEvent(new dom.window.Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+    });
+    assert.equal(listed().length, 2);
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="Search event reports"]');
+    assert.ok(search, "a search field");
+    await set(search, "fever");
+    assert.deepEqual(listed(), ["Illness — Person One"]);
+    assert.match(container.textContent ?? "", /1 of 2 reports/);
+    await set(container.querySelector<HTMLSelectElement>('select[aria-label="Event type"]')!, "Fall");
+    assert.deepEqual(listed(), []);
+    assert.match(container.textContent ?? "", /No event reports match/);
+    await React.act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Clear filters")!.click());
+    assert.equal(listed().length, 2);
+    assert.deepEqual(asked, [{ siteId: "s" }], "one read, for this home only");
+    await React.act(async () => root.unmount());
   });
 });

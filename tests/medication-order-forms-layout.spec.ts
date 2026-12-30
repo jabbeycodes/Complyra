@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "./fixtures";
+import { moveVisitToToday, test, expect, type Locator, type Page } from "./fixtures";
 
 /**
  * T793 follow-up: a form opened from a medication order's row of buttons must
@@ -198,6 +198,7 @@ for (const [view, widths] of [
     const visit = health.locator("form").filter({ has: page.getByLabel("Date", { exact: true }) });
     await check(found, "New appointment", visit);
     await visit.getByRole("button", { name: "Cancel" }).click();
+    await moveVisitToToday(health);
     await health.getByRole("button", { name: "Upload consultation form" }).first().click();
     await check(found, "Consultation upload", health.locator("form").filter({ has: page.getByLabel("Comments") }));
     expect(found).toEqual({});
@@ -212,6 +213,7 @@ for (const [view, widths] of [
     const visit = page.locator("form.appointment-form").filter({ has: page.getByLabel("Date", { exact: true }) });
     await check(found, "New appointment", visit, columns);
     await visit.getByRole("button", { name: "Cancel" }).click();
+    await moveVisitToToday(page);
     await page.getByRole("button", { name: "Upload consultation form" }).first().click();
     await check(found, "Consultation upload", page.locator("form.appointment-form").filter({ has: page.getByLabel("Comments") }), columns);
     expect(found).toEqual({});

@@ -17,7 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, FilePenLine, Printer } from "lucide-react";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { useData } from "../../data/DataProvider";
-import type { Appointment } from "../../data/appointments";
+import { visitAheadText, visitIsAhead, type Appointment } from "../../data/appointments";
 import {
   blankConsultationFields,
   consultationFieldsOf,
@@ -99,6 +99,9 @@ export default function ConsultationFormPanel({
 
   const signed = form?.status === "signed";
   const editable = canFill && !signed;
+  // T797: signing completes the visit, so it waits for the visit's day.
+  const ahead = editable && !appointment.completedAt && visitIsAhead(appointment);
+  const aheadId = `consult-ahead-${appointment.id}`;
   const gaps = useMemo(() => signingGaps(fields, rules), [fields, rules]);
   const set = <K extends keyof ConsultationFormFields>(key: K, value: ConsultationFormFields[K]) =>
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -328,13 +331,18 @@ export default function ConsultationFormPanel({
             <p className="consult-gaps">Before signing, add: {gaps.join(", ")}.</p>
           )}
 
+          {ahead && (
+            <p className="consult-gaps" id={aheadId}>{visitAheadText(appointment)} You can save a draft now.</p>
+          )}
+
           <div className="chart-actions consult-actions">
             {editable && (
               <>
                 <button
                   className="button primary"
                   type="submit"
-                  disabled={busy || gaps.length > 0}
+                  disabled={busy || ahead || gaps.length > 0}
+                  aria-describedby={ahead ? aheadId : undefined}
                 >
                   Sign and save to chart
                 </button>

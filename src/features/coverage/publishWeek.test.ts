@@ -22,6 +22,12 @@ test("X7 (a): an empty or already-published week answers instead of failing", ()
   assert.match(publishWeekNotice({ published: 0, weekHasShifts: true }), /already published/);
 });
 
+test("T808: a week with nothing to publish still names the shifts nobody covers", () => {
+  assert.match(publishWeekNotice({ published: 0, weekHasShifts: false, uncovered: 13 }), /^Nothing to publish yet.* Not covered: 13 shifts\.$/);
+  assert.match(publishWeekNotice({ published: 0, weekHasShifts: true, uncovered: 1 }), /already published\. Not covered: 1 shift\.$/);
+  assert.doesNotMatch(publishWeekNotice({ published: 0, weekHasShifts: true, uncovered: 0 }), /Not covered/);
+});
+
 test("X7 review: Publish week says staff can see the shifts, never that anyone was notified", () => {
   assert.equal(
     publishWeekNotice({ published: 1, weekHasShifts: true }),

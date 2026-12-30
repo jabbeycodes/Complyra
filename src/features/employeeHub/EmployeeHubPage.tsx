@@ -12,7 +12,7 @@ import { plainText } from "../../data/plainText";
  * push-notification API for these, so the counts live on the tabs themselves.
  */
 import { downloadBlob } from "../../data/openFile";
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import InHomeTrainingHubTab from "../training/InHomeTrainingHubTab";
 import {
@@ -102,6 +102,7 @@ import {
   ledgerHistory,
   leaveTypeDebitsBalance,
   overBalanceWarning,
+  timeOffNeedingDecision,
   pendingTimeOffHours,
   TIME_OFF_NOTE_MAX,
   timeOffBalanceView,
@@ -186,6 +187,8 @@ import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { shiftNotesForDisplay } from "../coverage/scheduleChecks";
 import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
 import { publishWeekNotice } from "../coverage/publishWeek";
+import { openWeek } from "../mobile/scheduling";
+import { normalizeSiteFacts, type SiteFacts } from "../../data/siteReview";
 import {
   TimecardDecisionRecord,
   amendmentNotice,
@@ -334,6 +337,7 @@ import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
 import { swapClaimBlocker, swapOffer, swapOfferNote } from "../../data/swapEligibility";
 import { createOpenShiftStore, type OpenShiftStore } from "../../data/openShiftStore";
+import type { HrOpenShift } from "../../data/openShifts";
 import { scheduledVsActual } from "./punchInsights";
 import {
   adaptRemotePunchStore,
@@ -373,6 +377,8 @@ export interface HubStaffEntry {
 export interface HubSite {
   id: string;
   name: string;
+  /** The house's usual shift hours, to say which are not covered (T808). */
+  facts?: SiteFacts;
 }
 
 interface EmployeeHubShellProps {
@@ -1000,7 +1006,7 @@ export function EmployeeHubShell({
         }
         if (can("hub.approve_time_off")) {
           const reqs = await store.listTimeOffRequests({}).catch(() => []);
-          counts.timeoff = reqs.filter((r) => r.status === "pending").length;
+          counts.timeoff = timeOffNeedingDecision(reqs, session.userId).length;
         }
         const [docs, acks] = await Promise.all([
           store.listDocuments().catch(() => [] as HrDocument[]),
@@ -1202,7 +1208,7 @@ export function EmployeeHubShell({
           />
         </TabsPanel>
         <TabsPanel value="team-schedule">{can("hub.manage_schedule") && 
-          <TeamScheduleTab session={session} store={store} staffList={staffList} sites={sites} formStaffList={formStaffList} formSites={formSites} api={api} rowActionScope={rowActionScope} />
+          <TeamScheduleTab session={session} store={store} shiftStore={shiftStore} staffList={staffList} sites={sites} formStaffList={formStaffList} formSites={formSites} api={api} rowActionScope={rowActionScope} />
         
         }</TabsPanel>
         <TabsPanel value="attendance">{canViewTeamHub && 
@@ -3230,7 +3236,8 @@ function TimeOffTab({
     if (notifyClient) void emitHrEvent(notifyClient, payload);
   };
   const [mine, setMine] = useState<HrTimeOffRequest[]>([]);
-  const [team, setTeam] = useState<HrTimeOffRequest[]>([]);
+  // Null until the team's requests are read, so a failed read is never "none".
+  const [team, setTeam] = useState<HrTimeOffRequest[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -3251,7 +3258,8 @@ function TimeOffTab({
   const [events, setEvents] = useState<Record<string, HrTimeOffEvent[]>>({});
   // Balances.
   const [policies, setPolicies] = useState<HrAccrualPolicy[]>([]);
-  const [ledger, setLedger] = useState<HrAccrualLedgerEntry[]>([]);
+  // Null = not read. An unread balance is not a 0 hour balance (T813).
+  const [ledger, setLedger] = useState<HrAccrualLedgerEntry[] | null>(null);
   // Balance adjustment form (HR / pay settings).
   const [adjStaffId, setAdjStaffId] = useState("");
   const [adjType, setAdjType] = useState<LeaveType>("pto");
@@ -3276,7 +3284,7 @@ function TimeOffTab({
       store.listTimeOffRequests({ staffId: session.userId }),
       canSeeTeam ? store.listTimeOffRequests({}) : Promise.resolve([] as HrTimeOffRequest[]),
       store.listAccrualPolicies().catch(() => [] as HrAccrualPolicy[]),
-      store.listLedgerEntries(session.userId).catch(() => [] as HrAccrualLedgerEntry[]),
+      store.listLedgerEntries(session.userId).catch(() => null),
     ])
       .then(([m, t, pol, entries]) => {
         setMine(m);
@@ -3316,14 +3324,16 @@ function TimeOffTab({
   const chosenDays = formDays.filter((d) => d.hours > 0);
   const chosenHours = chosenDays.reduce((sum, d) => sum + d.hours, 0);
   const debits = leaveTypeDebitsBalance(kind);
-  const preview = debits
+  const preview = debits && ledger
     ? timeOffBalanceView(ledger, mine, session.userId, kind, chosenHours)
     : null;
   const overBalance = overBalanceWarning(preview, LEAVE_TYPE_LABELS[kind]);
+  const readingBalance = debits && !ledger && loading;
+  const overBalanceId = useId();
   const myUsed = approvedTimeOffHours(mine, session.userId, kind);
   const myPending = pendingTimeOffHours(mine, session.userId, kind);
 
-  const balanceCards = LEAVE_TYPES.filter((type) => {
+  const balanceCards = !ledger ? [] : LEAVE_TYPES.filter((type) => {
     const hasPolicy = policies.some((p) => p.leaveType === type && p.active);
     const hasActivity =
       ledger.some((e) => e.leaveType === type) || mine.some((r) => r.kind === type);
@@ -3335,6 +3345,7 @@ function TimeOffTab({
 
   /* ------------------------------- actions ------------------------------- */
   const submitRequest = async () => {
+    if (overBalance) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -3587,7 +3598,7 @@ function TimeOffTab({
   const horizon = addDaysIso(centralTodayIso(), 30);
   const whosOut = new Map<string, { name: string; type: string }[]>();
   if (canSeeTeam) {
-    for (const r of team) {
+    for (const r of team ?? []) {
       if (r.status !== "approved") continue;
       if (r.endsOn < today || r.startsOn > horizon) continue;
       if (session.roleKey === "house_manager" && session.siteId && r.siteId !== session.siteId) {
@@ -3603,10 +3614,15 @@ function TimeOffTab({
   }
   const whosOutDays = [...whosOut.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 
-  const teamPending = team.filter((r) => r.status === "pending");
-  const teamDecided = team
-    .filter((r) => r.status !== "pending")
-    .sort((a, b) => (a.startsOn < b.startsOn ? 1 : -1));
+  // T805: only requests this viewer can decide stand under that heading.
+  const toDecide = canApprove ? timeOffNeedingDecision(team ?? [], session.userId) : [];
+  const otherTeam = (team ?? [])
+    .filter((r) => !toDecide.includes(r))
+    .sort((a, b) =>
+      a.status === "pending" || b.status === "pending"
+        ? Number(b.status === "pending") - Number(a.status === "pending")
+        : a.startsOn < b.startsOn ? 1 : -1,
+    );
 
   const renderHistory = (request: HrTimeOffRequest) =>
     historyId === request.id ? (
@@ -3662,6 +3678,86 @@ function TimeOffTab({
         </div>
       </div>
     ) : null;
+
+  const renderTeamRequest = (r: HrTimeOffRequest) => (
+    <li className="hub-list-item" key={r.id}>
+      <div className="hub-item-main">
+        <span className="hub-item-title">
+          {staffName(staffList, r.staffId)} · {LEAVE_TYPE_LABELS[r.kind]} ·{" "}
+          {fmtDate(r.startsOn)} – {fmtDate(r.endsOn)} · {r.totalHours}h
+        </span>
+        <span className="hub-item-sub">
+          {r.reason ? r.reason : "No note"}
+          {r.decisionNote ? ` · Decision note: ${r.decisionNote}` : ""}
+          {r.status === "cancelled" && r.cancelReason
+            ? ` · Cancelled: ${r.cancelReason}`
+            : ""}
+        </span>
+        {canApprove && r.status === "pending" && decidingId === r.id && (
+          <div className="hub-inline-form" style={{ marginTop: 8 }}>
+            <p className="hub-sub">
+              {(impact[r.id] ?? []).length === 0
+                ? "No scheduled shifts fall on these days — approving uncovers nothing."
+                : `Approving releases ${(impact[r.id] ?? []).length} scheduled shift${(impact[r.id] ?? []).length === 1 ? "" : "s"} to the open-shift board:`}
+            </p>
+            {(impact[r.id] ?? []).length > 0 && (
+              <ul className="hub-list">
+                {(impact[r.id] ?? []).map((s) => (
+                  <li className="hub-list-item" key={s.id}>
+                    <div className="hub-item-main">
+                      <span className="hub-item-title">
+                        {s.title} · {fmtDateTime(s.startsAt)} – {fmtDateTime(s.endsAt)}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <label>
+              Note (optional)
+              <input
+                value={decisionNote}
+                onChange={(e) => setDecisionNote(e.target.value)}
+                placeholder="Coverage arranged"
+              />
+            </label>
+            <div className="hub-form-actions">
+              <button className="hub-btn primary" disabled={busy} onClick={() => decide(r, true)}>
+                <Check size={16} /> Approve
+              </button>
+              <button className="hub-btn danger" disabled={busy} onClick={() => decide(r, false)}>
+                <X size={16} /> Deny
+              </button>
+              <button className="hub-btn" onClick={() => setDecidingId(null)}>
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="hub-form-actions">
+          {canApprove && r.staffId !== session.userId && r.status === "pending" && decidingId !== r.id && (
+            <button className="hub-btn" onClick={() => openDecide(r)}>
+              Decide
+            </button>
+          )}
+          {canApprove &&
+            (r.status === "pending" ||
+              (r.status === "approved" && r.startsOn > today)) &&
+            cancelId !== r.id && (
+              <button className="hub-btn" onClick={() => setCancelId(r.id)}>
+                Cancel {r.status === "approved" ? "approved time off" : "request"}
+              </button>
+            )}
+          <button className="hub-btn" onClick={() => toggleHistory(r)}>
+            {historyId === r.id ? "Hide history" : "History"}
+          </button>
+        </div>
+        {renderCancelForm(r)}
+        {renderHistory(r)}
+      </div>
+      <span className={statusClass(r.status)}>{TIME_OFF_STATUS_LABELS[r.status]}</span>
+    </li>
+  );
 
   return (
     <section className="hub-card" aria-label="Time off">
@@ -3758,6 +3854,13 @@ function TimeOffTab({
                 balance − {preview.pendingHours}h already pending), leaving{" "}
                 <strong>{preview.projectedHours}h</strong> if approved.
               </>
+            ) : readingBalance ? (
+              "Reading your balance…"
+            ) : debits ? (
+              <>
+                This request uses <strong>{chosenHours}h</strong> of {LEAVE_TYPE_LABELS[kind]}. We
+                could not read your balance, so it is checked when you submit.
+              </>
             ) : (
               <>
                 This request uses <strong>{chosenHours}h</strong> of unpaid time. Unpaid time
@@ -3769,13 +3872,16 @@ function TimeOffTab({
         )}
         {overBalance && (
           <p className="hub-balance-line">
-            <span className="hub-balance-warn">{overBalance}</span>
+            <span id={overBalanceId} className="hub-balance-warn">
+              <AlertTriangle size={18} aria-hidden="true" /> {overBalance}
+            </span>
           </p>
         )}
         <div className="hub-form-actions">
           <button
             className="hub-btn primary"
-            disabled={busy || !datesValid || chosenDays.length === 0}
+            disabled={busy || readingBalance || !datesValid || chosenDays.length === 0 || overBalance !== null}
+            aria-describedby={overBalance ? overBalanceId : undefined}
             onClick={submitRequest}
           >
             <Send size={16} /> Submit request
@@ -3932,92 +4038,22 @@ function TimeOffTab({
           )}
 
           <h3 style={{ marginTop: 24 }}>
-            Team requests{canApprove ? " needing a decision" : ""}
+            {toDecide.length > 0 ? `Team requests needing a decision (${toDecide.length})` : "Team requests"}
           </h3>
-          {teamPending.length === 0 && teamDecided.length === 0 ? (
-            <Empty title="No team requests" text="Team time-off requests will appear here." mark="quiet" />
+          {team === null ? (
+            <p>{loading ? "Loading…" : "Team requests could not be loaded."}</p>
           ) : (
-            <ul className="hub-list">
-              {[...teamPending, ...teamDecided].map((r) => (
-                <li className="hub-list-item" key={r.id}>
-                  <div className="hub-item-main">
-                    <span className="hub-item-title">
-                      {staffName(staffList, r.staffId)} · {LEAVE_TYPE_LABELS[r.kind]} ·{" "}
-                      {fmtDate(r.startsOn)} – {fmtDate(r.endsOn)} · {r.totalHours}h
-                    </span>
-                    <span className="hub-item-sub">
-                      {r.reason ? r.reason : "No note"}
-                      {r.decisionNote ? ` · Decision note: ${r.decisionNote}` : ""}
-                      {r.status === "cancelled" && r.cancelReason
-                        ? ` · Cancelled: ${r.cancelReason}`
-                        : ""}
-                    </span>
-                    {canApprove && r.status === "pending" && decidingId === r.id && (
-                      <div className="hub-inline-form" style={{ marginTop: 8 }}>
-                        <p className="hub-sub">
-                          {(impact[r.id] ?? []).length === 0
-                            ? "No scheduled shifts fall on these days — approving uncovers nothing."
-                            : `Approving releases ${(impact[r.id] ?? []).length} scheduled shift${(impact[r.id] ?? []).length === 1 ? "" : "s"} to the open-shift board:`}
-                        </p>
-                        {(impact[r.id] ?? []).length > 0 && (
-                          <ul className="hub-list">
-                            {(impact[r.id] ?? []).map((s) => (
-                              <li className="hub-list-item" key={s.id}>
-                                <div className="hub-item-main">
-                                  <span className="hub-item-title">
-                                    {s.title} · {fmtDateTime(s.startsAt)} – {fmtDateTime(s.endsAt)}
-                                  </span>
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        <label>
-                          Note (optional)
-                          <input
-                            value={decisionNote}
-                            onChange={(e) => setDecisionNote(e.target.value)}
-                            placeholder="Coverage arranged"
-                          />
-                        </label>
-                        <div className="hub-form-actions">
-                          <button className="hub-btn primary" disabled={busy} onClick={() => decide(r, true)}>
-                            <Check size={16} /> Approve
-                          </button>
-                          <button className="hub-btn danger" disabled={busy} onClick={() => decide(r, false)}>
-                            <X size={16} /> Deny
-                          </button>
-                          <button className="hub-btn" onClick={() => setDecidingId(null)}>
-                            Back
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    <div className="hub-form-actions">
-                      {canApprove && r.staffId !== session.userId && r.status === "pending" && decidingId !== r.id && (
-                        <button className="hub-btn" onClick={() => openDecide(r)}>
-                          Decide
-                        </button>
-                      )}
-                      {canApprove &&
-                        (r.status === "pending" ||
-                          (r.status === "approved" && r.startsOn > today)) &&
-                        cancelId !== r.id && (
-                          <button className="hub-btn" onClick={() => setCancelId(r.id)}>
-                            Cancel {r.status === "approved" ? "approved time off" : "request"}
-                          </button>
-                        )}
-                      <button className="hub-btn" onClick={() => toggleHistory(r)}>
-                        {historyId === r.id ? "Hide history" : "History"}
-                      </button>
-                    </div>
-                    {renderCancelForm(r)}
-                    {renderHistory(r)}
-                  </div>
-                  <span className={statusClass(r.status)}>{TIME_OFF_STATUS_LABELS[r.status]}</span>
-                </li>
-              ))}
-            </ul>
+            <>
+              {toDecide.length > 0 ? (
+                <ul className="hub-list">{toDecide.map(renderTeamRequest)}</ul>
+              ) : canApprove ? (
+                <Empty title="No requests need a decision" text="New team requests will appear here." mark="check" />
+              ) : otherTeam.length === 0 ? (
+                <Empty title="No team requests" text="Team time-off requests will appear here." mark="quiet" />
+              ) : null}
+              {canApprove && otherTeam.length > 0 && <h3 style={{ marginTop: 24 }}>Other team requests</h3>}
+              {otherTeam.length > 0 && <ul className="hub-list">{otherTeam.map(renderTeamRequest)}</ul>}
+            </>
           )}
         </>
       )}
@@ -4039,6 +4075,7 @@ const ADD_SHIFT_ID = "team-schedule-add-shift";
 function TeamScheduleTab({
   session,
   store,
+  shiftStore,
   staffList,
   sites,
   formStaffList,
@@ -4048,6 +4085,7 @@ function TeamScheduleTab({
 }: {
   session: SessionUser;
   store: HrStore;
+  shiftStore: OpenShiftStore;
   staffList: HubStaffEntry[];
   sites: HubSite[];
   /** Wave 7T item 5: options for the site filter and the Add/Edit shift
@@ -4076,6 +4114,9 @@ function TeamScheduleTab({
   // T585: every house's shifts around this week, for the overlap check.
   // Null = could not be read; the database still refuses an overlap.
   const [agencyShifts, setAgencyShifts] = useState<HrShift[] | null>(null);
+  // T808: hours already offered to staff are not "not covered". Undefined =
+  // not read yet, null = could not be read.
+  const [postings, setPostings] = useState<HrOpenShift[] | null | undefined>(undefined);
   // The week's read failed: the page shows that error, not a publish state.
   const [weekUnread, setWeekUnread] = useState(false);
   // Approved time off, plus any the database refused a save for because
@@ -4138,6 +4179,14 @@ function TeamScheduleTab({
       .catch(() => {
         if (seq === loadSeq.current) setAgencyShifts(null);
       });
+    shiftStore
+      .listOpenShifts()
+      .then((rows) => {
+        if (seq === loadSeq.current) setPostings(rows);
+      })
+      .catch(() => {
+        if (seq === loadSeq.current) setPostings(null);
+      });
     store
       .listShifts(fromIso, toIso, siteFilter || undefined)
       .then((rows) => {
@@ -4163,7 +4212,7 @@ function TeamScheduleTab({
       loadSeq.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store, weekStart, days, siteFilter]);
+  }, [store, shiftStore, weekStart, days, siteFilter]);
 
   // A notice speaks about the week and site it was given on.
   useEffect(() => setSaved(""), [weekStart, siteFilter]);
@@ -4493,6 +4542,24 @@ function TeamScheduleTab({
 
   // T586/T590: publish the week's drafts through the gate.
   const weekState = weekPublishState(shifts);
+  // T808: the same count the phone's Scheduling shows for one house. Across all
+  // sites, one not staffed round the clock (a day program) owes no such hours.
+  const uncoveredByHouse = formSiteOptions
+    .filter((site) => (siteFilter ? site.id === siteFilter : site.facts?.staffed24h))
+    .map((site) =>
+      openWeek({
+        dates: days,
+        shifts: shifts.filter((s) => s.siteId === site.id),
+        postings: (postings ?? []).filter((row) => row.siteId === site.id),
+        hours: site.facts ?? null,
+        now: new Date(),
+      }).notCovered.length,
+    )
+    .filter((count) => count > 0);
+  const uncovered = postings && {
+    count: uncoveredByHouse.reduce((sum, count) => sum + count, 0),
+    houses: uncoveredByHouse.length,
+  };
   const drafts = shifts.filter(
     (s) => s.status === "scheduled" && rowActionAllowed(rowActionScope ?? null, s.siteId),
   );
@@ -4771,6 +4838,7 @@ function TeamScheduleTab({
       {!loading && !weekUnread && (
         <WeekPublishBanner
           state={weekState}
+          uncovered={uncovered}
           busy={busy}
           onPublish={() => {
             setError("");
@@ -4779,7 +4847,7 @@ function TeamScheduleTab({
               setReviewOpen(true);
             } else {
               // X7 (a): nothing to publish is said, never a dead button.
-              setSaved(publishWeekNotice({ published: 0, weekHasShifts: weekState.total > 0 }));
+              setSaved(publishWeekNotice({ published: 0, weekHasShifts: weekState.total > 0, uncovered: uncovered?.count }));
             }
           }}
         />
@@ -4877,6 +4945,7 @@ function TeamScheduleTab({
         <PublishReviewDialog
           clear={gate.clear}
           held={gate.held}
+          uncovered={uncovered}
           describe={describeShift}
           checking={assigneeReadiness.loading}
           busy={busy}
@@ -7715,7 +7784,7 @@ export default function EmployeeHubPage({
     [workspace, session],
   );
   const sites: HubSite[] = useMemo(
-    () => (workspace?.sites ?? []).map((s) => ({ id: s.id, name: s.name })),
+    () => (workspace?.sites ?? []).map((s) => ({ id: s.id, name: s.name, facts: { ...normalizeSiteFacts(s), staffed24h: s.staffed24h !== false } })),
     [workspace],
   );
 
