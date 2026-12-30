@@ -198,6 +198,40 @@ describe("event report review screens", () => {
     await view.done();
   });
 
+  it("T836: an answered fall reads its questions and answers back; one filed before them says so", async () => {
+    const answered = await render("report", report({ eventType: "Fall", severity: "Low", typeDetails: {
+      hurt: "Yes", injury: "Bruise", bodyPart: "Left knee", head: "No", vitals: "No", vitalsWhy: "She refused",
+      nurse: "Yes", nurseWho: "Pat Nurse, 3:20 PM", guardian: "No", guardianWhy: "Left a message",
+    } }), handoff());
+    assert.match(answered.text, /Did they hit their head\?No/);
+    assert.match(answered.text, /Where on the body\?Left knee/);
+    assert.match(answered.text, /Nurse or doctor — Pat Nurse, 3:20 PM/);
+    assert.match(answered.text, /Guardian or family — not told \(Left a message\)/);
+    await answered.done();
+    const old = await render("report", report({ eventType: "Fall", severity: "Low" }), handoff());
+    assert.match(old.text, /Fall questionsNot recorded/);
+    await old.done();
+  });
+
+  it("T836: choosing Fall adds its questions, and submitting waits for the answers without saving", async () => {
+    const view = await render("report", report({ status: "draft", eventType: "Other", severity: "Low" }), handoff());
+    await React.act(async () => view.button("Edit report")!.click());
+    const form = view.container.querySelector("form.ger-form")!;
+    assert.equal(form.querySelectorAll(".ger-asks").length, 0, "Other adds nothing");
+    const type = [...form.querySelectorAll("select")].find((s) => s.value === "Other")!;
+    await React.act(async () => { type.value = "Fall"; type.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+    assert.match(form.textContent ?? "", /Did they hit their head\?/);
+    assert.equal(form.querySelectorAll(".ger-asks input:checked").length, 0, "nothing is answered for the reporter");
+    // A save would call updateGerReport, which this api does not have.
+    await React.act(async () => view.button("Save and submit")!.click());
+    assert.equal(form.querySelectorAll(".ger-ask-missing").length, 5);
+    assert.match(view.container.querySelector('.ger-form [role="alert"]')?.textContent ?? "", /5 questions still need an answer/);
+    assert.equal(document.activeElement?.getAttribute("name")?.endsWith("hurt"), true, "the first blank takes focus");
+    await React.act(async () => form.querySelector<HTMLInputElement>('.ger-asks input[value="Yes"]')!.click());
+    assert.match(form.textContent ?? "", /Where on the body\?/);
+    await view.done();
+  });
+
   it("T796: the home's list searches and filters what was loaded, and says when nothing matches", async () => {
     const rows = [
       report({ id: "g1", eventType: "Fall", severity: "Low", description: "Slipped by the sink." }),

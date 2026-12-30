@@ -17,6 +17,7 @@ import { FALL_CASES } from "./fallPrompts.cases";
 import { addDaysIso, centralTodayIso } from "./menuRecords";
 import { eventReportNoticeId } from "../features/notifications/notify";
 import { ESIGN_CONSENT_VERSION } from "../features/signatures/signatureUtils";
+import { ANSWERED_FALL } from "../testSupport/gerAnswers";
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const YESTERDAY = addDaysIso(centralTodayIso(), -1);
@@ -58,7 +59,7 @@ async function setup() {
     });
   const report = async (eventType: "Fall" | "Other" = "Fall") => {
     const prompt = { individualId: program.individualId, noteDate: YESTERDAY };
-    return api.createGerReport({ ...fallReportDraft(prompt, dsp.siteId!, "Test", YESTERDAY), eventType, description: "Fell.", reporterSignature: "Test" });
+    return api.createGerReport({ ...fallReportDraft(prompt, dsp.siteId!, "Test", YESTERDAY), eventType, typeDetails: ANSWERED_FALL, description: "Fell.", reporterSignature: "Test" });
   };
   const told = (kind: string) => (store.db.notifications ?? []).filter((n) => n.dedupeKey?.startsWith("fall_prompt:") && n.dedupeKey.includes(`:${kind}:`));
   const audits = (action: string) => store.db.audit.filter((row) => row.action === action).length;

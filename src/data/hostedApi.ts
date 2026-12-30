@@ -662,6 +662,7 @@ import {
   GER_OWN_REPORT,
   gerDecisionRefusal,
   isGerReporter,
+  gerSubmitErrors,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
@@ -14167,6 +14168,8 @@ export class HostedApi implements ComplyraApi {
     delete row.agency_id;
     delete row.status;
     delete row.created_by_user_id;
+    // The type changed: its old answers go with it.
+    if (Object.keys(report.typeDetails ?? {}).length > 0) row.type_details ??= {};
     const { data, error } = await this.client
       .from("ger_reports")
       .update(row)
@@ -14190,7 +14193,7 @@ export class HostedApi implements ComplyraApi {
     ) {
       throw new Error("Only the author or a reviewer can submit this report.");
     }
-    const errors = validateGerDraft(report);
+    const errors = gerSubmitErrors(report);
     if (errors.length > 0) throw new Error(errors[0]);
     const patch: Record<string, unknown> = { status: "submitted" };
     if (report.resolutionStatus === "resolved") {

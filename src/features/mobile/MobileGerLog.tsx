@@ -15,6 +15,7 @@ import {
   type GerReportDraft,
   type GerSeverity,
 } from "../../data/ger";
+import { gerAsksWhoWasTold, gerDetailRows, gerToldLines, gerUnanswered } from "../../data/gerTypeQuestions";
 import { centralNowHhmm, centralTodayIso, formatIsoDay } from "./mar";
 import { AppSelect } from "../../components/AppSelect";
 import {
@@ -25,6 +26,7 @@ import {
 import { keepOpenRecord, openRecordOn } from "./openRecord";
 import type { WorkspaceIndividual } from "./types";
 import FallPromptList from "../ger/FallPromptList";
+import GerTypeQuestions, { GerBlankCount } from "../ger/GerTypeQuestions";
 import ReportChartLink from "../ger/ReportChartLink";
 import GerReportFilters from "../ger/GerReportFilters";
 import { filterGerReports, GER_RESOLUTION_LABELS, gerFiltersActive, NO_GER_FILTERS } from "../ger/gerFilters";
@@ -210,11 +212,10 @@ function GerReportDetail({
   person: WorkspaceIndividual | undefined;
   roleKey: string;
 }) {
-  const notifications = report.notificationsMade.length
-    ? report.notificationsMade
-        .map((n) => `${n.party} — ${n.name}${n.atTime ? ` (${n.atTime})` : ""}`)
-        .join("; ")
-    : "None recorded";
+  const notifications = [
+    ...gerToldLines(report.eventType, report.typeDetails),
+    ...report.notificationsMade.map((n) => `${n.party} — ${n.name}${n.atTime ? ` (${n.atTime})` : ""}`),
+  ].join("; ") || "None recorded";
   return (
     <section className="msh-ger-detail" aria-label="Report detail">
       <h4 className="msh-pass-title">
@@ -238,6 +239,12 @@ function GerReportDetail({
           <h4>What happened</h4>
           <p>{report.description}</p>
         </div>
+        {gerDetailRows(report.eventType, report.typeDetails).map(([label, value]) => (
+          <div key={label}>
+            <h4>{label}</h4>
+            <p>{value}</p>
+          </div>
+        ))}
         <div>
           <h4>Immediate actions</h4>
           <p>{report.immediateActions || "—"}</p>
@@ -296,6 +303,8 @@ function GerReportForm({
   const [notificationsText, setNotificationsText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // T836: times filing was tried while the type's questions had blanks.
+  const [blankTries, setBlankTries] = useState(0);
 
   const missing = gerMissingDetails({ ...draft, witnesses: draft.witnesses ?? "" });
 
@@ -318,6 +327,11 @@ function GerReportForm({
       ...draft,
       notificationsMade: parseNotificationsText(notificationsText),
     };
+    if (submitAfter && gerUnanswered(full.eventType, full.typeDetails).length > 0) {
+      setError("");
+      setBlankTries((tries) => tries + 1);
+      return;
+    }
     const errors = validateGerDraft(full);
     if (errors.length > 0) {
       setError(errors[0]);
@@ -401,9 +415,10 @@ function GerReportForm({
             <span>Event type</span>
             <AppSelect
               value={draft.eventType}
-              onChange={(next) =>
-                set({ eventType: next as GerEventType })
-              }
+              onChange={(next) => {
+                set({ eventType: next as GerEventType });
+                setBlankTries(0);
+              }}
               options={GER_EVENT_TYPES.map((type) => ({
                 value: type,
                 label: type,
@@ -424,6 +439,12 @@ function GerReportForm({
             />
           </label>
         </div>
+        <GerTypeQuestions
+          type={draft.eventType}
+          details={draft.typeDetails}
+          onChange={(typeDetails) => set({ typeDetails })}
+          checked={blankTries}
+        />
         <label className="msh-field">
           <span>Location</span>
           <input
@@ -450,7 +471,7 @@ function GerReportForm({
           />
         </label>
         <label className="msh-field">
-          <span>Notifications made (one per line: who — name — time)</span>
+          <span>{gerAsksWhoWasTold(draft.eventType) ? "Anyone else told" : "Notifications made"} (one per line: who — name — time)</span>
           <textarea
             value={notificationsText}
             onChange={(event) => {
@@ -505,6 +526,7 @@ function GerReportForm({
             {`A Critical report needs ${missing.join(" and ")} before it is approved. Write "None" if there were none.`}
           </p>
         )}
+        <GerBlankCount type={draft.eventType} details={draft.typeDetails} checked={blankTries} />
         {error && (
           <p className="msh-alert" role="alert">
             {error}

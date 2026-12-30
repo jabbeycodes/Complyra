@@ -18,6 +18,7 @@
 
 import { agencyClockTime } from "./agencyClock";
 import { formatClock } from "./appointments";
+import { gerKeptDetails, gerUnanswered, type GerTypeDetails } from "./gerTypeQuestions";
 import { centralTodayIso } from "./menuRecords";
 import type { EventDeadlineRules, EventSeverityKey } from "./rules";
 import type { SessionUser } from "./types";
@@ -71,6 +72,8 @@ export interface GerReport {
   immediateActions: string;
   notificationsMade: GerNotificationMade[];
   witnesses: string;
+  /** T836: answers to the event type's own questions. */
+  typeDetails?: GerTypeDetails;
   reporterName: string;
   reporterSignature: string;
   reporterDate: string;
@@ -112,6 +115,7 @@ export interface GerReportDraft {
   immediateActions: string;
   notificationsMade?: GerNotificationMade[];
   witnesses?: string;
+  typeDetails?: GerTypeDetails;
   reporterName: string;
   reporterSignature: string;
   reporterDate: string;
@@ -264,6 +268,14 @@ export function validateGerDraft(
     errors.push("The reporting staff member must sign the report.");
   }
   if (!draft.reporterDate) errors.push("The report date is required.");
+  return errors;
+}
+
+/** What stops a report being submitted: the draft rules, then its type's questions. */
+export function gerSubmitErrors(report: GerReportDraft): string[] {
+  const errors = validateGerDraft(report);
+  const blank = gerUnanswered(report.eventType, report.typeDetails);
+  if (blank.length > 0) errors.push(`Answer before submitting: ${blank.map((ask) => ask.label).join(" ")}`);
   return errors;
 }
 
@@ -569,7 +581,10 @@ export function buildGerReportRow(input: {
   status: GerStatus;
 }): Record<string, unknown> {
   const d = input.draft;
+  const typeDetails = gerKeptDetails(d.eventType, d.typeDetails);
   return {
+    // Named only when there is something to keep, so other types save as before.
+    ...(Object.keys(typeDetails).length > 0 ? { type_details: typeDetails } : {}),
     agency_id: input.agencyId,
     site_id: d.siteId,
     individual_id: d.individualId,
@@ -609,6 +624,7 @@ export function gerReportFromRow(row: Record<string, unknown>): GerReport {
     immediateActions: (row.immediate_actions as string | null) ?? "",
     notificationsMade: (row.notifications_made as GerNotificationMade[] | null) ?? [],
     witnesses: (row.witnesses as string | null) ?? "",
+    typeDetails: (row.type_details as GerTypeDetails | null | undefined) ?? {},
     reporterName: (row.reporter_name as string | null) ?? "",
     reporterSignature: (row.reporter_signature as string | null) ?? "",
     reporterDate: (row.reporter_date as string | null) ?? "",
