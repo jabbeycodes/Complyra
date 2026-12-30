@@ -68,6 +68,7 @@ import {
   buildRequestDays,
   computePatternWeeklyHours,
   currentLeaveBalance,
+  findPublishedShiftForPunch,
   buildLedgerReversal,
   compareLedgerEntries,
   ledgerDuplicateError,
@@ -607,6 +608,11 @@ export interface KioskTestSeed {
 
 export interface HrStore {
   /* Shifts */
+  /**
+   * Shifts that START in [fromIso, toIso], so a day's list holds the overnight
+   * that begins that night. For what is still running from the night before,
+   * ask from a day earlier.
+   */
   listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]>;
   /** T645: whether the agency has any shift that is not cancelled. */
   hasAnyShift(): Promise<boolean>;
@@ -2064,6 +2070,24 @@ export function kioskStateFromPunches(
   return { staffId, clockedIn, sinceIso, onBreak, breakSinceIso, punches: sorted };
 }
 
+/**
+ * The shift someone at the kiosk now is here for: the one a clock-in would be
+ * matched to (last night's while it runs, the next one when they are early),
+ * else their first shift today.
+ */
+function kioskShiftNow(shifts: readonly HrShift[], staffId: string, now: Date): HrShift | null {
+  const own = shifts.filter((s) => s.staffId === staffId && s.status !== "cancelled");
+  const clockIn = { staffId, siteId: null, punchedAt: now.toISOString() } as HrPunch;
+  const today = centralTodayIso(now);
+  return (
+    findPublishedShiftForPunch(clockIn, own) ??
+    own
+      .filter((s) => centralTodayIso(new Date(s.startsAt)) === today)
+      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0] ??
+    null
+  );
+}
+
 /** "7:02 AM", or "Sat 10:02 PM" when the start is not today (Central). */
 export function kioskStartLabel(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
@@ -2309,7 +2333,7 @@ export class SupabaseHrStore implements HrStore {
       .select("*")
       .eq("agency_id", this.agencyId)
       .gte("starts_at", fromIso)
-      .lte("ends_at", toIso)
+      .lte("starts_at", toIso)
       .order("starts_at", { ascending: true });
     if (siteId) q = q.eq("site_id", siteId);
     const { data, error } = await q;
@@ -4962,11 +4986,9 @@ export class SupabaseHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const day = agencyDaysRange(stamp);
-    const shifts = await this.listShifts(day.from, day.to, siteId);
-    const mine = shifts
-      .filter((s) => s.staffId === staffId)
-      .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
+    const { from } = agencyDaysRange(centralTodayIso(new Date(now.getTime() - 86_400_000)));
+    const shifts = await this.listShifts(from, agencyDaysRange(stamp).to, siteId);
+    const mine = kioskShiftNow(shifts, staffId, now);
     if (mine) {
       return {
         shiftLabel: mine.title,
@@ -6635,7 +6657,7 @@ class LocalHrStore implements HrStore {
       .filter(
         (s) =>
           s.startsAt >= fromIso &&
-          s.endsAt <= toIso &&
+          s.startsAt <= toIso &&
           (!siteId || s.siteId === siteId),
       )
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1));
@@ -9482,11 +9504,9 @@ class LocalHrStore implements HrStore {
   ): Promise<KioskShiftSuggestion | null> {
     const now = new Date();
     const stamp = todayStamp(now);
-    const day = agencyDaysRange(stamp);
-    const shifts = await this.listShifts(day.from, day.to, siteId);
-    const mine = shifts
-      .filter((s) => s.staffId === staffId)
-      .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1))[0];
+    const { from } = agencyDaysRange(centralTodayIso(new Date(now.getTime() - 86_400_000)));
+    const shifts = await this.listShifts(from, agencyDaysRange(stamp).to, siteId);
+    const mine = kioskShiftNow(shifts, staffId, now);
     if (mine) {
       return {
         shiftLabel: mine.title,

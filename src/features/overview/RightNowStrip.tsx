@@ -60,6 +60,7 @@ import {
   buildRightNowModel,
   chicagoToday,
   clockLabel,
+  isExpectedNow,
   notArrivedEmptyText,
   RIGHT_NOW_TIMEZONE,
   type RightNowModel,
@@ -168,7 +169,7 @@ export default function RightNowStrip({ focusSite, sites, onNavigate, onOpenHubT
         canPostAgencyWide: hasPermission(session, "hub.manage_staffing"),
       });
       const today = chicagoToday();
-      const { from: dayStart, to: dayEnd } = agencyDaysRange(today);
+      const { to: dayEnd } = agencyDaysRange(today);
       const around = agencyDaysRange(addIsoDays(today, -1), addIsoDays(today, 1));
       const empty = <T,>(v: T) => () => v;
       const [openPunches, shiftsToday, timeOff, corrections, missedReports, openShifts] =
@@ -178,15 +179,18 @@ export default function RightNowStrip({ focusSite, sites, onNavigate, onOpenHubT
               store.listOpenPunches(id).catch(empty([] as HrPunch[])),
             ),
           ).then((lists) => lists.flat()),
-          store.listShifts(dayStart, dayEnd).catch(empty([])),
+          store
+            .listShifts(around.from, dayEnd)
+            .then((rows) => rows.filter((s) => isExpectedNow(s, today, new Date().toISOString())))
+            .catch(empty([])),
           store.listTimeOffRequests({}).catch(empty([])),
           store.listPunchCorrections({}).catch(empty([])),
           store.listMissedPunchReports({}).catch(empty([])),
           openShiftStore.listOpenShifts().catch(empty([])),
         ]);
-      // Today's punches are needed for exactly two judgments — who has
+      // Punches (from yesterday, for a shift still running) are needed for exactly two judgments — who has
       // arrived (against a started shift) and who is on break — so fetch
-      // them only for staff with a shift today or an open punch.
+      // them only for staff with a shift expected now or an open punch.
       const scope = new Set(scopedSiteIds);
       const candidateIds = new Set<string>();
       for (const s of shiftsToday) {
@@ -198,7 +202,7 @@ export default function RightNowStrip({ focusSite, sites, onNavigate, onOpenHubT
       const punchesToday = (
         await Promise.all(
           [...candidateIds].map((staffId) =>
-            store.listPunches(staffId, dayStart, dayEnd).catch(empty([] as HrPunch[])),
+            store.listPunches(staffId, around.from, dayEnd).catch(empty([] as HrPunch[])),
           ),
         )
       ).flat();

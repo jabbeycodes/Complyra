@@ -74,6 +74,9 @@ for (const [name, size] of [["390px", PHONE], ["phone view on a wide window", WI
       const calendar = (await page.locator(".appointments-calendar").boundingBox())!;
       expect(calendar.y).toBeGreaterThanOrEqual(list.y + list.height);
       await page.getByRole("button", { name: "Add appointment" }).click();
+      // The bar steps aside while a field has focus; leave it to measure both.
+      await expect(page.locator("form.appointment-form :focus")).toBeAttached();
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await expectNeverCovered(page, "Save appointment");
       const save = (await page.getByRole("button", { name: "Save appointment" }).boundingBox())!;
       expect(save.height).toBeGreaterThanOrEqual(48);

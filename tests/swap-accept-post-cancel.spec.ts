@@ -88,6 +88,8 @@ for (const width of [320, 360, 390]) {
     await signIn(page, "sarah.mitchell", "mobile");
     await go(page, "#/scheduling");
     const more = page.getByRole("group", { name: "More scheduling" });
+    // all() does not wait: without this the loop checked nothing on a slow start.
+    await expect(more.getByRole("button")).toHaveCount(2);
     for (const button of await more.getByRole("button").all())
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
     await noSideways(page);

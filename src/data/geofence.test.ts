@@ -299,7 +299,9 @@ describe("local store mirror", () => {
     const p = await s.clockIn(undefined, { fix: { lat: north(40), lng: LNG, accuracyM: 12 }, houses: [house()] });
     assert.equal(p.distanceM, 40);
     assert.equal(p.geofenceSiteId, "house-a");
-    assert.ok(!/38\.6|-90\.1/.test(JSON.stringify(p)), "distance only: no coordinates on the punch");
+    // Times are taken out first: a punch at 38.6 seconds past reads like the latitude.
+    const kept = JSON.stringify(p).replace(/T\d\d:\d\d:\d\d\.\d{3}Z/g, "");
+    assert.ok(!/38\.6|-90\.1/.test(kept), "distance only: no coordinates on the punch");
     assert.deepEqual(p.exceptionFlags, []);
   });
 

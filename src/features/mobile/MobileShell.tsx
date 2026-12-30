@@ -338,6 +338,15 @@ export default function MobileShell({
   };
   const readRoutedViewRef = useRef(readRoutedView);
   readRoutedViewRef.current = readRoutedView;
+  // The screen the address names right now, its own ones included, when this
+  // person may open it.
+  const namedScreen = (): ShellView | null => {
+    const page = parseRouteHash(window.location.hash)?.page;
+    if (page === "Messages" || page === "Scheduling") {
+      return pageVisible(session, page) ? (page === "Messages" ? "messages" : "scheduling") : null;
+    }
+    return readRoutedView();
+  };
   // A house-scoped screen opened from a full page's More sheet, or restored
   // by a reload or Back, asks for its home itself like a linked one does.
   const startAsks =
@@ -455,6 +464,13 @@ export default function MobileShell({
       viewFromHistory.current = false;
       return;
     }
+    // A link followed while the shell was starting: the address already names
+    // another screen, and the change is still on its way to the listeners.
+    // Writing here gave that address to Home and the link was lost.
+    if (starting) {
+      const named = namedScreen();
+      if (named && named !== view) return;
+    }
     const current = (window.history.state as { mobileView?: string } | null)?.mobileView;
     const address = shellEntryHash({
       view,
@@ -472,6 +488,8 @@ export default function MobileShell({
     }
     if (view === "messages") onMessagesRouteRef.current?.(messageThreadRef.current);
     else if (address !== undefined) onMessagesRouteRef.current?.(undefined);
+    // Only a change of screen writes the address.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
@@ -505,6 +523,9 @@ export default function MobileShell({
       } else setView(next);
     };
     window.addEventListener("hashchange", onHash);
+    // An address followed between the first drawing and this line has had its
+    // event already. Anything older is stamped with its screen and is skipped.
+    onHash();
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   // T658: "‹ Health" and "‹ My Hub" step back to the screen the person came
@@ -559,10 +580,14 @@ export default function MobileShell({
   // the one that gets the address. Back/Forward restore it with the entry.
   // Coming from Messages, that effect gives the address back to the shell
   // first and this one then names Scheduling, so Scheduling wins.
+  const scheduleViewBefore = useRef<ShellView | null>(null);
   useEffect(() => {
+    const previousView = scheduleViewBefore.current;
+    scheduleViewBefore.current = view;
     if (!homeHash) return;
     const address = scheduleAddress({
       view,
+      previousView,
       currentHash: window.location.hash,
       scheduleHash: routeHash({ page: "Scheduling" }),
       landingHash: homeHash,

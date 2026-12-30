@@ -84,7 +84,8 @@ export async function publishGatedDrafts<T extends HrShift>(input: {
  * What the board says after Publish week. It says what publishing did:
  * the shifts are no longer drafts, so staff can see them (the converse of
  * the drafts "staff cannot see" line). It never claims anyone was notified:
- * this code does not send or confirm a notice.
+ * this code does not send or confirm a notice. Team Schedule, which counts
+ * the people whose shifts were published, passes `notified`.
  */
 export function publishWeekNotice(input: {
   published: number;
@@ -92,6 +93,10 @@ export function publishWeekNotice(input: {
   held?: number;
   /** Shifts the save refused; they are still drafts. */
   failed?: number;
+  /** How many people the published shifts belong to, on a screen that counts them. */
+  notified?: number;
+  /** The reasons follow this text, instead of standing above it. */
+  reasonsFollow?: boolean;
 }): string {
   const held = input.held ?? 0;
   const failed = input.failed ?? 0;
@@ -99,10 +104,14 @@ export function publishWeekNotice(input: {
   // A refused save is never "already published": those shifts are still drafts.
   const failedLine =
     failed > 0
-      ? ` ${failed} ${failed === 1 ? "shift" : "shifts"} could not be published and ${failed === 1 ? "stays a draft" : "stay drafts"}; the reason is shown below.`
+      ? ` ${failed} ${failed === 1 ? "shift" : "shifts"} could not be published and ${failed === 1 ? "stays a draft" : "stay drafts"}${input.reasonsFollow ? "." : "; the reason is shown above."}`
       : "";
   if (input.published > 0) {
     const one = input.published === 1;
+    if (input.notified !== undefined) {
+      const told = `${input.notified} staff member${input.notified === 1 ? " was" : "s were"} notified just now.`;
+      return `Published ${input.published} ${one ? "shift" : "shifts"}. ${told}${heldLine}${failedLine}`;
+    }
     return `Published ${input.published} ${one ? "shift" : "shifts"} for this week. Staff can see ${one ? "it" : "them"} on their schedule now.${heldLine}${failedLine}`;
   }
   if (held > 0 || failed > 0) return `Nothing was published.${heldLine}${failedLine}`;
