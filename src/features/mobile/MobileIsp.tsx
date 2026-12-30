@@ -159,7 +159,8 @@ function EntryForm({
     return base;
   }, [initial]);
   // A new entry opens on the shift running now, dated the day it began (T801).
-  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions)));
+  const [openedAt] = useState(() => new Date());
+  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions, openedAt)));
   const seededClock = opening ?? clocksFromShiftLabel(initial?.shift ?? shiftOptions[0] ?? "");
 
   // Null until someone picks a date; a half-typed one is "".
@@ -169,7 +170,7 @@ function EntryForm({
     initial?.beginTime || seededClock?.begin || "",
   );
   const [endTime, setEndTime] = useState(initial?.endTime || seededClock?.end || "");
-  const noteDate = pickedDate ?? openingDateFor(opening, beginTime);
+  const noteDate = pickedDate ?? openingDateFor(opening, beginTime, openedAt);
   const [location, setLocation] = useState(initial?.location || siteName);
   const [waiverService, setWaiverService] = useState(
     initial?.waiverService || waiverServiceNames()[0] || "",
