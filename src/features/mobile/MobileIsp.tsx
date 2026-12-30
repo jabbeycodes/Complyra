@@ -6,7 +6,9 @@ import {
   ISP_SHIFTS,
   canEditShiftNoteRow,
   clocksFromShiftLabel,
+  currentNoteShift,
   isLateShiftNote,
+  openingDateFor,
   LATE_SHIFT_NOTE_LABEL,
   shiftDurationMinutes,
   shiftNoteTimingProblem,
@@ -156,16 +158,19 @@ function EntryForm({
     }
     return base;
   }, [initial]);
-  const seededClock = clocksFromShiftLabel(initial?.shift ?? shiftOptions[0] ?? "");
+  // A new entry opens on the shift running now, dated the day it began (T801).
+  const [openedAt] = useState(() => new Date());
+  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions, openedAt)));
+  const seededClock = opening ?? clocksFromShiftLabel(initial?.shift ?? shiftOptions[0] ?? "");
 
-  const [noteDate, setNoteDate] = useState(
-    initial?.noteDate ?? centralTodayIso(),
-  );
-  const [shift, setShift] = useState(initial?.shift ?? shiftOptions[0] ?? "");
+  // Null until someone picks a date; a half-typed one is "".
+  const [pickedDate, setNoteDate] = useState<string | null>(initial?.noteDate ?? null);
+  const [shift, setShift] = useState(initial?.shift ?? opening?.shift ?? shiftOptions[0] ?? "");
   const [beginTime, setBeginTime] = useState(
     initial?.beginTime || seededClock?.begin || "",
   );
   const [endTime, setEndTime] = useState(initial?.endTime || seededClock?.end || "");
+  const noteDate = pickedDate ?? openingDateFor(opening, beginTime, openedAt);
   const [location, setLocation] = useState(initial?.location || siteName);
   const [waiverService, setWaiverService] = useState(
     initial?.waiverService || waiverServiceNames()[0] || "",
