@@ -275,7 +275,9 @@ import {
 import {
   appointmentChangeDetail,
   assertConsultationUpload,
+  assertVisitDayReached,
   canCompleteAppointments,
+  completedVisitDateProblem,
   canEditAllergies,
   canManageAppointments,
   canSeeAppointments,
@@ -8902,6 +8904,8 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Individual not found or outside your assigned access.");
     }
     const draft = validateAppointmentDraft(patch);
+    const dateProblem = completedVisitDateProblem(existing, draft.startsOn);
+    if (dateProblem) throw new Error(dateProblem);
     const { error } = await this.client
       .from("appointments")
       .update({
@@ -8972,6 +8976,7 @@ export class HostedApi implements ComplyraApi {
     const existing = await this.appointmentRecord(session.agencyId, input.appointmentId);
     if (isAppointmentRemoved(existing)) throw new Error("That appointment was already removed.");
     if (existing.completedAt) throw new Error("That appointment is already completed.");
+    assertVisitDayReached(existing);
     const person = await this.individualRecord(existing.individualId);
     if (!person || person.agencyId !== session.agencyId) {
       throw new Error("Individual not found or outside your assigned access.");
@@ -9067,6 +9072,7 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Individual not found or outside your assigned access.");
     }
     const clean = validateConsultationForm(input, await this.loadOperatingRules(session));
+    if (clean.status === "signed" && !appointment.completedAt) assertVisitDayReached(appointment);
     // Who filled / signed and when are stamped by the database trigger.
     const fields = {
       reason_for_visit: clean.reasonForVisit,

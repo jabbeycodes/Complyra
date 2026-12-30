@@ -190,6 +190,47 @@ export function isAppointmentRemoved(row: Pick<Appointment, "deletedAt">) {
   return Boolean(row.deletedAt);
 }
 
+/** The day on the visit's own clock. A zone that cannot be read is Central, as in the database. */
+function visitClockDay(timezone: string, at: Date) {
+  const day = (timeZone: string) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  try {
+    return day(timezone || DEFAULT_APPOINTMENT_TIMEZONE);
+  } catch {
+    return day(DEFAULT_APPOINTMENT_TIMEZONE);
+  }
+}
+
+type VisitDay = Pick<Appointment, "startsOn" | "timezone" | "completedAt">;
+
+/** T797: the visit's day has not come yet, so there is nothing to complete. */
+export function visitIsAhead(row: Pick<Appointment, "startsOn" | "timezone">, now = new Date()) {
+  return row.startsOn > visitClockDay(row.timezone, now);
+}
+
+export function visitAheadText(row: Pick<Appointment, "startsOn">) {
+  return `This visit is on ${formatLongDate(row.startsOn)}. It can be completed from that day. If it already happened, its date needs correcting first.`;
+}
+
+/** Refuses completing or signing a visit before its day. */
+export function assertVisitDayReached(row: Pick<Appointment, "startsOn" | "timezone">, now = new Date()) {
+  if (visitIsAhead(row, now)) throw new Error(visitAheadText(row));
+}
+
+/** A record completed before its own visit date (saved before T797 was fixed). */
+export function completedBeforeVisit(row: VisitDay) {
+  return Boolean(row.completedAt) && row.startsOn > visitClockDay(row.timezone, new Date(row.completedAt!));
+}
+
+/** Why a completed visit cannot take this date, or null. Leaving the date alone is always fine. */
+export function completedVisitDateProblem(row: VisitDay, startsOn: string): string | null {
+  if (!row.completedAt || startsOn === row.startsOn) return null;
+  const completedOn = visitClockDay(row.timezone, new Date(row.completedAt));
+  return startsOn > completedOn
+    ? `This visit was completed on ${formatLongDate(completedOn)}, so its date cannot be later than that. Add a new appointment for the next visit.`
+    : null;
+}
+
 export function appointmentStatus(row: Pick<Appointment, "completedAt" | "deletedAt">): AppointmentStatus {
   return row.completedAt ? "completed" : "scheduled";
 }
@@ -490,4 +531,15 @@ export function blankAppointmentStamps(
  */
 export function appointmentCountText(count: number): string {
   return `${count} ${count === 1 ? "appointment" : "appointments"} in this range.`;
+}
+
+/**
+ * T797: the calendar marks every visit in the month it shows, and the count
+ * is for From to To, so the line also accounts for marked days outside it.
+ */
+export function appointmentRangeText(inRange: number, outside: number, month: string): string {
+  const more = outside > 0
+    ? ` ${outside} more marked in ${month} ${outside === 1 ? "is" : "are"} outside it.`
+    : "";
+  return `${appointmentCountText(inRange)}${more}`;
 }

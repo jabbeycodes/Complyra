@@ -18,16 +18,17 @@
  * section).
  */
 import { useEffect, useState } from "react";
-import { CheckCircle2, Eye, FileText, PenLine, Send, TimerOff, type LucideIcon } from "lucide-react";
+import { CheckCircle2, Eye, FileText, PenLine, Search, Send, TimerOff, type LucideIcon } from "lucide-react";
 import { Badge } from "../../components";
 import "./chartDocuments.css";
 import { useData } from "../../data/DataProvider";
 import { canSeeConsents } from "../../data/consents";
+import { centralTodayIso } from "../../data/menuRecords";
 import type { ConsentPacket } from "../../data/consentPackets";
 import ExpiryNote from "./ExpiryNote";
 import DocumentFileActions, { EarlierNameNote } from "./DocumentFileActions";
 import {
-  documentDateLabel, plansForIndividual, signingLinkLabels, signingLinkState, type SigningLinkState,
+  documentDateLabel, documentMatches, plansForIndividual, signingLinkLabels, signingLinkState, type SigningLinkState,
 } from "./documentRecords";
 
 const linkIcons: Record<SigningLinkState, LucideIcon> = {
@@ -47,6 +48,7 @@ export default function ChartDocuments({ individualId, personName, onOpenConsent
   const { api, session, workspace } = useData();
   const role = session?.roleKey ?? "";
   const seesLinks = canSeeConsents(role) && role !== "dsp";
+  const [query, setQuery] = useState("");
   const [packets, setPackets] = useState<ConsentPacket[] | null>(null);
 
   useEffect(() => {
@@ -60,6 +62,8 @@ export default function ChartDocuments({ individualId, personName, onOpenConsent
   }, [api, individualId, seesLinks]);
 
   const records = plansForIndividual(workspace?.plans ?? [], individualId, personName);
+  const search = query.trim();
+  const found = search ? records.filter((plan) => documentMatches(plan, search, centralTodayIso())) : records;
   const links = (packets ?? [])
     .map((packet) => ({ packet, state: signingLinkState(packet) }))
     .filter((row): row is { packet: ConsentPacket; state: SigningLinkState } => row.state != null);
@@ -70,13 +74,38 @@ export default function ChartDocuments({ individualId, personName, onOpenConsent
       <p className="muted">{personName}’s documents, and where each private signing link stands.</p>
 
       <h3 className="section-label">Document records</h3>
+      {records.length > 0 && (
+        <div className="chart-documents-find" role="search" aria-label="Document records">
+          <label className="chart-documents-search">
+            <Search size={18} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search this person’s documents"
+              placeholder="Search name or expiry"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          {search && (
+            <>
+              <span role="status">{`${found.length} of ${records.length} ${records.length === 1 ? "document" : "documents"}`}</span>
+              <button type="button" className="button" onClick={() => setQuery("")}>Clear search</button>
+            </>
+          )}
+        </div>
+      )}
       {records.length === 0 ? (
         <p className="muted chart-documents-empty">
           No documents are filed for {personName} yet. A PCSP or physician order added under Documents shows here.
         </p>
+      ) : found.length === 0 ? (
+        <p className="muted chart-documents-empty">
+          No documents match “{search}”.
+          {/expir/i.test(search) ? " Only documents with a recorded expiry date can be found this way." : ""}
+        </p>
       ) : (
         <ul className="chart-documents-list">
-          {records.map((plan) => (
+          {found.map((plan) => (
             <li key={plan.id}>
               <FileText size={20} aria-hidden="true" />
               <span className="chart-documents-main">

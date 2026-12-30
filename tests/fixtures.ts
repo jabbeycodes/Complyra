@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 export { expect } from "@playwright/test";
 export type { Page } from "@playwright/test";
 
@@ -98,4 +98,24 @@ export async function reloadWithDemoEdit<Arg, Result>(
   const outcome = JSON.parse((await page.evaluate((key) => sessionStorage.getItem(key), mark)) ?? '{"error":"the edit did not run"}');
   if (outcome.error) throw new Error(`Demo edit: ${outcome.error}`);
   return outcome.result as Result;
+}
+
+/**
+ * T797: a visit can be completed from its own day on. The seeded visits are
+ * days ahead of the fixed clock, so specs about completing one first correct
+ * its date to today, as staff do when a visit happened early.
+ */
+export async function moveVisitToToday(scope: Page | Locator, visit?: Locator) {
+  const upload = scope.getByRole("button", { name: "Upload consultation form" });
+  const page = "page" in scope ? scope.page() : scope;
+  const card = visit ?? scope.locator(".appointment-card")
+    .filter({ has: page.getByRole("button", { name: "Upload consultation form" }) }).first();
+  await expect(card.getByRole("button", { name: "Upload consultation form" })).toBeDisabled();
+  await expect(card).toContainText("It can be completed from that day");
+  await card.getByRole("button", { name: "Edit", exact: true }).click();
+  const form = scope.locator("form.appointment-form");
+  await form.getByLabel("Date", { exact: true }).fill("2026-09-12");
+  await form.getByRole("button", { name: /^Save/ }).click();
+  await expect(form).toHaveCount(0);
+  await expect(upload.first()).toBeEnabled();
 }
