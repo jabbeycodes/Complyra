@@ -93,16 +93,29 @@ function CountSheet({
   onCancel?: () => void;
 }) {
   const [draft, setDraft] = useState<Record<string, { count: string; note: string }>>({});
-  const [tried, setTried] = useState(false);
+  /** Fields the person has typed in and left, so a half-typed figure is not called wrong. */
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   /** The counts last sent, to tell a refused figure from a recounted one. */
   const [sent, setSent] = useState<Record<string, number>>({});
-  const form = useRef<HTMLFormElement>(null);
   const rows = medications.map((med) => {
     const { count = "", note = "" } = draft[med.medicationId] ?? {};
     const counted = parseCount(count);
     const asked = unexplained.includes(med.medicationId);
     return { med, count, note, counted, asked, differs: asked && counted === sent[med.medicationId] };
   });
+  // Two people in a home can take the same medication, so name both.
+  const named = ({ med }: { med: ControlledCountMedication }) => `${med.individualName}’s ${med.name}`;
+  const uncounted = rows.filter((row) => row.counted === null);
+  const unanswered = rows.filter((row) => row.differs && !row.note.trim());
+  /** What still stands between this sheet and a signature; empty when it can be signed. */
+  const blocked =
+    uncounted.length === 1
+      ? `Enter the count for ${named(uncounted[0])} to sign.`
+      : uncounted.length > 1
+        ? `Enter a count for every medication to sign. ${uncounted.length} left.`
+        : unanswered.length > 0
+          ? `Count ${unanswered.map(named).join(", ")} again, or say what you know, to sign.`
+          : "";
   useEffect(() => {
     if (unexplained.length > 0) document.getElementById(`cc-${unexplained[0]}`)?.focus();
   }, [unexplained]);
@@ -111,12 +124,7 @@ function CountSheet({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
-    setTried(true);
-    if (rows.some((row) => row.counted === null || (row.differs && !row.note.trim()))) {
-      requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
-      return;
-    }
+    if (busy || blocked) return;
     setSent(Object.fromEntries(rows.map((row) => [row.med.medicationId, row.counted!])));
     onSubmit(rows.map((row) => ({
       medicationId: row.med.medicationId,
@@ -126,12 +134,11 @@ function CountSheet({
   }
 
   return (
-    <form ref={form} className="cc-sheet" onSubmit={submit} noValidate>
+    <form className="cc-sheet" onSubmit={submit} noValidate>
       <ul className="cc-lines">
         {rows.map(({ med, count, note, counted, asked, differs }) => {
           const id = `cc-${med.medicationId}`;
-          const badCount = tried && counted === null;
-          const badNote = tried && differs && !note.trim();
+          const badCount = left.has(med.medicationId) && counted === null && count.trim() !== "";
           return (
             <li key={med.medicationId} className="cc-line">
               <label htmlFor={id}>
@@ -152,9 +159,12 @@ function CountSheet({
                 aria-invalid={badCount || undefined}
                 aria-describedby={`${id}-result`}
                 onChange={(event) => edit(med.medicationId, { count: event.target.value })}
+                onBlur={() => {
+                  if (count.trim()) setLeft((prev) => new Set(prev).add(med.medicationId));
+                }}
               />
               <p id={`${id}-result`} className="cc-result" aria-live="polite">
-                {badCount && <span className="form-error">Enter the number you counted.</span>}
+                {badCount && <span className="form-error">Enter the count as a number, like 28 or 28.5.</span>}
                 {differs && <StateChip tone="overdue" text="Does not match the records" />}
               </p>
               {asked && (
@@ -164,7 +174,6 @@ function CountSheet({
                     rows={2}
                     value={note}
                     disabled={busy}
-                    aria-invalid={badNote || undefined}
                     onChange={(event) => edit(med.medicationId, { note: event.target.value })}
                   />
                   <small>The house manager and RN are told when you sign.</small>
@@ -174,8 +183,16 @@ function CountSheet({
           );
         })}
       </ul>
+      <p id="cc-blocked" className="cc-blocked" role="status">
+        {blocked && <><CircleAlert size={16} aria-hidden="true" /> {blocked}</>}
+      </p>
       <div className="cc-actions">
-        <button type="submit" className="button primary" disabled={busy}>
+        <button
+          type="submit"
+          className="button primary"
+          disabled={busy || Boolean(blocked)}
+          aria-describedby={blocked ? "cc-blocked" : undefined}
+        >
           {busy ? "Saving…" : "Sign as the outgoing staff"}
         </button>
         {onCancel && (
