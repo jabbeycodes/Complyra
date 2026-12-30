@@ -21,6 +21,7 @@ import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE, DEMO_DSP_US
 import { DEMO_PASSWORD } from "./types";
 import { carePlanOwnerText } from "../features/ownership/AdmissionOwnerCard";
 import { IndividualReadinessPanel } from "../features/readiness/IndividualReadinessSummary";
+import { ANSWERED_FALL } from "../testSupport/gerAnswers";
 
 const TODAY = "2026-12-24";
 const login = (username: string) => ({ agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD });
@@ -55,7 +56,7 @@ async function submittedReport(store: MemoryStore, api: LocalApi, siteId: string
   const person = store.db.individuals.find((row) => row.siteId === siteId)!;
   const draft = await api.createGerReport({
     siteId, individualId: person.id, eventDate: TODAY, eventTime: "09:15", location: "Kitchen",
-    eventType: "Fall", severity: "Low", description: "Slipped.", immediateActions: "Checked.",
+    eventType: "Fall", typeDetails: ANSWERED_FALL, severity: "Low", description: "Slipped.", immediateActions: "Checked.",
     notificationsMade: [], reporterName: "Test", reporterSignature: "Test", reporterDate: TODAY,
   });
   return api.submitGerReport(draft.id);

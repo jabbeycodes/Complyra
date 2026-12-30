@@ -12,6 +12,7 @@ import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE, DEMO_DSP_US
 import { DEMO_PASSWORD } from "./types";
 import { eventWorkItems } from "../features/dashboards/workItems";
 import { gerTally } from "../features/roleHome/roleHome";
+import { ANSWERED_MED } from "../testSupport/gerAnswers";
 
 const login = (username: string) => ({ agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD });
 const HOURS = 3_600_000;
@@ -29,7 +30,7 @@ async function submit(store: MemoryStore, api: LocalApi, siteId: string, severit
   const person = store.db.individuals.find((row) => row.siteId === siteId)!;
   const draft = await api.createGerReport({
     siteId, individualId: person.id, eventDate: "2026-12-20", eventTime: "09:15", location: "Kitchen",
-    eventType: "Medication issue", severity, description: "Wrong dose.",
+    eventType: "Medication issue", typeDetails: ANSWERED_MED, severity, description: "Wrong dose.",
     immediateActions: details ? "Called the nurse." : " ", witnesses: details ? "None" : "",
     notificationsMade: [], reporterName: "Test", reporterSignature: "Test", reporterDate: "2026-12-20",
   });
