@@ -1,5 +1,7 @@
 import { plainText } from "../../data/plainText";
 import { everyStaff } from "../../data/staffDeactivation";
+import { isAgencyWideViewer, sitesVisibleTo, staffVisibleTo } from "../../data/dashboard";
+import { staffAtHouse } from "../../data/individualTransfer";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { metrics } from "../../domain";
@@ -102,6 +104,29 @@ function need<T>(value: T | null | undefined, message: string): T {
     throw new Error(message);
   }
   return value;
+}
+
+/**
+ * T820: the staff a report may be about. The staff directory is agency-wide
+ * for every member, so each list narrows it: this one is the Staff page's rule
+ * (staffVisibleTo) plus the people assigned to work at the viewer's homes,
+ * who are on a house manager's Training roster too.
+ */
+export function reportStaff({ session, workspace }: Pick<ReportRunContext, "session" | "workspace">): WorkspaceView["staff"] {
+  const all = everyStaff(workspace);
+  if (isAgencyWideViewer(session)) return all;
+  const ids = new Set([
+    ...staffVisibleTo(session, all, workspace.assignmentSiteIds),
+    ...sitesVisibleTo(session, workspace.sites, all, workspace.assignmentSiteIds)
+      .flatMap((site) => staffAtHouse(all, site.id, workspace.houseStaffIds)),
+  ].map((row) => row.id));
+  return all.filter((row) => ids.has(row.id));
+}
+
+function staffIdOf(ctx: ReportRunContext, scope: ReportScopeSelection) {
+  const userId = need(scope.staffUserId, "Choose a staff member first.");
+  if (!reportStaff(ctx).some((row) => row.id === userId)) throw new Error("That staff member is not in your scope.");
+  return userId;
 }
 
 function siteOf(ctx: ReportRunContext, scope: ReportScopeSelection) {
@@ -587,7 +612,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   },
 
   "staff-training-checklist": async (ctx, scope) => {
-    const userId = need(scope.staffUserId, "Choose a staff member first.");
+    const userId = staffIdOf(ctx, scope);
     const profile = await ctx.api.getStaffTrainingProfile(userId);
     const doc = buildStaffTrainingChecklistPdf({
       agencyName: ctx.session.agencyName,

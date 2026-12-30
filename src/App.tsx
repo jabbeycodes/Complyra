@@ -247,6 +247,7 @@ import { individualsInScope } from "./data/siteCapacity";
 import { individualsAtSite, isAgencyWideViewer, packetsVisibleTo, personalQueue, requirementsVisibleTo, sitesVisibleTo, staffVisibleTo } from "./data/dashboard";
 import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
+import { openRequirementCounts } from "./data/openRequirements";
 import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
 import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
 import { canSeeRenewals, renewalBadge } from "./data/planStack";
@@ -1222,6 +1223,8 @@ function WorkspaceApp() {
     data.requirements.filter((r) =>
       visibleSiteNames.has(r.site) || (r.individualId != null && assignedIndividualIds.has(r.individualId))),
   );
+  // T827: null for a role that does not open Individuals' records (HR).
+  const openRequirementsOf = openRequirementCounts(session, visibleRequirements);
   // DSP-ASSIGNED-SCOPE: the Acknowledgments page and its nav badge
   // show a DSP only sheets carrying their own signature row.
   const visiblePackets = packetsVisibleTo(session, workspace.packets);
@@ -2638,7 +2641,9 @@ function WorkspaceApp() {
                       )
                     ) : (
                     <>
-                    <p className="table-note">Readiness is the one READY / NOT READY verdict, read from each staff member's readiness requirements and New Hire Binder — the same verdict Team Compliance, My Compliance and the schedule show. Open requirements counts the visible requirement register only; zero open requirements is not an all-clear result.</p>
+                    <p className="table-note">Readiness is the one READY / NOT READY verdict, read from each staff member's readiness requirements and New Hire Binder — the same verdict Team Compliance, My Compliance and the schedule show. {openRequirementsOf
+                      ? "Open requirements counts the visible requirement register only; zero open requirements is not an all-clear result."
+                      : "Requirements on Individuals\u2019 records are not counted here, because your role does not open those records."}</p>
                     <div className="table-scroll">
                       <table>
                         <thead>
@@ -2646,7 +2651,7 @@ function WorkspaceApp() {
                             <th>Team member</th>
                             <th>Role and home</th>
                             <th>Readiness</th>
-                            <th>Open requirements</th>
+                            {openRequirementsOf && <th>Open requirements</th>}
                             {/* LIFEPATH-P4 (certificates) */}
                             {canViewCerts && <th>Certificates</th>}
                             {(canAssign || canResetPassword || canUnlockSignInHere || canDeactivateHere || canManagePipelineGrants || canManageAssignments) && <th>Access</th>}
@@ -2687,15 +2692,7 @@ function WorkspaceApp() {
                                     ? "Not counted"
                                     : <StaffReadinessLoaderCell staffId={s.id} roleKey={s.roleKey} compact />}
                                 </td>
-                                <td className="cell-wrap">
-                                  {can(session, "individuals.view") ? (
-                                    data.requirements.filter(
-                                      (r) =>
-                                        r.owner === s.name &&
-                                        r.status !== "Compliant",
-                                    ).length
-                                  ) : "Unavailable in your access"}
-                                </td>
+                                {openRequirementsOf && <td className="cell-wrap">{openRequirementsOf(s.name)}</td>}
                                 {/* Body cells must follow the header order:
                                     Certificates, then Access. */}
                                 {/* LIFEPATH-P4 (certificates) */}
