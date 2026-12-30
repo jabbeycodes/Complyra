@@ -395,3 +395,26 @@
 }
 .appointment-overlap-box svg { flex: none; margin-top: 2px; color: var(--color-status-missing); }
 .appointment-overlap-box p { margin: 4px 0 0; }
+
+/* T797: when a visit can be completed, or that it was completed too early. Icon + words. */
+.appointment-day-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin: 0.25rem 0;
+  color: var(--color-ink-2);
+  font-size: 0.875rem;
+}
+
+.appointment-day-note svg {
+  flex: none;
+  margin-top: 0.125rem;
+}
+
+.appointment-day-note.is-warning {
+  width: fit-content;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}

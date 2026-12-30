@@ -38,6 +38,8 @@ import {
 import { everyStaff } from "../../data/staffDeactivation";
 import { GER_STATUS_LABELS } from "../mobile/fieldLogs";
 import GerRowNotes from "./GerRowNotes";
+import GerReportFilters from "./GerReportFilters";
+import { filterGerReports, GER_RESOLUTION_LABELS, gerFiltersActive, NO_GER_FILTERS } from "./gerFilters";
 import FallPromptList from "./FallPromptList";
 import ReportChartLink from "./ReportChartLink";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
@@ -52,13 +54,6 @@ import "../ownership/ownership.css";
  */
 
 type SitePerson = { id: string; name: string };
-
-const RESOLUTION_LABELS: Record<string, string> = {
-  unaddressed: "Unaddressed",
-  in_progress: "In progress",
-  overdue: "Overdue",
-  resolved: "Resolved",
-};
 
 function emptyDraft(siteId: string, individualId: string): GerReportDraft {
   const today = centralTodayIso();
@@ -123,7 +118,7 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
 <tr><th>Witnesses</th><td>${esc(report.witnesses)}</td></tr>
 <tr><th>Reported by</th><td>${esc(report.reporterName)} — signed ${esc(report.reporterSignature)} on ${esc(report.reporterDate && formatDateLong(report.reporterDate))}</td></tr>
 <tr><th>Status</th><td>${esc(GER_STATUS_LABELS[report.status])}</td></tr>
-<tr><th>Follow-up</th><td>${esc(RESOLUTION_LABELS[deriveGerResolutionDisplay(report)] ?? report.resolutionStatus)}${report.closureNote ? ` — ${esc(report.closureNote)}` : ""}</td></tr>
+<tr><th>Follow-up</th><td>${esc(GER_RESOLUTION_LABELS[deriveGerResolutionDisplay(report)] ?? report.resolutionStatus)}${report.closureNote ? ` — ${esc(report.closureNote)}` : ""}</td></tr>
 </table>`,
   });
 }
@@ -157,6 +152,7 @@ export default function GerTab({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<"all" | "overdue" | "review" | "followup" | "unassigned" | "resolved">("all");
+  const [find, setFind] = useState(NO_GER_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(reportId);
   const [draft, setDraft] = useState<GerReportDraft | null>(startWith);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -196,7 +192,8 @@ export default function GerTab({
         .find((p) => p.id === id),
     [individuals, workspace],
   );
-  const nameOf = useCallback((id: string) => personOf(id)?.name ?? "An Individual", [personOf]);
+  const knownName = useCallback((id: string) => personOf(id)?.name ?? null, [personOf]);
+  const nameOf = useCallback((id: string) => knownName(id) ?? "An Individual", [knownName]);
 
   const selected = useMemo(
     () => reports?.find((r) => r.id === selectedId) ?? null,
@@ -243,7 +240,7 @@ export default function GerTab({
     if (reportId && shown) headingRef.current?.focus({ preventScroll: true });
   }, [reportId, shown]);
 
-  const visible = useMemo(() => {
+  const inView = useMemo(() => {
     if (!reports) return [];
     switch (filter) {
       case "overdue":
@@ -264,6 +261,7 @@ export default function GerTab({
         return reports;
     }
   }, [reports, filter, workspace]);
+  const visible = useMemo(() => filterGerReports(inView, find, knownName), [inView, find, knownName]);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -346,6 +344,9 @@ export default function GerTab({
         {!draft && (
           <>
             <FallPromptList api={api} session={session} people={individuals} refreshKey={reports} />
+            {reports !== null && reports.length > 0 && (
+              <GerReportFilters reports={reports} shown={visible.length} filters={find} onChange={setFind} nameOf={knownName} />
+            )}
             <ToggleGroup
               className="ger-filters"
               aria-label="Filter reports"
@@ -378,9 +379,18 @@ export default function GerTab({
               ))}
             </ToggleGroup>
             {reports === null ? (
-              <p className="muted">Loading…</p>
+              // A failed read is said above; it is neither loading nor empty.
+              error ? null : <p className="muted">Loading…</p>
+            ) : reports.length === 0 ? (
+              <Empty
+                title={reporterOnly ? "You have not filed an event report at this home yet." : "No event reports at this home yet."}
+                mark="quiet"
+              />
             ) : visible.length === 0 ? (
-              <Empty title="No event reports match this view." mark="quiet" />
+              <Empty
+                title={gerFiltersActive(find) ? "No event reports match your search and filters." : "No event reports match this view."}
+                mark="quiet"
+              />
             ) : (
               <ul className="record-list">
                 {visible.map((report) => {
@@ -406,7 +416,7 @@ export default function GerTab({
                         </span>
                         <span className="muted">
                           {" "}
-                          · Follow-up: {RESOLUTION_LABELS[display]}
+                          · Follow-up: {GER_RESOLUTION_LABELS[display]}
                         </span>
                         {gerNeedsFollowUp(report) && (
                           <span className="muted">{` · ${gerOwnerText(report, workspace).text}`}</span>
@@ -854,7 +864,7 @@ export default function GerTab({
           {(selected.status === "submitted" || selected.status === "approved") && (
             <div className="ger-resolution">
               <h4>
-                Follow-up — {RESOLUTION_LABELS[deriveGerResolutionDisplay(selected)]}
+                Follow-up — {GER_RESOLUTION_LABELS[deriveGerResolutionDisplay(selected)]}
               </h4>
               {canResolve ? (
                 <form
