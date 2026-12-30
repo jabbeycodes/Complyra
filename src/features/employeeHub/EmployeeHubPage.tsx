@@ -937,6 +937,10 @@ export function EmployeeHubShell({
   const [badges, setBadges] = useState<BadgeCounts>({ attendance: 0, timecards: 0, timeoff: 0, documents: 0, exceptions: 0 });
   /** "Fix on the timecard" from the exception queue: whose card to open. */
   const [timecardFocus, setTimecardFocus] = useState<{ staffId: string; workDate: string } | null>(null);
+  // For that one visit: Timecards opened by itself later starts on today's period.
+  useEffect(() => {
+    if (tab !== "timecards") setTimecardFocus(null);
+  }, [tab]);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((k) => k + 1);
 
@@ -1222,6 +1226,7 @@ export function EmployeeHubShell({
             store={store}
             staffList={staffList}
             sites={sites}
+            onChanged={refresh}
             onOpenTimecard={
               canReviewTimecards
                 ? (staffId, workDate) => {
@@ -1759,6 +1764,8 @@ function SwapBoard({
       }
       load();
     } catch (err) {
+      // What refused it may have changed the board too, so show it as it is now.
+      load();
       setError(errMessage(err, "Could not claim the swap."));
     } finally {
       setBusy(false);
@@ -2342,6 +2349,8 @@ function periodPunchCount(punches: readonly HrPunch[], period: Pick<HrPayPeriod,
  * T531: who sets up pay periods, in words that match the viewer's own
  * permissions (D64: HR and administrators by default, grantable).
  */
+const coversDay = (p: Pick<HrPayPeriod, "startsOn" | "endsOn">, day: string) => p.startsOn <= day && day <= p.endsOn;
+
 function noPayPeriodsText(session: SessionUser): string {
   return hasPermission(session, "payroll.create_period")
     ? "Create the first one under Payroll."
@@ -5267,6 +5276,9 @@ function TimecardsTab({
       .then((p) => {
         setPeriods(p);
         // T639: open on the current pay period, never a future one.
+        // A day no period includes is on no timecard: opening another
+        // period's card would show it as if nothing were wrong.
+        if (focus && !p.some((x) => coversDay(x, focus.workDate))) return;
         if (p.length && !periodId) setPeriodId(defaultPayPeriodId(p, focus?.workDate ?? agencyToday()));
       })
       .catch(() => setPeriods([]));
@@ -5476,7 +5488,17 @@ function TimecardsTab({
           />
         </label>
       </div>
-      {!period ? (
+      {!period && focus && periods.length > 0 ? (
+        <Empty
+          title={`No pay period includes ${fmtDate(focus.workDate)}`}
+          text={`Time worked that day is on no timecard, so it cannot be fixed or paid yet. ${
+            hasPermission(session, "payroll.create_period")
+              ? "Add a pay period that includes it under Payroll, then come back to fix it."
+              : "HR or an administrator can add a pay period that includes it."
+          }`}
+          mark="quiet"
+        />
+      ) : !period ? (
         <Empty title="No pay periods yet" text={noPayPeriodsText(session)} mark="quiet" />
       ) : loading ? (
         <p>Loading timecard…</p>

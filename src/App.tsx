@@ -2451,7 +2451,11 @@ function WorkspaceApp() {
                 <AppointmentsPage onOpenPerson={openPersonChart} />
               )}
               {page === "Individual chart" && person && (
+                // Keyed by the person: a search or a link can go straight from one
+                // chart to another, and a family link or half-filled form left
+                // open must not follow onto the next person's chart.
                 <IndividualChart
+                  key={person}
                   individualId={
                     individuals.find((p) => p.name === person)?.id ??
                     workspace.dischargedIndividuals?.find((p) => p.name === person)?.id ??
