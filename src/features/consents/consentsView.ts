@@ -137,6 +137,24 @@ export function coverageRows(input: {
     });
 }
 
+/**
+ * The page's header counts (T798). Everyone is in exactly one of two groups,
+ * needs action or does not, so the two always add up to the total. The old
+ * line counted "fully current" on its own, which also held people whose next
+ * renewal is due, and they were counted a second time under "need action".
+ * They are now named as part of that group.
+ */
+export function coverageSummary(rows: Pick<CoverageRow, 'needsAction' | 'currentCount' | 'requiredCount' | 'rights'>[]) {
+    const needing = rows.filter(r => r.needsAction);
+    return {
+        total: rows.length,
+        noAction: rows.length - needing.length,
+        needAction: needing.length,
+        dueSoonOnly: needing.filter(r => r.currentCount === r.requiredCount
+            && (r.rights.kind === 'signed_current' || r.rights.kind === 'signed_renewal_due')).length,
+    };
+}
+
 /** Where a signature request stands, as ordered steps for the progress line. */
 export const REQUEST_STEPS = ['Prepared', 'Generated', 'Link sent', 'Opened', 'Signed'] as const;
 

@@ -92,7 +92,8 @@
 
 .msh-bell-badge {
   position: absolute;
-  top: -4px;
+  /* T821: high enough to sit above the bell's outline, whatever its width. */
+  top: -7px;
   right: -4px;
   min-width: 21px;
   height: 21px;
@@ -1012,8 +1013,11 @@ button.msh-site-chip:active,
 }
 
 .msh-chip-button:disabled {
-  opacity: 0.6;
-  cursor: default;
+  opacity: 1;
+  background: var(--color-h-e6ddd0);
+  border-color: var(--color-line);
+  color: var(--color-muted);
+  cursor: not-allowed;
 }
 
 .msh-icon-button {
@@ -1057,9 +1061,13 @@ button.msh-site-chip:active,
   margin-bottom: 12px;
 }
 
+/* T811: the same disabled look as .button and .hub-btn. */
 .msh-button:disabled {
-  opacity: 0.55;
-  cursor: default;
+  opacity: 1;
+  background: var(--color-h-e6ddd0);
+  border-color: var(--color-line);
+  color: var(--color-muted);
+  cursor: not-allowed;
 }
 
 .msh-button,

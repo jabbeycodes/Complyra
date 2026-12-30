@@ -49,8 +49,10 @@ export function useConsentCoverage() {
 
     useEffect(() => { void load(); }, [load, session?.userId]);
 
+    // T798: a DSP cannot see packets, so they are unknown, not missing: an
+    // empty list here counted every Individual as needing action.
     const rows = useMemo(() => register
-        ? coverageRows({ register, rightsPackets: seesPackets ? rights : [], consentPackets: requests, roleKey: role })
+        ? coverageRows({ register, rightsPackets: seesPackets ? rights : null, consentPackets: requests, roleKey: role })
         : [], [register, rights, requests, role, seesPackets]);
 
     return { register, rows, error, setError, load, seesPackets };

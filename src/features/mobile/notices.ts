@@ -69,6 +69,17 @@ export function filterNotices(
   });
 }
 
+/**
+ * One row's own unread words. A row that stands for several notices says its
+ * numbers are its own (T811): "1 of 10" under a screen headed "233 unread"
+ * read as a second, different total.
+ */
+export function groupUnreadText(unread: number, total: number): string {
+  if (unread <= 0) return "";
+  if (total <= 1) return "Unread";
+  return unread === total ? `All ${total} unread` : `${unread} of these ${total} unread`;
+}
+
 /** The exact count in words; the bell's badge stops at 99+. */
 export function unreadLine(unread: number): string {
   return unread > 0 ? `${unread} unread` : "Nothing unread";

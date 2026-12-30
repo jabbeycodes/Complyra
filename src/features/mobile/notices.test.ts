@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { NotificationRow } from "../notifications/notify";
-import { filterNotices, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
+import { filterNotices, groupUnreadText, noticeDays, noticeTimeLabel, unreadLine } from "./notices";
 
 const NOW = new Date("2026-12-22T07:25:00.000Z"); // Dec 22, 1:25 AM Central
 const row = (id: string, created_at: string, over: Partial<NotificationRow> = {}) =>
@@ -41,4 +41,11 @@ test("T660: the page says the exact unread count the badge shortens", () => {
   assert.equal(unreadLine(161), "161 unread");
   assert.equal(unreadLine(1), "1 unread");
   assert.equal(unreadLine(0), "Nothing unread");
+});
+
+test("T811: a grouped notice says its count is its own, so it cannot be read against the screen's total", () => {
+  assert.equal(groupUnreadText(1, 10), "1 of these 10 unread");
+  assert.equal(groupUnreadText(10, 10), "All 10 unread");
+  assert.equal(groupUnreadText(1, 1), "Unread");
+  assert.equal(groupUnreadText(0, 10), "");
 });

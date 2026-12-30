@@ -400,6 +400,7 @@ import {
   activitySearchTerms,
   type ActivityQuery,
 } from "./activityQuery";
+import { activityLabel, activityLabelPatterns } from "./activityLabels";
 import {
   canEditShiftNoteRow,
   displayStaffTitle,
@@ -1100,7 +1101,7 @@ function hostedActivity(
 ): Activity {
   return {
     id: event.id as string,
-    text: String(event.action).replaceAll(".", " "),
+    text: activityLabel(String(event.action)),
     // D68 retest: assignment entries read without dates and name the
     // Individual for a viewer who may read them (staffAssignmentActivityDetail).
     detail: staffAssignmentActivityDetail(
@@ -3922,7 +3923,11 @@ export class HostedApi implements ComplyraApi {
     if (query.targetId !== undefined) rows = rows.eq("target_id", query.targetId);
     // Terms are letter/digit runs only (activitySearchTerms), so they can
     // carry neither filter syntax nor LIKE wildcards.
-    for (const term of terms) rows = rows.or(`action.ilike.%${term}%,detail.ilike.%${term}%`);
+    // T810: a word of an entry's title finds it even when its code lacks it.
+    for (const term of terms) {
+      const titled = activityLabelPatterns(term).map((pattern) => `,action.ilike.${pattern}`).join("");
+      rows = rows.or(`action.ilike.%${term}%,detail.ilike.%${term}%${titled}`);
+    }
     // T535: a search that names a person leaves out the entries that
     // withhold a person (private.activity_entry_withholds_person).
     if (withholdPeople) {

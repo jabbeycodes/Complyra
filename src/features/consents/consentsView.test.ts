@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import type { ConsentRegister, ConsentRecord } from "../../data/consents";
 import type { ConsentPacket } from "../../data/consentPackets";
 import type { RightsPacket } from "../../data/rightsPackets";
-import { consentBadge, coverageRows, requestStep, rightsBadge } from "./consentsView";
+import { consentBadge, coverageRows, coverageSummary, requestStep, rightsBadge } from "./consentsView";
 
 const TODAY = "2026-12-01";
 
@@ -107,4 +107,22 @@ test("a declined consent is answered, named, and not a problem until its review 
 
 test("a declined consent has its own badge, never Current", () => {
   assert.deepEqual(consentBadge({ kind: "declined", text: "Declined", row: null, daysUntilReview: 90 }, "dsp"), { status: "pending", label: "Declined", description: "Answered No. Permission was not given." });
+});
+
+test("T798: the summary's two groups add up to everyone; an up-to-date person with a renewal due is named as part of the second", () => {
+  const people = [
+    { requiredCount: 2, currentCount: 2, needsAction: false, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "signed_current" } }, // a consent expires soon
+    { requiredCount: 2, currentCount: 1, needsAction: true, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "never_signed" } },
+  ] as Parameters<typeof coverageSummary>[0];
+  const summary = coverageSummary(people);
+  assert.deepEqual(summary, { total: 4, noAction: 1, needAction: 3, dueSoonOnly: 1 });
+  assert.equal(summary.noAction + summary.needAction, summary.total);
+});
+
+test("T798: when packets are not this reader's to see (DSP), they never count as an action", () => {
+  const [ellis, morgan] = coverageRows({ register, rightsPackets: null, consentPackets: null, roleKey: "dsp", today: TODAY });
+  assert.equal(ellis.needsAction, false);
+  assert.equal(morgan.needsAction, true);
 });
