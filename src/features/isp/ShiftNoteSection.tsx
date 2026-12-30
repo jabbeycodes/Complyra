@@ -97,14 +97,15 @@ function NoteForm({
     ? [initial.shift, ...shiftOptions]
     : shiftOptions;
   // A new note opens on the shift running now, dated the day it began (T801).
-  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions)));
+  const [openedAt] = useState(() => new Date());
+  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions, openedAt)));
   const seededClock = opening ?? clocksFromShiftLabel(initial?.shift ?? choices[0] ?? "");
   // Null until someone picks a date; a half-typed one is "".
   const [pickedDate, setNoteDate] = useState<string | null>(initial?.noteDate ?? null);
   const [shift, setShift] = useState(initial?.shift ?? opening?.shift ?? choices[0] ?? "");
   const [beginTime, setBeginTime] = useState(initial?.beginTime || seededClock?.begin || "");
   const [endTime, setEndTime] = useState(initial?.endTime || seededClock?.end || "");
-  const noteDate = pickedDate ?? openingDateFor(opening, beginTime);
+  const noteDate = pickedDate ?? openingDateFor(opening, beginTime, openedAt);
   const [location, setLocation] = useState(initial?.location || defaultLocation);
   const [waiverService, setWaiverService] = useState(
     initial?.waiverService || defaultWaiverService || "",
