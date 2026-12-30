@@ -26,6 +26,8 @@ import { keepOpenRecord, openRecordOn } from "./openRecord";
 import type { WorkspaceIndividual } from "./types";
 import FallPromptList from "../ger/FallPromptList";
 import ReportChartLink from "../ger/ReportChartLink";
+import GerReportFilters from "../ger/GerReportFilters";
+import { filterGerReports, GER_RESOLUTION_LABELS, gerFiltersActive, NO_GER_FILTERS } from "../ger/gerFilters";
 import "../ownership/ownership.css";
 
 /**
@@ -39,12 +41,6 @@ import "../ownership/ownership.css";
  * itself arrives reporter-scoped from the API — managers and auditors
  * read the home's reports, a DSP reads only the reports they filed.
  */
-const RESOLUTION_LABELS: Record<string, string> = {
-  unaddressed: "Unaddressed",
-  in_progress: "In progress",
-  overdue: "Overdue",
-  resolved: "Resolved",
-};
 
 export default function MobileGerLog({
   api,
@@ -84,10 +80,14 @@ export default function MobileGerLog({
     const byId = new Map(people.map((person) => [person.id, person]));
     return (id: string) => byId.get(id);
   }, [people]);
-  const nameOf = (id: string) => personOf(id)?.name ?? "An Individual";
+  const knownName = (id: string) => personOf(id)?.name ?? null;
+  const nameOf = (id: string) => knownName(id) ?? "An Individual";
 
   const selected = reports.find((report) => report.id === selectedId) ?? null;
-  const recent = reports.slice(0, 8);
+  const [find, setFind] = useState(NO_GER_FILTERS);
+  const finding = gerFiltersActive(find);
+  // The short list is for a glance; a search looks through every report.
+  const recent = finding ? filterGerReports(reports, find, knownName) : reports.slice(0, 8);
 
   if (mode === "form") {
     return (
@@ -132,12 +132,17 @@ export default function MobileGerLog({
       )}
       {canView && (
         <>
-          <h4 className="msh-pass-title">Recent reports</h4>
+          <h4 className="msh-pass-title">{finding ? "Matching reports" : "Recent reports"}</h4>
+          {reports.length > 0 && (
+            <GerReportFilters reports={reports} shown={recent.length} filters={find} onChange={setFind} nameOf={knownName} />
+          )}
           <div className="msh-list">
             {listNotice}
             {recent.length === 0 && !listNotice && (
               <p className="msh-empty">
-                {canReadAllGerReports(session)
+                {finding
+                  ? "No event reports match your search and filters."
+                  : canReadAllGerReports(session)
                   ? "No reports filed at this home yet."
                   : "You have not filed a report at this home yet. Managers review the reports other staff file."}
               </p>
@@ -165,7 +170,7 @@ export default function MobileGerLog({
                   </small>
                   <small className="msh-status-text">
                     {GER_STATUS_LABELS[report.status]} · Follow-up:{" "}
-                    {RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
+                    {GER_RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
                     {gerOverdueText(report)}
                   </small>
                 </span>
@@ -175,10 +180,10 @@ export default function MobileGerLog({
               </button>
             ))}
           </div>
-          {reports.length > recent.length && (
+          {!finding && reports.length > recent.length && (
             <p className="msh-section-note">
-              Showing {recent.length} of {reports.length}, most urgent first. Open the
-              desktop view to see the rest.
+              Showing {recent.length} of {reports.length}, most urgent first. Search or
+              filter to find the rest.
             </p>
           )}
           {selected && (
@@ -255,7 +260,7 @@ function GerReportDetail({
           <h4>Status</h4>
           <p>
             {GER_STATUS_LABELS[report.status]} · Follow-up:{" "}
-            {RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
+            {GER_RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
           </p>
         </div>
       </div>

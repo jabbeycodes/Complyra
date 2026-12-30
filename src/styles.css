@@ -9905,6 +9905,17 @@ button.qa-row:hover {
 html:has(.app-shell.mobile-context) {
   scroll-padding-bottom: calc(var(--nav-room) + 22px);
 }
+/* And below the sticky header (T830). Up to 720px the page's scroll padding
+   leaves that room; Mobile view in a wider window has the same header and had
+   none, so a heading jumped to came to rest behind it. A margin rather than
+   more padding, and with no weight of its own (:where): every place that
+   already sets how far down it stops, on the chart above all, keeps its own. */
+@media (min-width: 721px) {
+  :where(.app-shell.mobile-context .main-shell, .msh-shell .msh-main)
+    :where(h1, h2, h3, h4, section, [id], [tabindex="-1"], a, button, input, select, textarea, summary) {
+    scroll-margin-top: calc(88px + env(safe-area-inset-top, 0px));
+  }
+}
 /* While someone is typing in a field, the floating nav steps aside so it
    can never sit over the field or the on-screen keyboard's view of it.
    It comes back as soon as the field loses focus.

@@ -123,6 +123,27 @@ test("Candidates: names, addresses and files break between words, and each day i
   expect(unexpected.filter((call) => !call.startsWith("my_employee_onboarding"))).toEqual([]);
 });
 
+test("Candidates: a filter's count is the cards that carry its words (T809)", async ({ page }) => {
+  await answerHostedHub(page);
+  await signIn(page, hosted.origin);
+  await open(page, "hub/candidates");
+  const filters = page.getByRole("group", { name: "Filter by stage or status" });
+  await expect(page.getByText("Document request for").first()).toBeVisible({ timeout: 30_000 });
+  const chips = (words: string) => page.locator("article .candidate-chip").getByText(words, { exact: true });
+  await expect(chips("Application link revoked")).toHaveCount(2);
+  await expect(chips("Request link revoked")).toHaveCount(2);
+  await filters.getByRole("button", { name: "Application link revoked 2" }).click();
+  await expect(page.getByText("Showing 2 of 10")).toBeVisible();
+  await expect(chips("Application link revoked")).toHaveCount(2);
+  await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/candidates-application-link-revoked-390.png`, fullPage: true });
+  await filters.getByRole("button", { name: "Document requests 3" }).click();
+  await expect(page.getByText("Showing 3 of 10")).toBeVisible();
+  await expect(chips("Application link revoked")).toHaveCount(0);
+  await expect(chips("Request link revoked")).toHaveCount(2);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/candidates-document-requests-320.png`, fullPage: true });
+});
+
 test("Cover sheets: every step reads whole, and each choice sits beside its circle", async ({ page }) => {
   const unexpected = await answerHostedHub(page);
   await signIn(page, hosted.origin);

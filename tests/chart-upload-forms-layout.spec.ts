@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "./fixtures";
+import { moveVisitToToday, test, expect, type Locator, type Page } from "./fixtures";
 
 /**
  * Follow-up to #627: the chart, appointment and medication forms that share
@@ -202,6 +202,7 @@ for (const layout of LAYOUTS) {
     await button(health, "New appointment").click();
     await measure("Chart appointment", titled(health, page, "New appointment"));
     await button(health, "Cancel").click();
+    await moveVisitToToday(health);
     await button(health, "Upload consultation form").first().click();
     await measure("Chart consultation upload", titled(health, page, "After the visit"));
 
@@ -224,6 +225,7 @@ for (const layout of LAYOUTS) {
     const visit = titled(page, page, "New appointment");
     await measure("New appointment", visit);
     await button(visit, "Cancel").click();
+    await moveVisitToToday(page);
     await button(page, "Upload consultation form").first().click();
     await measure("Consultation upload", titled(page, page, "After the visit"));
 

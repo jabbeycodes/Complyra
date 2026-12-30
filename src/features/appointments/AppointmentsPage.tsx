@@ -16,7 +16,7 @@ import {
   APPOINTMENT_TIMEZONES,
   DEFAULT_APPOINTMENT_TIMEZONE,
   WEEKDAY_LABELS,
-  appointmentCountText,
+  appointmentRangeText,
   canCompleteAppointments,
   canManageAppointments,
   canSeeAppointments,
@@ -144,6 +144,8 @@ export default function AppointmentsPage({
   const editingRow = caseload.find((row) => row.id === editingId);
   const listedRows = editingRow && !dayRows.includes(editingRow) ? [editingRow, ...dayRows] : dayRows;
   const cells = monthCells(month);
+  const inRange = new Set(filtered);
+  const markedOutside = anyDate.filter((row) => monthStart(row.startsOn) === month && !inRange.has(row)).length;
   const canComplete = canCompleteAppointments(session.roleKey);
   const canAdd = canManageAppointments(session.roleKey);
   const sites = workspace.sites;
@@ -428,18 +430,18 @@ export default function AppointmentsPage({
         </div>
         <p className="stack-help">
           {/* T560: one string, so the words can never run together. */}
-          {`${appointmentCountText(filtered.length)} Pick a day to see only its visits.`}
+          {`${appointmentRangeText(filtered.length, markedOutside, monthLabel(month))} Pick a day to see only its visits.`}
         </p>
       </section>
 
       <section className="panel appointments-day" aria-labelledby="appointments-day-heading">
         <div className="appointments-day-head">
           <h2 id="appointments-day-heading">
-            {selectedDay ? formatAppointmentDate(selectedDay) : "Upcoming visits"}
+            {selectedDay ? formatAppointmentDate(selectedDay) : status === "completed" ? "Completed visits" : "Upcoming visits"}
           </h2>
           {selectedDay ? (
             <button className="button ghost" type="button" onClick={() => setSelectedDay(null)}>
-              Show all upcoming
+              {status === "completed" ? "Show all completed" : "Show all upcoming"}
             </button>
           ) : (
             <span className="appointments-day-sub">

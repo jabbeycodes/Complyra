@@ -32,7 +32,7 @@ describe("T569 document request card", () => {
 
   it("an expired request can be sent again but not revoked", () => {
     const html = render({ ...request, expires_at: "2026-12-09T12:00:00Z" });
-    assert.match(html, /Link expired/);
+    assert.match(html, /Request link expired/);
     assert.match(html, /Send a new link/);
     assert.doesNotMatch(html, /Revoke link/);
   });

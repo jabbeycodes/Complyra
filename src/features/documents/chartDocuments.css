@@ -21,6 +21,56 @@
   overflow-wrap: anywhere;
 }
 
+/* T802: search over this person's document records. */
+.chart-documents-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  color: var(--color-ink-2);
+}
+
+.chart-documents-search {
+  display: flex;
+  flex: 1 1 14rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 28rem;
+  padding: 0 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-sheet);
+  color: var(--color-muted);
+}
+
+.chart-documents-search:focus-within {
+  outline: 2px solid var(--color-moss-deep);
+  outline-offset: 1px;
+}
+
+.chart-documents-search svg {
+  flex: none;
+}
+
+.chart-documents .chart-documents-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap-min);
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.chart-documents .chart-documents-find button.button {
+  min-height: var(--tap-min);
+}
+
 .chart-documents-main {
   display: grid;
   gap: 0.25rem;
@@ -164,4 +214,11 @@
   flex: none;
   width: 1.5rem;
   height: 1.5rem;
+}
+
+/* At 320px the search field's own width stretched the column, and the whole
+   section ran past its card. The column is the card's width, and the field
+   shrinks to it. */
+.chart-documents.chart-widget {
+  grid-template-columns: minmax(0, 1fr);
 }

@@ -35,8 +35,8 @@ export const documentRequestStateLabels: Record<DocumentRequestState, string> = 
   waiting: "Sent, not opened yet",
   opened: "Opened, not sent back yet",
   received: "Documents received",
-  expired: "Link expired",
-  revoked: "Link revoked",
+  expired: "Request link expired",
+  revoked: "Request link revoked",
 };
 
 /** Where a request stands. Received wins: an answered link is finished. */

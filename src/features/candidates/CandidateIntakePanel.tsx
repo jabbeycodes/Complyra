@@ -116,6 +116,8 @@ function StatusLine({ status }: { status: Status }) {
   return <p className="candidate-status"><Icon size={18} aria-hidden="true" /> {applicationStatusLabels[status]}</p>;
 }
 
+const NO_ROWS: IntakeRow[] = [];
+
 export default function CandidateIntakePanel({ session, store, onOpenBinder, onOpenCoverSheet }: {
   session: SessionUser;
   store: HrStore;
@@ -126,7 +128,11 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
   const agencyId = session.agencyId;
   const { api } = useData();
   const client = useMemo(() => createSupabaseBrowserClient(), []);
-  const [rows, setRows] = useState<IntakeRow[]>([]);
+  // T812: null until the list is read, so an unread list is never "0 records".
+  const [listed, setRows] = useState<IntakeRow[] | null>(null);
+  const rows = listed ?? NO_ROWS;
+  const [listFailed, setListFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [fields, setFields] = useState<FieldSettings>(defaultFields);
@@ -172,14 +178,14 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
     let live = true;
     request("list").then(
       (data) => { if (live) setRows(data); },
-      (failure: Error) => { if (live) setError(failure.message); },
+      (failure: Error) => { if (live) { setError(failure.message); setListFailed(true); } },
     );
     loadRecordedEmployees().then(
       (data) => { if (live) setEmployees(data); },
       (failure: Error) => { if (live) setError(failure.message); },
     );
     return () => { live = false; };
-  }, [request, loadRecordedEmployees]);
+  }, [request, loadRecordedEmployees, attempt]);
 
   /**
    * One stored document through the gated, audit-logged download action, or
@@ -530,6 +536,13 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
       </details>
       {notice && <p role="status">{notice}</p>}
       <h3>Candidates and applications</h3>
+      {!listed && !listFailed && <p role="status">Loading candidates…</p>}
+      {!listed && listFailed && <button type="button" className="candidate-action" onClick={() => {
+        setError("");
+        setListFailed(false);
+        setAttempt((n) => n + 1);
+      }}>Try again</button>}
+      {listed && <>
       <div className="candidate-summary">
         {candidateStages.filter((stage) => stageCounts[stage] > 0).map((stage) =>
           <span key={stage}>{stageCounts[stage]} {candidateStageLabels[stage]}</span>)}
@@ -720,6 +733,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
           </>}
         </article>;
       })}
+      </>}
       <h3>Employee onboarding</h3>
       {employees.length > 0 && <div className="candidate-summary">
         {(Object.keys(onboardingLabels) as OnboardingSummary["status"][]).map((status) => {

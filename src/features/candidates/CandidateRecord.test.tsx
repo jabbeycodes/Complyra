@@ -32,11 +32,11 @@ describe("candidate record row", () => {
     assert.doesNotMatch(sent, /Reissue link|Send application link/);
 
     const expired = render({ ...record, link_sent_at: "2026-12-01T10:00:00Z", expires_at: "2026-12-05T10:00:00Z" });
-    assert.ok(expired.includes("Link expired"));
+    assert.ok(expired.includes("Application link expired"));
     assert.ok(expired.includes("Reissue link"));
 
     const revoked = render({ ...record, link_sent_at: "2026-12-06T10:00:00Z", revoked_at: "2026-12-06T11:00:00Z" });
-    assert.ok(revoked.includes("Link revoked"));
+    assert.ok(revoked.includes("Application link revoked"));
     assert.ok(revoked.includes("Reissue link"));
   });
 });

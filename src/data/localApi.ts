@@ -142,7 +142,9 @@ import {
   appointmentChangeDetail,
   assertConsultationUpload,
   blankAppointmentStamps,
+  assertVisitDayReached,
   canCompleteAppointments,
+  completedVisitDateProblem,
   canEditAllergies,
   canManageAppointments,
   canSeeAppointments,
@@ -13166,6 +13168,8 @@ export class LocalApi implements ComplyraApi {
     if (draft.followUpForFormId !== undefined && draft.followUpForFormId !== (row.followUpForFormId ?? null)) {
       this.assertFollowUpLink(session.agencyId, row.individualId, row.id, draft.followUpForFormId);
     }
+    const dateProblem = completedVisitDateProblem(row, draft.startsOn);
+    if (dateProblem) throw new Error(dateProblem);
     const detail = appointmentChangeDetail(row, draft);
     const before = { ...row };
     const { appointmentMoved, visitRetimed } = await import("./appointmentSafeguards");
@@ -13316,6 +13320,7 @@ export class LocalApi implements ComplyraApi {
     if (!row) throw new Error("Appointment not found.");
     if (isAppointmentRemoved(row)) throw new Error("That appointment was already removed.");
     if (row.completedAt) throw new Error("That appointment is already completed.");
+    assertVisitDayReached(row);
     assertConsultationUpload(input.file);
     const person = accessibleIndividual(this.store, session, row.individualId);
     const fileId = await saveChartFile(this.store, {
@@ -13407,6 +13412,7 @@ export class LocalApi implements ComplyraApi {
     if (existing?.status === "signed") {
       throw new Error("This consultation form is signed and can no longer be changed.");
     }
+    if (clean.status === "signed" && !row.completedAt) assertVisitDayReached(row);
     const now = new Date().toISOString();
     const signed = clean.status === "signed";
     const { appointmentId: _appointmentId, status: _status, ...fields } = clean;
