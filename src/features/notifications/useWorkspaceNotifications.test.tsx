@@ -130,7 +130,13 @@ describe("useWorkspaceNotifications (jsdom)", () => {
         );
       });
     await show("a");
-    return { calls, marks, state, show, unmount: () => act(async () => root.unmount()) };
+    // Answers whatever is still open, so no read's time limit outlives the test.
+    const unmount = () =>
+      act(async () => {
+        root.unmount();
+        for (const call of calls) call.resolve([]);
+      });
+    return { calls, marks, state, show, unmount };
   }
 
   it("reads fast first (badge on load), then runs the swept read", async () => {
