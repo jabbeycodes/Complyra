@@ -220,6 +220,120 @@ describe("T527: Show the latest renders the current cover page in place", () => 
     await React.act(async () => root.unmount());
   });
 
+  /** The cover editor over a store someone else can change; the reload fails while `offline`. */
+  async function openCover() {
+    const { api, session, first, person } = await signedIn();
+    const opened = person.profile!;
+    const net = { offline: false };
+    function Harness() {
+      const [workspace, set] = React.useState<WorkspaceView>(first);
+      const refresh = async () => {
+        if (net.offline) throw new Error("offline");
+        set(await api.loadWorkspace(session));
+      };
+      return React.createElement(
+        DataContext.Provider,
+        { value: contextValue(api, session, workspace, refresh) as never },
+        React.createElement(AssignedDocsPanel, { individualId: person.id, hideRenewals: true }),
+      );
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await React.act(async () => root.render(React.createElement(Harness)));
+    const button = (name: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".cover-save button")].find((b) => b.textContent === name);
+    return {
+      api,
+      container,
+      opened,
+      net,
+      button,
+      has: (name: string) => button(name) !== undefined,
+      alert: () => container.querySelector('.cover-save [role="alert"]')?.textContent ?? "",
+      /** Someone else's Language change lands first, so this screen's own is refused. */
+      refuse: async () => {
+        await api.updateIndividualProfile(person.id, { ...opened, language: "Spanish" }, { baseline: opened });
+        await type(field(container, "Language"), "French");
+        await click(container, /Save cover page/);
+        assert.match(container.querySelector('.cover-save [role="alert"]')?.textContent ?? "", /someone else changed Language/);
+      },
+      close: async () => {
+        await React.act(async () => root.unmount());
+        container.remove();
+      },
+    };
+  }
+
+  // T824 review: typing after the refusal brought Cancel back, and it put the
+  // outdated copy on screen.
+  it("typing after a refusal keeps Show the latest and never brings Cancel back", async () => {
+    const t = await openCover();
+    await t.refuse();
+    assert.equal(t.has("Cancel changes"), false, "hidden on the refusal");
+    await type(field(t.container, "Phone"), "555-0142");
+    assert.equal(t.has("Cancel changes"), false, "still hidden after another edit");
+    assert.ok(t.has("Show the latest"), "still the way back");
+    assert.match(t.alert(), /someone else changed Language/, "and the reason stays beside it");
+    await click(t.container, /^Show the latest$/);
+    assert.equal(field(t.container, "Language").value, "Spanish");
+    assert.equal(t.has("Show the latest"), false);
+    assert.equal(t.button("Cancel changes")?.disabled, true, "Cancel is back, with nothing to cancel");
+    await t.close();
+  });
+
+  it("a second save that fails for another reason keeps Show the latest", async () => {
+    const t = await openCover();
+    await t.refuse();
+    const save = t.api.updateIndividualProfile;
+    t.api.updateIndividualProfile = async () => {
+      throw new Error("Connection lost.");
+    };
+    await click(t.container, /Save cover page/);
+    t.api.updateIndividualProfile = save;
+    assert.match(t.alert(), /Connection lost/);
+    assert.equal(t.has("Cancel changes"), false);
+    assert.ok(t.has("Show the latest"));
+    await t.close();
+  });
+
+  it("a save that goes through after a refusal ends it", async () => {
+    const t = await openCover();
+    await t.refuse();
+    // Take back the refused change and save a different field.
+    await type(field(t.container, "Language"), t.opened.language);
+    await type(field(t.container, "Phone"), "555-0142");
+    await click(t.container, /Save cover page/);
+    assert.equal(t.alert(), "");
+    assert.equal(field(t.container, "Language").value, "Spanish", "their change is on screen");
+    assert.equal(t.has("Show the latest"), false);
+    assert.equal(t.button("Cancel changes")?.disabled, true);
+    await t.close();
+  });
+
+  it("Cancel after Show the latest could not reload goes back to the copy on file, not the opened one", async () => {
+    const t = await openCover();
+    await t.refuse();
+    t.net.offline = true;
+    await click(t.container, /^Show the latest$/);
+    await type(field(t.container, "Language"), "French");
+    await click(t.container, /^Cancel changes$/);
+    assert.equal(field(t.container, "Language").value, "Spanish");
+    assert.equal(t.button("Cancel changes")?.disabled, true);
+    await t.close();
+  });
+
+  it("Cancel after a save whose reload failed goes back to the saved copy", async () => {
+    const t = await openCover();
+    t.net.offline = true;
+    await type(field(t.container, "Phone"), "555-0142");
+    await click(t.container, /Save cover page/);
+    await type(field(t.container, "Phone"), "555-0177");
+    await click(t.container, /^Cancel changes$/);
+    assert.equal(field(t.container, "Phone").value, "555-0142");
+    await t.close();
+  });
+
   it("a reload that returns the same session keeps the same session object", async () => {
     const { session } = await signedIn();
     const copy = structuredClone(session);

@@ -72,10 +72,17 @@ export default function AssignedDocsPanel({
   const [coverStatus, setCoverStatus] = useState<{
     tone: "ok" | "error" | "pending";
     text: string;
-    stale?: boolean;
-    /** T527: the cover page on file, as read for a refused save. */
+  } | null>(null);
+  // T824: a save was refused because the opened copy is out of date. Held apart
+  // from the message, which edits clear: it ends only when the latest copy is
+  // shown or a save goes through.
+  const [coverRefusal, setCoverRefusal] = useState<{
+    text: string;
+    /** T527: the cover page on file, as read for the refused save. */
     latest?: IndividualProfile;
   } | null>(null);
+  // The copy read from the server while the loaded workspace still has an older one.
+  const [coverStored, setCoverStored] = useState<IndividualProfile | null>(null);
   // T527: "Show the latest" is reloading; the fields hold still meanwhile.
   const [coverReloading, setCoverReloading] = useState(false);
   const [discontinueId, setDiscontinueId] = useState<string | null>(null);
@@ -102,7 +109,7 @@ export default function AssignedDocsPanel({
   /** Edit one cover field; the first edit pins the copy the edit started from. */
   function editCover(next: IndividualProfile) {
     if (!profile) setCoverBaseline(stack!.profile);
-    setCoverStatus(null);
+    setCoverStatus(coverRefusal && { tone: "error", text: coverRefusal.text });
     setProfile(next);
   }
 
@@ -114,10 +121,11 @@ export default function AssignedDocsPanel({
    * where they are on the chart.
    */
   async function showLatestCover() {
-    const latest = coverStatus?.latest;
+    const latest = coverRefusal?.latest;
     if (latest) {
       setProfile(latest);
       setCoverBaseline(latest);
+      setCoverStored(latest);
     }
     setCoverReloading(true);
     setCoverStatus({ tone: "pending", text: "Loading the latest cover page…" });
@@ -126,15 +134,18 @@ export default function AssignedDocsPanel({
       // The reloaded workspace carries the current cover page.
       setProfile(null);
       setCoverBaseline(null);
+      setCoverStored(null);
+      setCoverRefusal(null);
       setCoverStatus({ tone: "ok", text: "Showing the latest cover page on file. Make your change again if it is still needed." });
     } catch {
+      if (latest) setCoverRefusal(null);
       setCoverStatus(
         latest
           ? {
               tone: "error",
               text: "The rest of the chart could not reload. The cover page shows what was on file when your save was refused.",
             }
-          : { tone: "error", text: "Could not load the latest cover page. Try again.", stale: true },
+          : { tone: "error", text: "Could not load the latest cover page. Try again." },
       );
     } finally {
       setCoverReloading(false);
@@ -144,10 +155,13 @@ export default function AssignedDocsPanel({
   // T824: an edit not yet saved. After a save both hold the same saved copy.
   const coverEdited = profile !== null && profile !== coverBaseline;
 
-  /** Put the fields back to the copy on file. A refused save may have saved a part, so the message claims no more. */
+  /**
+   * Put the fields back to the newest copy on file this screen has. An
+   * unfinished save may have saved a part, so the message claims no more.
+   */
   function cancelCover() {
-    setProfile(null);
-    setCoverBaseline(null);
+    setProfile(coverStored);
+    setCoverBaseline(coverStored);
     setCoverStatus({ tone: "ok", text: "Changes cancelled." });
   }
 
@@ -164,6 +178,8 @@ export default function AssignedDocsPanel({
       // workspace reloads.
       setProfile(saved);
       setCoverBaseline(saved);
+      setCoverStored(saved);
+      setCoverRefusal(null);
       setCoverStatus({ tone: "ok", text: "Cover page saved and checked against what is on file." });
       try {
         await refresh();
@@ -171,6 +187,7 @@ export default function AssignedDocsPanel({
         // one unless the person has started another edit.
         setProfile((current) => (current === saved ? null : current));
         setCoverBaseline((current) => (current === saved ? null : current));
+        setCoverStored(null);
       } catch {
         setCoverStatus({
           tone: "ok",
@@ -178,13 +195,9 @@ export default function AssignedDocsPanel({
         });
       }
     } catch (err) {
-      setCoverStatus({
-        tone: "error",
-        text: (err as Error).message || "Not saved. Try again.",
-        stale: err instanceof CoverSaveConflictError,
-        latest: err instanceof CoverSaveConflictError ? err.latest : undefined,
-      });
-      if (err instanceof ChartChangeIncompleteError) await refresh().catch(() => undefined);
+      setCoverStatus({ tone: "error", text: (err as Error).message || "Not saved. Try again." });
+      if (err instanceof CoverSaveConflictError) setCoverRefusal({ text: err.message, latest: err.latest });
+      if (err instanceof ChartChangeIncompleteError) await refresh().then(() => setCoverStored(null), () => undefined);
     } finally {
       setCoverSaving(false);
     }
@@ -402,7 +415,7 @@ export default function AssignedDocsPanel({
               {coverSaving ? "Saving…" : "Save cover page"}
             </button>
             {/* A refused save has a newer copy on file: "Show the latest" is the way back. */}
-            {!coverStatus?.stale && (
+            {!coverRefusal && (
               <button
                 type="button"
                 className="button ghost"
@@ -427,8 +440,13 @@ export default function AssignedDocsPanel({
                 {coverStatus.text}
               </p>
             )}
-            {coverStatus?.stale && (
-              <button type="button" className="button ghost small" onClick={() => void showLatestCover()}>
+            {coverRefusal && (
+              <button
+                type="button"
+                className="button ghost small"
+                disabled={coverSaving || coverReloading}
+                onClick={() => void showLatestCover()}
+              >
                 Show the latest
               </button>
             )}
