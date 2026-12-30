@@ -416,7 +416,7 @@ function GerReportForm({
             <AppSelect
               value={draft.eventType}
               onChange={(next) => {
-                set({ eventType: next as GerEventType });
+                set({ eventType: next as GerEventType, typeDetails: {} });
                 setBlankTries(0);
               }}
               options={GER_EVENT_TYPES.map((type) => ({
