@@ -33,6 +33,8 @@ test("DSP sees the logo but cannot change it", async ({ page }) => {
   await signIn(page, "alex.morgan");
   await expect(page.locator(".agency-mark img")).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.getByText("Agency logo")).toBeVisible();
+  // T814: the logo setting is the agency's, so a DSP's Settings has no row for it.
+  await expect(page.getByRole("region", { name: "Your account" })).toBeVisible();
+  await expect(page.getByText("Agency logo")).toHaveCount(0);
   await expect(page.getByLabel("Upload agency logo")).toHaveCount(0);
 });
