@@ -49,8 +49,10 @@ for (const width of [1440, 390]) {
 for (const width of [1440, 390]) {
   test(`T824: Cancel changes puts the cover page back at ${width}px`, async ({ page }) => {
     await openChart(page, width);
-    const kept = page.getByLabel("Where the signed order is kept");
-    const cancel = page.getByRole("button", { name: "Cancel changes" });
+    // The chart's supply counts have their own "Cancel changes" (T833).
+    const cover = page.locator("#chart-cover-page");
+    const kept = cover.getByLabel("Where the signed order is kept");
+    const cancel = cover.getByRole("button", { name: "Cancel changes" });
     const before = await kept.inputValue();
     await expect(cancel).toBeDisabled();
     await kept.fill("Typed by mistake");
@@ -60,7 +62,7 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR ?? "playwright-report/screenshots"}/t824-cover-${width}.png` });
     await cancel.click();
     await expect(kept).toHaveValue(before);
-    await expect(page.getByText("Changes cancelled.")).toBeVisible();
+    await expect(cover.getByText("Changes cancelled.")).toBeVisible();
     await expect(cancel).toBeDisabled();
   });
 }
