@@ -46,3 +46,8 @@ test("brandedPrintHtml escapes the agency name and title", () => {
   assert.ok(html.includes("A &amp; B &lt;Care&gt;"));
   assert.ok(html.includes("<title>Log — A &amp; B</title>"));
 });
+
+test("T836: a print page names its encoding first, so dashes and names print as written", () => {
+  const html = brandedPrintHtml({ brand: { agencyName: "Agency", logoDataUrl: null }, title: "Fall — José", bodyHtml: "" });
+  assert.ok(html.startsWith('<!doctype html><html><head><meta charset="utf-8">'), html.slice(0, 80));
+});

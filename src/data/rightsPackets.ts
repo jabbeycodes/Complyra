@@ -160,10 +160,14 @@ export function rightsTrackingFor(packets: RightsPacket[], today = todayStamp())
         const packet = completed[0];
         return { kind: 'tracked', packet, renewal: rightsRenewalFor(packet.packetOn as string, today) };
     }
-    const awaiting = [...packets]
+    return { kind: 'not_signed', packet: openRightsPacket(packets) };
+}
+
+/** The newest packet still waiting for its signature, if one is open. */
+export function openRightsPacket(packets: readonly RightsPacket[]): RightsPacket | null {
+    return packets
         .filter(p => p.status === 'awaiting_signature')
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return { kind: 'not_signed', packet: awaiting[0] ?? null };
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
 }
 
 /** The one-line tracking summary both surfaces show. */

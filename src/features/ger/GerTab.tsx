@@ -26,6 +26,7 @@ import {
   type GerReportDraft,
   type GerSeverity,
 } from "../../data/ger";
+import { gerAsksWhoWasTold, gerDetailRows, gerToldLines, gerUnanswered } from "../../data/gerTypeQuestions";
 import {
   gerNoticeLines,
   gerOwnerText,
@@ -41,6 +42,7 @@ import GerRowNotes from "./GerRowNotes";
 import GerReportFilters from "./GerReportFilters";
 import { filterGerReports, GER_RESOLUTION_LABELS, gerFiltersActive, NO_GER_FILTERS } from "./gerFilters";
 import FallPromptList from "./FallPromptList";
+import GerTypeQuestions, { GerBlankCount } from "./GerTypeQuestions";
 import ReportChartLink from "./ReportChartLink";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
 import "../ownership/ownership.css";
@@ -90,6 +92,7 @@ function reportToDraft(report: GerReport): GerReportDraft {
     immediateActions: report.immediateActions,
     notificationsMade: report.notificationsMade,
     witnesses: report.witnesses,
+    typeDetails: report.typeDetails,
     reporterName: report.reporterName,
     reporterSignature: report.reporterSignature,
     reporterDate: report.reporterDate,
@@ -113,6 +116,7 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
 <tr><th>Event date / time</th><td>${esc(`${formatDateLong(report.eventDate)}${report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}`)}</td></tr>
 <tr><th>Location</th><td>${esc(report.location)}</td></tr>
 <tr><th>What happened</th><td>${esc(report.description)}</td></tr>
+${gerDetailRows(report.eventType, report.typeDetails).map(([label, value]) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`).join("\n")}
 <tr><th>Immediate actions</th><td>${esc(report.immediateActions)}</td></tr>
 <tr><th>Notifications made</th><td>${notifications}</td></tr>
 <tr><th>Witnesses</th><td>${esc(report.witnesses)}</td></tr>
@@ -125,7 +129,7 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
 
 /** What the reporter wrote down, then what the app sent (T777). */
 function notificationLines(report: GerReport, appNotices: string[]): string[] {
-  return [...report.notificationsMade.map((n) => `${n.party} — ${n.name} (${n.atTime})`), ...appNotices];
+  return [...gerToldLines(report.eventType, report.typeDetails), ...report.notificationsMade.map((n) => `${n.party} — ${n.name} (${n.atTime})`), ...appNotices];
 }
 
 export default function GerTab({
@@ -156,6 +160,8 @@ export default function GerTab({
   const [selectedId, setSelectedId] = useState<string | null>(reportId);
   const [draft, setDraft] = useState<GerReportDraft | null>(startWith);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // T836: times submitting was tried while the type's questions had blanks.
+  const [blankTries, setBlankTries] = useState(0);
   const [reviewNote, setReviewNote] = useState("");
   const [resolution, setResolution] = useState({
     resolutionStatus: "unaddressed" as "unaddressed" | "in_progress" | "resolved",
@@ -278,12 +284,17 @@ export default function GerTab({
 
   const saveDraft = async (submitAfter: boolean) => {
     if (!draft) return;
+    if (submitAfter && gerUnanswered(draft.eventType, draft.typeDetails).length > 0) {
+      setBlankTries((tries) => tries + 1);
+      return;
+    }
     await run(async () => {
       const saved = editingId
         ? await api.updateGerReport(editingId, draft)
         : await api.createGerReport(draft);
       if (submitAfter) await api.submitGerReport(saved.id);
       setDraft(null);
+      setBlankTries(0);
       setEditingId(null);
       setSelectedId(saved.id);
     });
@@ -499,9 +510,10 @@ export default function GerTab({
                 Event type
                 <select
                   value={draft.eventType}
-                  onChange={(e) =>
-                    setDraft({ ...draft, eventType: e.target.value as GerReportDraft["eventType"] })
-                  }
+                  onChange={(e) => {
+                    setDraft({ ...draft, eventType: e.target.value as GerReportDraft["eventType"], typeDetails: {} });
+                    setBlankTries(0);
+                  }}
                 >
                   {GER_EVENT_TYPES.map((type) => (
                     <option key={type} value={type}>
@@ -526,6 +538,12 @@ export default function GerTab({
                 </select>
               </label>
             </div>
+            <GerTypeQuestions
+              type={draft.eventType}
+              details={draft.typeDetails}
+              onChange={(typeDetails) => setDraft({ ...draft, typeDetails })}
+              checked={blankTries}
+            />
             <label>
               Location
               <input
@@ -551,7 +569,7 @@ export default function GerTab({
               />
             </label>
             <label>
-              Notifications made (one per line: who — name — time)
+              {gerAsksWhoWasTold(draft.eventType) ? "Anyone else told" : "Notifications made"} (one per line: who — name — time)
               <textarea
                 value={(draft.notificationsMade ?? [])
                   .map((n) => `${n.party} — ${n.name} — ${n.atTime}`)
@@ -615,6 +633,7 @@ export default function GerTab({
                 <CircleAlert size={16} aria-hidden /> {`A Critical report needs ${draftMissing.join(" and ")} before it is approved. Write "None" if there were none.`}
               </p>
             )}
+            <GerBlankCount type={draft.eventType} details={draft.typeDetails} checked={blankTries} />
             <div className="form-actions">
               <button type="submit" className="button" disabled={busy}>
                 Save draft
@@ -632,6 +651,7 @@ export default function GerTab({
                 className="button ghost"
                 onClick={() => {
                   setDraft(null);
+                  setBlankTries(0);
                   setEditingId(null);
                   if (startWith && !editingId) onReportGone?.();
                 }}
@@ -714,6 +734,12 @@ export default function GerTab({
             </dd>
             <dt>What happened</dt>
             <dd>{selected.description}</dd>
+            {gerDetailRows(selected.eventType, selected.typeDetails).map(([label, value]) => (
+              <Fragment key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </Fragment>
+            ))}
             <dt>Immediate actions</dt>
             <dd>{selected.immediateActions || "—"}</dd>
             <dt>Notifications</dt>
