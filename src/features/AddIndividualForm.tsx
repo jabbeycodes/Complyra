@@ -574,7 +574,7 @@ export default function AddIndividualForm({
               )}
             </fieldset>
           )}
-          <fieldset className="intake-section">
+          <fieldset className="intake-section in-threes">
             <legend>Who is being admitted</legend>
             <label className="form-label">
               Legal name
@@ -638,7 +638,7 @@ export default function AddIndividualForm({
                 <input value={details.medicaidNumber} onChange={(e) => setDetail("medicaidNumber")(e.target.value)} />
               </label>
             </div>
-            <label className="form-label">
+            <label className="form-label intake-payer">
               Who pays for services (optional)
               <input
                 value={details.fundingSource}
@@ -731,7 +731,7 @@ export default function AddIndividualForm({
             </div>
           </fieldset>
 
-          <fieldset className="intake-section">
+          <fieldset className="intake-section in-threes">
             <legend>Guardian and emergency contact</legend>
             <p className="form-help">At least one of these, with a phone number, is needed to activate.</p>
             <div className="form-two">
@@ -796,7 +796,7 @@ export default function AddIndividualForm({
             </div>
           </fieldset>
 
-          <fieldset className="intake-section">
+          <fieldset className="intake-section in-twos">
             <legend>What staff must know on day one (optional)</legend>
             <label className="form-label">
               Diet

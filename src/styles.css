@@ -6377,14 +6377,21 @@ th {
   min-width: 0;
   max-width: 100%;
 }
+/* Wrapping rows, not grid tracks: how many cards a chart has depends on the
+   person and the role, and a last card left alone in a track (Documents) sat
+   in a narrow left column beside an empty page. Here each row fills. */
 .chart-grid {
-  display: grid;
-  /* Stack before two columns squeeze native file inputs past .page-shell.
-     480px min → 1280 content (~948px) is one column; wider desktops keep two. */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 14px;
   min-width: 0;
   max-width: 100%;
+}
+/* Stack before two columns squeeze native file inputs past .page-shell.
+   480px min → 1280 content (~948px) is one column; wider desktops keep two. */
+.chart-grid > * {
+  flex: 1 1 min(100%, 480px);
+  min-width: 0;
 }
 .chart-widget {
   background: var(--color-h-faf6ef);
@@ -7205,8 +7212,8 @@ th {
   color: var(--color-h-241e18);
 }
 @media (max-width: 900px) {
-  .chart-grid {
-    grid-template-columns: 1fr;
+  .chart-grid > * {
+    flex-basis: 100%;
   }
 }
 @media (max-width: 700px) {
@@ -8925,7 +8932,6 @@ button.qa-row:hover {
 }
 
 .intake-panel {
-  max-width: 640px;
   padding: 21px var(--panel-inline) 24px;
 }
 
