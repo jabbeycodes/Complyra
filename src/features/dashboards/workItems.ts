@@ -76,7 +76,7 @@ export const WORK_TYPE_LABELS: Record<WorkType, string> = {
 /** Where tapping the item goes: always a real page, record or worklist. */
 export type DrillTarget =
   | { kind: "requirement"; requirementId: string }
-  | { kind: "chart"; name: string; section?: string }
+  | { kind: "chart"; individualId: string; section?: string }
   | { kind: "staff"; userId: string; name: string }
   | { kind: "site"; siteId: string }
   | { kind: "controlled_count"; siteId: string }
@@ -142,7 +142,6 @@ export function individualWorkItems(input: {
   today: string;
 }): WorkItem[] {
   const { people, sites, requirements, planStacks, today } = input;
-  const byName = new Map(people.map((p) => [p.name, p] as const));
   const byId = new Map(people.map((p) => [p.id, p] as const));
   const siteIdByName = new Map(sites.map((s) => [s.name, s.id] as const));
   const siteNameById = new Map(sites.map((s) => [s.id, s.name] as const));
@@ -153,7 +152,7 @@ export function individualWorkItems(input: {
   const items: WorkItem[] = [];
 
   for (const r of requirements) {
-    const person = byName.get(r.person);
+    const person = r.individualId ? byId.get(r.individualId) : undefined;
     // The Individual must be in scope AND the row must be at their house.
     if (!person || person.site !== r.site) continue;
     const status = requirementWorkStatus(r.status);
@@ -169,7 +168,7 @@ export function individualWorkItems(input: {
       status,
       dueOn: r.due || null,
       drill: consent
-        ? { kind: "chart", name: person.name, section: "chart-consents" }
+        ? { kind: "chart", individualId: person.id, section: "chart-consents" }
         : { kind: "requirement", requirementId: r.id },
     });
   }
@@ -196,7 +195,7 @@ export function individualWorkItems(input: {
         status:
           renewal.status === "overdue" ? "overdue" : renewal.status === "due_soon" ? "dueSoon" : "complete",
         dueOn: renewal.nextDueOn || null,
-        drill: { kind: "chart", name: person.name, section: "chart-appointments" },
+        drill: { kind: "chart", individualId: person.id, section: "chart-appointments" },
       });
     }
     for (const visit of stack.appointments) {
@@ -213,7 +212,7 @@ export function individualWorkItems(input: {
         ...place,
         status,
         dueOn: visit.startsOn,
-        drill: { kind: "chart", name: person.name, section: "chart-appointments" },
+        drill: { kind: "chart", individualId: person.id, section: "chart-appointments" },
       });
     }
     for (const view of stack.required) {
@@ -229,7 +228,7 @@ export function individualWorkItems(input: {
         ...place,
         status: d === "expired" ? "overdue" : d === "pending" ? "dueSoon" : "complete",
         dueOn: view.item.expiresOn ?? null,
-        drill: { kind: "chart", name: person.name },
+        drill: { kind: "chart", individualId: person.id },
       });
     }
   }
@@ -431,6 +430,7 @@ export function siteDueWorkItems(
       id: string;
       kind: string;
       severity: string;
+      individualId: string;
       individualName: string;
       title: string;
       line2: string;
@@ -441,9 +441,9 @@ export function siteDueWorkItems(
   },
   people: IndividualRef[],
 ): WorkItem[] {
-  const person = new Map(people.map((p) => [p.name, p] as const));
+  const person = new Map(people.map((p) => [p.id, p] as const));
   return due.items.map((row) => {
-    const who = person.get(row.individualName);
+    const who = person.get(row.individualId);
     if (row.kind === "controlled_count") {
       return {
         id: `due:${site.id}:${row.id}`,
@@ -473,7 +473,7 @@ export function siteDueWorkItems(
       status: row.severity === "overdue" ? ("overdue" as const) : ("dueSoon" as const),
       dueOn: row.med?.doseDate ?? row.shift?.serviceDate ?? null,
       drill: who
-        ? { kind: "chart" as const, name: who.name }
+        ? { kind: "chart" as const, individualId: who.id }
         : { kind: "site" as const, siteId: site.id },
     };
   });

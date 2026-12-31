@@ -12,6 +12,7 @@ import {
 import { gerOwnerText } from "../../data/ownership";
 import GerRowNotes from "./GerRowNotes";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Overview dashboard sections for event reports: what is waiting for a
@@ -24,7 +25,7 @@ export default function GerDashboardSections({
   onOpenReport,
   siteId = null,
 }: {
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
   onOpenReport?: (reportId: string) => void;
   siteId?: string | null;
 }) {
@@ -86,7 +87,7 @@ export default function GerDashboardSections({
           <ul className="record-list">
             {awaitingReview.map((report) => (
               <li key={report.id} className="record-row">
-                <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
+                <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(report)} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
                   <strong>
                     {report.eventType} — {nameOf(report.individualId)}
                   </strong>
@@ -113,7 +114,7 @@ export default function GerDashboardSections({
               const display = deriveGerResolutionDisplay(report);
               return (
                 <li key={report.id} className="record-row">
-                  <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(nameOf(report.individualId))} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
+                  <EventReportSource report={report} personName={nameOf(report.individualId)} siteName={siteNameOf(report.siteId)} onOpenPerson={() => onOpenPerson(report)} onOpenReport={onOpenReport && (() => onOpenReport(report.id))}>
                     <strong>
                       {report.eventType} — {nameOf(report.individualId)}
                     </strong>

@@ -44,6 +44,7 @@ import {
   orderPlans,
   planStatus,
 } from "./isp";
+import type { ChartPerson } from "../../navigation/routes";
 
 /** Read view: the same grouped sections as the entry form, as label/value rows. */
 export function NoteReadView({
@@ -554,7 +555,7 @@ export default function MobileIsp({
   /** The home's shift clock and staffing, for when an entry is due. */
   site?: Parameters<typeof shiftClockFromFacts>[0] & { staffed24h?: boolean };
   initialPersonId?: string | null;
-  onOpenChart: (name: string, sectionId?: string) => void;
+  onOpenChart: (person: ChartPerson, sectionId?: string) => void;
   /** Lets the shell hide its bottom navigation while the entry form is open. */
   onFormActiveChange?: (active: boolean) => void;
   /**
@@ -607,7 +608,7 @@ export default function MobileIsp({
   const today = program && data ? dayOf(program, data.notes) : null;
   const addGoal =
     program && person && canAddPlanGoal(program, session)
-      ? () => onOpenChart(person.name, planGoalSectionId(program))
+      ? () => onOpenChart({ individualId: person.id }, planGoalSectionId(program))
       : undefined;
 
   const entries = useMemo(() => {

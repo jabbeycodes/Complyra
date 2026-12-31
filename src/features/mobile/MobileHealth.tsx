@@ -47,6 +47,7 @@ import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
 import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Health home — Medications first (the door to the MAR), then the
@@ -137,7 +138,7 @@ export default function MobileHealth({
   api: ComplyraApi;
   session: SessionUser;
   people: WorkspaceIndividual[];
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onOpenMedications: () => void;
   /**
    * Embedding door (the Quick log chooser): when set, the people picker

@@ -31,6 +31,7 @@ import {
   medicationOrdersReportFileName,
 } from "../../pdf/medicationOrdersReportPdf";
 import type { MedicationOrderExpiry, MedicationOrderView } from "../../data/types";
+import type { ChartPerson } from "../../navigation/routes";
 
 const EXPIRY_LABEL: Record<MedicationOrderExpiry, string> = {
   expired: "Past review date",
@@ -49,7 +50,7 @@ function reviewPhrase(order: MedicationOrderView) {
 export default function MedicationOrdersPage({
   onOpenPerson,
 }: {
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
 }) {
   const { api, session, workspace } = useData();
   const [orders, setOrders] = useState<MedicationOrderView[] | null>(null);
@@ -219,7 +220,7 @@ export default function MedicationOrdersPage({
               </h3>
             </header>
             <p>
-              <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
+              <button className="table-title" onClick={() => onOpenPerson(order)}>
                 {plainText(order.individualName)}
               </button>
               {order.siteName ? ` · ${order.siteName}` : ""} · {reviewPhrase(order)}
@@ -256,13 +257,13 @@ export default function MedicationOrdersPage({
                 </h3>
               </header>
               <p>
-                <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
+                <button className="table-title" onClick={() => onOpenPerson(order)}>
                   {plainText(order.individualName)}
                 </button>
                 {order.siteName ? ` · ${order.siteName}` : ""} · Active
               </p>
               <div className="chart-actions">
-                <button className="button" onClick={() => onOpenPerson(order.individualName)}>
+                <button className="button" onClick={() => onOpenPerson(order)}>
                   {isRn ? "Open chart to upload the script" : "Open chart"}
                 </button>
               </div>
@@ -300,7 +301,7 @@ export default function MedicationOrdersPage({
               </h3>
             </header>
             <p>
-              <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
+              <button className="table-title" onClick={() => onOpenPerson(order)}>
                 {plainText(order.individualName)}
               </button>
               {order.siteName ? ` · ${order.siteName}` : ""} · {order.route}
@@ -321,7 +322,7 @@ export default function MedicationOrdersPage({
               </p>
             )}
             <div className="chart-actions">
-              <button className="button" onClick={() => onOpenPerson(order.individualName)}>
+              <button className="button" onClick={() => onOpenPerson(order)}>
                 {isRn ? "Open chart to activate" : "Open chart"}
               </button>
             </div>

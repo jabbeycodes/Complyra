@@ -95,7 +95,7 @@ test("renewal tallies read the chart's own status and drop Individuals outside s
     { current: 0, dueSoon: 1, overdue: 1, total: 2 },
     "the out-of-scope Individual's overdue physical is not counted",
   );
-  assert.deepEqual(physicals.next, { label: "Individual in-1", date: "2026-11-01" }, "earliest open item first");
+  assert.deepEqual(physicals.next, { label: "Individual in-1", date: "2026-11-01", individualId: "in-1" }, "earliest open item first");
   const dental = renewalTally(stacks, scope, "dental");
   assert.equal(dental.current, 1);
   assert.equal(dental.next, null, "nothing open → no next-due line");

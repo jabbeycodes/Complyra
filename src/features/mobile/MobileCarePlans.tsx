@@ -19,6 +19,7 @@ import {
 } from "./chartSections";
 import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Care Plans — the chart's Care plans and health screenings
@@ -43,7 +44,7 @@ export default function MobileCarePlans({
   person: WorkspaceIndividual;
   /** Staff id → display name, for approver / acknowledgement lines. */
   staffNames: Map<string, string>;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
 }) {
   const [data, setData] = useState<CareScreeningData | null>(null);
