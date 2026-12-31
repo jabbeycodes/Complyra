@@ -206,6 +206,14 @@ import {
   type WeightedRateWeek,
 } from "../../data/payrollSites";
 import {
+  firstApprovedAt,
+  payOnceAcrossPeriods,
+  periodsOverlap,
+  weeksPaidHere,
+  type ApprovedCard,
+  type PaidElsewhere,
+} from "../../data/payrollOverlap";
+import {
   paidLeaveHours,
   payPeriodPunchWindow,
   punchesInPayPeriod,
@@ -6153,6 +6161,8 @@ interface ExportInput {
   input: Omit<StaffPayrollInput, "employeeNumber">;
   approval: HrTimecardApproval | null;
   weightedWeeks: WeightedRateWeek[];
+  /** Time on days an overlapping period already pays, left out of this file. */
+  paidElsewhere: PaidElsewhere | null;
 }
 
 /** T638: what the lock / export step read, and the picture it showed. */
@@ -6181,6 +6191,7 @@ function closePicture(blockers: readonly PayrollBlocker[], inputs: readonly Expo
       r.approval?.status ?? null,
       payrollRowsForStaff({ ...r.input, employeeNumber: 0 }),
       r.weightedWeeks,
+      r.paidElsewhere?.periods.map((p) => p.id) ?? null,
     ]),
   ]);
 }
@@ -6204,6 +6215,7 @@ export function buildExportPreview(inputs: readonly ExportInput[]): PayrollExpor
     blankRateRows: 0,
     totals: { regular: 0, overtime: 0, leave: 0, total: 0 },
     leftOut: [],
+    paidElsewhere: [],
   };
   for (const r of inputs) {
     if (r.approval?.status !== "approved") {
@@ -6236,6 +6248,15 @@ export function buildExportPreview(inputs: readonly ExportInput[]): PayrollExpor
       weightedWeeks: r.weightedWeeks,
     };
     preview.people.push(person);
+    if (r.paidElsewhere) {
+      preview.paidElsewhere.push({
+        staffId: person.staffId,
+        name: person.name,
+        workedHours: r.paidElsewhere.workedMinutes / 60,
+        leaveHours: r.paidElsewhere.leaveHours,
+        periods: r.paidElsewhere.periods.map(describePayPeriod),
+      });
+    }
     preview.rowCount += rows.length;
     preview.blankRateRows += rows.filter((row) => !row.payRate && row.regularHours + row.overtimeHours > 0).length;
     preview.totals.regular += person.regularHours;
@@ -6245,6 +6266,7 @@ export function buildExportPreview(inputs: readonly ExportInput[]): PayrollExpor
   }
   preview.people.sort((a, b) => a.name.localeCompare(b.name));
   preview.leftOut.sort((a, b) => a.name.localeCompare(b.name));
+  preview.paidElsewhere.sort((a, b) => a.name.localeCompare(b.name));
   return preview;
 }
 
@@ -6416,6 +6438,18 @@ function PayrollTab({
     // T640: a week split across two periods is priced on the whole week.
     const weekWindow = payPeriodPunchWindow(wholeWorkWeeks(period, weekStartsOn), { weekStartsOn });
     const options = timecardOptions(rules, weekStartsOn);
+    // Periods made before overlaps were refused: time on the days they share
+    // is paid in one file only.
+    const overlapping = await Promise.all(
+      periods
+        .filter((p) => p.id !== period.id && periodsOverlap(p, period))
+        .map(async (p) => ({ period: p, approvals: await store.listTimecardApprovals(p.id) })),
+    );
+    const approvedCard = async (p: HrPayPeriod, approval: HrTimecardApproval): Promise<ApprovedCard> => ({
+      period: p,
+      approval,
+      approvedAt: firstApprovedAt(approval, await store.listTimecardEvents(p.id, approval.staffId)),
+    });
     return Promise.all(
       staffList.map(async (s) => {
         const [weekPunches, approval] = await Promise.all([
@@ -6433,23 +6467,44 @@ function PayrollTab({
           ? approvedSiteSplit(approval, punches, period, options)
           : splitPayPeriodBySite(punches, period, options);
         const snapshot = approvedSnapshotPunches(approval, punches);
+        const leave = paidLeaveHours(timeOff, s.userId, period);
+        const others = overlapping.flatMap((o) =>
+          o.approvals
+            .filter((a) => a.staffId === s.userId && a.status === "approved")
+            .map((a) => ({ period: o.period, approval: a })),
+        );
+        const paid =
+          approval?.status === "approved" && others.length > 0
+            ? payOnceAcrossPeriods({
+                mine: await approvedCard(period, approval),
+                others: await Promise.all(others.map((o) => approvedCard(o.period, o.approval))),
+                punches,
+                requests: timeOff,
+                options,
+                summary,
+                siteHours,
+                leave,
+              })
+            : { summary, siteHours, leave, paidElsewhere: null };
+        const weightedWeeks = snapshot
+          ? weightedRatePreview({ approved: snapshot, live: weekPunches, staffId: s.userId, period, options, rates: payRates })
+          : [];
         return {
           input: {
             employeeId: s.userId,
             employeeEmail: s.email,
             employeeName: s.fullName,
             period,
-            summary,
-            siteHours,
-            leave: paidLeaveHours(timeOff, s.userId, period),
+            summary: paid.summary,
+            siteHours: paid.siteHours,
+            leave: paid.leave,
             rates: payRates,
             siteName: (siteId: string) => labels.siteName(siteId),
           },
           approval,
           // T640: weighted-rate preview for weeks worked at two rates with overtime.
-          weightedWeeks: snapshot
-            ? weightedRatePreview({ approved: snapshot, live: weekPunches, staffId: s.userId, period, options, rates: payRates })
-            : [],
+          weightedWeeks: weeksPaidHere(weightedWeeks, paid.paidElsewhere),
+          paidElsewhere: paid.paidElsewhere,
         };
       }),
     );
@@ -6603,6 +6658,10 @@ function PayrollTab({
           <p>
             These periods were created before overlaps were stopped. Time on the days they share could be paid twice,
             so locking or exporting either one asks you to confirm first.
+          </p>
+          <p>
+            An export file pays shared time once: in the period whose timecard was approved first. A file exported
+            before Complyrer did this may already include it, so check that file first.
           </p>
           <ul>
             {existingOverlaps.map(([a, b]) => (
