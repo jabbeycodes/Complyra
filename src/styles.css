@@ -6091,10 +6091,13 @@ th {
   padding-left: 18px;
   font-weight: 600;
 }
-.med-allergy-alert-title {
+/* Two classes: list rows and cards shrink or recolour their own paragraphs,
+   and this line must stay the loudest one in the warning. */
+.med-allergy-alert .med-allergy-alert-title {
   font-family: "Manrope Variable", sans-serif;
+  font-size: 1.25rem;
   font-weight: 700;
-  color: var(--clay);
+  color: var(--text);
 }
 .med-allergy-entry,
 .med-discard-confirm .med-discard-question {
