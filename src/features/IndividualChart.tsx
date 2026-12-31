@@ -24,7 +24,7 @@ import {
   unchartedDosesNote,
   unchartedDosesSinceCount,
 } from "../data/medInventory";
-import { APPOINTMENTS_TAB_ID } from "./sectionLinks";
+import { APPOINTMENTS_TAB_ID, NEW_MED_ORDER_ID } from "./sectionLinks";
 import { landOnSection, openAtSection } from "../navigation/scrollPlace";
 import { formatCentralTime } from "./mobile/mar";
 import type {
@@ -1152,7 +1152,11 @@ export default function IndividualChart({
           </div>
         )}
 
-        <MedicationOrdersCard individualId={individualId} allergies={profile.allergies} />
+        <MedicationOrdersCard
+          individualId={individualId}
+          allergies={profile.allergies}
+          startNew={initialSection === NEW_MED_ORDER_ID}
+        />
         <ReconciliationCard
           individualId={individualId}
           individualName={person.name}
