@@ -37,6 +37,7 @@ import {
   healthTrackDetailLines,
   shownHealthDetails,
 } from "./kindFields";
+import { sameValues, useLeaveCheck, type LeaveCheck } from "./leaveCheck";
 
 /**
  * Health trackers on the Individual chart: immunizations, lab results,
@@ -167,9 +168,12 @@ function VersionLine({ version }: { version: HealthTrackVersionView }) {
 export default function HealthTrackSection({
   individualId,
   individualName,
+  leaveRef,
 }: {
   individualId: string;
   individualName: string;
+  /** Lets the chart ask before its own buttons take an unsaved entry away. */
+  leaveRef?: { current: LeaveCheck | null };
 }) {
   const { api, session, workspace } = useData();
   const [kind, setKind] = useState<HealthTrackKind>("immunization");
@@ -200,6 +204,9 @@ export default function HealthTrackSection({
   const [voidReason, setVoidReason] = useState("");
   const [historyOpenFor, setHistoryOpenFor] = useState<string | null>(null);
   const [voidedOpen, setVoidedOpen] = useState(false);
+  // What the new entry's fields held before and after typing. A form put back
+  // to rest holds another object, so it is untouched again by itself.
+  const [typed, setTyped] = useState({ from: details, to: details });
 
   const visible = canViewHealthTrack(session);
   const canRecord = session?.permissions["health.record"] === true;
@@ -239,6 +246,48 @@ export default function HealthTrackSection({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const enterDetails = (next: Record<string, string>) => {
+    setTyped({ from: typed.to === details ? typed.from : details, to: next });
+    setDetails(next);
+  };
+  // The date is not counted: it stays on the form when the tracker changes.
+  const entryUnsaved =
+    (typed.to === details && !sameValues(typed.from, typed.to)) ||
+    flaggedAbnormal ||
+    note.trim() !== "";
+  const editUnsaved =
+    editing !== null &&
+    (editOccurredOn !== editing.occurredOn ||
+      !sameValues(editDetails, editing.details) ||
+      editFlaggedAbnormal !== editing.flaggedAbnormal ||
+      editNote !== editing.note ||
+      rationale.trim() !== "");
+  // An edit or a void gives way to the next one; a new entry stays put.
+  const openFormQuestion = editUnsaved
+    ? {
+        title: "Discard your changes?",
+        body: "The record stays as it was. What you changed here will not be kept.",
+        confirmLabel: "Discard changes",
+      }
+    : voidTarget !== null && voidReason.trim() !== ""
+      ? {
+          title: "Leave without voiding?",
+          body: "The record stays on the list. The reason you typed will not be kept.",
+          confirmLabel: "Leave without voiding",
+        }
+      : null;
+  const { leave, leaveWith, onFocus } = useLeaveCheck({
+    question: entryUnsaved
+      ? {
+          title: "Discard this entry?",
+          body: "It is not saved. What you entered here will not be kept.",
+          confirmLabel: "Discard entry",
+        }
+      : openFormQuestion,
+    busy,
+    leaveRef,
+  });
 
   if (!visible) return null;
 
@@ -308,11 +357,13 @@ export default function HealthTrackSection({
     <section
       className="chart-widget health-track-widget"
       aria-labelledby="health-track-heading"
+      onFocus={onFocus}
     >
       <h2 id="health-track-heading">Trackers and logs</h2>
       <Tabs
         value={kind}
-        onValueChange={(value) => {
+        onValueChange={(value, change) => {
+          const left = leave(() => {
           const next = value as HealthTrackKind;
           setKind(next);
           setDetails(initialHealthDetails(next));
@@ -323,6 +374,8 @@ export default function HealthTrackSection({
           setNotice("");
           setError("");
           setLoaded(false);
+          });
+          if (!left) change.cancel();
         }}
       >
       <TabsList className="tabs health-track-tabs" aria-label="Health trackers">
@@ -398,7 +451,7 @@ export default function HealthTrackSection({
                 required
               />
             </label>
-            <FieldInputs kind={kind} details={details} onChange={setDetails} />
+            <FieldInputs kind={kind} details={details} onChange={enterDetails} />
           </div>
           <label>
             Note
@@ -686,7 +739,7 @@ export default function HealthTrackSection({
                       type="button"
                       className="text-button"
                       disabled={busy}
-                      onClick={() => startEdit(entry)}
+                      onClick={() => leaveWith(openFormQuestion, () => startEdit(entry))}
                     >
                       <Pencil size={14} aria-hidden="true" /> Edit
                     </button>
@@ -694,7 +747,7 @@ export default function HealthTrackSection({
                       type="button"
                       className="text-button"
                       disabled={busy}
-                      onClick={() => startVoid(entry)}
+                      onClick={() => leaveWith(openFormQuestion, () => startVoid(entry))}
                     >
                       <XCircle size={14} aria-hidden="true" /> Void
                     </button>
