@@ -24,7 +24,7 @@
 import type { Requirement } from "../../domain";
 import type { PlanStackView } from "../../data/planStack";
 import { delegationStatusForObligation } from "../../data/delegationStatus";
-import { gerDeadlines, gerNeedsFollowUp, gerOverdueKinds, gerOverdueText, type GerReport } from "../../data/ger";
+import { gerDeadlines, gerNeedsFollowUp, gerOverdueKinds, gerOverdueText, gerQueue, type GerReport } from "../../data/ger";
 import { formatDate } from "../../components";
 import { centralTodayIso } from "../../data/menuRecords";
 
@@ -491,11 +491,10 @@ export function eventWorkItems(input: {
   const items: WorkItem[] = [];
   for (const report of input.reports) {
     if (!siteName.has(report.siteId)) continue;
-    const awaiting = report.status === "submitted";
-    const followUp = gerNeedsFollowUp(report, input.now);
-    if (!awaiting && !followUp) continue;
+    const queue = gerQueue(report, input.now);
+    if (!queue) continue;
     const who = person.get(report.individualId);
-    const picked = followUp ? report.resolutionDueOn : null;
+    const picked = gerNeedsFollowUp(report, input.now) ? report.resolutionDueOn : null;
     const overdue = gerOverdueKinds(report, input.now).length > 0;
     // Overdue: since the first deadline missed. Otherwise the picked date.
     const missed = gerDeadlines(report, input.now)
@@ -506,7 +505,7 @@ export function eventWorkItems(input: {
       id: `ger:${report.id}`,
       type: "event",
       title: `${report.eventType} · ${formatDate(report.eventDate)}`,
-      detail: (awaiting ? "Event report awaiting review" : "Follow-up still open") + gerOverdueText(report, input.now),
+      detail: (queue === "review" ? "Event report awaiting review" : "Follow-up still open") + gerOverdueText(report, input.now),
       subject: who
         ? { kind: "individual", id: who.id, name: who.name }
         : { kind: "house", id: report.siteId, name: siteName.get(report.siteId) ?? "" },

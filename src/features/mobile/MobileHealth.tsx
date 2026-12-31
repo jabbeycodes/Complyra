@@ -32,6 +32,7 @@ import {
   HEALTH_DATE_LABELS,
   HEALTH_KIND_FIELDS,
   formatHealthTime,
+  healthOptionLabel,
   shownHealthDetails,
 } from "../healthTrack/kindFields";
 import { centralTodayIso, formatIsoDay } from "./mar";
@@ -51,8 +52,8 @@ import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Health home — Medications first (the door to the MAR), then the
- * seven day-to-day trackers (vitals, intake, elimination, blood glucose,
- * skin, seizures, menses) as a
+ * day-to-day trackers (vitals, weight, intake, elimination, blood
+ * glucose, skin, seizures, menses) as a
  * phone-first view over the SAME health-entry store the chart reads.
  * Rows state facts in words (logged today / last logged), never a
  * due-or-missed judgment: these are observational logs. Quick-log
@@ -549,7 +550,7 @@ function HealthLogSheet({
                     { value: "", label: "—" },
                     ...(field.options ?? []).map((option) => ({
                       value: option,
-                      label: option,
+                      label: healthOptionLabel(option),
                     })),
                   ]}
                 />

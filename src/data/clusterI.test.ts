@@ -140,6 +140,26 @@ test("T549: doses since the count with no MAR mark are counted, charted ones are
   assert.equal(unchartedDosesNote(0), null);
 });
 
+test("T849: a dose recorded as Refused, Held or Wasted without a time is not called uncharted", () => {
+  const now = centralWallTimeMs("2026-12-08", "21:00");
+  const exception = (id: string, occurredOn: string, kind: "refused" | "held" | "wasted") => ({
+    id, agencyId: "a1", individualId: "p1", medicationId: "m1", occurredOn, kind, pillsAffected: 1, reason: "Said no",
+    createdBy: "u2", createdAt: `${occurredOn}T15:00:00.000Z`,
+  });
+  const marks = [mark("2026-12-06", "20:00", "given"), mark("2026-12-07", "08:00", "given")];
+  // Owed with no mark: Dec 7 20:00, Dec 8 08:00, Dec 8 20:00. The MAR month
+  // gives a day's untimed record to that day's earliest unmarked dose.
+  const left = (doseExceptions: ReturnType<typeof exception>[], given = marks) =>
+    unchartedDosesSinceCount(view({ doseExceptions }), given, "2026-12-08", now);
+  assert.equal(left([]), 3);
+  assert.equal(left([exception("e1", "2026-12-07", "refused")]), 2);
+  assert.equal(left([exception("e1", "2026-12-08", "held"), exception("e2", "2026-12-08", "wasted")]), 1);
+  assert.equal(left([exception("e1", "2026-12-08", "held"), exception("e2", "2026-12-08", "held"), exception("e3", "2026-12-08", "held")]), 1,
+    "extra records on a day never cover another day");
+  // The phone saves a refusal as a mark and a reason: one event, not two doses.
+  assert.equal(left([exception("e1", "2026-12-08", "refused")], [...marks, mark("2026-12-08", "08:00", "refused")]), 2);
+});
+
 test("T549: PRN meds, meds without a schedule or a count record, and failed marks make no claim", () => {
   const now = centralWallTimeMs("2026-12-08", "21:00");
   assert.equal(unchartedDosesSinceCount(view({ kind: "prn", dosesPerDay: 0 }), [], "2026-12-08", now), 0);

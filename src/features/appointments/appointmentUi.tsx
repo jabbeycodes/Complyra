@@ -59,11 +59,14 @@ export function WhoWhen({
 export function AppointmentStatusPill({ appointment }: { appointment: Appointment }) {
   const removed = isAppointmentRemoved(appointment);
   const status = appointmentStatus(appointment);
-  const label = removed ? "Removed" : appointmentStatusLabel(status);
-  const tone = removed ? "overdue" : status === "completed" ? "current" : "due_soon";
+  // T845: completed before its own date is a record to check, not a finished visit.
+  const early = !removed && completedBeforeVisit(appointment);
+  const label = removed ? "Removed" : early ? "Completed early" : appointmentStatusLabel(status);
+  const tone = removed ? "overdue" : status === "completed" && !early ? "current" : "due_soon";
+  const Icon = early ? TriangleAlert : CalendarDays;
   return (
     <span className={`kind-pill renewal ${tone}`}>
-      <CalendarDays size={12} /> {label}
+      <Icon size={12} aria-hidden="true" /> {label}
     </span>
   );
 }

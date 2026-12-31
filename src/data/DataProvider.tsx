@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
 import { plainReads } from "./plainReads";
 import { plainWorkspace } from "./plainWorkspace";
+import { settleWithin } from "./settleWithin";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import { clearRememberedUnread } from "./bellMemory";
 import { clearAllMessageDrafts } from "./messageDrafts";
@@ -40,6 +41,12 @@ export interface DataContextValue {
 
 /** Exported so component tests can stub the data layer (jsdom harnesses). */
 export const DataContext = createContext<DataContextValue | null>(null);
+
+/**
+ * How long a refresh waits for the one already running. A read that is slow
+ * or never answers must not hold up the newest saved change for longer.
+ */
+export const REFRESH_WAIT_MS = 3_000;
 
 /**
  * T527: a reload that returns the same signed-in session keeps the SAME
@@ -142,9 +149,41 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [api, clearSession],
   );
 
-  async function refresh(nextSession?: SessionUser | null) {
-    if (ended.current) return;
+  /**
+   * One workspace read is dozens of queries, and several saves can each ask
+   * for one at once. A refresh asked for while a read is running waits for it
+   * and shares one follow-up read with everyone else who asks meanwhile. It
+   * never joins the running read, which may have started before the save.
+   */
+  const runningRead = useRef<Promise<void> | null>(null);
+  const waitingRead = useRef<{ request: number; done: Promise<void> } | null>(null);
+  function refresh(): Promise<void> {
+    if (ended.current) return Promise.resolve();
+    // A sign-in or sign-out since then has dropped the waiting read.
+    if (waitingRead.current?.request === requestId.current) return waitingRead.current.done;
     const request = ++requestId.current;
+    if (!runningRead.current) return startRead(request);
+    const done = settleWithin(runningRead.current, REFRESH_WAIT_MS)
+      .catch(() => {})
+      .then(() => {
+        if (waitingRead.current?.request === request) waitingRead.current = null;
+        if (request === requestId.current) return startRead(request);
+      });
+    waitingRead.current = { request, done };
+    return done;
+  }
+
+  function startRead(request: number, nextSession?: SessionUser): Promise<void> {
+    const read = readWorkspace(request, nextSession);
+    const settled = () => {
+      if (runningRead.current === tracked) runningRead.current = null;
+    };
+    const tracked: Promise<void> = read.then(settled, settled);
+    runningRead.current = tracked;
+    return read;
+  }
+
+  async function readWorkspace(request: number, nextSession?: SessionUser) {
     try {
       const active = nextSession === undefined ? await api.getSession() : nextSession;
       if (request !== requestId.current) return;
@@ -254,7 +293,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           ended.current = false;
           setRestored(false);
           setSession(next);
-          await refresh(next);
+          await startRead(++requestId.current, next);
         },
         changePassword: async (currentPassword, nextPassword) => {
           const request = requestId.current;
@@ -267,7 +306,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             clearSession();
             return;
           }
-          await refresh(ready).catch(() => {});
+          await startRead(++requestId.current, ready).catch(() => {});
         },
         signOut,
         deleteAccount: () =>
@@ -275,7 +314,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             await api.deleteMyAccount();
             clearSession();
           }),
-        refresh: () => refresh(),
+        refresh,
       }}
     >
       {children}

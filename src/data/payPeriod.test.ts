@@ -79,6 +79,16 @@ test("the autumn clock change pays the repeated hour", () => {
   assert.equal(summarizePayPeriod(s, { startsOn: "2026-11-01", endsOn: "2026-11-14" }).totalMinutes, 420);
 });
 
+test("the spring clock change does not pay the hour that never happened", () => {
+  // Sat Mar 13 10pm (CST) to Sun Mar 14 6am (CDT) 2027 is 7 hours on the clock.
+  const night = shift("2027-03-14T04:00:00Z", "2027-03-14T11:00:00Z");
+  const s = summarizePayPeriod(night, { startsOn: "2027-03-07", endsOn: "2027-03-20" });
+  assert.equal(s.totalMinutes, 420);
+  // The 2 hours before midnight belong to the week that ended, the 5 after to the new one.
+  assert.equal(summarizePayPeriod(night, { startsOn: "2027-03-07", endsOn: "2027-03-13" }).totalMinutes, 120);
+  assert.equal(summarizePayPeriod(night, { startsOn: "2027-03-14", endsOn: "2027-03-20" }).totalMinutes, 300);
+});
+
 test("the fetch window covers the whole first work week and the last overnight", () => {
   const w = payPeriodPunchWindow({ startsOn: "2026-09-17", endsOn: "2026-09-30" });
   assert.equal(w.from, "2026-09-12T05:00:00.000Z"); // day before that week's Sunday

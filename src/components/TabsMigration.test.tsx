@@ -38,6 +38,7 @@ describe("Tabs migration (slice 7)", () => {
   let DataContext: typeof import("../data/DataProvider").DataContext;
   let HealthCard: typeof import("../features/HealthCard").default;
   let HealthTrackSection: typeof import("../features/healthTrack/HealthTrackSection").default;
+  let ConfirmDialogHost: typeof import("./ConfirmDialog").ConfirmDialogHost;
 
   before(async () => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -134,6 +135,7 @@ describe("Tabs migration (slice 7)", () => {
     ({ createRoot } = await import("react-dom/client"));
     ({ DataContext } = await import("../data/DataProvider"));
     HealthCard = (await import("../features/HealthCard")).default;
+    ({ ConfirmDialogHost } = await import("./ConfirmDialog"));
     HealthTrackSection = (
       await import("../features/healthTrack/HealthTrackSection")
     ).default;
@@ -429,7 +431,7 @@ describe("Tabs migration (slice 7)", () => {
         onGenerate={async () => "download"}
         onComplete={async () => {}}
         onOpenConsultation={async () => {}}
-        onSaveAllergies={async () => {}}
+        onSaveAllergies={async () => true}
       />
     );
   }
@@ -537,9 +539,19 @@ describe("Tabs migration (slice 7)", () => {
         }
       >
         <HealthTrackSection individualId="i1" individualName="Test Person" />
+        <ConfirmDialogHost />
       </DataContext.Provider>
     );
     return mount(element);
+  }
+
+  /** A typed entry asks before the tab changes. */
+  async function discardEntry() {
+    const button = Array.from(document.querySelectorAll('[role="alertdialog"] button')).find(
+      (b) => b.textContent === "Discard entry",
+    );
+    assert.ok(button, "asked before the note is lost");
+    await click(button);
   }
 
   it("HealthTrack: 13 tabs share one panel id; labelledby tracks the active tab", async () => {
@@ -597,6 +609,7 @@ describe("Tabs migration (slice 7)", () => {
     ) as HTMLInputElement;
     await type(date, "2026-01-15");
     await click(container.querySelector("#health-track-tab-sleep")!);
+    await discardEntry();
     await click(container.querySelector("#health-track-tab-immunization")!);
     const formAfter = container.querySelector(".health-track-form");
     const noteAfter = Array.from(formAfter!.querySelectorAll("label"))
@@ -622,6 +635,7 @@ describe("Tabs migration (slice 7)", () => {
     ) as HTMLButtonElement;
     first.focus();
     await key(first, "ArrowRight");
+    await discardEntry();
     const second = container.querySelector(
       "#health-track-tab-lab",
     ) as HTMLButtonElement;

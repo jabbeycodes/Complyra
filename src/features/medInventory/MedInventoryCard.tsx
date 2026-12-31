@@ -14,6 +14,7 @@ import {
   todayIso,
 } from "../../data/chart";
 import { DeliveryForm } from "./DeliveryForm";
+import { MedAllergyFlag } from "../medAllergy";
 import {
   MED_ON_HAND_EXPLANATION,
   countEntryExpected,
@@ -255,6 +256,7 @@ export default function MedInventoryCard({
                 />
               )}
             </header>
+            <MedAllergyFlag med={view} />
             {neverCounted ? (
               <p>
                 {view.strength} · No count recorded yet — a house manager,

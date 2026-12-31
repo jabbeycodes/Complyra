@@ -212,8 +212,10 @@ test("event reports are counted only at the viewer's sites", () => {
     [report("site-a", "submitted"), report("site-a", "approved"), report("site-b", "submitted")],
     new Set(["site-a"]),
   );
+  // T849: two reports are two pieces of work. The submitted one used to count
+  // as awaiting review and again as open follow-up, so the tile said 3 open.
   assert.equal(t.awaitingReview, 1);
-  assert.equal(t.followUpOpen, 2, "submitted and approved-but-unresolved both still need follow-up");
+  assert.equal(t.followUpOpen, 1, "only the approved one is open follow-up");
 });
 
 test("house work groups by kind and counts overdue", () => {

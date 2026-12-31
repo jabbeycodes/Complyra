@@ -144,3 +144,45 @@ test("phone: the People list opens the one chosen", async ({ page }) => {
   await page.locator(".msh-main").getByRole("button").filter({ hasText: NAME }).first().click();
   await onChart(page, SECOND, "the phone");
 });
+
+for (const view of ["desktop", "phone"] as const) {
+  test(`${view}: New order opens the order form on the chart of the one chosen`, async ({ page }) => {
+    await page.addInitScript((mode) => localStorage.setItem("complyrer.viewMode", mode), view === "phone" ? "mobile" : "desktop");
+    if (view === "phone") await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.getByLabel("Provider code").fill("EVERGREEN-MO");
+    await page.getByLabel("Username").fill("cameron.price");
+    await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByLabel("Username")).toBeHidden({ timeout: 30_000 });
+
+    const picker = page.getByRole("combobox", { name: "Individual", exact: true });
+    const newOrder = page.getByRole("button", { name: "New order", exact: true });
+    await page.evaluate(() => { window.location.hash = "#/medication-orders"; });
+    await newOrder.click();
+    const ids = await picker.locator("option:not([value=''])").evaluateAll((all) => all.slice(0, 2).map((option) => (option as HTMLOptionElement).value));
+    expect(ids).toHaveLength(2);
+    // Two of the nurse's own people now share a name, and differ by date of birth.
+    await page.evaluate(({ ids, name, born }) => {
+      const key = Object.keys(localStorage).find((k) => localStorage.getItem(k)!.startsWith('{"db"'))!;
+      const store = JSON.parse(localStorage.getItem(key)!);
+      for (const row of store.db.individuals) {
+        if (ids.includes(row.id)) Object.assign(row, { fullName: name, dateOfBirth: born[ids.indexOf(row.id)] });
+      }
+      localStorage.setItem(key, JSON.stringify(store));
+    }, { ids, name: NAME, born: [FIRST.born, SECOND.born] });
+    await page.reload();
+
+    for (const [who, id] of [[SECOND, ids[1]], [FIRST, ids[0]]] as const) {
+      await newOrder.click();
+      await expect(picker.locator("option").filter({ hasText: NAME })).toHaveCount(2);
+      await picker.selectOption(id);
+      await page.getByRole("button", { name: "Open order form" }).click();
+      await expect(page.getByRole("form", { name: "New medication order" }).getByLabel("Medication name (required)")).toBeFocused();
+      expect.soft(new URL(page.url()).hash, "the address").toBe(`#/plans/${id}`);
+      await onChart(page, who, "New order");
+      await page.getByRole("button", { name: "Back to Medication orders" }).first().click();
+      await expect(page).toHaveURL(/#\/medication-orders$/);
+    }
+  });
+}

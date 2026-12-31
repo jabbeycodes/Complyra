@@ -16,7 +16,7 @@
  *  - Appointments: the caseload rows the Appointments page reads.
  *  - Medication orders: orderExpiry / draft status (MedicationOrdersPage).
  *  - Delegations: delegationStatusForObligation (one status vocabulary).
- *  - Event reports: gerNeedsFollowUp (GerDashboardSections' rule).
+ *  - Event reports: gerQueue (GerDashboardSections' rule).
  *  - House work: siteOperationalDue rows (the Site detail due list).
  *
  * Scoping is the caller's job and uses the existing access model only:
@@ -33,7 +33,7 @@ import type { ClinicalRenewalKind, PlanStackView } from "../../data/planStack";
 import type { HealthTrackEntry } from "../../data/healthTrack";
 import { isImmunizationOverdue } from "../../data/healthTrack";
 import type { GerReport } from "../../data/ger";
-import { gerNeedsFollowUp, gerOverdueKinds } from "../../data/ger";
+import { gerOverdueKinds, gerQueue } from "../../data/ger";
 import { orderExpiry } from "../../data/medicationOrders";
 import type { MedicationOrderView, MedDoseMark } from "../../data/types";
 import { delegationStatusForObligation } from "../../data/delegationStatus";
@@ -327,6 +327,7 @@ export function delegationTally(
 
 export interface GerTally {
   awaitingReview: number;
+  /** Approved, follow-up not resolved. Never also counted as awaiting review. */
   followUpOpen: number;
   /** Approval, follow-up or closing past its deadline. */
   overdue: number;
@@ -339,8 +340,8 @@ export function gerTally(
 ): GerTally {
   const scoped = reports.filter((r) => siteIds.has(r.siteId));
   return {
-    awaitingReview: scoped.filter((r) => r.status === "submitted").length,
-    followUpOpen: scoped.filter((r) => gerNeedsFollowUp(r, now)).length,
+    awaitingReview: scoped.filter((r) => gerQueue(r, now) === "review").length,
+    followUpOpen: scoped.filter((r) => gerQueue(r, now) === "followUp").length,
     overdue: scoped.filter((r) => gerOverdueKinds(r, now).length > 0).length,
   };
 }
