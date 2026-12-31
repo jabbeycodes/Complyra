@@ -127,16 +127,17 @@ select set_config('test.pending', pg_temp.ask('pto', 8, 10)::text, true);
 select pg_temp.cancel(current_setting('test.pending')::uuid, 5);
 select is(pg_temp.bal(5), 40::numeric, 'Cancelling a request nobody had approved gives nothing back');
 
--- An approval that was never charged (saved by the system, or before this
--- rule, when the second write was lost).
+-- An approval from before this rule, whose second write was lost: made with
+-- the charge switched off, as it was then.
 select set_config('test.uncharged', pg_temp.ask('pto', 8, 11)::text, true);
 reset role;
-select set_config('request.jwt.claims', '{"role":"service_role"}', true);
-select pg_temp.decide(current_setting('test.uncharged')::uuid, 'approved', 2)
-from (select set_config('session_replication_role', 'replica', true)) s;
-select set_config('session_replication_role', 'origin', true);
+alter table public.hr_time_off_requests disable trigger hr_time_off_requests_charge;
 set local role authenticated;
 select pg_temp.act(2);
+select pg_temp.decide(current_setting('test.uncharged')::uuid, 'approved', 2);
+reset role;
+alter table public.hr_time_off_requests enable trigger hr_time_off_requests_charge;
+set local role authenticated;
 select is((select status from hr_time_off_requests where id = current_setting('test.uncharged')::uuid), 'approved', 'An old approval that was never charged');
 select pg_temp.cancel(current_setting('test.uncharged')::uuid, 2);
 select is(pg_temp.bal(5), 40::numeric, 'gives back no hours it never took');
