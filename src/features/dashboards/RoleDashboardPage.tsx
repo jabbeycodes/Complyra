@@ -241,11 +241,11 @@ export default function RoleDashboardPage({
       <ComplianceScoresPanel
         sites={sites}
         focusSiteIds={focusSites.map((s) => s.id)}
-        person={filters.person}
+        person={filters}
         onFocusHouse={(siteId) =>
-          setFilters({ ...filters, houseId: siteId, person: "", ...(siteId ? {} : { managerId: null }) })
+          setFilters({ ...filters, houseId: siteId, person: "", individualId: null, ...(siteId ? {} : { managerId: null }) })
         }
-        onFocusPerson={(name) => setFilters({ ...filters, person: name })}
+        onFocusPerson={(p) => setFilters({ ...filters, person: p?.name ?? "", individualId: p?.id ?? null })}
         onOpenHouse={onOpenHouse}
         onOpenPerson={(name) => onOpenPerson(name)}
         team={{ bySite: data.teamBySite, state: data.teamState }}
