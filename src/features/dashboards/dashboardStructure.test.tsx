@@ -128,6 +128,7 @@ describe("Overview houses and the house hero", () => {
         individuals: [],
         site: "All sites",
         personalItems: [],
+        onOpenTask: () => undefined,
         onSite: () => {},
         onNavigate: () => {},
         onRequirement: () => {},

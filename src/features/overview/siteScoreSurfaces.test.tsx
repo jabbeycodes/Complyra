@@ -160,6 +160,7 @@ describe("T43: the house score is one number on every surface", () => {
         individuals: workspace.individuals,
         site: "All sites",
         personalItems: [],
+        onOpenTask: () => undefined,
         showCoverageBoard: false,
         onSite: () => {},
         onNavigate: () => {},

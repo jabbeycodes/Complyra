@@ -25,6 +25,7 @@ import {
 } from "../data/monthlyChecks";
 import { openPrintable, printableWithin } from "../data/openFile";
 import { useData } from "../data/DataProvider";
+import { SITE_MONTHLY_SECTION } from "../data/taskQueue";
 
 function badgeFor(tone: MonthlyTone) {
   if (tone === "current") return "Compliant";
@@ -35,8 +36,11 @@ function badgeFor(tone: MonthlyTone) {
 export default function SiteMonthlyChecks({
   siteId,
   showDrills = true,
+  startMonth,
 }: {
   siteId: string;
+  /** The month a task opened the checks for; otherwise this month. */
+  startMonth?: string;
   /**
    * Issue #94: the site-detail Checklists tab leads with the new Emergency
    * Drills Schedule section, so the monthly drill logging block can be hidden
@@ -47,7 +51,7 @@ export default function SiteMonthlyChecks({
 }) {
   const { api, session, workspace, refresh } = useData();
   const today = centralTodayIso();
-  const [monthKey, setMonthKey] = useState(monthKeyFrom(today));
+  const [monthKey, setMonthKey] = useState(startMonth ?? monthKeyFrom(today));
   const [error, setError] = useState("");
   if (!session || !workspace) return null;
 
@@ -91,7 +95,7 @@ export default function SiteMonthlyChecks({
   if (!site) return null;
 
   return (
-    <section className="panel site-monthly" aria-labelledby="site-monthly-heading">
+    <section className="panel site-monthly" id={SITE_MONTHLY_SECTION} aria-labelledby="site-monthly-heading">
       <div className="panel-heading">
         <div>
           <h2 id="site-monthly-heading">Monthly home checks · {site.name}</h2>

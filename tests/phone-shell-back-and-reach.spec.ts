@@ -39,6 +39,14 @@ async function leaveAt(page: Page, top: number) {
   await page.waitForTimeout(100);
   return scrollY(page);
 }
+/** Taps a row in the middle of the screen: reaching one out of view would move the page first. */
+async function tapRowInView(page: Page) {
+  const rows = page.locator(".msh-main .msh-row");
+  const index = await rows.evaluateAll((all) =>
+    all.findIndex((row) => row.getBoundingClientRect().top > 250 && row.getBoundingClientRect().bottom < 650));
+  expect(index).toBeGreaterThanOrEqual(0);
+  await rows.nth(index).click();
+}
 const openMore = async (page: Page, tile: string) => {
   await nav(page, "More").click();
   await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: new RegExp(`^${tile}`) }).click();
@@ -68,7 +76,7 @@ test("T727: Back from a task returns to My Tasks where it was, not to the deskto
   await toShellHome(page);
   await nav(page, "Tasks").click();
   const tasks = await leaveAt(page, 220);
-  await page.locator(".msh-main .msh-row", { hasText: "Ellis Hart" }).last().click();
+  await tapRowInView(page);
   await expect(page.locator(".topbar")).toBeVisible();
   await page.goBack();
   await expect(page.getByText("Your due and priority work")).toBeAttached();
@@ -118,7 +126,7 @@ for (const width of [320, 360, 390]) {
       await page.goForward();
       await reaches(page, tasks);
 
-      await page.locator(".msh-main .msh-row", { hasText: "Ellis Hart" }).last().click();
+      await tapRowInView(page);
       await expect(page.locator(".topbar")).toBeVisible();
       await slowNextBack(page);
       await page.goBack();

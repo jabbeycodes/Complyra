@@ -1,3 +1,4 @@
+import { formatDateLong } from "../../components";
 import type { PersonalWorkItem } from "../../data/dashboard";
 
 /**
@@ -8,4 +9,11 @@ export function taskHouseSuffix(item: Pick<PersonalWorkItem, "detail" | "siteNam
   const { detail, siteName } = item;
   if (!siteName || detail.split(" · ").includes(siteName)) return "";
   return ` · ${siteName}`;
+}
+
+/** "due today", "was due Sep 1, 2026"; nothing when the detail says it already. */
+export function taskDueText(item: PersonalWorkItem, today: string): string {
+  if (!item.dueOn || item.detail.includes(`due ${item.dueOn}`)) return "";
+  if (item.dueOn === today) return "due today";
+  return `${item.dueOn < today ? "was due" : "due"} ${formatDateLong(item.dueOn)}`;
 }

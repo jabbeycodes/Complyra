@@ -220,6 +220,14 @@ export type PersonalWorkItem = {
   requirementId?: string;
   personName?: string;
   siteName?: string;
+  /** The Central day it is due (YYYY-MM-DD); absent when it has no due date. */
+  dueOn?: string;
+  /** The month a monthly check is owed for (YYYY-MM). */
+  monthKey?: string;
+  /** The document on the person's chart this task signs. */
+  obligationId?: string;
+  /** The acknowledgment sheet this task signs. */
+  packetId?: string;
 };
 
 function obligationLabel(kind: string, title: string) {
@@ -277,23 +285,28 @@ export function personalQueue(input: {
     out.push({ ...item, title: plainText(item.title), detail: plainText(item.detail) });
   };
 
+  const today = input.today ?? centralTodayIso();
+
   for (const item of input.items) {
     if (plainText(item.owner) !== plainText(input.session.fullName)) continue;
     if (item.status !== "Overdue" && item.status !== "Expired" && item.status !== "Due soon") {
       continue;
     }
+    const dueOn = item.due?.slice(0, 10) || undefined;
     push({
       id: `req-${item.id}`,
       kind: "requirement",
       title: item.title,
       detail: `${item.person} · ${item.site}`,
-      tone: item.status === "Due soon" ? "due" : "overdue",
+      // The status was judged when the workspace loaded; the day may have
+      // turned since.
+      tone: item.status === "Due soon" && !(dueOn && dueOn < today) ? "due" : "overdue",
+      dueOn,
       requirementId: item.id,
       personName: item.person === "Site-wide" ? undefined : item.person,
     });
   }
 
-  const today = input.today ?? centralTodayIso();
   const key = monthKeyFrom(today);
   const due = input.monthlyDue ?? DEFAULT_MONTHLY_DUE;
 
@@ -348,6 +361,8 @@ export function personalQueue(input: {
           title: "Check adaptive equipment",
           detail: `${person.name} · due ${dueOn}`,
           tone: today <= dueOn ? "due" : "overdue",
+          dueOn,
+          monthKey,
           personName: person.name,
         });
       }
@@ -373,6 +388,8 @@ export function personalQueue(input: {
               : `Record ${monthLabel(monthKey)}’s emergency drills`,
           detail: `${site.name} · due ${dueOn}`,
           tone: today <= dueOn ? "due" : "overdue",
+          dueOn,
+          monthKey,
           siteName: site.name,
         });
       }
@@ -391,6 +408,8 @@ export function personalQueue(input: {
               : `Complete ${monthLabel(safety.monthKey)}’s home safety report`,
           detail: `${site.name} · due ${dueOn}`,
           tone: today <= dueOn ? "due" : "overdue",
+          dueOn,
+          monthKey: safety.monthKey,
           siteName: site.name,
         });
       }
@@ -426,6 +445,7 @@ export function personalQueue(input: {
         title: obligationLabel(view.item.kind, view.item.title),
         detail: stack.individualName,
         tone: "overdue",
+        obligationId: view.item.id,
         personName: stack.individualName,
       });
     }
@@ -457,6 +477,7 @@ export function personalQueue(input: {
       title: `Sign ${packet.packet.whatAcknowledging || packet.document.title}`,
       detail: `${packet.individual.fullName} · ${packet.site.name}`,
       tone: "overdue",
+      packetId: packet.packet.id,
       personName: packet.individual.fullName,
     });
   }
@@ -469,6 +490,7 @@ export function personalQueue(input: {
         title: item.title,
         detail: `${item.person} · ${item.site}`,
         tone: "review",
+        dueOn: item.due?.slice(0, 10) || undefined,
         requirementId: item.id,
         personName: item.person === "Site-wide" ? undefined : item.person,
       });
