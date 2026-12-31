@@ -168,6 +168,8 @@ export interface ProjectMedInventoryInput {
   /** Refused / held / wasted dose exceptions. Only Wasted pills are subtracted
    * from the forecast (T615); all kinds stay on the view's history list. */
   doseExceptions: MedDoseException[];
+  /** medicationAllergyAlert() for this medication and the chart's allergies. */
+  allergyAlert?: MedInventoryView["allergyAlert"];
   today?: string;
 }
 
@@ -251,6 +253,7 @@ export function projectMedInventory(input: ProjectMedInventoryInput): MedInvento
     // medication row's last-delivery date. Null = never counted.
     lastCountedOn,
     countUnknown,
+    allergyAlert: input.allergyAlert ?? null,
     lowThresholdDays:
       input.inventory?.lowThresholdDays ?? DEFAULT_MED_LOW_THRESHOLD_DAYS,
     reorderAcknowledgedOn: input.inventory?.reorderAcknowledgedOn ?? null,
