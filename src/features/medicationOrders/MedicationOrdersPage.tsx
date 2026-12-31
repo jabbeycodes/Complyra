@@ -16,14 +16,20 @@
  * whenever the tab regains focus or the person asks, so a draft written on
  * a chart in another tab is never missing here. Only an RN activates; other
  * viewers see the queue read-only with that said in words.
+ *
+ * New order (RN only) asks which Individual and opens that chart with its own
+ * order form open. The form lives on the chart alone, where the allergies it
+ * checks against are.
  */
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, FileWarning, Printer, RefreshCw, TriangleAlert } from "lucide-react";
+import { Download, FileWarning, PlusCircle, Printer, RefreshCw, TriangleAlert } from "lucide-react";
 import { Empty, PageHeading, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { canManageMedicationOrders, canViewMedicationOrders } from "../../data/permissions";
+import { NEW_MED_ORDER_ID } from "../sectionLinks";
 import MedicationScriptLink from "./MedicationScriptLink";
+import OrderForm, { useReturnFocus } from "./OrderForm";
 import { orderActiveWithoutScript } from "../../data/medicationOrders";
 import { runPrintable } from "../../data/openFile";
 import {
@@ -46,16 +52,76 @@ function reviewPhrase(order: MedicationOrderView) {
   return `${days} day${days === 1 ? "" : "s"} until review`;
 }
 
+const NEW_ORDER_BUTTON_ID = "med-orders-page-new";
+
+interface OrderPerson {
+  id: string;
+  name: string;
+  site?: string;
+}
+
+/** Which Individual the new order is for. */
+function NewOrderPicker({
+  individuals,
+  onPick,
+  onClose,
+}: {
+  individuals: readonly OrderPerson[];
+  onPick: (person: OrderPerson) => void;
+  onClose: () => void;
+}) {
+  const [id, setId] = useState("");
+  const people = [...individuals].sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <OrderForm
+      className="renewal-upload"
+      label="New medication order"
+      busy={false}
+      onSubmit={() => {
+        const person = people.find((row) => row.id === id);
+        if (person) onPick(person);
+      }}
+      onClose={onClose}
+    >
+      <label>
+        Individual
+        <select value={id} onChange={(e) => setId(e.target.value)} required>
+          <option value="">Choose an Individual</option>
+          {people.map((person) => (
+            <option key={person.id} value={person.id}>
+              {person.site ? `${person.name} · ${person.site}` : person.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="stack-help">The order form opens on this Individual's chart.</p>
+      <div className="chart-actions" style={{ marginBottom: 24 }}>
+        <button className="button primary" type="submit">
+          Open order form
+        </button>
+        <button className="button" type="button" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </OrderForm>
+  );
+}
+
 export default function MedicationOrdersPage({
+  individuals,
   onOpenPerson,
 }: {
-  onOpenPerson: (name: string) => void;
+  /** The people whose charts this viewer can open. */
+  individuals: readonly OrderPerson[];
+  onOpenPerson: (name: string, sectionId?: string) => void;
 }) {
   const { api, session, workspace } = useData();
   const [orders, setOrders] = useState<MedicationOrderView[] | null>(null);
   const [error, setError] = useState("");
 
   const [loading, setLoading] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const returnFocus = useReturnFocus(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -145,10 +211,29 @@ export default function MedicationOrdersPage({
         description="Draft orders awaiting RN activation and active orders due for prescriber review."
       />
       <div className="chart-actions" style={{ marginBottom: 12 }}>
+        {isRn && individuals.length > 0 && !picking && (
+          <button
+            id={NEW_ORDER_BUTTON_ID}
+            className="button primary"
+            onClick={() => setPicking(true)}
+          >
+            <PlusCircle size={16} aria-hidden="true" /> New order
+          </button>
+        )}
         <button className="button" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={16} aria-hidden="true" /> {loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+      {isRn && picking && (
+        <NewOrderPicker
+          individuals={individuals}
+          onPick={(person) => onOpenPerson(person.name, NEW_MED_ORDER_ID)}
+          onClose={() => {
+            returnFocus(NEW_ORDER_BUTTON_ID);
+            setPicking(false);
+          }}
+        />
+      )}
       {error && (
         <p className="form-error" role="alert">
           {error}
