@@ -61,6 +61,15 @@ test.describe("phone", () => {
     await page.getByRole("button", { name: "Count is unknown" }).click();
     const mark = page.getByRole("button", { name: "Mark count unknown" });
     await expect(mark).toBeDisabled();
+    // T833: Cancel drops the reason and goes back to the count.
+    await page.getByLabel(/Why is the count unknown/).fill("Typed by mistake");
+    const cancel = page.getByRole("form", { name: "Mark count unknown" }).getByRole("button", { name: "Cancel" });
+    expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR ?? "playwright-report/screenshots"}/t833-phone-unknown-390.png` });
+    await cancel.click();
+    await expect(page.getByLabel("Pills now on hand")).toBeVisible();
+    await page.getByRole("button", { name: "Count is unknown" }).click();
+    await expect(page.getByLabel(/Why is the count unknown/)).toHaveValue("");
     await page.getByLabel(/Why is the count unknown/).fill("Bottle is at the pharmacy");
     expect((await mark.boundingBox())!.height).toBeGreaterThanOrEqual(48);
     await mark.click();

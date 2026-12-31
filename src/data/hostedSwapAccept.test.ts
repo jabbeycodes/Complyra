@@ -63,3 +63,23 @@ test("a swap taken or withdrawn in the same moment says so in plain words", asyn
     /^Error: This swap changed while you were answering\. It may have been accepted, withdrawn or decided already\.$/,
   );
 });
+
+test("T807: shifts are read by id within the agency, in batches, and not at all for no ids", async () => {
+  const asked: URLSearchParams[] = [];
+  const client = createClient("https://example.invalid", "anon", {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: async (address) => {
+        asked.push(new URL(String(address)).searchParams);
+        return new Response(JSON.stringify([OFFERED]), { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+    },
+  });
+  const store = new SupabaseHrStore(client, "agency-h", "two");
+  assert.deepEqual(await store.listShiftsById([]), []);
+  assert.equal(asked.length, 0);
+  const rows = await store.listShiftsById(Array.from({ length: 101 }, (_, i) => `s${i}`));
+  assert.equal(rows[0].id, "offered");
+  assert.deepEqual(asked.map((q) => q.get("id")!.split(",").length), [100, 1]);
+  assert.ok(asked.every((q) => q.get("agency_id") === "eq.agency-h"));
+});

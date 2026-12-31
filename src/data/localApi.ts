@@ -256,6 +256,7 @@ import {
   activityWithholdsPerson,
   type ActivityQuery,
 } from "./activityQuery";
+import { activityLabel } from "./activityLabels";
 import {
   sortLifeEvents,
   toLifeEventView,
@@ -822,12 +823,14 @@ import {
   gerDecisionRefusal,
   gerOverdueKinds,
   isGerReporter,
+  gerSubmitErrors,
   type GerDeadlineKind,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import { gerKeptDetails } from "./gerTypeQuestions";
 import {
   canDismissFallPrompt,
   fallPromptDue,
@@ -4739,7 +4742,7 @@ function localActivity(
 ): Activity {
   return {
     id: event.id,
-    text: event.action.replaceAll(".", " "),
+    text: activityLabel(event.action),
     // D68 retest: no date wording on assignment entries; the Individual is
     // named only for a viewer who may read them (mirrors hostedActivity).
     detail: staffAssignmentActivityDetail(event.action, event.detail, event.metadata, nameOf),
@@ -16566,6 +16569,7 @@ export class LocalApi implements ComplyraApi {
       immediateActions: draft.immediateActions ?? "",
       notificationsMade: draft.notificationsMade ?? [],
       witnesses: draft.witnesses ?? "",
+      typeDetails: gerKeptDetails(draft.eventType, draft.typeDetails),
       reporterName: draft.reporterName.trim(),
       reporterSignature: draft.reporterSignature.trim(),
       reporterDate: draft.reporterDate,
@@ -16628,6 +16632,7 @@ export class LocalApi implements ComplyraApi {
       immediateActions: draft.immediateActions ?? "",
       notificationsMade: draft.notificationsMade ?? [],
       witnesses: draft.witnesses ?? "",
+      typeDetails: gerKeptDetails(draft.eventType, draft.typeDetails),
       reporterName: draft.reporterName.trim(),
       reporterSignature: draft.reporterSignature.trim(),
       reporterDate: draft.reporterDate,
@@ -16650,7 +16655,7 @@ export class LocalApi implements ComplyraApi {
     ) {
       throw new Error("Only the author or a reviewer can submit this report.");
     }
-    const errors = validateGerDraft(report);
+    const errors = gerSubmitErrors(report);
     if (errors.length > 0) throw new Error(errors[0]);
     report.status = "submitted";
     this.stampGerDeadlines(report);

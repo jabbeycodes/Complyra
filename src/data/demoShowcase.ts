@@ -630,6 +630,7 @@ function addGerReports(db: LocalDatabase) {
     immediateActions: string;
     notificationsMade: GerReport["notificationsMade"];
     witnesses: string;
+    typeDetails?: GerReport["typeDetails"];
     status: GerReport["status"];
     reviewedBy?: string;
     resolutionStatus: GerReport["resolutionStatus"];
@@ -659,6 +660,15 @@ function addGerReports(db: LocalDatabase) {
         { party: "Agency administrator", name: "Sarah Mitchell", atTime: "9:10 AM" },
       ],
       witnesses: "Taylor Reed",
+      typeDetails: {
+        hurt: "No",
+        head: "No",
+        vitals: "No",
+        vitalsWhy: "He did not go to the floor and had no visible injury",
+        nurse: "No",
+        guardian: "Yes",
+        guardianWho: "Mary Hart, 9:05 AM",
+      },
       status: "submitted",
       resolutionStatus: "unaddressed",
     },
@@ -728,6 +738,15 @@ function addGerReports(db: LocalDatabase) {
         { party: "House manager", name: "James Wilson", atTime: "8:25 PM" },
       ],
       witnesses: "Jordan Lee",
+      typeDetails: {
+        medError: "Caught before it was given",
+        medicine: "Evening dose",
+        reaction: "No",
+        nurse: "Yes",
+        nurseWho: "Cameron Price, 8:20 PM",
+        guardian: "No",
+        guardianWhy: "No medicine was given in error",
+      },
       status: "approved",
       reviewedBy: "James Wilson",
       resolutionStatus: "in_progress",
@@ -761,6 +780,8 @@ function addGerReports(db: LocalDatabase) {
       immediateActions: spec.immediateActions,
       notificationsMade: spec.notificationsMade,
       witnesses: spec.witnesses,
+      // Every row names it, so a bulk insert never sends null for the others.
+      typeDetails: spec.typeDetails ?? {},
       reporterName: spec.reporter,
       reporterSignature: spec.reporter,
       reporterDate: eventDate,

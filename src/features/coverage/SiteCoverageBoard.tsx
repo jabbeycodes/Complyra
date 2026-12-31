@@ -232,6 +232,8 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
   const draftTimes = draft ? shiftSpanFromForm(draft.date, draft.start, draft.end) : null;
   // A shift that is over is corrected on the record, with a reason.
   const correcting = Boolean(draft?.ended || (draftTimes && shiftHasEnded(draftTimes.endsAt)));
+  // T806: the same rules, in other words, when the past shift is a new one.
+  const addsPast = correcting && !draft?.shiftId;
   // Batch 59: warn (never block) when the draft's chosen staffer is a DSP
   // who is not training-cleared yet. Clearance that could not be read does
   // block. A correction does not ask about clearance, so it is not read.
@@ -573,7 +575,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         }),
       );
       await loadWeek(weekStart).catch(() => setError("Posted. Could not reload this week's coverage."));
-      await refreshScheduleActivity(refresh);
+      void refreshScheduleActivity(refresh);
     } catch (err) {
       setError((err as Error).message || "Could not post this shift.");
     } finally {
@@ -692,7 +694,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         // stays a draft, so nobody has been told yet; say so plainly.
         setNotice(
           correcting
-            ? `Past shift corrected: ${shiftWhen(times.startsAt, times.endsAt)}, ${nameOf(draft.staffId)}. The reason is in the activity log.`
+            ? `Past shift ${addsPast ? "added" : "corrected"}: ${shiftWhen(times.startsAt, times.endsAt)}, ${nameOf(draft.staffId)}. The reason is in the activity log.`
             : draft.publishes
             ? `Saved and published: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} was notified just now and will get reminders before it starts.`
             : `Saved as a draft: ${shiftWhen(times.startsAt, times.endsAt)}. ${nameOf(draft.staffId)} has not been told yet. Use Publish week when it is ready.`,
@@ -701,7 +703,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
       setDraft(null);
       await loadWeek(weekStart).catch(() => setError("Shift saved. Could not reload this week's coverage."));
       // The entry was stored as part of the save; show it in the Activity log.
-      await refreshScheduleActivity(refresh);
+      void refreshScheduleActivity(refresh);
     } catch (err) {
       if (err instanceof TimeOffConflictError && !correcting) learnTimeOff(draft.staffId, draftTimes);
       setError((err as Error).message || "Could not save the shift.");
@@ -726,7 +728,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
           : "Shift cancelled.",
       );
       await loadWeek(weekStart);
-      await refreshScheduleActivity(refresh);
+      void refreshScheduleActivity(refresh);
     } catch (err) {
       setError((err as Error).message || "Could not take this person off the shift.");
     } finally {
@@ -795,7 +797,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         : "";
       setNotice(`Put ${added} shifts on this week from the usual house hours.${left}`);
       if (added > 0) {
-        await refreshScheduleActivity(refresh);
+        void refreshScheduleActivity(refresh);
       }
     } catch (err) {
       setError((err as Error).message || "Could not fill this week.");
@@ -869,7 +871,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         : "";
       setNotice(`Copied ${added} shifts from last week. Change any row a PRN is covering.${left}`);
       if (added > 0) {
-        await refreshScheduleActivity(refresh);
+        void refreshScheduleActivity(refresh);
       }
     } catch (err) {
       setError((err as Error).message || "Could not copy last week.");
@@ -989,7 +991,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
         setError(failureList ? `${failureList} ${reload}` : reload);
       });
       if (result.published > 0) {
-        await refreshScheduleActivity(refresh);
+        void refreshScheduleActivity(refresh);
       }
     } finally {
       setBusy(false);
@@ -1313,9 +1315,9 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     {(Boolean(draft.originalReason.reason) ||
                       Boolean(draftCheck?.needsReason.length && !draftCheck.blockers.length)) && (
                       <label>
-                        {correcting ? "Reason for the correction (kept with the shift)" : "Reason (kept with the shift)"}
+                        {addsPast ? "Reason for adding a past shift (kept with the shift)" : correcting ? "Reason for the correction (kept with the shift)" : "Reason (kept with the shift)"}
                         <textarea
-                          aria-label={correcting ? "Reason for the correction" : "Reason"}
+                          aria-label={addsPast ? "Reason for adding a past shift" : correcting ? "Reason for the correction" : "Reason"}
                           rows={2}
                           value={draft.reason}
                           onChange={(event) => setDraft({ ...draft, reason: event.target.value })}
@@ -1335,7 +1337,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                     className="button primary"
                     disabled={busy || Boolean(draftUnread) || draftClearance.loading || !draftTimes || Boolean(draftSpanProblem) || Boolean(draftCheck && draftCheck.blockers.length > 0)}
                   >
-                    {correcting ? "Save correction" : "Save coverage"}
+                    {addsPast ? "Save past shift" : correcting ? "Save correction" : "Save coverage"}
                   </button>
                   <button type="button" className="button" disabled={busy} onClick={() => { setDraft(null); setError(""); }}>Cancel</button>
                 </div>

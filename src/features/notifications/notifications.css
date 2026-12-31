@@ -6,22 +6,22 @@
   min-height: 44px;
 }
 .notif-bell:has(.notif-badge[data-chars="2"]) {
-  margin-inline-end: 6px;
+  margin-inline-end: 10px;
 }
 .notif-bell:has(.notif-badge[data-chars="3"]) {
-  margin-inline-end: 14px;
+  margin-inline-end: 18px;
 }
 
 /* #516 retest (badge overlap FAIL): the badge was pinned to the button's
    right edge, so a wide count ("99+", 34px) grew leftward across the
-   whole bell glyph. It now sits on the glyph's top-right corner (left
-   edge just past the glyph's centre, the iOS / Material corner-badge
-   placement) and grows outward; the bell reserves the extra width with an
+   whole bell glyph. It now sits on the glyph's top-right corner (the iOS / Material corner-badge
+   placement; T821 moved it out to the glyph's edge, so the bell's outline
+   shows whole) and grows outward; the bell reserves the extra width with an
    end margin, so the badge never runs into the avatar or off the bar. */
 .notif-badge {
   position: absolute;
   top: 3px;
-  left: calc(50% + 3px);
+  left: calc(50% + 7px);
   right: auto;
   white-space: nowrap;
   min-width: 18px;
@@ -37,6 +37,10 @@
   text-align: center;
   border: 2px solid var(--color-h-fff);
   pointer-events: none;
+}
+/* T818: the count is not known (still reading, or the read failed). */
+.notif-badge.is-unknown {
+  background: var(--color-muted);
 }
 
 /* The bell lives inside the app Modal, which provides the dialog frame. */

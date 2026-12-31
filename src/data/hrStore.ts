@@ -614,6 +614,8 @@ export interface HrStore {
    * ask from a day earlier.
    */
   listShifts(fromIso: string, toIso: string, siteId?: string): Promise<HrShift[]>;
+  /** T807: these shifts whatever their date; ones the viewer cannot see are left out. */
+  listShiftsById?(ids: string[]): Promise<HrShift[]>;
   /** T645: whether the agency has any shift that is not cancelled. */
   hasAnyShift(): Promise<boolean>;
   createShift(input: HrShiftInput): Promise<HrShift>;
@@ -2339,6 +2341,21 @@ export class SupabaseHrStore implements HrStore {
     const { data, error } = await q;
     throwIf(error, "Could not load shifts");
     return (data ?? []).map(mapShift);
+  }
+
+  async listShiftsById(ids: string[]): Promise<HrShift[]> {
+    const rows: HrShift[] = [];
+    // In batches: the ids travel in the request's address.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await this.client
+        .from("hr_shifts")
+        .select("*")
+        .eq("agency_id", this.agencyId)
+        .in("id", ids.slice(i, i + 100));
+      throwIf(error, "Could not load shifts");
+      rows.push(...(data ?? []).map(mapShift));
+    }
+    return rows;
   }
 
   /**
@@ -6665,6 +6682,10 @@ class LocalHrStore implements HrStore {
           (!siteId || s.siteId === siteId),
       )
       .sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1));
+  }
+
+  async listShiftsById(ids: string[]): Promise<HrShift[]> {
+    return this.agencyShifts().filter((shift) => ids.includes(shift.id));
   }
 
   async createShift(input: HrShiftInput): Promise<HrShift> {

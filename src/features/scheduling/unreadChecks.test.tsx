@@ -304,7 +304,8 @@ for (const [name, surface, startLabel] of [
 
 // Correcting a shift that is over asks one question, and only a double booking
 // stops it, so only the other shifts have to be read.
-const corrections: [string, () => Promise<void>, Surface["pick"]][] = [
+// T806: a shift being added is not a correction of one, so its button says so.
+const corrections: [string, () => Promise<void>, Surface["pick"], string][] = [
   ["phone Assign a shift", async () => {
     const { default: AddShiftSheet } = await import("../mobile/AddShiftSheet");
     await render(
@@ -312,7 +313,14 @@ const corrections: [string, () => Promise<void>, Surface["pick"]][] = [
         staff={staff} weekStart={lastWeek} todayIso={week} onClose={() => {}} onSaved={() => {}} />,
       { api, session, workspace },
     );
-  }, phoneAssign.pick],
+  }, phoneAssign.pick, "Save past shift"],
+  ["desktop Add someone to a past shift", async () => {
+    const { default: SiteCoverageBoard } = await import("../coverage/SiteCoverageBoard");
+    await render(<SiteCoverageBoard siteId="house" />, { api, session, workspace });
+    await click(named(/Prev(ious)? week/));
+    await settle();
+    await click(named("Add someone"));
+  }, desktop("Add someone").pick, "Save past shift"],
   ["phone Correct past shift", async () => {
     const { default: MobileScheduling } = await import("../mobile/MobileScheduling");
     await render(
@@ -323,16 +331,16 @@ const corrections: [string, () => Promise<void>, Surface["pick"]][] = [
     await click(named(/Prev(ious)? week/));
     await settle();
     await click(named("Correct past shift"));
-  }, phoneChange.pick],
+  }, phoneChange.pick, "Save correction"],
   ["desktop Correct past shift", async () => {
     const { default: SiteCoverageBoard } = await import("../coverage/SiteCoverageBoard");
     await render(<SiteCoverageBoard siteId="house" />, { api, session, workspace });
     await click(named(/Prev(ious)? week/));
     await settle();
     await click(named("Correct past shift"));
-  }, desktop("Change").pick],
+  }, desktop("Change").pick, "Save correction"],
 ];
-for (const [name, open, pick] of corrections) {
+for (const [name, open, pick, saveLabel] of corrections) {
   test(`${name}: a correction is saved when time off and clearance cannot be read`, async () => {
     shifts = [past];
     Object.assign(fail, { timeOff: true, list: true, profile: true });
@@ -340,7 +348,7 @@ for (const [name, open, pick] of corrections) {
     await pick("Test DSP");
     await giveReason();
     assert.doesNotMatch(said(), /This shift cannot be saved/);
-    await click(named("Save correction"));
+    await click(named(saveLabel));
     assert.equal(saved.length, 1);
   });
 
@@ -354,7 +362,7 @@ for (const [name, open, pick] of corrections) {
     await giveReason();
     await type(document.querySelectorAll('[role="dialog"] input[type="time"]')[0], "07:00");
     assert.equal(document.querySelector("textarea")!.value, "Working beside senior staff");
-    await click(named("Save correction"));
+    await click(named(saveLabel));
     assert.equal(saved.length, 1);
   });
   test(`${name}: a correction is refused while the other shifts cannot be read`, async () => {
@@ -364,12 +372,12 @@ for (const [name, open, pick] of corrections) {
     await pick("Test DSP");
     await giveReason();
     assert.match(said(), /Other shifts could not be read\. This shift cannot be saved until they can be checked\./);
-    assert.equal(named("Save correction")!.disabled, true);
+    assert.equal(named(saveLabel)!.disabled, true);
     fail.shifts = false;
     await click(named("Try again"));
     await settle();
     await giveReason();
-    await click(named("Save correction"));
+    await click(named(saveLabel));
     assert.equal(saved.length, 1);
   });
 }

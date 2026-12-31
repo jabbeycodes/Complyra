@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import type { ConsentRegister, ConsentRecord } from "../../data/consents";
 import type { ConsentPacket } from "../../data/consentPackets";
 import type { RightsPacket } from "../../data/rightsPackets";
-import { consentBadge, coverageRows, requestStep, rightsBadge } from "./consentsView";
+import { consentBadge, coverageRows, coverageSummary, requestStep, rightsBadge } from "./consentsView";
 
 const TODAY = "2026-12-01";
 
@@ -50,6 +50,18 @@ test("a fully current Individual needs no action and reports the earliest renewa
   assert.deepEqual(ellis.problems, []);
   assert.equal(ellis.needsAction, false);
   assert.equal(ellis.nextRenewal, "2027-06-01");
+});
+
+test("T798: the summary's two groups add up to everyone; an up-to-date person with a renewal due is named as part of the second", () => {
+  const people = [
+    { requiredCount: 2, currentCount: 2, needsAction: false, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "signed_current" } }, // a consent expires soon
+    { requiredCount: 2, currentCount: 1, needsAction: true, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "never_signed" } },
+  ] as Parameters<typeof coverageSummary>[0];
+  const summary = coverageSummary(people);
+  assert.deepEqual(summary, { total: 4, noAction: 1, needAction: 3, dueSoonOnly: 1 });
+  assert.equal(summary.noAction + summary.needAction, summary.total);
 });
 
 test("missing and expiring required consents are listed worst first; optional types never count", () => {

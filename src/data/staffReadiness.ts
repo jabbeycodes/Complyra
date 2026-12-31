@@ -420,7 +420,15 @@ export function readinessSharedReads(store: ReadinessStore): ReadinessSharedRead
   let acks: Promise<HrDocumentAck[]> | null = null;
   return {
     get requirements() {
-      return (requirements ??= store.listReadinessRequirements());
+      if (!requirements) {
+        const read = store.listReadinessRequirements();
+        requirements = read;
+        // T819: a failed read is not kept, so opening the page again asks again.
+        read.catch(() => {
+          if (requirements === read) requirements = null;
+        });
+      }
+      return requirements;
     },
     get documents() {
       return (documents ??= store.listDocuments().catch(() => []));

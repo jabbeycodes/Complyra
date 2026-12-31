@@ -24,6 +24,12 @@ test("the reporter is told who can approve and close, and what is missing", asyn
   await form.getByLabel("Event type").selectOption("Medication issue");
   await form.getByLabel("Severity").selectOption("Critical");
   await form.getByLabel("What happened").fill("Wrong dose given.");
+  const answer = (question: string, option: string) => form.getByRole("group", { name: question }).getByRole("radio", { name: option, exact: true }).check();
+  await answer("What went wrong?", "Wrong dose");
+  await form.getByLabel("Which medicine?").fill("Evening tablet");
+  await answer("Any change in how they feel or act?", "No");
+  await answer("Was a nurse or doctor told?", "No");
+  await answer("Was the guardian or family told?", "No guardian or family");
   await form.getByLabel("Reporting staff name").fill("Sarah Mitchell");
   await form.getByLabel(/Electronic signature/).fill("Sarah Mitchell");
   await expect(form).toContainText("A Critical report needs immediate actions and witnesses before it is approved.");

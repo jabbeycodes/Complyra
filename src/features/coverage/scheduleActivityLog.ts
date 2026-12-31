@@ -11,6 +11,10 @@
  * All a scheduling screen does after a save is reload the workspace, so the
  * Activity log shows the new entry without a page reload. A failed reload
  * changes nothing: the entry is already stored.
+ *
+ * T831: call it with `void`, never `await`, while the screen's buttons are
+ * held. The change is saved by then, and a whole-workspace reload takes
+ * seconds: waiting for it left Cancel shift off on a shift just added.
  */
 export async function refreshScheduleActivity(refresh?: (() => Promise<void>) | null): Promise<void> {
   if (refresh) await refresh().catch(() => {});

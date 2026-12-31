@@ -6,6 +6,7 @@ import { CountUnknownForm } from "./CountUnknownForm";
  * The count-entry form for one medication ("Record delivery count"). It
  * lives here so the chart Medication board and the Supply forecast card
  * render the same form (T550: the forecast page had no way to add supply).
+ * T833: Cancel drops what was typed and writes nothing.
  */
 export function DeliveryForm({
   defaultRemaining,
@@ -14,6 +15,7 @@ export function DeliveryForm({
   expectedPills,
   onSave,
   onMarkUnknown,
+  onCancel,
 }: {
   /** The on-hand figure (countEntryPrefill); null = no figure yet → empty box. */
   defaultRemaining: number | null;
@@ -22,9 +24,11 @@ export function DeliveryForm({
   /** The countdown's expected on-hand figure; a count that differs from
    * it must carry a variance note (the API refuses it otherwise). */
   expectedPills: number | null;
-  onSave: (remaining: number, perDay: number, varianceReason: string) => void;
+  onSave: (remaining: number, perDay: number, varianceReason: string) => unknown;
   /** Offers "Count is unknown"; leave out when it is already marked. */
-  onMarkUnknown?: (reason: string) => void;
+  onMarkUnknown?: (reason: string) => unknown;
+  /** Closes the form. Leave out where it is always open: Cancel then puts the figures back. */
+  onCancel?: () => void;
 }) {
   const seed = defaultRemaining === null ? "" : formatPillCount(defaultRemaining);
   const [remaining, setRemaining] = useState(seed);
@@ -36,8 +40,11 @@ export function DeliveryForm({
   useEffect(() => {
     if (!edited) setRemaining(seed);
   }, [seed, edited]);
-  const [perDay, setPerDay] = useState(String(defaultPerDay || 1));
+  const perDayOnFile = String(defaultPerDay || 1);
+  const [perDay, setPerDay] = useState(perDayOnFile);
   const [varianceReason, setVarianceReason] = useState("");
+  // A count already on its way cannot be cancelled.
+  const [saving, setSaving] = useState(false);
   const differs =
     expectedPills !== null &&
     remaining.trim() !== "" &&
@@ -46,17 +53,22 @@ export function DeliveryForm({
     <>
     <form
       className="renewal-upload"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         // An empty box (no on-hand figure yet) is not a count of zero.
-        if (remaining.trim() === "") return;
+        if (remaining.trim() === "" || saving) return;
         // After a save the reloaded on-hand figure re-seeds the box.
         setEdited(false);
-        onSave(
-          Number(remaining),
-          scheduled ? Number(perDay) : 0,
-          differs ? varianceReason : "",
-        );
+        setSaving(true);
+        try {
+          await onSave(
+            Number(remaining),
+            scheduled ? Number(perDay) : 0,
+            differs ? varianceReason : "",
+          );
+        } finally {
+          setSaving(false);
+        }
       }}
     >
       <label>
@@ -99,13 +111,29 @@ export function DeliveryForm({
           />
         </label>
       )}
-      <button
-        className="button primary"
-        type="submit"
-        disabled={remaining.trim() === "" || (differs && !varianceReason.trim())}
-      >
-        Record delivery count
-      </button>
+      <div className="chart-actions count-actions">
+        <button
+          className="button primary"
+          type="submit"
+          disabled={saving || remaining.trim() === "" || (differs && !varianceReason.trim())}
+        >
+          Record delivery count
+        </button>
+        <button
+          className="button ghost"
+          type="button"
+          disabled={saving || (!onCancel && !edited && perDay === perDayOnFile)}
+          onClick={() => {
+            setEdited(false);
+            setRemaining(seed);
+            setPerDay(perDayOnFile);
+            setVarianceReason("");
+            onCancel?.();
+          }}
+        >
+          {onCancel ? "Cancel" : "Cancel changes"}
+        </button>
+      </div>
     </form>
     {onMarkUnknown && <CountUnknownForm onMark={onMarkUnknown} />}
     </>

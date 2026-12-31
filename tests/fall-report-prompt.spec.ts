@@ -74,6 +74,15 @@ test("desktop: the fall asks for a report, and submitting it closes the reminder
   await expect(form.getByLabel("What happened")).toHaveValue("");
   await page.screenshot({ path: testInfo.outputPath("form-desktop.png") });
   await form.getByLabel("What happened").fill("Slipped on a wet floor.");
+  const answer = (question: string, option: string) => form.getByRole("group", { name: question }).getByRole("radio", { name: option, exact: true }).check();
+  await answer("Were they hurt?", "Yes");
+  await form.getByLabel("What is the injury?").fill("Bruise");
+  await form.getByLabel("Where on the body?").fill("Knee");
+  await answer("Did they hit their head?", "No");
+  await answer("Were vital signs checked?", "No");
+  await form.getByLabel("Why were vital signs not checked?").fill("She refused");
+  await answer("Was a nurse or doctor told?", "No");
+  await answer("Was the guardian or family told?", "No guardian or family");
   await form.getByLabel(/Electronic signature/).fill("Sarah Mitchell");
   await form.getByRole("button", { name: "Save and submit" }).click();
   await expect(page.getByText("This fall has an event report").or(page.locator(".ger-detail"))).toBeVisible();

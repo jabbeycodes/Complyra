@@ -145,6 +145,11 @@
 .cx-facts dt { color: var(--color-muted); }
 .cx-facts dd { margin: 0; }
 .cx-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+/* T834: an unsigned renewal is its own record under the signed packet. */
+.cx-beside { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--color-line); }
+.cx-beside h4 { margin: 0; font-size: 14.5px; }
+.cx-beside p { margin: 4px 0 0; font-size: 14px; }
+.cx-beside .button { min-height: var(--tap-min); }
 .cx-history { margin-top: 10px; }
 .cx-history p { font-size: 13px; color: var(--color-muted); margin: 4px 0; }
 .cx-request { border-top: 1px solid var(--color-line); padding-top: 12px; margin-top: 12px; }

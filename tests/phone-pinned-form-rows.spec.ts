@@ -174,5 +174,45 @@ for (const size of SIZES) {
       await button.click();
       await expect(page.getByRole("button", { name: "Create entry" })).toBeVisible();
     });
+
+    test("T826: nor is the same button on the chart", async ({ page }) => {
+      await signIn(page, "alex.morgan");
+      await reloadWithDemoEdit(page, (db) => {
+        for (const plan of db.ispPrograms) plan.requiresAcknowledgement = true;
+      });
+      await home(page);
+      await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /People/ }).click();
+      await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
+      const panel = page.getByRole("region", { name: "Acknowledge the plan" });
+      const button = panel.getByRole("button", { name: /I have read the plan and tasks/ });
+      await expect(button).toBeAttached();
+      const cut = await button.evaluate(async (el) => {
+        const wrong: string[] = [];
+        let whole = 0;
+        const card = el.closest(".isp-ack-panel")!.getBoundingClientRect();
+        // A frame of the whole chart is slow, so only where a cut can happen: the card coming in, and its end reaching the bar.
+        const stops = [card.top, card.bottom - 100].flatMap((edge) => Array.from({ length: 7 }, (_, i) => edge + scrollY - innerHeight + 60 + i * 40));
+        for (const y of stops) {
+          scrollTo({ top: y, behavior: "instant" });
+          // Twice: the bar may change height, and the row's scroll timeline follows a frame later.
+          for (let n = 0; n < 2; n += 1) await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const bar = document.querySelector(".msh-bottomnav-remnant") ?? document.querySelector(".msh-bottomnav-dock")!;
+          const nav = bar.getBoundingClientRect().top;
+          const box = el.getBoundingClientRect();
+          const shown = Number(getComputedStyle(el.parentElement!).opacity) > 0;
+          if (shown && box.top < nav && box.bottom > nav + 1) wrong.push(`${Math.round(y)}: cut by ${Math.round(box.bottom - nav)}px`);
+          if (shown && box.bottom <= nav + 1) whole += 1;
+        }
+        const row = el.getBoundingClientRect();
+        const card2 = el.closest(".isp-ack-panel")!.getBoundingClientRect();
+        return { wrong, whole, height: row.height, inside: row.left >= card2.left && row.right <= card2.right };
+      });
+      expect(cut.wrong).toEqual([]);
+      expect(cut.whole).toBeGreaterThan(0);
+      expect(cut.height).toBeGreaterThanOrEqual(48);
+      expect(cut.inside, "the button stays inside its card").toBe(true);
+      await button.click();
+      await expect(page.getByRole("button", { name: "New shift note" })).toBeVisible();
+    });
   });
 }

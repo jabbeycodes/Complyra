@@ -6,6 +6,7 @@ import { canManageConsents, canSeeConsents } from '../../data/consents';
 import { evidenceBlob } from '../../data/consentPackets';
 import {
     isCompletedRightsPacket,
+    openRightsPacket,
     rightsPacketNeedsAttention,
     rightsPacketStatusFor,
     type RightsPacket,
@@ -18,7 +19,7 @@ import RightsPacketForm from './RightsPacketForm';
 import { Download } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
 import { formatDateLong } from '../../components';
-import { rightsBadge } from './consentsView';
+import { openRightsView, rightsBadge } from './consentsView';
 
 const emptyCompletion = (): RightsPacketCompletion => ({
     reviewedBy: '',
@@ -127,7 +128,8 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
     {people.length === 0 && <p>No Individuals in your scope.</p>}
     {tracked.map(({ person, packets: mine, status }) => {
         const latest = status.kind === 'signed_current' || status.kind === 'signed_renewal_due' || status.kind === 'signed_overdue' ? status.packet : null;
-        const awaiting = mine.filter(p => p.status === 'awaiting_signature').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        const awaiting = openRightsPacket(mine);
+        const beside = openRightsView(mine, status);
         const history = mine.filter(p => p.id !== latest?.id && p.id !== awaiting?.id)
             .sort((a, b) => (b.packetOn ?? b.createdAt).localeCompare(a.packetOn ?? a.createdAt));
         const printable = latest ?? awaiting;
@@ -147,10 +149,10 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
           <dt>Reviewed by</dt><dd>{plainText(latest.reviewedBy ?? "")}{latest.signer?.witness ? ` · witness ${plainText(latest.signer.witness)}` : ''}</dd>
           <dt>Evidence</dt><dd>{latest.status === 'filed' ? 'Signed paper copy filed' : 'Signed in Complyrer'}</dd>
         </>}
-        {awaiting && <><dt>Awaiting</dt><dd>{plainText(awaiting.signerName)} · started {formatDateLong(awaiting.createdAt)}</dd></>}
+        {awaiting && !beside && <><dt>Awaiting</dt><dd>{plainText(awaiting.signerName)} · started {formatDateLong(awaiting.createdAt)}</dd></>}
       </dl>}
       <div className="cx-buttons">
-        {manage && awaiting && <>
+        {manage && awaiting && !beside && <>
           <button className="button primary" disabled={busy} onClick={() => beginComplete(awaiting, false)}>Record signature</button>
           <button className="button" disabled={busy} onClick={() => beginComplete(awaiting, true)}>File signed paper copy</button>
         </>}
@@ -158,6 +160,14 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         {printable && <PrintDownloadButtons what="packet" className="button ghost" load={async () => ({ name: 'Rights packet.pdf', blob: pdf() })} />}
         {latest?.status === 'filed' && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getRightsPacketEvidence(latest.id); downloadBlob(evidence.name, evidenceBlob(evidence)); }, { saves: false })}>Download filed signed evidence</button>}
       </div>
+      {beside && <div className="cx-beside" role="group" aria-label={beside.title}>
+        <h4>{beside.title}</h4>
+        <p>{beside.detail}</p>
+        {manage && <div className="cx-buttons">
+          <button className={`button ${status.kind === 'signed_current' ? '' : 'primary'}`} disabled={busy} onClick={() => beginComplete(beside.packet, false)}>{beside.recordLabel}</button>
+          <button className="button" disabled={busy} onClick={() => beginComplete(beside.packet, true)}>{beside.fileLabel}</button>
+        </div>}
+      </div>}
       {manage && startingFor === person.id && <form className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.createRightsPacket({ individualId: person.id, signerName })); }}>
         <h4>Start the annual Rights packet for {person.name}</h4>
         <p>Last year's signer is filled in when there is one. The packet waits here until it is signed or a paper copy is filed.</p>

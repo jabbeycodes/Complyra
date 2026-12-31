@@ -1072,7 +1072,8 @@
   justify-content: center;
 }
 
-.hub-status.claimed {
+.hub-status.claimed,
+.hub-status.expired {
   background: var(--color-h-e4ddcf);
   color: var(--color-muted);
 }

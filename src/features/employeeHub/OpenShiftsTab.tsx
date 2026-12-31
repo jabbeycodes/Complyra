@@ -218,7 +218,7 @@ export function OpenShiftsTab({
       if (message) setNotice(message);
       load();
       // X7 (d): a posting or a filled shift has a new Activity entry.
-      await refreshScheduleActivity(refreshWorkspace);
+      void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Something went wrong. Try again."));
     } finally {

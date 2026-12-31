@@ -72,7 +72,7 @@ test("D50: HR sees the agency-wide feed — the administrator's entries, ISP con
   const hrFeed = await api.listActivity(hr, ALL);
 
   assert.deepEqual(ids(hrFeed), ids(adminFeed), "HR's feed is exactly the administrator's feed");
-  const isp = hrFeed.filter((a) => a.text.startsWith("isp configuration"));
+  const isp = hrFeed.filter((a) => a.text.startsWith("ISP configuration"));
   assert.ok(isp.length >= 2, "HR sees the isp.configuration_* entries");
   assert.ok(
     hrFeed.some((a) => {
@@ -108,7 +108,7 @@ test("D50 is HR-only: a house manager's and a DSP's feeds keep their own scoping
       .map((e) => e.id);
     const feed = await api.listActivity(session, ALL);
     assert.deepEqual(ids(feed).sort(), own.sort(), `${roleKey} reads only their own entries`);
-    assert.equal(feed.filter((a) => a.text.startsWith("isp configuration")).length, 0, `${roleKey} sees no ISP configuration entries`);
+    assert.equal(feed.filter((a) => a.text.startsWith("ISP configuration")).length, 0, `${roleKey} sees no ISP configuration entries`);
     assert.deepEqual(await api.searchActivity(session, "isp configuration"), [], `${roleKey}'s search is unchanged`);
   }
 });

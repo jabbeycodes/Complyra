@@ -6,11 +6,13 @@
  * what one row needs and maps each onto the shared StatusBadge
  * vocabulary, so no surface re-derives a verdict.
  */
+import { formatDateLong } from '../../components';
 import type { ComplianceStatus } from '../../data/complianceStatus';
+import { plainText } from '../../data/plainText';
 import { centralTodayIso } from '../../data/menuRecords';
 import { consentDisplayText, consentStatusFor, inReviewWindow, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
 import { packetOutstanding, packetStatus, type ConsentPacket } from '../../data/consentPackets';
-import { rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from '../../data/rightsPackets';
+import { openRightsPacket, rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from '../../data/rightsPackets';
 
 export interface BadgeView {
     status: ComplianceStatus;
@@ -54,6 +56,39 @@ export function rightsBadge(status: RightsPacketStatus): BadgeView | null {
     }
 }
 
+export interface OpenRightsView {
+    packet: RightsPacket;
+    title: string;
+    detail: string;
+    recordLabel: string;
+    fileLabel: string;
+}
+
+/**
+ * T834: an unsigned packet beside a signed one, in words. The signed packet is
+ * the person's status; the open one is a separate record, nearly always the
+ * next year's started early. Null when only one of the two exists, because
+ * then the badge already says everything.
+ */
+export function openRightsView(packets: readonly RightsPacket[] | null, status: RightsPacketStatus): OpenRightsView | null {
+    const packet = openRightsPacket(packets ?? []);
+    if (!packet || !status.renewal) return null;
+    const signed = status.packet;
+    const renewal = Date.parse(packet.createdAt) >= Date.parse(signed.signedAt ?? signed.createdAt);
+    const renewalOn = formatDateLong(status.renewal.renewalOn);
+    return {
+        packet,
+        title: renewal ? 'Renewal started, not signed yet' : 'Another packet, not signed yet',
+        detail: `Started ${formatDateLong(packet.createdAt)}${renewal ? '' : ', before the packet above was signed'}. `
+            + `Waiting for ${plainText(packet.signerName)} to sign. `
+            + (status.kind === 'signed_overdue'
+                ? `The signed packet above was due for renewal ${renewalOn}.`
+                : `The signed packet above still counts until ${renewalOn}.`),
+        recordLabel: renewal ? 'Record renewal signature' : 'Record signature',
+        fileLabel: renewal ? 'File signed renewal' : 'File signed paper copy',
+    };
+}
+
 export interface ConsentProblem {
     typeId: string;
     label: string;
@@ -65,6 +100,8 @@ export interface CoverageRow {
     name: string;
     siteId: string;
     rights: RightsPacketStatus;
+    /** The packet waiting for a signature, whether or not an earlier one is signed. */
+    openRights: RightsPacket | null;
     rightsBadge: BadgeView | null;
     requiredCount: number;
     /** Required consents with an answer in force, declined ones included. */
@@ -124,6 +161,7 @@ export function coverageRows(input: {
             name: person.fullName,
             siteId: person.siteId,
             rights,
+            openRights: openRightsPacket(mineRights ?? []),
             rightsBadge: rightsBadge(rights),
             requiredCount: required.length,
             currentCount,
@@ -135,6 +173,24 @@ export function coverageRows(input: {
             needsAction,
         };
     });
+}
+
+/**
+ * The page's header counts (T798). Everyone is in exactly one of two groups,
+ * needs action or does not, so the two always add up to the total. The old
+ * line counted "fully current" on its own, which also held people whose next
+ * renewal is due, and they were counted a second time under "need action".
+ * They are now named as part of that group.
+ */
+export function coverageSummary(rows: Pick<CoverageRow, 'needsAction' | 'currentCount' | 'requiredCount' | 'rights'>[]) {
+    const needing = rows.filter(r => r.needsAction);
+    return {
+        total: rows.length,
+        noAction: rows.length - needing.length,
+        needAction: needing.length,
+        dueSoonOnly: needing.filter(r => r.currentCount === r.requiredCount
+            && (r.rights.kind === 'signed_current' || r.rights.kind === 'signed_renewal_due')).length,
+    };
 }
 
 /** Where a signature request stands, as ordered steps for the progress line. */

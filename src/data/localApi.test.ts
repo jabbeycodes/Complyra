@@ -482,7 +482,7 @@ test("T495: 5 failed sign-ins lock the account (kiosk standard); an administrato
   await api.signIn(adminLogin());
   await api.unlockStaffSignIn(dsp.id);
   assert.deepEqual(await api.getStaffSignInLock(dsp.id), { locked: false, lockedUntil: null, recentFailures: 0 });
-  const entry = (await api.listActivity!(admin)).find((row) => row.text === "member sign_in_unlocked");
+  const entry = (await api.listActivity!(admin)).find((row) => row.text === "Member sign in unlocked");
   assert.ok(entry, "the unlock is in the Activity log");
   assert.equal(entry.detail, `${admin.fullName} unlocked sign-in for ${dsp.name}.`, "names the actor and the person");
   await api.signOut();

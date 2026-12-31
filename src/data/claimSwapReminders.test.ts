@@ -17,7 +17,7 @@ import type { HrShift, HrShiftSwap } from "./hr";
 import { createHrStore, type HrSwapScope } from "./hrStore";
 import { LocalOpenShiftStore } from "./openShiftStore";
 import { blockerHelp, candidateReason, cancelPostingQuestion, postedNotice, type HrOpenShift } from "./openShifts";
-import { swapClaimBlocker, swapOffer, swapOfferNote } from "./swapEligibility";
+import { swapClaimBlocker, swapExpiredReason, swapOffer, swapOfferNote } from "./swapEligibility";
 
 const NOW = new Date("2026-12-22T12:00:00Z");
 const hoursOut = (hours: number) => new Date(NOW.getTime() + hours * 3_600_000).toISOString();
@@ -58,6 +58,31 @@ test("T651: only published, upcoming, not-yet-offered shifts can be offered, and
   const none = swapOffer({ now: NOW, staffId: "nobody", swaps: [], shifts: [] });
   assert.equal(swapOfferNote(none, null), "You have no shift to offer in the next 60 days.");
   assert.equal(swapOfferNote(none, "Staff B"), "Staff B has no shift to offer in the next 60 days.");
+});
+
+test("T807: a pending swap expires when it can no longer be approved, and not before", () => {
+  const why = (shifts: HrShift[], over: Partial<HrShiftSwap> = {}) => swapExpiredReason({ swap: swap(over), shifts, now: NOW });
+  const at = (from: number, to: number, id = "s1") => shift(id, { startsAt: hoursOut(from), endsAt: hoursOut(to) });
+  assert.equal(why([at(24, 32)]), null, "still to come");
+  assert.match(why([at(-9, -1)])!, /has passed/);
+  assert.match(why([at(-8, 0)], { targetStaffId: "two" })!, /has passed/, "it ends this minute");
+  // Under way: nobody can claim it any more, but a manager can still hand it to whoever is on the swap.
+  assert.match(why([at(-1, 7)])!, /started before anyone claimed it/);
+  assert.equal(why([at(-1, 7)], { targetStaffId: "two" }), null);
+  // A trade needs both shifts.
+  assert.match(why([at(24, 32), at(-9, -1, "theirs")], { targetStaffId: "two", requestedShiftId: "theirs" })!, /in exchange has passed/);
+  assert.equal(why([]), null, "a shift that could not be read is not called past");
+  for (const status of ["approved", "denied", "cancelled"] as const) assert.equal(why([at(-9, -1)], { status }), null, status);
+});
+
+test("T807: a store finds shifts by id, whatever their date", async () => {
+  const store = createHrStore({ agencyId: "agency-by-id", userId: "hm" });
+  const row = await store.createShift({
+    siteId: "maple", staffId: "one", title: "Old", startsAt: "2026-01-05T14:00:00.000Z", endsAt: "2026-01-05T22:00:00.000Z",
+    status: "published", notes: null, correctionReason: "Left off",
+  });
+  assert.deepEqual((await store.listShiftsById!([row.id, "gone"])).map((found) => found.id), [row.id]);
+  assert.deepEqual(await store.listShiftsById!([]), []);
 });
 
 test("T651: a swap that cannot be claimed says why", () => {
