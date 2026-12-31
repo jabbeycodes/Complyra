@@ -300,10 +300,9 @@ select lives_ok($$select public.submit_time_off_request('a3000000-0000-0000-0000
 -- ── Balance math at the database level ──
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 set local role postgres;
-select is((select balance from hr_accrual_ledger
-  where staff_id='d3000000-0000-0000-0000-000000000001' and leave_type='pto'
-  order by period_start desc, created_at desc limit 1), 88::numeric,
-  'Balance = opening 80 + HR adjustment 8 (the ledger is the source of truth)');
+select is((select sum(accrued - used + adjustment) from hr_accrual_ledger
+  where staff_id='d3000000-0000-0000-0000-000000000001' and leave_type='pto'), 76::numeric,
+  'Balance = opening 80 + HR adjustment 8 - the 12 approved hours (the sum of the ledger is the source of truth)');
 select is((select coalesce(sum(total_hours),0) from hr_time_off_requests
   where staff_id='d3000000-0000-0000-0000-000000000002' and status='pending'), 16::numeric,
   'Pending hours for the second employee = their one open request (8 + 8)');

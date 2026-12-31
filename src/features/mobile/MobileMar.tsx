@@ -59,6 +59,8 @@ import {
 } from "./mar";
 import MarMonthGrid from "../MarMonthGrid";
 import { AllergyLine, MedFactLines, MedFacts } from "../MedVerify";
+import { MedAllergyFlag, MedAllergyTag, confirmGiven } from "../medAllergy";
+import { isAllergyConflictError, mustNotGive } from "../../data/medicationAllergy";
 import { startAtTop } from "../../navigation/scrollPlace";
 import { pairMarksWithExceptions } from "../../data/marMonth";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
@@ -237,6 +239,7 @@ function VerifyPanel({
       <h3 className="msh-form-title" ref={title} tabIndex={-1}>
         {med.medicationName}
       </h3>
+      <MedAllergyFlag med={med} />
       <MedFacts med={med} time={time} />
     </div>
   );
@@ -289,7 +292,7 @@ function AdministerForm({
    * closes the form, reloads (the dose shows recorded) and shows why. */
   onPartial: (message: string) => void;
 }) {
-  const [recordType, setRecordType] = useState<RecordChoice>("given");
+  const [recordType, setRecordType] = useState<RecordChoice>(mustNotGive(med) ? "held" : "given");
   const [confirmTime, setConfirmTime] = useState(false);
   const [pills, setPills] = useState(1);
   const [reason, setReason] = useState("");
@@ -325,6 +328,7 @@ function AdministerForm({
     (!needsLateReason || lateReason.trim().length > 0);
 
   const submit = async () => {
+    if (recordType === "given" && !(await confirmGiven(med))) return;
     setBusy(true);
     setError("");
     let marked = false;
@@ -345,6 +349,7 @@ function AdministerForm({
             needsLateReason && lateReason.trim()
               ? lateReason.trim()
               : undefined,
+          allergyConfirmed: mustNotGive(med),
         });
         marked = true;
       }
@@ -369,7 +374,7 @@ function AdministerForm({
         );
         return;
       }
-      if (message.startsWith("Already ")) {
+      if (message.startsWith("Already ") || isAllergyConflictError(err)) {
         onConflict(message);
         return;
       }
@@ -733,6 +738,7 @@ function PrnDoseForm({
   const valid = reason.trim().length > 0 && !busy;
 
   const submit = async () => {
+    if (!(await confirmGiven(med))) return;
     setBusy(true);
     setError("");
     try {
@@ -740,6 +746,7 @@ function PrnDoseForm({
         pills: 1,
         reason: reason.trim(),
         followUp: followUp.trim() ? followUp.trim() : undefined,
+        allergyConfirmed: mustNotGive(med),
       });
       onDone();
     } catch (err) {
@@ -1151,6 +1158,7 @@ export default function MobileMar({
                               className={med.mark ? "msh-tl-med is-recorded" : "msh-tl-med"}
                             >
                               <strong>{med.inventory.medicationName}</strong>{" "}
+                              <MedAllergyTag med={med.inventory} />
                               <MedFactLines med={med.inventory} />
                             </span>
                           ))}
@@ -1208,6 +1216,7 @@ export default function MobileMar({
                     </span>
                     <span className="msh-row-main">
                       <strong>{med.inventory.medicationName}</strong>
+                      <MedAllergyTag med={med.inventory} />
                       <MedFactLines
                         med={med.inventory}
                         time={`${formatDoseTime(activePass.doseTime)} Central`}
@@ -1339,6 +1348,7 @@ export default function MobileMar({
                 </span>
                 <span className="msh-row-main">
                   <strong>{item.medicationName}</strong>
+                  <MedAllergyTag med={item} />
                   <MedFactLines med={item} />
                   <small>As needed (PRN)</small>
                   <small>

@@ -846,6 +846,7 @@ import {
   daysUntilReview,
   assertPrescriptionUpload,
   isReconciliationTrigger,
+  activeOrderFor,
   medicationStaysOnMar,
   missingScriptMessage,
   orderExpiry,
@@ -856,6 +857,10 @@ import {
 import { medicationOrderReminders } from "./medicationOrderReminders";
 import {
   AllergyConflictError,
+  allergySaveConflicts,
+  medicationAllergyAlert,
+  orderAllergyReview,
+  type AllergyReview,
   allergyOverrideLogDetail,
   allergyWarningLogDetail,
   conflictAllergens,
@@ -4228,26 +4233,11 @@ export class HostedApi implements ComplyraApi {
       ? (await this.loadOperatingRules(session)).orderReminderDays
       : undefined;
     // The MAR medication list derives from active orders: a medication fed by a
-    // discontinued order drops off the board. Fetch the order statuses once.
-    const medOrderStatuses = canViewPeople
-      ? (
-          (
-            await this.client
-              .from("medication_orders")
-              .select("id,status,medication_id")
-              .eq("agency_id", agencyId)
-          ).data ?? []
-        ).map((row) => ({
-          id: String((row as Record<string, unknown>).id),
-          status: String(
-            (row as Record<string, unknown>).status,
-          ) as MedicationOrder["status"],
-          medicationId:
-            ((row as Record<string, unknown>).medication_id as
-              | string
-              | null) ?? null,
-        }))
-      : [];
+    // discontinued order drops off the board.
+    const marMedications = (medsRes.data ?? []).map(mapMedication);
+    const activeMedications = canViewPeople
+      ? (await this.medicationsOnMar(agencyId, marMedications)).meds
+      : marMedications;
     // T455: who works at each house now (readiness counts only their
     // training sheets, so it follows a person to a new house).
     const houseStaff = {
@@ -4280,9 +4270,7 @@ export class HostedApi implements ComplyraApi {
             })),
             renewals: (renewalsRes.data ?? []).map(mapClinicalRenewal),
             chartFiles: (chartFilesRes.data ?? []).map(mapChartFile),
-            medications: (medsRes.data ?? [])
-              .map(mapMedication)
-              .filter((med) => medicationStaysOnMar(med, medOrderStatuses)),
+            medications: activeMedications,
             appointments: appointmentRows.map(mapAppointment),
             checklists: (checklistsRes.data ?? []).map(mapTrainingChecklist),
             documents,
@@ -7113,7 +7101,7 @@ export class HostedApi implements ComplyraApi {
 
   async logPrnDose(
     medicationId: string,
-    input: { pills?: number; reason: string; followUp?: string },
+    input: { pills?: number; reason: string; followUp?: string; allergyConfirmed?: boolean },
   ) {
     const session = await this.requireSession();
     if (!canLogPrnDose(session.roleKey)) {
@@ -7130,6 +7118,7 @@ export class HostedApi implements ComplyraApi {
     if (med.agencyId !== session.agencyId || med.kind !== "prn") {
       throw new Error("PRN medication not found.");
     }
+    await this.assertGivenOverAllergy(med, input.allergyConfirmed);
     const pills = input.pills ?? 1;
     if (!Number.isFinite(pills) || pills <= 0) throw new Error("Enter how many pills were given.");
     const reason = (input.reason ?? "").trim();
@@ -9026,7 +9015,11 @@ export class HostedApi implements ComplyraApi {
     );
   }
 
-  async updateIndividualAllergies(individualId: string, allergies: Allergy[]) {
+  async updateIndividualAllergies(
+    individualId: string,
+    allergies: Allergy[],
+    options?: { confirmedMedicationIds?: string[] },
+  ) {
     const session = await this.requireSession();
     if (!canEditAllergies(session.roleKey)) {
       throw new Error("You cannot edit allergies.");
@@ -9039,11 +9032,32 @@ export class HostedApi implements ComplyraApi {
     const nextAllergies = normalizeAllergies(allergies);
     // T167: an untouched save records nothing — no stamp bump, no audit row.
     if (allergiesUnchanged(current.allergies, nextAllergies)) return;
+    // The database refuses the same save (guard_allergy_medication_conflict)
+    // and writes the Activity log entry; asking first names the medication ids
+    // the person can confirm.
+    const { data: medRows, error: medError } = await this.client
+      .from("medications")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", person.id);
+    throwIf(medError, "Could not check this allergy against the medications. Try again.");
+    const onMar = await this.medicationsOnMar(session.agencyId, (medRows ?? []).map(mapMedication), person.id);
+    const conflicts = allergySaveConflicts(current.allergies, nextAllergies, onMar.meds.map((med) => ({
+      id: med.id,
+      name: med.name,
+      review: onMar.reviews.get(med.id) ?? null,
+    })));
+    const confirmed = options?.confirmedMedicationIds ?? [];
+    if (conflicts.some((conflict) => !confirmed.includes(conflict.medicationId!))) {
+      throw new AllergyConflictError("allergy", conflicts);
+    }
     const now = new Date().toISOString();
     const next = {
       ...current,
       allergies: nextAllergies,
       allergiesStamp: nextAllergiesStamp(current.allergiesStamp, session, now),
+      // Read once by the database guard, which removes it before storing the row.
+      ...(conflicts.length > 0 ? { allergyConflictConfirmed: confirmed } : {}),
     };
     const { error } = await this.client.from("individual_profiles").upsert(
       {
@@ -15553,6 +15567,73 @@ export class HostedApi implements ComplyraApi {
     return { session, med };
   }
 
+  /** The chart's allergies. A failed read is an error, never "no allergies". */
+  private async chartAllergies(individualId: string): Promise<Allergy[]> {
+    const { data, error } = await this.client
+      .from("individual_profiles")
+      .select("profile")
+      .eq("individual_id", individualId)
+      .maybeSingle();
+    throwIf(error, "Could not load the allergies for this chart. Try again.");
+    const profile = (data as { profile?: { allergies?: unknown } | null } | null)?.profile;
+    return normalizeAllergies(profile?.allergies);
+  }
+
+  /**
+   * The medications still on the MAR, and the RN's allergy review of each.
+   * DSPs cannot read medication_orders, so asking that table told them every
+   * medication was active, discontinued ones included. The server answers for
+   * everyone instead, without showing them the order.
+   */
+  private async medicationsOnMar(
+    agencyId: string,
+    all: Medication[],
+    individualId?: string,
+  ): Promise<{ meds: Medication[]; reviews: Map<string, AllergyReview> }> {
+    const reviews = new Map<string, AllergyReview>();
+    const { data, error } = await this.client.rpc("medication_mar_status", {
+      p_agency_id: agencyId,
+      ...(individualId ? { p_individual_id: individualId } : {}),
+    });
+    if (error?.code === "PGRST202") {
+      // The migration is not applied yet: read the orders as before.
+      let query = this.client.from("medication_orders").select("*").eq("agency_id", agencyId);
+      if (individualId) query = query.eq("individual_id", individualId);
+      const orderRows = await query;
+      throwIf(orderRows.error, "Could not load medication orders.");
+      const orders = ((orderRows.data ?? []) as Record<string, unknown>[]).map(mapMedicationOrder);
+      for (const med of all) {
+        const review = orderAllergyReview(activeOrderFor(med, orders));
+        if (review) reviews.set(med.id, review);
+      }
+      return { meds: all.filter((med) => medicationStaysOnMar(med, orders)), reviews };
+    }
+    throwIf(error, "Could not load which medications are active.");
+    const offMar = new Set<string>();
+    for (const row of (data ?? []) as Record<string, unknown>[]) {
+      const id = String(row.medication_id);
+      if (row.on_mar === false) offMar.add(id);
+      const review = orderAllergyReview({
+        allergyOverrideReason: String(row.allergy_override_reason ?? ""),
+        allergyOverrideByName: String(row.allergy_override_by_name ?? ""),
+        allergyOverrideAt: (row.allergy_override_at as string | null) ?? null,
+        allergyOverrideAllergens: (row.allergy_override_allergens as string[] | null) ?? [],
+      });
+      if (review) reviews.set(id, review);
+    }
+    return { meds: all.filter((med) => !offMar.has(med.id)), reviews };
+  }
+
+  /** A dose is not recorded as given over an unreviewed allergy without a deliberate confirmation. */
+  private async assertGivenOverAllergy(med: Medication, confirmed: boolean | undefined) {
+    if (confirmed) return;
+    const allergies = await this.chartAllergies(med.individualId);
+    if (!medicationAllergyAlert(med.name, allergies)) return;
+    const { reviews } = await this.medicationsOnMar(med.agencyId, [med], med.individualId);
+    if (medicationAllergyAlert(med.name, allergies, reviews.get(med.id))?.review) return;
+    throw new AllergyConflictError("administration", findAllergyConflicts(med.name, allergies));
+  }
+
   private async p6inventoryViews(
     session: SessionUser,
     individualId: string,
@@ -15565,23 +15646,12 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", session.agencyId)
       .eq("individual_id", individualId);
     throwIf(medsRes.error, "Could not load medications.");
-    const allMeds = (medsRes.data ?? []).map(mapMedication);
-    const ordersRes = await this.client
-      .from("medication_orders")
-      .select("id,status,medication_id")
-      .eq("agency_id", session.agencyId)
-      .eq("individual_id", individualId);
-    throwIf(ordersRes.error, "Could not load medication orders.");
-    const orders = (ordersRes.data ?? []).map((row) => ({
-      id: String((row as Record<string, unknown>).id),
-      status: String(
-        (row as Record<string, unknown>).status,
-      ) as MedicationOrder["status"],
-      medicationId:
-        ((row as Record<string, unknown>).medication_id as string | null) ??
-        null,
-    }));
-    const meds = allMeds.filter((med) => medicationStaysOnMar(med, orders));
+    const { meds, reviews } = await this.medicationsOnMar(
+      session.agencyId,
+      (medsRes.data ?? []).map(mapMedication),
+      individualId,
+    );
+    const allergies = await this.chartAllergies(individualId);
     const medIds = meds.map((med) => med.id);
     const prnIds = meds.filter((med) => med.kind === "prn").map((med) => med.id);
     const [invRes, delRes, prnRes, excRes] = await Promise.all([
@@ -15679,6 +15749,7 @@ export class HostedApi implements ComplyraApi {
           deliveries: deliveries.filter((row) => row.medicationId === med.id),
           prnDoses: prnByMed.get(med.id) ?? [],
           doseExceptions: excByMed.get(med.id) ?? [],
+          allergyAlert: medicationAllergyAlert(med.name, allergies, reviews.get(med.id)),
           today,
         }),
       )
@@ -16742,6 +16813,7 @@ export class HostedApi implements ComplyraApi {
       timeZone: clock.timeZone,
     });
     if (early) throw new Error(early);
+    if (input.status === "given") await this.assertGivenOverAllergy(med, input.allergyConfirmed);
     const { data: existingMark, error: existingError } = await this.client
       .from("med_dose_marks")
       .select("id,marked_by,marked_by_name,marked_at,status,late,late_reason")

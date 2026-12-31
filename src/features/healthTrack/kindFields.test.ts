@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { HEALTH_TRACK_KINDS, healthTrackTitle } from "../../data/healthTrack";
 import {
   HEALTH_KIND_FIELDS,
+  healthOptionLabel,
   formatHealthTime,
   healthTrackDetailLines,
   shownHealthDetails,
@@ -91,4 +92,16 @@ test("X8: blank values are skipped and unknown stored keys are never dropped", (
       ["legacyField", "kept"],
     ],
   );
+});
+
+test("every tracker dropdown option is shown with a capital", () => {
+  for (const kind of HEALTH_TRACK_KINDS) {
+    for (const field of HEALTH_KIND_FIELDS[kind]) {
+      for (const option of field.options ?? []) {
+        assert.match(healthOptionLabel(option), /^[A-Z]/, `${kind}.${field.key}: ${option}`);
+        assert.equal(healthOptionLabel(option).toLowerCase(), option.toLowerCase());
+      }
+    }
+  }
+  assert.equal(healthOptionLabel("no activity"), "No activity");
 });

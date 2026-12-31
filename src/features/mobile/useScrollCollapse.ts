@@ -3,8 +3,9 @@ import { createScrollCollapse, type ScrollCollapse } from "./scrollNav";
 
 let pageMoves = false;
 /**
- * Call just before the app scrolls the page itself. The next reading is that
- * move, not the reader's, so it leaves the navigation as it is.
+ * Call as the app scrolls the page itself, just before or straight after. The
+ * next reading is that move, not the reader's, so it leaves the navigation as
+ * it is.
  */
 export const pageMovesItself = () => {
   pageMoves = true;

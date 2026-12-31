@@ -271,6 +271,18 @@ test("D53: paid leave rides a row with no site and no rate", () => {
   assert.equal(csv[2], `${PREFIX},0,0,8,0,0,0,8,,,`);
 });
 
+test("paid leave is not hours worked: 40 worked and 16 of leave export no overtime", () => {
+  const punches = ["14", "15", "16", "17"].flatMap((d) => shiftAt(MAPLE, `2026-09-${d}`, 8, 10));
+  const summary = summarizePayPeriod(punches, PERIOD);
+  assert.equal(summary.overtimeMinutes, 0);
+  const rows = rowsFor(punches, {
+    approval: approvalFor(punches, summary.totalMinutes, summary.overtimeMinutes),
+    leave: { pto: 8, sick: 8, vacation: 0, bereavement: 0 },
+  });
+  const sum = (key: "regularHours" | "overtimeHours" | "totalHours") => rows.reduce((n, r) => n + r[key], 0);
+  assert.deepEqual([sum("regularHours"), sum("overtimeHours"), sum("totalHours")], [40, 0, 56]);
+});
+
 test("D53: an approved timecard with no hours and no leave still exports one all-zero row", () => {
   const csv = buildPayrollCsvExport(rowsFor([], { approval: approvalFor([], 0, 0) }));
   assert.deepEqual(csv.split("\n").slice(1), [`${PREFIX},0,0,0,0,0,0,0,,,`]);
