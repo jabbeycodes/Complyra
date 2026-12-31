@@ -4248,7 +4248,7 @@ function TeamScheduleTab({
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<HrShift | null>(null);
   const [patterns, setPatterns] = useState<HrStaffingPattern[]>([]);
-  // T587: a new shift starts as a draft on today or later.
+  // T587: a new shift starts as a draft, today unless a later week is open.
   const [form, setForm] = useState({ title: "Shift", siteId: "", staffId: "", date: centralTodayIso(), start: "08:00", end: "16:00", notes: "", status: SAFE_DEFAULT_STATUS });
   /** What the form opened with, so Escape asks only when something was entered. */
   const [formStart, setFormStart] = useState(form);
@@ -4409,6 +4409,11 @@ function TeamScheduleTab({
 
   // Live checks on the open form (T585 overlap, T586 NOT READY, T587 past).
   const formSpan = showForm ? shiftSpanFromForm(form.date, form.start, form.end) : null;
+  // A shift that is over is corrected on the record, with a reason.
+  const correcting = Boolean(editing && shiftHasEnded(editing.endsAt));
+  // T806: a new shift whose hours are over goes on the record the same way.
+  const addsPast = Boolean(!editing && formSpan && shiftHasEnded(formSpan.endsAt));
+  const onRecord = correcting || addsPast;
   const formOverlaps =
     formSpan && form.staffId && form.status !== "cancelled"
       ? findShiftOverlaps({ id: editing?.id ?? null, staffId: form.staffId, ...formSpan }, overlapPool)
@@ -4416,14 +4421,18 @@ function TeamScheduleTab({
   const formReadiness = form.status === "published" ? notReadyReasons(form.staffId) : [];
   const formNotReady = formReadiness ?? [];
   const formUnchecked = formReadiness === null;
+  // Under way, or an edit moved into the past: neither publishable nor a record yet.
   const formIsPast = Boolean(
-    formSpan && shiftIsPast(formSpan.startsAt) &&
+    !onRecord && formSpan && shiftIsPast(formSpan.startsAt) &&
       (!editing || editing.startsAt !== formSpan.startsAt || editing.status !== form.status),
   );
+  const startedRefusal = formSpan
+    ? `${shiftWhen(formSpan.startsAt, formSpan.endsAt)} has already started. ${
+        editing ? "Choose today or a later day." : "Choose a later start, or add it once it has ended."
+      }`
+    : "";
   const assigneeName = assignee?.fullName ?? "This person";
-  // A shift that is over is corrected on the record, with a reason.
-  const correcting = Boolean(editing && shiftHasEnded(editing.endsAt));
-  // Its title and notes can be edited without one: the record of who worked when stays the same.
+  // A past shift's title and notes can be edited without one: the record of who worked when stays the same.
   const correctsRecord = Boolean(
     correcting && editing && (
       !formSpan ||
@@ -4442,7 +4451,7 @@ function TeamScheduleTab({
         todayIso: centralTodayIso(),
         timeOff,
         shifts: overlapPool,
-        correction: correcting,
+        correction: onRecord,
       })
     : [];
   const outsideNoteFor = (staffId: string | null, siteId: string | null) => {
@@ -4464,7 +4473,7 @@ function TeamScheduleTab({
   );
   const formSamePerson = editing?.staffId === form.staffId;
   const formTimeOff = Boolean(
-    !correcting && formSpan && form.staffId && form.status !== "cancelled" &&
+    !onRecord && formSpan && form.staffId && form.status !== "cancelled" &&
       !(formSamePerson && formSameTime &&
         (editing?.timeOffReason || (form.siteId === (editing?.siteId ?? "") && form.status === editing?.status))) &&
       approvedTimeOffDuring(timeOff, form.staffId, formSpan),
@@ -4475,6 +4484,14 @@ function TeamScheduleTab({
     ...(formOutsideNote ? (["outside"] as const) : []),
     ...(formUnchecked ? (["unchecked"] as const) : formNotReady.length > 0 ? (["not_ready"] as const) : []),
   ];
+
+  /** A reason answers for one kind of save, so it does not follow a new shift into or out of the past. */
+  const changeTimes = (next: Partial<Pick<typeof form, "date" | "start" | "end">>) => {
+    const times = { ...form, ...next };
+    const span = shiftSpanFromForm(times.date, times.start, times.end);
+    if (!editing && addsPast !== Boolean(span && shiftHasEnded(span.endsAt))) setPublishReason("");
+    setForm(times);
+  };
 
   const formOpener = useRef(ADD_SHIFT_ID);
   const openForm = (shift: HrShift | null, start: typeof form, openedBy: string) => {
@@ -4553,19 +4570,28 @@ function TeamScheduleTab({
         setError(new PastShiftError().message);
         return;
       }
+    } else if (addsPast) {
+      if (!form.staffId) {
+        setError("Choose who worked this shift.");
+        return;
+      }
+      if (!publishReason.trim()) {
+        setError("Write the reason for adding a past shift.");
+        return;
+      }
     } else if (formIsPast && form.status !== "cancelled") {
-      setError(`${shiftWhen(startsAtIso, endsAtIso)} has already started. Choose today or a later day.`);
+      setError(startedRefusal);
       return;
     }
     if (formTimeOff && !publishReason.trim()) {
       setError(`${assigneeName} has approved time off then. Write the reason they are working it, or choose someone else.`);
       return;
     }
-    if (!correcting && formOutsideNote && !publishReason.trim()) {
+    if (!onRecord && formOutsideNote && !publishReason.trim()) {
       setError(`${assigneeName}: ${formOutsideNote} Save it as a draft, or write the reason.`);
       return;
     }
-    if (!correcting && formUnchecked && !publishReason.trim()) {
+    if (!onRecord && formUnchecked && !publishReason.trim()) {
       setError(
         assigneeReadiness.loading
           ? `Still checking ${assigneeName}'s readiness. Try again in a moment, or save it as a draft.`
@@ -4573,7 +4599,7 @@ function TeamScheduleTab({
       );
       return;
     }
-    if (!correcting && formNotReady.length > 0 && !publishReason.trim()) {
+    if (!onRecord && formNotReady.length > 0 && !publishReason.trim()) {
       setError(`${assigneeName} is NOT READY. Save it as a draft, or write why they should be published anyway.`);
       return;
     }
@@ -4583,7 +4609,7 @@ function TeamScheduleTab({
     try {
       const baseNotes = form.notes.trim() ? form.notes.trim() : null;
       const notes =
-        !correcting && formPublishHold.length > 0 && publishReason.trim()
+        !onRecord && formPublishHold.length > 0 && publishReason.trim()
           ? notesWithPublishOverride(baseNotes, formPublishHold, publishReason)
           : baseNotes;
       const input: HrShiftInput = {
@@ -4592,9 +4618,10 @@ function TeamScheduleTab({
         title: form.title.trim(),
         startsAt: startsAtIso,
         endsAt: endsAtIso,
-        status: form.status,
+        // Already worked: there is no draft left to publish.
+        status: addsPast ? "published" : form.status,
         notes,
-        ...(correctsRecord ? { correctionReason: publishReason.trim() } : {}),
+        ...(correctsRecord || addsPast ? { correctionReason: publishReason.trim() } : {}),
         ...(formTimeOff ? { timeOffReason: publishReason.trim() } : {}),
       };
       if (editing) await store.updateShift(editing.id, input);
@@ -4605,6 +4632,8 @@ function TeamScheduleTab({
           ? correctsRecord
             ? "Past shift corrected. The reason is in the activity log."
             : "Saved. Who worked and when did not change."
+          : addsPast
+          ? `Past shift added: ${shiftWhen(startsAtIso, endsAtIso)}, ${who}. The reason is in the activity log.`
           : form.status === "published"
           ? form.staffId
             ? `Saved and published. ${who} was notified just now and will get reminders before the shift.`
@@ -4619,7 +4648,7 @@ function TeamScheduleTab({
       load();
       void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
-      if (err instanceof TimeOffConflictError && !correcting) {
+      if (err instanceof TimeOffConflictError && !onRecord) {
         setTimeOff((rows) => [...rows, timeOffForShift(form.staffId, span)]);
       }
       setError(
@@ -4798,13 +4827,13 @@ function TeamScheduleTab({
                 ]}
               />
             </label>
-            {!correcting && clearanceWarning && (
+            {!onRecord && clearanceWarning && (
               <p className="hub-clearance-warning" role="alert">
                 {clearanceWarning}
               </p>
             )}
             <AssigneeReadinessFlag
-              staffId={correcting ? null : (assignee?.userId ?? null)}
+              staffId={onRecord ? null : (assignee?.userId ?? null)}
               roleKey={assignee?.roleKey ?? null}
               className="hub-clearance-warning readiness-flag"
               session={session}
@@ -4823,36 +4852,38 @@ function TeamScheduleTab({
             </label>
             <label>
               Date
-              <input type="date" value={form.date} min={editing ? undefined : centralTodayIso()} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+              <input type="date" value={form.date} onChange={(e) => changeTimes({ date: e.target.value })} />
             </label>
             <label>
               Start
-              <input type="time" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} />
+              <input type="time" value={form.start} onChange={(e) => changeTimes({ start: e.target.value })} />
             </label>
             <label>
               End
-              <input type="time" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} />
+              <input type="time" value={form.end} onChange={(e) => changeTimes({ end: e.target.value })} />
             </label>
-            <label>
-              Status
-              <AppSelect
-                value={form.status}
-                onChange={(next) => setForm({ ...form, status: next as HrShift["status"] })}
-                options={[
-                  { value: "scheduled", label: "Draft — staff cannot see it yet" },
-                  { value: "published", label: "Published — staff are notified now" },
-                  ...(editing ? [{ value: "cancelled", label: "Cancelled — staff are told" }] : []),
-                ]}
-              />
-            </label>
+            {!addsPast && (
+              <label>
+                Status
+                <AppSelect
+                  value={form.status}
+                  onChange={(next) => setForm({ ...form, status: next as HrShift["status"] })}
+                  options={[
+                    { value: "scheduled", label: "Draft — staff cannot see it yet" },
+                    { value: "published", label: "Published — staff are notified now" },
+                    ...(editing ? [{ value: "cancelled", label: "Cancelled — staff are told" }] : []),
+                  ]}
+                />
+              </label>
+            )}
             <label className="hub-form-wide">
               Notes
               <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Bring keys" />
             </label>
           </div>
-          {!correcting && formIsPast && form.status !== "cancelled" && (
+          {formIsPast && form.status !== "cancelled" && (
             <div className="sched-overlap" role="alert">
-              <p><AlertOctagon size={18} aria-hidden="true" /> {formSpan ? shiftWhen(formSpan.startsAt, formSpan.endsAt) : "This shift"} has already started. Choose today or a later day.</p>
+              <p><AlertOctagon size={18} aria-hidden="true" /> {startedRefusal}</p>
             </div>
           )}
           {formOverlaps.length > 0 && (
@@ -4871,6 +4902,15 @@ function TeamScheduleTab({
               </label>
             </div>
           )}
+          {addsPast && (
+            <div className="sched-overlap" role="status" data-testid="shift-adds-past">
+              <p><AlertOctagon size={18} aria-hidden="true" /> This shift has already ended, so it goes straight on the record. Nobody is notified.</p>
+              <label className="sched-reason">
+                Reason for adding a past shift (kept with the shift and in the activity log)
+                <textarea rows={2} value={publishReason} onChange={(e) => setPublishReason(e.target.value)} />
+              </label>
+            </div>
+          )}
           {formTimeOff && (
             <div className="sched-overlap" role="alert" data-testid="shift-time-off">
               <p><AlertOctagon size={18} aria-hidden="true" /> {assigneeName} has approved time off then.</p>
@@ -4884,7 +4924,7 @@ function TeamScheduleTab({
               )}
             </div>
           )}
-          {!correcting && formOutsideNote && (
+          {!onRecord && formOutsideNote && (
             <div className="sched-overlap" role="alert" data-testid="shift-outside-house">
               <p><AlertOctagon size={18} aria-hidden="true" /> {assigneeName}: {formOutsideNote}</p>
               {formPublishHold.length === 1 && (
@@ -4895,12 +4935,12 @@ function TeamScheduleTab({
               )}
             </div>
           )}
-          {!correcting && formUnchecked && assigneeReadiness.loading && (
+          {!onRecord && formUnchecked && assigneeReadiness.loading && (
             <p className="sched-muted" role="status" data-testid="shift-readiness-checking">
               Checking {assigneeName}&rsquo;s readiness before this can publish…
             </p>
           )}
-          {!correcting && formUnchecked && !assigneeReadiness.loading && (
+          {!onRecord && formUnchecked && !assigneeReadiness.loading && (
             <div className="sched-overlap" role="alert" data-testid="shift-readiness-unchecked">
               <p><AlertOctagon size={18} aria-hidden="true" /> Publishing is held: {assigneeName}&rsquo;s readiness could not be checked.</p>
               <p>Save it as a draft and try again, or write why they should be published anyway.</p>
@@ -4910,7 +4950,7 @@ function TeamScheduleTab({
               </label>
             </div>
           )}
-          {!correcting && formNotReady.length > 0 && (
+          {!onRecord && formNotReady.length > 0 && (
             <div className="sched-overlap" role="alert" data-testid="shift-not-ready-gate">
               <p><AlertOctagon size={18} aria-hidden="true" /> Publishing is held: {assigneeName} is NOT READY — {formNotReady.slice(0, 3).join("; ")}{formNotReady.length > 3 ? `; and ${formNotReady.length - 3} more` : ""}.</p>
               <p>Save it as a draft until they are ready, or write why they should be published anyway.</p>
@@ -4923,7 +4963,7 @@ function TeamScheduleTab({
           {error && <div className="hub-error" role="alert">{error}</div>}
           <div className="hub-form-actions">
             <button className="hub-btn primary" disabled={busy || formOverlaps.length > 0} onClick={save}>
-              <Check size={16} /> {correctsRecord ? "Save correction" : correcting ? "Save shift" : form.status === "published" ? "Save and notify" : "Save shift"}
+              <Check size={16} /> {addsPast ? "Save past shift" : correcting ? "Save correction" : form.status === "published" ? "Save and notify" : "Save shift"}
             </button>
             <button className="hub-btn" onClick={closeForm}>Cancel</button>
           </div>
