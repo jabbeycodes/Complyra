@@ -206,6 +206,14 @@ import {
   type WeightedRateWeek,
 } from "../../data/payrollSites";
 import {
+  firstApprovedAt,
+  payOnceAcrossPeriods,
+  periodsOverlap,
+  weeksPaidHere,
+  type ApprovedCard,
+  type PaidElsewhere,
+} from "../../data/payrollOverlap";
+import {
   paidLeaveHours,
   payPeriodPunchWindow,
   punchesInPayPeriod,
@@ -335,15 +343,17 @@ import { isKioskStoreAvailable } from "./kioskContracts";
 import { PunchRulesConfig } from "./PunchRulesConfig";
 import { KioskAdmin } from "./KioskAdmin";
 import { OpenShiftsTab } from "./OpenShiftsTab";
-import { loadSwapsWithShifts, swapClaimBlocker, swapExpiredReason, swapOffer, swapOfferNote } from "../../data/swapEligibility";
+import { loadSwapsWithShifts, swapClaimBlocker, swapExpiredReason, swapOffer, swapOfferNote, swapStillPending } from "../../data/swapEligibility";
 import { createOpenShiftStore, type OpenShiftStore } from "../../data/openShiftStore";
 import type { HrOpenShift } from "../../data/openShifts";
 import { scheduledVsActual } from "./punchInsights";
 import {
   adaptRemotePunchStore,
   isRemotePunchAvailable,
+  punchWaitReason,
   resolvePunchAccess,
 } from "./kioskContracts";
+import { EmployeeNumberRoster, hubStaffLabel } from "./staffRoster";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
 import { punchLocationWords, type ClockLocationRequirement } from "../../data/geofence";
 import {
@@ -1648,9 +1658,8 @@ function SwapBoard({
   const expiredReason = (s: HrShiftSwap) => swapExpiredReason({ swap: s, shifts });
   const openSwaps = swaps.filter(
     (s) =>
-      s.status === "pending" &&
       (s.targetStaffId === null || s.targetStaffId === session.userId) &&
-      !expiredReason(s),
+      swapStillPending({ swap: s, shifts }),
   );
   // T807: whoever was asked keeps the record of it. One left open to everyone
   // stays with its owner, below, and with the manager.
@@ -2261,6 +2270,7 @@ export function TimeClockTab({
   // D71: said after a punch that saved without a location.
   const [locationNote, setLocationNote] = useState<string | null>(null);
   const asksLocation = useClockLocationNeeded(clockLocation);
+  const waitReason = punchWaitReason({ loading, access: grant, clockedIn });
 
   const act = async (kind: "in" | "out") => {
     setBusy(true);
@@ -2320,7 +2330,9 @@ export function TimeClockTab({
       <p className="hub-sub">
         {clockedIn
           ? `Clocked in since ${view.sinceIso ? kioskStartLabel(view.sinceIso) : "earlier"}.`
-          : "You are clocked out."}{" "}
+          : loading
+            ? "Loading today's punches…"
+            : "You are clocked out."}{" "}
         Today: {fmtDate(stamp)}
       </p>
       {!loading && view.openFromEarlierDay && (
@@ -2347,14 +2359,18 @@ export function TimeClockTab({
           </p>
         </div>
       ) : (
-        <button
-          className={`hub-clock-btn${clockedIn ? " clock-out" : ""}`}
-          disabled={busy || loading || grant === "unknown"}
-          onClick={() => act(clockedIn ? "out" : "in")}
-        >
-          <Clock size={28} aria-hidden="true" />
-          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
-        </button>
+        <>
+          <button
+            className={`hub-clock-btn${clockedIn ? " clock-out" : ""}`}
+            disabled={busy || waitReason !== null}
+            aria-describedby={waitReason ? "clock-wait-reason" : undefined}
+            onClick={() => act(clockedIn ? "out" : "in")}
+          >
+            <Clock size={28} aria-hidden="true" />
+            {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
+          </button>
+          {waitReason && !busy && <p id="clock-wait-reason" className="hub-clock-note" role="status">{waitReason}</p>}
+        </>
       )}
       {locationNote ? (
         <p className="hub-clock-note" role="status">{locationNote}</p>
@@ -5104,7 +5120,7 @@ function SwapApprovalList({
   const shiftById = new Map(shifts.map((s) => [s.id, s]));
   // T807: past its shift a swap is no longer pending, though nobody decided it.
   const expired = swaps.filter((s) => swapExpiredReason({ swap: s, shifts }));
-  const pending = swaps.filter((s) => s.status === "pending" && !expired.includes(s));
+  const pending = swaps.filter((s) => swapStillPending({ swap: s, shifts }));
 
   /** T832: every note starts blank, so one written for another swap is never sent. */
   const openDecision = (id: string | null) => {
@@ -5648,7 +5664,7 @@ function TimecardsTab({
             onChange={setStaffId}
             options={staffList.map((s) => ({
               value: s.userId,
-              label: s.deactivated ? `${s.fullName} (deactivated)` : s.fullName,
+              label: hubStaffLabel(s),
             }))}
           />
         </label>
@@ -6154,6 +6170,8 @@ interface ExportInput {
   input: Omit<StaffPayrollInput, "employeeNumber">;
   approval: HrTimecardApproval | null;
   weightedWeeks: WeightedRateWeek[];
+  /** Time on days an overlapping period already pays, left out of this file. */
+  paidElsewhere: PaidElsewhere | null;
 }
 
 /** T638: what the lock / export step read, and the picture it showed. */
@@ -6182,6 +6200,7 @@ function closePicture(blockers: readonly PayrollBlocker[], inputs: readonly Expo
       r.approval?.status ?? null,
       payrollRowsForStaff({ ...r.input, employeeNumber: 0 }),
       r.weightedWeeks,
+      r.paidElsewhere?.periods.map((p) => p.id) ?? null,
     ]),
   ]);
 }
@@ -6205,6 +6224,7 @@ export function buildExportPreview(inputs: readonly ExportInput[]): PayrollExpor
     blankRateRows: 0,
     totals: { regular: 0, overtime: 0, leave: 0, total: 0 },
     leftOut: [],
+    paidElsewhere: [],
   };
   for (const r of inputs) {
     if (r.approval?.status !== "approved") {
@@ -6237,6 +6257,15 @@ export function buildExportPreview(inputs: readonly ExportInput[]): PayrollExpor
       weightedWeeks: r.weightedWeeks,
     };
     preview.people.push(person);
+    if (r.paidElsewhere) {
+      preview.paidElsewhere.push({
+        staffId: person.staffId,
+        name: person.name,
+        workedHours: r.paidElsewhere.workedMinutes / 60,
+        leaveHours: r.paidElsewhere.leaveHours,
+        periods: r.paidElsewhere.periods.map(describePayPeriod),
+      });
+    }
     preview.rowCount += rows.length;
     preview.blankRateRows += rows.filter((row) => !row.payRate && row.regularHours + row.overtimeHours > 0).length;
     preview.totals.regular += person.regularHours;
@@ -6246,6 +6275,7 @@ export function buildExportPreview(inputs: readonly ExportInput[]): PayrollExpor
   }
   preview.people.sort((a, b) => a.name.localeCompare(b.name));
   preview.leftOut.sort((a, b) => a.name.localeCompare(b.name));
+  preview.paidElsewhere.sort((a, b) => a.name.localeCompare(b.name));
   return preview;
 }
 
@@ -6417,6 +6447,18 @@ function PayrollTab({
     // T640: a week split across two periods is priced on the whole week.
     const weekWindow = payPeriodPunchWindow(wholeWorkWeeks(period, weekStartsOn), { weekStartsOn });
     const options = timecardOptions(rules, weekStartsOn);
+    // Periods made before overlaps were refused: time on the days they share
+    // is paid in one file only.
+    const overlapping = await Promise.all(
+      periods
+        .filter((p) => p.id !== period.id && periodsOverlap(p, period))
+        .map(async (p) => ({ period: p, approvals: await store.listTimecardApprovals(p.id) })),
+    );
+    const approvedCard = async (p: HrPayPeriod, approval: HrTimecardApproval): Promise<ApprovedCard> => ({
+      period: p,
+      approval,
+      approvedAt: firstApprovedAt(approval, await store.listTimecardEvents(p.id, approval.staffId)),
+    });
     return Promise.all(
       staffList.map(async (s) => {
         const [weekPunches, approval] = await Promise.all([
@@ -6434,23 +6476,44 @@ function PayrollTab({
           ? approvedSiteSplit(approval, punches, period, options)
           : splitPayPeriodBySite(punches, period, options);
         const snapshot = approvedSnapshotPunches(approval, punches);
+        const leave = paidLeaveHours(timeOff, s.userId, period);
+        const others = overlapping.flatMap((o) =>
+          o.approvals
+            .filter((a) => a.staffId === s.userId && a.status === "approved")
+            .map((a) => ({ period: o.period, approval: a })),
+        );
+        const paid =
+          approval?.status === "approved" && others.length > 0
+            ? payOnceAcrossPeriods({
+                mine: await approvedCard(period, approval),
+                others: await Promise.all(others.map((o) => approvedCard(o.period, o.approval))),
+                punches,
+                requests: timeOff,
+                options,
+                summary,
+                siteHours,
+                leave,
+              })
+            : { summary, siteHours, leave, paidElsewhere: null };
+        const weightedWeeks = snapshot
+          ? weightedRatePreview({ approved: snapshot, live: weekPunches, staffId: s.userId, period, options, rates: payRates })
+          : [];
         return {
           input: {
             employeeId: s.userId,
             employeeEmail: s.email,
             employeeName: s.fullName,
             period,
-            summary,
-            siteHours,
-            leave: paidLeaveHours(timeOff, s.userId, period),
+            summary: paid.summary,
+            siteHours: paid.siteHours,
+            leave: paid.leave,
             rates: payRates,
             siteName: (siteId: string) => labels.siteName(siteId),
           },
           approval,
           // T640: weighted-rate preview for weeks worked at two rates with overtime.
-          weightedWeeks: snapshot
-            ? weightedRatePreview({ approved: snapshot, live: weekPunches, staffId: s.userId, period, options, rates: payRates })
-            : [],
+          weightedWeeks: weeksPaidHere(weightedWeeks, paid.paidElsewhere),
+          paidElsewhere: paid.paidElsewhere,
         };
       }),
     );
@@ -6604,6 +6667,10 @@ function PayrollTab({
           <p>
             These periods were created before overlaps were stopped. Time on the days they share could be paid twice,
             so locking or exporting either one asks you to confirm first.
+          </p>
+          <p>
+            An export file pays shared time once: in the period whose timecard was approved first. A file exported
+            before Complyrer did this may already include it, so check that file first.
           </p>
           <ul>
             {existingOverlaps.map(([a, b]) => (
@@ -7139,7 +7206,7 @@ export function SitePayRatesCard({
                   ...staffList
                     .slice()
                     .sort((a, b) => a.fullName.localeCompare(b.fullName))
-                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s) })),
                 ]}
               />
             </label>
@@ -7288,35 +7355,17 @@ export function EmployeeNumbersCard({
           {rows.length === 0 ? (
             <p className="hub-sub">No staff yet.</p>
           ) : (
-            <ul className="hub-list" aria-label="Employee numbers">
-              {rows.map((s) => {
-                const n = numberOf(s.userId);
-                return (
-                  <li className="hub-list-item" key={s.userId} data-testid="employee-number-row">
-                    <div className="hub-item-main">
-                      <span className="hub-item-title">{s.fullName}</span>
-                      <span className="hub-item-sub">
-                        {n === null ? "No number yet — one is assigned at the next payroll export" : `Employee #${n}`}
-                      </span>
-                    </div>
-                    <div className="hub-row">
-                      <button
-                        className="hub-btn"
-                        disabled={busy}
-                        onClick={() => {
-                          setStaffId(s.userId);
-                          setValue(n === null ? "" : String(n));
-                          setError("");
-                          setNotice("");
-                        }}
-                      >
-                        Change
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            <EmployeeNumberRoster
+              staff={rows}
+              numberOf={numberOf}
+              busy={busy}
+              onChange={(id, n) => {
+                setStaffId(id);
+                setValue(n === null ? "" : String(n));
+                setError("");
+                setNotice("");
+              }}
+            />
           )}
           <div className="hub-form" style={{ marginTop: 12 }}>
             <label>
@@ -7329,7 +7378,7 @@ export function EmployeeNumbersCard({
                   ...staffList
                     .slice()
                     .sort((a, b) => a.fullName.localeCompare(b.fullName))
-                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s) })),
                 ]}
               />
             </label>

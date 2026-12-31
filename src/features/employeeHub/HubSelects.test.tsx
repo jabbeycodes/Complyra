@@ -1012,6 +1012,80 @@ describe("Hub selects migration (slice 11b)", () => {
     });
   });
 
+  /* Two periods made before overlaps were refused: Nov 1 – 14 and Nov 8 – 21 share Nov 8 – 14. */
+  const overlapStore = (approvedFirst: "pp-1" | "pp-2") => {
+    const second: HrPayPeriod = { ...period("locked"), id: "pp-2", startsOn: "2026-11-08", endsOn: "2026-11-21" };
+    const shift = (id: string, day: string) => [
+      { id: `${id}-in`, kind: "in", punchedAt: `${day}T15:00:00.000Z` },
+      { id: `${id}-out`, kind: "out", punchedAt: `${day}T23:00:00.000Z` },
+    ];
+    const only1 = shift("only1", "2026-11-03");
+    const shared = shift("shared", "2026-11-10");
+    const only2 = shift("only2", "2026-11-17");
+    const card = (payPeriodId: string, punches: typeof shared) => ({
+      id: `card-${payPeriodId}`, payPeriodId, staffId: "user-alex", status: "approved", submittedAt: "2026-11-22T00:00:00Z",
+      decidedBy: "user-hr", note: null, decidedAt: payPeriodId === approvedFirst ? "2026-11-22T01:00:00Z" : "2026-11-22T02:00:00Z",
+      approvedMinutes: 960, approvedOvertimeMinutes: 0, approvedPunchIds: punches.map((p) => p.id), approvedPunches: punches,
+    });
+    const cards = [card("pp-1", [...only1, ...shared]), card("pp-2", [...shared, ...only2])];
+    return exportStore({
+      listPayPeriods: async () => [second, period("locked")],
+      listPunches: async (staffId: string, from: string, to: string) =>
+        staffId === "user-alex"
+          ? [...only1, ...shared, ...only2]
+              .filter((p) => p.punchedAt >= from && p.punchedAt <= to)
+              .map((p) => ({ ...p, agencyId: "agency-1", siteId: "site-1", staffId, source: "web", note: null, shiftId: null }))
+          : [],
+      listTimeOffRequests: async () => [{
+        id: "pto-1", agencyId: "agency-1", staffId: "user-alex", kind: "pto", status: "approved",
+        startsOn: "2026-11-12", endsOn: "2026-11-12", days: [{ date: "2026-11-12", hours: 8 }],
+      }],
+      listEmployeeNumbers: async () => [{ staffId: "user-alex", employeeNumber: 101 }],
+      getTimecardApproval: async (periodId: string, staffId: string) =>
+        cards.find((c) => c.payPeriodId === periodId && c.staffId === staffId) ?? null,
+      listTimecardApprovals: async (periodId: string) => cards.filter((c) => c.payPeriodId === periodId),
+      markPayPeriodExported: async (id: string) => ({ ...(id === "pp-2" ? second : period("locked")), status: "exported" }),
+    });
+  };
+
+  for (const approvedFirst of ["pp-1", "pp-2"] as const) {
+    it(`overlapping periods: the two files together pay a shared shift and a shared leave day once (${approvedFirst} approved first)`, async () => {
+      const blobs: Blob[] = [];
+      const g = globalThis as unknown as { URL: { createObjectURL?: unknown; revokeObjectURL?: unknown } };
+      const { createObjectURL, revokeObjectURL } = g.URL;
+      g.URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return "blob:overlap"; };
+      g.URL.revokeObjectURL = () => {};
+      try {
+        const { container, root } = await mountHub("payroll", overlapStore(approvedFirst), payrollRunner);
+        const leftOut: Record<string, string | undefined> = {};
+        for (const [i, id] of ["pp-2", "pp-1"].entries()) {
+          await click([...container.querySelectorAll("button")].filter((b) => b.textContent?.includes("Export CSV"))[i]);
+          await settleAll();
+          leftOut[id] = container.querySelector('[data-testid="payroll-paid-elsewhere"]')?.textContent ?? undefined;
+          await click(button(container, "Download file and mark exported")!);
+          await settleAll();
+        }
+        const rows = (await Promise.all(blobs.map((b) => b.text()))).map((csv) => {
+          const [head, ...lines] = csv.trim().split(/\r?\n/).map((l) => l.split(","));
+          return lines.map((l) => Object.fromEntries(head.map((name, k) => [name.replaceAll('"', ""), l[k].replaceAll('"', "")])));
+        });
+        const total = (column: string) => rows.flat().reduce((sum, row) => sum + Number(row[column]), 0);
+        assert.equal(rows.length, 2, "both files were made");
+        assert.equal(total("regular_hours"), 24, "three 8 h shifts were worked");
+        assert.equal(total("pto_hours"), 8, "one 8 h leave day was taken");
+        assert.equal(total("total_hours"), 32);
+        const later = approvedFirst === "pp-1" ? "pp-2" : "pp-1";
+        assert.equal(leftOut[approvedFirst], undefined, "the period approved first pays everything on it");
+        assert.ok(leftOut[later]?.includes("Alex Rivera"), "the other file says whose time it leaves out");
+        assert.ok(leftOut[later]?.includes("8.00 h worked and 8.00 h paid leave"), leftOut[later]);
+        await unmount(root, container);
+      } finally {
+        g.URL.createObjectURL = createObjectURL;
+        g.URL.revokeObjectURL = revokeObjectURL;
+      }
+    });
+  }
+
   it("T640: a person still clocked in after their shift is never said to be closed automatically", async () => {
     const now = Date.now();
     const ago = (h: number) => new Date(now - h * 3_600_000).toISOString();

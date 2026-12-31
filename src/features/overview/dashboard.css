@@ -136,6 +136,12 @@
   background: var(--band-accent);
   color: var(--color-moss-deeper);
 }
+.dash .personal-queue-group {
+  margin: 0;
+  padding: 14px 0 8px;
+  font: 700 0.95rem var(--font-display);
+  color: var(--color-ink);
+}
 .dash .personal-queue-list {
   margin: 0 calc(-1 * var(--panel-inline));
 }

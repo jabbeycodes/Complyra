@@ -194,6 +194,7 @@ export default function IndividualChart({
   onOpenMessageThread,
   onOpenExtraction,
   initialSection,
+  initialMonth,
 }: {
   individualId: string;
   onBack: () => void;
@@ -206,6 +207,8 @@ export default function IndividualChart({
    * the mobile Med count row). Consumed once the chart body renders;
    * ignored when the section is not rendered for this session. */
   initialSection?: string | null;
+  /** T837: the month an equipment check is owed for, when a task opened it. */
+  initialMonth?: string;
 }) {
   const { api, session, workspace, refresh } = useData();
   // T456: a discharged person's chart opens from the archive, read-only.
@@ -1474,7 +1477,7 @@ export default function IndividualChart({
         {/* PHASE 8: family / guardian read-only access — administrator and
             house manager only (the card renders nothing for anyone else). */}
         <FamilyAccessCard individualId={individualId} personName={chartPerson.name} />
-        <MonthlyEquipmentCard individualId={individualId} />
+        <MonthlyEquipmentCard key={initialMonth} individualId={individualId} startMonth={initialMonth} />
 
         {/* Personal spending: this Individual's own money — its own
             ledger on the chart, separate from the home's house card.

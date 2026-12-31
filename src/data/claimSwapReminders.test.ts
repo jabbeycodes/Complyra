@@ -75,6 +75,45 @@ test("T807: a pending swap expires when it can no longer be approved, and not be
   for (const status of ["approved", "denied", "cancelled"] as const) assert.equal(why([at(-9, -1)], { status }), null, status);
 });
 
+test("T807: an expired swap no longer counts as a shift already offered", () => {
+  // Friday was offered for a coworker's shift that has since passed. Friday is still to come.
+  const friday = shift("s1");
+  const theirs = (from: number, to: number) => shift("theirs", { staffId: "two", startsAt: hoursOut(from), endsAt: hoursOut(to) });
+  const trade = swap({ targetStaffId: "two", requestedShiftId: "theirs" });
+  const offer = (shifts: HrShift[], swaps = [trade]) => swapOffer({ now: NOW, staffId: "one", swaps, shifts });
+
+  const lapsed = offer([friday, theirs(-9, -1)]);
+  assert.equal(lapsed.alreadyOffered, 0);
+  assert.deepEqual(lapsed.eligible.map((row) => row.id), ["s1"], "it can be offered again");
+  assert.equal(swapOfferNote(lapsed, null), null);
+
+  // Under way with someone named: a manager can still decide it, so it still counts.
+  assert.equal(offer([friday, theirs(-1, 7)]).alreadyOffered, 1);
+  // The shift asked for could not be read: never called past.
+  assert.equal(offer([friday]).alreadyOffered, 1);
+  // Offered again: the new one counts, the expired one still does not.
+  assert.equal(offer([friday, theirs(-9, -1)], [trade, swap({ id: "again" })]).alreadyOffered, 1);
+});
+
+test("T807: the store takes a shift again once its last swap expired, and keeps the old record", async () => {
+  const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const store = createHrStore({ agencyId: "agency-reoffer", userId: "one" });
+  const make = (staffId: string, day: number) =>
+    store.createShift({ siteId: "maple", staffId, title: "Day", startsAt: future(day), endsAt: future(day + 0.3), status: "published", notes: null });
+  const mine = await make("one", 4);
+  const theirs = await make("two", 2);
+  const trade = await store.createShiftSwap({ offeredShiftId: mine.id, requestedShiftId: theirs.id, targetStaffId: "two" });
+  const again = () => store.createShiftSwap({ offeredShiftId: mine.id });
+  await assert.rejects(again, /already offered/, "both shifts are still to come");
+  await store.updateShift(theirs.id, { startsAt: future(-0.1), endsAt: future(0.2) });
+  await assert.rejects(again, /already offered/, "under way: a manager can still decide it");
+  await store.updateShift(theirs.id, { startsAt: future(-2), endsAt: future(-1.7), correctionReason: "Test clock" });
+  const next = await again();
+  assert.equal((await store.listShiftSwaps()).find((row) => row.id === trade.id)?.status, "pending", "the old row is not rewritten");
+  await assert.rejects(again, /already offered/, "still only once at a time");
+  await store.cancelShiftSwap(next.id);
+});
+
 test("T807: a store finds shifts by id, whatever their date", async () => {
   const store = createHrStore({ agencyId: "agency-by-id", userId: "hm" });
   const row = await store.createShift({

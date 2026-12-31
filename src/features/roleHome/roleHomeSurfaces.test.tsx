@@ -282,6 +282,7 @@ describe("role homes on the real Overview", () => {
               individuals: [],
               site: siteFilter,
               personalItems: [],
+              onOpenTask: () => undefined,
               onSite: () => {},
               onNavigate: () => {},
               onRequirement: () => {},

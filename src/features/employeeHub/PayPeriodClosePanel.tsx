@@ -34,6 +34,8 @@ export interface PayrollExportPreview {
   totals: { regular: number; overtime: number; leave: number; total: number };
   /** People with a timecard or time in the period who are NOT in the file. */
   leftOut: { name: string; state: string }[];
+  /** Time left out because an overlapping pay period's file pays it. */
+  paidElsewhere: { staffId: string; name: string; workedHours: number; leaveHours: number; periods: string[] }[];
 }
 
 const h = (hours: number) => `${hours.toFixed(2)} h`;
@@ -205,6 +207,28 @@ function ExportSummary({ preview }: { preview: PayrollExportPreview }) {
             Your payroll company will use the rate it has on file, if any.
           </span>
         </p>
+      )}
+      {preview.paidElsewhere.length > 0 && (
+        <div data-testid="payroll-paid-elsewhere">
+          <p className="payroll-close-warn">
+            <AlertTriangle size={18} aria-hidden="true" />
+            <span>
+              <strong>Left out so it is not paid twice.</strong> These periods overlap, and this time is paid in the
+              period approved first:
+            </span>
+          </p>
+          <ul className="payroll-close-leftout">
+            {preview.paidElsewhere.map((p) => (
+              <li key={p.staffId}>
+                {p.name} —{" "}
+                {[p.workedHours > 0 && `${h(p.workedHours)} worked`, p.leaveHours > 0 && `${h(p.leaveHours)} paid leave`]
+                  .filter(Boolean)
+                  .join(" and ")}
+                , paid in {p.periods.join(" and ")}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {preview.leftOut.length > 0 && (
         <div>

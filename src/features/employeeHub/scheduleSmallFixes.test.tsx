@@ -245,3 +245,15 @@ test("T807: the owner and the person asked see it expired, with no Cancel or Acc
     close = null;
   }
 });
+
+test("T807: an expired trade does not count as already offered, and its row stays as it was", async () => {
+  await openTab(OWNER, "schedule", seeded(OWNER, [shift("mine", 48, 56), shift("theirs", -72, -64, { staffId: ASKED.userId })], [
+    swap("mine", { targetStaffId: ASKED.userId, requestedShiftId: "theirs" }),
+  ]));
+  const board = region("Shift swaps");
+  assert.doesNotMatch(board.textContent ?? "", /already offered for swap|no shift to offer/);
+  const row = rowWith(/Offering .*Shift mine/, board);
+  assert.match(row.textContent ?? "", /Expired/);
+  assert.match(row.textContent ?? "", /in exchange has passed/);
+  assert.equal(row.querySelectorAll("button").length, 0);
+});

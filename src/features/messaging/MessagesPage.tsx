@@ -132,6 +132,7 @@ export default function MessagesPage({
   const [hits, setHits] = useState<MessageSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [foundMessageId, setFoundMessageId] = useState<string | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement | null>(null);
   const loadGeneration = useRef(0);
   const listGeneration = useRef(0);
   // The app's callback may be a fresh function each render; a ref keeps the
@@ -280,6 +281,21 @@ export default function MessagesPage({
     onThreadChange(id);
   }
 
+  function clearNewConversation() {
+    setPicked([]);
+    setSubject("");
+    setIndividualId("");
+    setFirstBody("");
+    writeDraft(session, NEW_DRAFT_SLOT, "");
+  }
+
+  function cancelNewConversation() {
+    clearNewConversation();
+    setError("");
+    setShowNew(false);
+    newButtonRef.current?.focus();
+  }
+
   async function startConversation() {
     await run(async () => {
       const newId = await api.createMessageThread({
@@ -288,11 +304,7 @@ export default function MessagesPage({
         body: firstBody,
         individualId: individualId || null,
       });
-      setPicked([]);
-      setSubject("");
-      setIndividualId("");
-      setFirstBody("");
-      writeDraft(session, NEW_DRAFT_SLOT, "");
+      clearNewConversation();
       await reloadThreads();
       openThread(newId);
     });
@@ -393,6 +405,7 @@ export default function MessagesPage({
       )}
       <div className="message-toolbar">
         <button
+          ref={newButtonRef}
           type="button"
           className="button primary"
           aria-expanded={showNew}
@@ -494,13 +507,18 @@ export default function MessagesPage({
           >
             {firstLength.label ?? ""}
           </p>
-          <button
-            type="submit"
-            className="button primary"
-            disabled={busy || picked.length === 0 || !canSendText(firstBody)}
-          >
-            <Send size={16} /> Start conversation
-          </button>
+          <div className="message-form-actions">
+            <button
+              type="submit"
+              className="button primary"
+              disabled={busy || picked.length === 0 || !canSendText(firstBody)}
+            >
+              <Send size={16} /> Start conversation
+            </button>
+            <button type="button" className="button" disabled={busy} onClick={cancelNewConversation}>
+              Cancel
+            </button>
+          </div>
         </form>
       )}
 

@@ -68,15 +68,18 @@ describe("HmWeeklyChecklistPage load failure rendering", () => {
     sites: [{ id: "site-1", name: "Juniper House" }],
   } as unknown as WorkspaceView;
 
-  async function renderWithApi(api: Partial<ComplyraApi>): Promise<string> {
+  async function renderWithApi(
+    api: Partial<ComplyraApi>,
+    as: { session: SessionUser; workspace: WorkspaceView } = { session, workspace },
+    read: (container: HTMLElement) => string = (container) => container.textContent ?? "",
+  ): Promise<string> {
     const act = React.act;
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
     const value = {
       api: api as ComplyraApi,
-      session,
-      workspace,
+      ...as,
       loading: false,
       error: "",
       usingHostedBackend: true,
@@ -99,7 +102,7 @@ describe("HmWeeklyChecklistPage load failure rendering", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
-    const text = container.textContent ?? "";
+    const text = read(container);
     await act(async () => root.unmount());
     container.remove();
     return text;
@@ -129,6 +132,26 @@ describe("HmWeeklyChecklistPage load failure rendering", () => {
     assert.doesNotMatch(text, /permission denied/);
     assert.doesNotMatch(text, /hm_weekly_checklists/);
     assert.doesNotMatch(text, /No open checklist for this week/);
+  });
+
+  it("an administrator can pick every house, and one without a checklist says why", async () => {
+    const admin = {
+      session: { ...session, role: "administrator", roleKey: "administrator" } as SessionUser,
+      workspace: {
+        sites: [{ id: "site-1", name: "Juniper House" }, { id: "site-2", name: "Maple House" }],
+        staff: [{ id: "hm-2", roleKey: "house_manager", siteId: "site-2" }],
+      } as unknown as WorkspaceView,
+    };
+    const api = {
+      rolloverWeeklyChecklists: async () => ({ created: 0, locked: 0 }),
+      listWeeklyChecklists: async () => [],
+    };
+    const options = await renderWithApi(api, admin, (container) =>
+      [...container.querySelectorAll('select[aria-label="Home"] option')].map((o) => o.textContent).join("|"));
+    assert.equal(options, "Juniper House|Maple House");
+    const text = await renderWithApi(api, admin);
+    assert.match(text, /Juniper House has no house manager, so no checklist opened this week/);
+    assert.doesNotMatch(text, /ask your PM/);
   });
 
   it("a genuinely empty load still shows the plain no-checklist state", async () => {

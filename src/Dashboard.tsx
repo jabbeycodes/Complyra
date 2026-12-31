@@ -37,6 +37,9 @@ import type { Requirement, Activity } from "./domain";
 import { Badge, Empty } from "./components";
 import StatusMixDonut, { StatusMixRing } from "./components/StatusMixDonut";
 import type { PersonalWorkItem } from "./data/dashboard";
+import { centralTodayIso } from "./data/menuRecords";
+import { taskGroups } from "./data/taskQueue";
+import { taskDueText } from "./features/mobile/taskText";
 import type { SiteReview } from "./data/siteReview";
 import { isSiteReviewInPlace, normalizeSiteFacts } from "./data/siteReview";
 import { todayIso } from "./data/chart";
@@ -98,6 +101,8 @@ interface Props {
   individuals: { name: string; site: string }[];
   site: string;
   personalItems: PersonalWorkItem[];
+  /** T837: opens one of the viewer's tasks where it is finished. */
+  onOpenTask: (item: PersonalWorkItem) => void;
   /**
    * Whether the weekly coverage board renders on the Overview. A house
    * manager runs one home, so the board does not belong on their Overview —
@@ -148,6 +153,7 @@ export default function Dashboard({
   individuals,
   site,
   personalItems,
+  onOpenTask,
   snapshotLabel = null,
   showCoverageBoard = true,
   onOpenMyCompliance,
@@ -162,6 +168,7 @@ export default function Dashboard({
   onActivity,
 }: Props) {
   const [sitesOpen, setSitesOpen] = useState(true);
+  const today = centralTodayIso();
   const focusedSite = sites.find((row) => row.name === site) ?? (sites.length === 1 ? sites[0] : null);
   // The scored pool for the current Overview scope: the site-filtered
   // requirements plus, once the consent register has loaded, the scored
@@ -190,26 +197,6 @@ export default function Dashboard({
   const risks = items.filter((r) => ["Overdue", "Expired"].includes(r.status));
   const focusedSiteNames = new Set(focusedSites.map((row) => row.name));
   const rosterPeople = (workspace?.individuals ?? []).filter((p) => focusedSiteNames.has(p.site));
-
-  function openPersonal(item: PersonalWorkItem) {
-    if (item.requirementId) {
-      const requirement = allItems.find((row) => row.id === item.requirementId);
-      if (requirement) {
-        onRequirement(requirement);
-        return;
-      }
-    }
-    if (item.personName) {
-      onOpenPerson(item.personName);
-      return;
-    }
-    if (item.siteName) {
-      onSite(item.siteName);
-      onNavigate("Sites & programs");
-      return;
-    }
-    if (item.kind === "review") onNavigate("Review queue", "Pending review");
-  }
 
   return (
     <div className="dash">
@@ -419,13 +406,18 @@ export default function Dashboard({
               </div>
             </div>
             {personalItems.length ? (
+              taskGroups(personalItems, today).map((group) => (
+              <section key={group.id} aria-labelledby={`your-work-${group.id}`}>
+              <h3 className="personal-queue-group" id={`your-work-${group.id}`}>
+                {`${group.label} (${group.items.length})`}
+              </h3>
               <div className="personal-queue-list">
-                {personalItems.map((item) => (
+                {group.items.map((item) => (
                   <button
                     type="button"
                     className={`personal-queue-row ${item.tone}`}
                     key={item.id}
-                    onClick={() => openPersonal(item)}
+                    onClick={() => onOpenTask(item)}
                   >
                     <span className={`personal-queue-icon ${item.tone}`}>
                       {item.kind === "training" ? (
@@ -442,7 +434,7 @@ export default function Dashboard({
                     </span>
                     <span>
                       <strong>{item.title}</strong>
-                      <small>{item.detail}</small>
+                      <small>{[item.detail, taskDueText(item, today)].filter(Boolean).join(" · ")}</small>
                     </span>
                     <em>
                       {item.kind === "review"
@@ -455,6 +447,8 @@ export default function Dashboard({
                   </button>
                 ))}
               </div>
+              </section>
+              ))
             ) : (
               <Empty title="Nothing pending" mark="check" />
             )}

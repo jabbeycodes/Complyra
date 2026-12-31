@@ -133,6 +133,8 @@ export default function MobileMessages({
   // T619: the message a tapped search match should land on.
   const [foundMessageId, setFoundMessageId] = useState<string | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelled = useRef(false);
   const loadGeneration = useRef(0);
   const listGeneration = useRef(0);
   const threadChangeRef = useRef(onThreadChange);
@@ -228,6 +230,13 @@ export default function MobileMessages({
   // A conversation opens on its latest message, like every chat app; a
   // search match opens on the matched message instead (T619).
   const shownId = detail && detail.id === threadId ? detail.id : null;
+  // Cancel puts focus back on the button that opened the form.
+  useEffect(() => {
+    if (composing || !cancelled.current) return;
+    cancelled.current = false;
+    newButtonRef.current?.focus();
+  }, [composing]);
+
   const landedOn = useRef<string | null>(null);
   useEffect(() => {
     if (!shownId || !detail) return;
@@ -328,6 +337,22 @@ export default function MobileMessages({
     });
   }
 
+  function clearNewConversation() {
+    setPicked([]);
+    setSubject("");
+    setIndividualId("");
+    setFirstBody("");
+    writeDraft(session, "new", "");
+    setContactQuery("");
+  }
+
+  function cancelNewConversation() {
+    clearNewConversation();
+    setError("");
+    cancelled.current = true;
+    setComposing(false);
+  }
+
   async function startConversation() {
     if (!canStartConversation(picked, firstBody)) return;
     await run(async () => {
@@ -337,12 +362,7 @@ export default function MobileMessages({
         body: firstBody,
         individualId: individualId || null,
       });
-      setPicked([]);
-      setSubject("");
-      setIndividualId("");
-      setFirstBody("");
-      writeDraft(session, "new", "");
-      setContactQuery("");
+      clearNewConversation();
       await reloadThreads();
       openThread(threadId);
     });
@@ -744,6 +764,9 @@ export default function MobileMessages({
           >
             <Send size={18} aria-hidden="true" /> Start conversation
           </button>
+          <button type="button" className="msh-button block" disabled={busy} onClick={cancelNewConversation}>
+            Cancel
+          </button>
         </form>
       </div>
     );
@@ -775,6 +798,7 @@ export default function MobileMessages({
         </p>
       )}
       <button
+        ref={newButtonRef}
         type="button"
         className="msh-button primary block"
         onClick={() => setComposing(true)}

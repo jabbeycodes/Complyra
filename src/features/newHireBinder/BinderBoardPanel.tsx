@@ -127,6 +127,7 @@ export function BinderBoardTab({
   onOpenBinder: (staffId: string) => void;
 }) {
   const { api, workspace } = useData();
+  const leftIdsKey = (workspace?.deactivatedStaff ?? []).map((s) => s.id).join(",");
   const isAuditor = session.roleKey === "auditor";
   const canEditTemplates = canEditBinderTemplates(session.roleKey);
   const canViewTemplates = canViewBinderTemplates(session.roleKey);
@@ -194,13 +195,16 @@ export function BinderBoardTab({
         // grammar is population-wide. (Test doubles that predate
         // listBinders simply contribute no extras.)
         const rowIds = new Set(staffList.map((e) => e.userId));
+        // People who left are in no other staff count, so their binders are
+        // not in this one either.
+        const leftIds = new Set(leftIdsKey.split(","));
         const issued =
           typeof store.listBinders === "function"
             ? await store.listBinders()
             : [];
         const extras = await Promise.all(
           issued
-            .filter((binderRow) => !rowIds.has(binderRow.staffId))
+            .filter((binderRow) => !rowIds.has(binderRow.staffId) && !leftIds.has(binderRow.staffId))
             .map(async (binderRow) => {
               const derived = await deriveFor(binderRow.staffId, binderRow);
               return { derived, gaps: binderGaps(derived) };
@@ -223,7 +227,7 @@ export function BinderBoardTab({
     return () => {
       cancelled = true;
     };
-  }, [store, api, staffList, readinessRevision]);
+  }, [store, api, staffList, leftIdsKey, readinessRevision]);
 
   const visible = useMemo(() => {
     if (!rows) return [];

@@ -68,6 +68,11 @@ function dueText(iso: string) {
   return DUE.format(new Date(`${iso}T00:00:00Z`));
 }
 
+/** "Not due yet: Annual physical (due Jan 30, 2027)" */
+function notDueLine(items: ReadinessItem[]): string {
+  return `Not due yet: ${items.map((item) => `${item.label} (due ${dueText(item.dueOn)})`).join("; ")}`;
+}
+
 /** Owner, due date and the link to the exact chart section (admission command center). */
 function ItemMeta({ item, planOwner }: { item: ReadinessItem; planOwner?: string }) {
   const due = dueText(item.dueOn);
@@ -110,10 +115,11 @@ export function IndividualReadinessCompact({
         </div>
         <ReadinessBadge readiness={readiness} />
         <p className="stack-help">
-          {`All ${readiness.excluded.length} required items are marked not applicable: ${readiness.excluded
+          {`${readiness.notDue.length ? "" : "All "}${readiness.excluded.length} required items are marked not applicable: ${readiness.excluded
             .map((item) => `${item.label} (${item.exclusion!.reason})`)
             .join("; ")}`}
         </p>
+        {readiness.notDue.length > 0 && <p className="stack-help">{notDueLine(readiness.notDue)}</p>}
       </div>
     );
   }
@@ -139,6 +145,7 @@ export function IndividualReadinessCompact({
           {hidden > 0 && <li className="readiness-reasons-more">{`+${hidden} more`}</li>}
         </ul>
       )}
+      {readiness.notDue.length > 0 && <p className="stack-help">{notDueLine(readiness.notDue)}</p>}
       {readiness.excluded.length > 0 && (
         <p className="stack-help">
           {`Not applicable: ${readiness.excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join("; ")}`}
@@ -208,7 +215,7 @@ export function IndividualReadinessPanel({
           {isAllExcluded(readiness) ? (
             <p className="individual-readiness-figure" data-readiness="all-excluded">
               <strong>{readiness.countText}</strong>
-              {` — all ${readiness.excluded.length} required items are marked not applicable, so there is no score. `}
+              {` — ${readiness.notDue.length ? "" : "all "}${readiness.excluded.length} required items are marked not applicable, so there is no score. `}
               <ReadinessBadge readiness={readiness} />
             </p>
           ) : (
@@ -227,7 +234,8 @@ export function IndividualReadinessPanel({
             One required set for every Individual: care plan, rights (counted once), each required consent, the
             annual health items, and the admission setup essentials (diagnoses, allergies, a guardian or emergency
             contact, a physician, and assigned staff with a training sheet). Each item names who owns it and links
-            to where it is done. Only a program manager or administrator can mark an item not applicable, and
+            to where it is done. An annual item with nothing on file joins the count when its due date passes.
+            Only a program manager or administrator can mark an item not applicable, and
             only with a reason. Training hours are never part of this score.
           </p>
           {error && <p className="form-error" role="alert">{error}</p>}
@@ -274,6 +282,22 @@ export function IndividualReadinessPanel({
                         </button>
                       </form>
                     )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {readiness.notDue.length > 0 && (
+            <>
+              <h3>{`Not due yet (${readiness.notDue.length}) — not in the count`}</h3>
+              <ul className="individual-readiness-list" aria-label="Items not due yet">
+                {readiness.notDue.map((item) => (
+                  <li key={item.key} data-item={item.key} data-state="not_due">
+                    <span>
+                      <strong>{item.label}</strong>
+                      {` — ${item.detail}`}
+                      <ItemMeta item={item} />
+                    </span>
                   </li>
                 ))}
               </ul>

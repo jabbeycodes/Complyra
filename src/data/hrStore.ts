@@ -53,6 +53,7 @@ import {
   type OverlapCandidate,
   type TimeOffSpan,
 } from "./shiftSafeguards";
+import { swapStillPending } from "./swapEligibility";
 import { staffVisibleTo, type StaffSiteRef } from "./dashboard";
 import { createSupabaseBrowserClient } from "./index";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -8944,7 +8945,8 @@ class LocalHrStore implements HrStore {
       if (offered.status !== "published") {
         throw new Error("Only a published shift that has not started can be swapped.");
       }
-      if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.requesterId === requesterId && s.status === "pending")) {
+      const shifts = this.agencyShifts();
+      if (b.swaps.some((s) => s.offeredShiftId === offered.id && s.requesterId === requesterId && swapStillPending({ swap: s, shifts }))) {
         throw new Error("This shift is already offered for swap.");
       }
       if (targetId !== null && targetId === requesterId) {
