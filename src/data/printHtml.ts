@@ -34,7 +34,7 @@ export function brandedPrintHtml(opts: {
   const logo = opts.brand.logoDataUrl
     ? `<img src="${opts.brand.logoDataUrl}" alt="" style="height:40px;max-width:160px;object-fit:contain">`
     : "";
-  return `<!doctype html><html><head><title>${escapeHtml(opts.title)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(opts.title)}</title>
 <style>body{font-family:Arial,sans-serif;color:#111}.brand-header{display:flex;align-items:center;gap:12px;border-bottom:1px solid #bbb;padding-bottom:10px;margin-bottom:16px}.brand-header .brand-agency{font-size:17px;font-weight:700}.brand-header .brand-prepared{font-size:11px;color:#555}.brand-header .brand-lockup{margin-left:auto}.brand-header .brand-lockup svg{height:28px;width:auto;display:block}.record-footer{margin-top:20px}${opts.styles ?? ""}</style>
 </head><body>
 <header class="brand-header">${logo}<span><span class="brand-agency">${escapeHtml(opts.brand.agencyName)}</span><br><span class="brand-prepared">Prepared with Complyrer</span></span><span class="brand-lockup">${COMPLYRER_LOCKUP_SVG}</span></header>

@@ -18,6 +18,7 @@ import {
   DEMO_NURSE_USERNAME,
 } from "./seed";
 import { DEMO_PASSWORD as DEMO_PW } from "./types";
+import { ANSWERED_FALL } from "../testSupport/gerAnswers";
 
 function makeStore() {
   return new MemoryStore(structuredClone(createEvergreenSeed()));
@@ -50,6 +51,7 @@ test("ger api: draft -> submit alerts managers -> approve -> resolve", async () 
     eventTime: "09:15",
     location: "Kitchen",
     eventType: "Fall",
+    typeDetails: ANSWERED_FALL,
     severity: "High",
     description: "Slipped on a wet floor.",
     immediateActions: "First aid; vitals checked.",
@@ -136,6 +138,7 @@ test("ger api: a DSP reads only their own reports; managers read the house list"
     eventTime: "08:00",
     location: "Bedroom",
     eventType: "Fall" as const,
+    typeDetails: ANSWERED_FALL,
     severity: "Moderate" as const,
     description,
     immediateActions: "Checked on the Individual.",

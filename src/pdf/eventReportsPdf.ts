@@ -1,5 +1,6 @@
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import { deriveGerResolutionDisplay, gerEventTime, type GerReport } from "../data/ger";
+import { gerDetailRows, gerToldLines } from "../data/gerTypeQuestions";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
 
 /**
@@ -107,12 +108,14 @@ export function buildEventReportsPdf(input: {
       ["Status", STATUS_WORD[report.status]],
       ["Follow-up", `${followUp}${due}`],
       ["What happened", report.description],
+      // A question keeps its own mark: "Were they hurt? Yes".
+      ...gerDetailRows(report.eventType, report.typeDetails),
       ["What was done", report.immediateActions],
-      ["Told", report.notificationsMade.map((n) => `${n.party}: ${n.name}${n.atTime ? ` (${n.atTime})` : ""}`).join("; ")],
+      ["Told", [...gerToldLines(report.eventType, report.typeDetails), ...report.notificationsMade.map((n) => `${n.party}: ${n.name}${n.atTime ? ` (${n.atTime})` : ""}`)].join("; ")],
       ["Reported by", report.reporterName],
       ["Closing note", report.closureNote],
     ];
-    for (const [label, value] of lines) if (value.trim()) write(`${label}: ${value}`, { indent: 12 });
+    for (const [label, value] of lines) if (value.trim()) write(`${label}${label.endsWith("?") ? "" : ":"} ${value}`, { indent: 12 });
     y += 12;
   }
 
