@@ -70,7 +70,7 @@ const INDIVIDUALS = [
 
 function req(id: string, person: string, site: string, category: string, status: Requirement["status"], due: string): Requirement {
   return {
-    id, title: `${category} ${id}`, person, site, category, owner: "Staff member",
+    id, title: `${category} ${id}`, person, individualId: INDIVIDUALS.find((p) => p.name === person)?.id ?? null, site, category, owner: "Staff member",
     role: "dsp", due, status, source: "Register", page: 1, frequency: "Annual", evidence: "",
   } as Requirement;
 }

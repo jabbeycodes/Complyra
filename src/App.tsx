@@ -2474,7 +2474,7 @@ function WorkspaceApp() {
                         // tasks below are counted, never a second percent.
                         const readiness = readinessOf(p.id);
                         const registerOverdue = metrics(
-                          data.requirements.filter((r) => r.person === p.name),
+                          data.requirements.filter((r) => r.individualId === p.id),
                         ).overdue;
                         const renewals =
                           session && canSeeRenewals(session.roleKey)
