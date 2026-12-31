@@ -15,6 +15,7 @@ import "./scheduler.css";
 import { downloadBlob } from "../../data/openFile";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import { todayIso } from "../../data/chart";
+import { pageVisible } from "../../data/status";
 import { formatRolloverNotice } from "./rolloverNotice";
 import ChecklistAnswersView from "./ChecklistAnswersView";
 import type {
@@ -34,6 +35,7 @@ import {
   checklistDueLabel,
   checklistDueState,
   checklistSiteOptions,
+  homesWithHouseManager,
   computeChecklistStatus,
   deadlinePassed,
   formatShortDate,
@@ -123,9 +125,12 @@ export default function HmWeeklyChecklistPage() {
   }, [session]);
 
   const currentWeek = weekOfSundayIso(todayIso());
+  // The people who assign checklists oversee every house, so they can pick
+  // every house; the page says why one has no checklist.
+  const overseesAll = session ? pageVisible(session, "Checklist assignments") : false;
   const siteOptions = useMemo(
-    () => checklistSiteOptions(lists, workspace?.sites ?? []),
-    [lists, workspace],
+    () => checklistSiteOptions(lists, workspace?.sites ?? [], overseesAll),
+    [lists, workspace, overseesAll],
   );
   const selectedSiteId = resolveChecklistSiteId({
     options: siteOptions,
@@ -164,7 +169,7 @@ export default function HmWeeklyChecklistPage() {
       // Refresh item 21 on the SELECTED house's open list — the same
       // house the page renders — not the first open list in the array.
       const siteId = resolveChecklistSiteId({
-        options: checklistSiteOptions(rows, workspace?.sites ?? []),
+        options: checklistSiteOptions(rows, workspace?.sites ?? [], overseesAll),
         chosenSiteId,
         storedSiteId,
         sessionSiteId: session?.siteId ?? null,
@@ -218,6 +223,14 @@ export default function HmWeeklyChecklistPage() {
     downloadBlob(file.name, file.blob);
   }
 
+  const selectedSite = siteOptions.find((site) => site.id === selectedSiteId);
+  const noListText =
+    !overseesAll || !selectedSite
+      ? "Your PM assigns the weekly checklist each week. If one should be here, ask your PM to assign it."
+      : homesWithHouseManager(workspace.staff ?? [], workspace.sites, todayIso()).has(selectedSite.id)
+        ? `This week's checklist for ${selectedSite.name} has not been opened yet. Assign it on the Checklist assignments page.`
+        : `${selectedSite.name} has no house manager, so no checklist opened this week. Assign one on the Checklist assignments page.`;
+
   const overdue = openList ? deadlinePassed(openList.weekOf) : false;
   // Scheduler-driven lifecycle status: submitted -> compliant, past due_at
   // and unsubmitted -> late, otherwise pending.
@@ -265,10 +278,7 @@ export default function HmWeeklyChecklistPage() {
       {!loading && !openList && !error && (
         <section className="panel">
           <h2>No open checklist for this week</h2>
-          <p>
-            Your PM assigns the weekly checklist each week. If one should be
-            here, ask your PM to assign it.
-          </p>
+          <p>{noListText}</p>
         </section>
       )}
       {openList && (

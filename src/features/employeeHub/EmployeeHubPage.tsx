@@ -350,8 +350,10 @@ import { scheduledVsActual } from "./punchInsights";
 import {
   adaptRemotePunchStore,
   isRemotePunchAvailable,
+  punchWaitReason,
   resolvePunchAccess,
 } from "./kioskContracts";
+import { EmployeeNumberRoster, hubStaffLabel } from "./staffRoster";
 import { PHONE_CLOCK_OFF_MESSAGE } from "../../data/housePhoneClock";
 import { punchLocationWords, type ClockLocationRequirement } from "../../data/geofence";
 import {
@@ -2268,6 +2270,7 @@ export function TimeClockTab({
   // D71: said after a punch that saved without a location.
   const [locationNote, setLocationNote] = useState<string | null>(null);
   const asksLocation = useClockLocationNeeded(clockLocation);
+  const waitReason = punchWaitReason({ loading, access: grant, clockedIn });
 
   const act = async (kind: "in" | "out") => {
     setBusy(true);
@@ -2327,7 +2330,9 @@ export function TimeClockTab({
       <p className="hub-sub">
         {clockedIn
           ? `Clocked in since ${view.sinceIso ? kioskStartLabel(view.sinceIso) : "earlier"}.`
-          : "You are clocked out."}{" "}
+          : loading
+            ? "Loading today's punches…"
+            : "You are clocked out."}{" "}
         Today: {fmtDate(stamp)}
       </p>
       {!loading && view.openFromEarlierDay && (
@@ -2354,14 +2359,18 @@ export function TimeClockTab({
           </p>
         </div>
       ) : (
-        <button
-          className={`hub-clock-btn${clockedIn ? " clock-out" : ""}`}
-          disabled={busy || loading || grant === "unknown"}
-          onClick={() => act(clockedIn ? "out" : "in")}
-        >
-          <Clock size={28} aria-hidden="true" />
-          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
-        </button>
+        <>
+          <button
+            className={`hub-clock-btn${clockedIn ? " clock-out" : ""}`}
+            disabled={busy || waitReason !== null}
+            aria-describedby={waitReason ? "clock-wait-reason" : undefined}
+            onClick={() => act(clockedIn ? "out" : "in")}
+          >
+            <Clock size={28} aria-hidden="true" />
+            {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock Out" : "Clock In"}
+          </button>
+          {waitReason && !busy && <p id="clock-wait-reason" className="hub-clock-note" role="status">{waitReason}</p>}
+        </>
       )}
       {locationNote ? (
         <p className="hub-clock-note" role="status">{locationNote}</p>
@@ -5655,7 +5664,7 @@ function TimecardsTab({
             onChange={setStaffId}
             options={staffList.map((s) => ({
               value: s.userId,
-              label: s.deactivated ? `${s.fullName} (deactivated)` : s.fullName,
+              label: hubStaffLabel(s),
             }))}
           />
         </label>
@@ -7197,7 +7206,7 @@ export function SitePayRatesCard({
                   ...staffList
                     .slice()
                     .sort((a, b) => a.fullName.localeCompare(b.fullName))
-                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s) })),
                 ]}
               />
             </label>
@@ -7346,35 +7355,17 @@ export function EmployeeNumbersCard({
           {rows.length === 0 ? (
             <p className="hub-sub">No staff yet.</p>
           ) : (
-            <ul className="hub-list" aria-label="Employee numbers">
-              {rows.map((s) => {
-                const n = numberOf(s.userId);
-                return (
-                  <li className="hub-list-item" key={s.userId} data-testid="employee-number-row">
-                    <div className="hub-item-main">
-                      <span className="hub-item-title">{s.fullName}</span>
-                      <span className="hub-item-sub">
-                        {n === null ? "No number yet — one is assigned at the next payroll export" : `Employee #${n}`}
-                      </span>
-                    </div>
-                    <div className="hub-row">
-                      <button
-                        className="hub-btn"
-                        disabled={busy}
-                        onClick={() => {
-                          setStaffId(s.userId);
-                          setValue(n === null ? "" : String(n));
-                          setError("");
-                          setNotice("");
-                        }}
-                      >
-                        Change
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            <EmployeeNumberRoster
+              staff={rows}
+              numberOf={numberOf}
+              busy={busy}
+              onChange={(id, n) => {
+                setStaffId(id);
+                setValue(n === null ? "" : String(n));
+                setError("");
+                setNotice("");
+              }}
+            />
           )}
           <div className="hub-form" style={{ marginTop: 12 }}>
             <label>
@@ -7387,7 +7378,7 @@ export function EmployeeNumbersCard({
                   ...staffList
                     .slice()
                     .sort((a, b) => a.fullName.localeCompare(b.fullName))
-                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s) })),
                 ]}
               />
             </label>

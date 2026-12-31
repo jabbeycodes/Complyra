@@ -10,7 +10,7 @@ import { ConsentTypesForm } from './ConsentTypesForm';
 import { rightsPacketNeedsAttention } from '../../data/rightsPackets';
 import { type CoverageRow } from './consentsView';
 import { useConsentCoverage } from './useConsentCoverage';
-import { coverageSummary } from './consentsView';
+import { coverageSummary, overdueRequestNote } from './consentsView';
 import './consents.css';
 
 type Filter = 'action' | 'all';
@@ -152,6 +152,8 @@ function NextStep({ row, manage }: { row: CoverageRow; manage: boolean }) {
     if (gaps.length && row.openRequests.length === 0) steps.push(`${gaps.length} required consent${gaps.length === 1 ? ' is' : 's are'} not current. One consent packet covers all of them \u2014 prepare it and send the signing link.`);
     if (gaps.length && row.openRequests.length > 0) steps.push(`A consent packet is open${row.outstandingRequests ? ' and overdue \u2014 follow up with the signer or issue a replacement link' : ' \u2014 waiting for the signer'}.`);
     if (!gaps.length && expiring.length) steps.push(`${expiring.length} consent${expiring.length === 1 ? ' expires' : 's expire'} soon. Renew in the table below, or include ${expiring.length === 1 ? 'it' : 'them'} in this year\u2019s packet.`);
+    const requestNote = overdueRequestNote(row);
+    if (requestNote) steps.push(`${requestNote} Follow up with the signer, issue a replacement link, or file the signed paper copy.`);
     const openCreate = () => {
         const el = document.getElementById(`cx-create-${row.id}`) as HTMLDetailsElement | null;
         if (!el) return;
@@ -181,6 +183,7 @@ function groupProblems(problems: CoverageRow['problems']) {
 
 function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow; site: string; seesPackets: boolean; onOpen: () => void }) {
     const problems = row.problems.filter(p => p.badge.status !== 'pending');
+    const requestNote = overdueRequestNote(row);
     return <tr className="cw-row" onClick={onOpen}>
       <th scope="row">
         <button className="cw-name" onClick={e => { e.stopPropagation(); onOpen(); }}>{plainText(row.name)}</button>
@@ -197,7 +200,8 @@ function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow
       <td data-label="Next renewal" className="cw-col-renewal">{row.nextRenewal ? formatDateLong(row.nextRenewal) : '—'}</td>
       {seesPackets && <td data-label="Signature requests">{row.openRequests.length === 0
         ? <span className="cw-muted">None open</span>
-        : <span className={row.outstandingRequests ? 'cw-late' : ''}>{row.openRequests.length} open{row.outstandingRequests ? ` · ${row.outstandingRequests} overdue` : ''}</span>}</td>}
+        : <span className={row.outstandingRequests ? 'cw-late' : ''}>{row.openRequests.length} open{row.outstandingRequests ? ` · ${row.outstandingRequests} overdue` : ''}</span>}
+        {requestNote && <span className="cw-site">{requestNote}</span>}</td>}
       <td className="cw-chevron" aria-hidden="true"><ChevronRight size={18} /></td>
     </tr>;
 }

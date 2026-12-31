@@ -120,6 +120,19 @@ describe("group names and live unread", () => {
       assert.equal((await api.listMessageThreads()).find((row) => row.id === id)!.unreadCount, 0);
       assert.equal((box as HTMLTextAreaElement).value, "Half a rep");
     });
+
+    it(`${layout}: Cancel closes a new conversation and clears what was started`, async () => {
+      const { view } = await inbox(layout);
+      const message = () => view.getByPlaceholderText("Write the first message…") as HTMLTextAreaElement;
+      rtl.fireEvent.click(view.getByRole("button", { name: "New conversation" }));
+      rtl.fireEvent.change(message(), { target: { value: "Never mind" } });
+      rtl.fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+      assert.equal(view.queryByPlaceholderText("Write the first message…"), null);
+      const opener = view.getByRole("button", { name: "New conversation" });
+      await rtl.waitFor(() => assert.equal(document.activeElement, opener));
+      rtl.fireEvent.click(opener);
+      assert.equal(message().value, "");
+    });
   }
 
   it("phone bottom bar: More carries the Messages count, in words, without changing its name", async () => {

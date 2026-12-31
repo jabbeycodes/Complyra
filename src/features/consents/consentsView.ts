@@ -193,6 +193,18 @@ export function coverageSummary(rows: Pick<CoverageRow, 'needsAction' | 'current
     };
 }
 
+/**
+ * An overdue signature request beside a full set of consents reads as a
+ * contradiction ("9 of 9", "1 overdue"). They are two different records: the
+ * consents already on file, and a packet sent for signing and not returned.
+ * Null when a consent is missing, because then the packet is what fixes it.
+ */
+export function overdueRequestNote(row: Pick<CoverageRow, 'outstandingRequests' | 'currentCount' | 'requiredCount'>): string | null {
+    if (!row.outstandingRequests || !row.requiredCount || row.currentCount < row.requiredCount) return null;
+    const packets = row.outstandingRequests === 1 ? 'The open packet was' : `${row.outstandingRequests} open packets were`;
+    return `${packets} sent and not signed in time. The ${row.requiredCount} required consents on file still count.`;
+}
+
 /** Where a signature request stands, as ordered steps for the progress line. */
 export const REQUEST_STEPS = ['Prepared', 'Generated', 'Link sent', 'Opened', 'Signed'] as const;
 

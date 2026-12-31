@@ -12,6 +12,10 @@
  *     reason does not exist: it is refused on save and ignored on read.
  *   - Never 100% while any required item is missing or overdue (the
  *     percentage is floored, so 199 of 200 reads 99%, not 100%).
+ *   - An annual item whose due date has not come, with nothing filed yet, is
+ *     NOT DUE (clean retest 2026-12-30): listed on its own with its date,
+ *     never called missing and never counted as done. It joins the count
+ *     when the date passes. No due date at all still means missing.
  *   - Unweighted in v1: every item counts once.
  *   - D55 stands: training hours are not an item, never gate, and never
  *     appear in the missing list.
@@ -169,7 +173,7 @@ export interface ReadinessSetupFacts {
   staffAtHouse?: number;
 }
 
-export type ReadinessItemState = "complete" | "missing" | "overdue" | "excluded";
+export type ReadinessItemState = "complete" | "missing" | "overdue" | "not_due" | "excluded";
 
 export interface ReadinessItem {
   key: string;
@@ -193,7 +197,7 @@ export interface IndividualReadiness {
   status: "ready" | "unknown";
   /** Completed required items (numerator). */
   completed: number;
-  /** All required items still counted (denominator; N/A-with-reason excluded). */
+  /** All required items counted now (denominator; N/A-with-reason and not-due-yet left out). */
   required: number;
   /** 0–100, floored; null when unknown. Never 100 while anything is missing or overdue. */
   percent: number | null;
@@ -201,6 +205,8 @@ export interface IndividualReadiness {
   items: ReadinessItem[];
   /** Missing and overdue items, overdue first — the named missing list. */
   missing: ReadinessItem[];
+  /** Items with nothing on file whose due date has not come, soonest first. */
+  notDue: ReadinessItem[];
   /** N/A items with their reasons. */
   excluded: ReadinessItem[];
   /** "3 of 16" — or "—" when unknown. */
@@ -242,8 +248,11 @@ function healthState(
       detail: renewal.lastUploadedOn ? `Overdue since ${renewal.nextDueOn}` : `No record on file · overdue since ${renewal.nextDueOn}`,
     };
   }
-  // A renewal row with nothing ever uploaded is not a completed item.
-  if (!renewal.lastUploadedOn) return { state: "missing", detail: `No record on file · due ${renewal.nextDueOn}` };
+  // Nothing ever uploaded is not a completed item, but before its due date
+  // it is not missing either.
+  if (!renewal.lastUploadedOn) {
+    return { state: "not_due", detail: renewal.status === "due_soon" ? "Due soon, nothing on file yet" : "Nothing on file yet" };
+  }
   return { state: "complete", detail: `Current · next due ${renewal.nextDueOn}` };
 }
 
@@ -269,7 +278,7 @@ function noTrainingSheetText(staffAtHouse: number | undefined): string {
   return `None of the ${staffAtHouse} staff at this home has a training sheet for this person yet`;
 }
 
-const STATE_RANK: Record<ReadinessItemState, number> = { overdue: 0, missing: 1, excluded: 2, complete: 3 };
+const STATE_RANK: Record<ReadinessItemState, number> = { overdue: 0, missing: 1, not_due: 2, excluded: 3, complete: 4 };
 
 /** THE readiness computation. Pure; every surface calls this. */
 export function computeIndividualReadiness(facts: IndividualReadinessFacts): IndividualReadiness {
@@ -281,6 +290,7 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
       percent: null,
       items: [],
       missing: [],
+      notDue: [],
       excluded: [],
       countText: "—",
       summary: "Readiness is not available until every chart record it counts has loaded.",
@@ -298,6 +308,7 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
       percent: null,
       items: [],
       missing: [],
+      notDue: [],
       excluded: [],
       countText: "—",
       summary: "Readiness is not available until every chart record it counts has loaded.",
@@ -373,12 +384,14 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
       : item;
   });
 
-  const counted = items.filter((item) => item.state !== "excluded");
+  const counted = items.filter((item) => item.state !== "excluded" && item.state !== "not_due");
   const completed = counted.filter((item) => item.state === "complete").length;
   const required = counted.length;
   const missing = counted
     .filter((item) => item.state === "missing" || item.state === "overdue")
     .sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state]);
+  const notDue = items.filter((item) => item.state === "not_due").sort((a, b) => a.dueOn.localeCompare(b.dueOn));
+  const notDueText = notDue.length ? ` Not due yet: ${notDue.map((item) => item.label).join(", ")}.` : "";
   const excluded = items.filter((item) => item.state === "excluded");
   // Floored, so the figure can only reach 100 when nothing is missing or
   // overdue; nothing counted (an empty or all-N/A set) is 0, never 100.
@@ -393,11 +406,12 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
       percent,
       items,
       missing,
+      notDue,
       excluded,
       countText: "None counted",
       summary:
-        `No required chart items counted: all ${excluded.length} are marked not applicable. ` +
-        `Not applicable: ${excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join(", ")}.`,
+        `No required chart items counted: ${notDue.length ? "" : "all "}${excluded.length} are marked not applicable. ` +
+        `Not applicable: ${excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join(", ")}.${notDueText}`,
     };
   }
   const countText = `${completed} of ${required}`;
@@ -406,8 +420,9 @@ export function computeIndividualReadiness(facts: IndividualReadinessFacts): Ind
     `${countText} required chart items complete (${percent}%).` +
     (named("overdue") ? ` Overdue: ${named("overdue")}.` : "") +
     (named("missing") ? ` Missing: ${named("missing")}.` : "") +
+    notDueText +
     (excluded.length ? ` Not applicable: ${excluded.map((item) => `${item.label} (${item.exclusion!.reason})`).join(", ")}.` : "");
-  return { status: "ready", completed, required, percent, items, missing, excluded, countText, summary };
+  return { status: "ready", completed, required, percent, items, missing, notDue, excluded, countText, summary };
 }
 
 /* ------------------------------------------------------------------ */
