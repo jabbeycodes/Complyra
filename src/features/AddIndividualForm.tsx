@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { AlertTriangle, FileText, Info, UserPlus } from "lucide-react";
+import { AlertTriangle, FileText, Info, UserPlus, X } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
 import { assertChartPdf, CHART_DOCUMENT_MAX_LABEL } from "../data/documentLimits";
@@ -14,6 +14,7 @@ import {
   admissionDetailsOf,
   intakeDraftHasContent,
   intakeDraftMissing,
+  sameIntakeDraftFields,
   type IntakeDraft,
   type IntakeDraftFields,
 } from "../data/intakeDrafts";
@@ -74,6 +75,8 @@ export default function AddIndividualForm({
   onCreated,
   draft,
   onDraftSaved,
+  onUnsaved,
+  onClose,
 }: {
   initialSiteId?: string | null;
   onCreated?: (name: string, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
@@ -84,6 +87,10 @@ export default function AddIndividualForm({
   draft?: IntakeDraft | null;
   /** D62: a draft was saved (first save or saved changes). */
   onDraftSaved?: (draft: IntakeDraft) => void;
+  /** Whether leaving now would lose something entered since the last save. Keep it stable. */
+  onUnsaved?: (unsaved: boolean) => void;
+  /** Shows "Close draft" under the form; the owner asks first when something is unsaved. */
+  onClose?: () => void;
 }) {
   const { api, session, workspace, refresh } = useData();
   const docs = useMemo(() => getDocumentsApi(api), [api]);
@@ -260,6 +267,18 @@ export default function AddIndividualForm({
     enrolledOn,
     ...details,
   };
+  // What the form held when it opened, then at each save. The form's own
+  // starting values, not the draft's: a house manager's home is filled in.
+  const [savedFields, setSavedFields] = useState(draftFields);
+  const unsaved =
+    !sameIntakeDraftFields(draftFields, savedFields) ||
+    addingSite ||
+    photo !== null ||
+    file !== null ||
+    pageCount !== "" ||
+    planEffectiveOn !== "" ||
+    (duplicateReason.trim() !== "" && duplicateReason.trim() !== draftConfirmation?.reason);
+  useEffect(() => onUnsaved?.(unsaved), [unsaved, onUnsaved]);
   const missingForActivation = intakeDraftMissing(draftFields);
   const draftConfirmationApplies = Boolean(
     draftConfirmation && draftConfirmation.key === intakeDuplicateKey({ fullName, dateOfBirth, dmhId }),
@@ -316,6 +335,7 @@ export default function AddIndividualForm({
       });
       setDraftId(saved.id);
       setDraftVersion(saved.updatedAt);
+      setSavedFields(draftFields);
       setDraftConfirmation(
         saved.duplicateConfirmation
           ? { ...saved.duplicateConfirmation, key: intakeDuplicateKey(saved.fields) }
@@ -1063,6 +1083,12 @@ export default function AddIndividualForm({
                   ? "Activate Individual"
                   : "Add Individual"}
       </button>
+      )}
+      {onClose && (
+        <button className="button full intake-close" type="button" onClick={onClose} disabled={busy}>
+          <X size={16} aria-hidden="true" />
+          Close draft
+        </button>
       )}
     </form>
   );

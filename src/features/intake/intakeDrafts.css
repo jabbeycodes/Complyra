@@ -29,6 +29,11 @@
   margin-bottom: 12px;
 }
 .intake-resume-head p { margin: 0; }
+.intake-resume-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.intake-closed { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+.intake-closed > svg { flex: none; margin-top: 2px; }
+.intake-drafts:focus { outline: none; }
+.intake-panel .intake-close { min-height: var(--tap-min); }
 /* The form's secondary Save draft button sits above the primary action. */
 .intake-panel .button.full + .button.full { margin-top: 10px; }
 

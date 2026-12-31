@@ -49,6 +49,8 @@
 .cw-empty h2 { font-family: var(--font-display); font-size: var(--text-display-sm); margin: 0 0 6px; color: var(--color-ink); }
 .cw-empty p { color: var(--color-muted); margin: 0 auto 14px; max-width: 46ch; }
 .cw-panel-sub { margin: -10px 0 16px; color: var(--color-muted); font-size: 14px; }
+.cw-panel-label { margin: 0 0 4px; font-size: 14px; color: var(--color-ink); }
+.cw-panel-count { margin: 0 0 16px; font-size: 14px; }
 
 .cw-types p { color: var(--color-muted); font-size: 14px; margin: 0 0 14px; }
 .cw-types table { white-space: normal; margin-bottom: 16px; }

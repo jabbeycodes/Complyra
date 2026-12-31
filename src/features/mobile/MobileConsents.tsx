@@ -40,11 +40,8 @@ import {
   type RightsPacketCompletion,
 } from "../../data/rightsPackets";
 import { PersonHeader } from "./MobileMar";
-import {
-  consentDeclinedText,
-  consentProblemsText,
-  individualConsentStanding,
-} from "../overview/consentCompliance";
+import { individualConsentStanding } from "../overview/consentCompliance";
+import { consentStandingText, unsignedItems } from "../consents/consentsView";
 import {
   consentRecordStatus,
   consentTypeRows,
@@ -374,12 +371,11 @@ export default function MobileConsents({
           const standing = individualConsentStanding(register, person.id);
           return (
             <p className="msh-section-note" role="status">
-              {standing.required === 0
-                ? "No required consent types are configured for this agency."
-                : standing.compliant
-                  ? `✓ Compliant — all ${standing.required} required consents are current.`
-                  : `Not compliant — required consents not current: ${consentProblemsText(standing, session.roleKey === "dsp")}.`}
-              {consentDeclinedText(standing)}
+              {consentStandingText(
+                standing,
+                unsignedItems({ register, individualId: person.id, rightsPackets: rights, consentPackets: packets }),
+                session.roleKey === "dsp",
+              )}
             </p>
           );
         })()}
