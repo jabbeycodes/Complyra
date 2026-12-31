@@ -149,3 +149,20 @@ test("T774: the training-sheet item never says a staffed home has no staff", () 
   assert.equal(detail(1), "The 1 staff member at this home has no training sheet for this person yet");
   assert.equal(detail(10), "None of the 10 staff at this home has a training sheet for this person yet");
 });
+
+test("items not due yet are listed on their own with a due date, never under missing", () => {
+  const r = computeIndividualReadiness({
+    consents: { types, statusOf: () => "Active" },
+    rights: { kind: "never_signed", text: "Not yet signed", packet: null, renewal: null },
+    carePlan: { title: "PCSP" },
+    renewals: [{ kind: "annual_physical", status: "current", lastUploadedOn: null, nextDueOn: "2027-01-30" }],
+    exclusions: [],
+  });
+  const chart = renderToStaticMarkup(<IndividualReadinessPanel readiness={r} canExclude onExclude={async () => {}} />);
+  assert.match(chart, /Not due yet \(1\)/);
+  assert.match(chart, /data-item="health:annual_physical" data-state="not_due"/);
+  assert.match(chart, /Due Jan 30, 2027/);
+  assert.doesNotMatch(chart, /Annual physical<\/strong> — Missing/);
+  const card = renderToStaticMarkup(<IndividualReadinessCompact readiness={r} />);
+  assert.match(card, /Not due yet: Annual physical \(due Jan 30, 2027\)/);
+});

@@ -228,15 +228,33 @@ test("an expired consent and an overdue rights packet count as overdue, not comp
   assert.equal(states["rights-packet"], "overdue");
 });
 
-test("a renewal row with nothing ever uploaded is missing, not complete", () => {
-  const input = fullChart("p5");
+test("an annual item that is not due yet is listed as not due, never missing, and never counted as done", () => {
+  for (const status of ["current", "due_soon"] as const) {
+    const input = fullChart("p5");
+    input.planStack = {
+      ...input.planStack,
+      renewals: allHealthCurrent().map((row) => (row.kind === "dental" ? renewal("dental", status, null, "2027-01-20") : row)),
+    };
+    const r = individualReadinessFrom(input);
+    assert.deepEqual(r.missing, []);
+    assert.deepEqual(r.notDue.map((i) => [i.key, i.state, i.dueOn]), [[healthItemKey("dental"), "not_due", "2027-01-20"]]);
+    assert.equal(r.required, SET_SIZE - 1, "it joins the count on its due date");
+    assert.equal(r.completed, SET_SIZE - 1, "nothing on file is never counted as done");
+    assert.match(r.notDue[0].detail, status === "due_soon" ? /^Due soon/ : /^Nothing on file yet/);
+    assert.match(r.summary, /Not due yet: Annual dental exam/);
+  }
+});
+
+test("once the due date passes with nothing on file, the item is overdue and counted", () => {
+  const input = fullChart("p5b");
   input.planStack = {
     ...input.planStack,
-    renewals: allHealthCurrent().map((row) => (row.kind === "dental" ? renewal("dental", "current", null) : row)),
+    renewals: allHealthCurrent().map((row) => (row.kind === "dental" ? renewal("dental", "overdue", null, "2026-12-01") : row)),
   };
   const r = individualReadinessFrom(input);
-  assert.deepEqual(r.missing.map((i) => i.key), [healthItemKey("dental")]);
-  assert.match(r.missing[0].detail, /No record on file/);
+  assert.deepEqual(r.missing.map((i) => [i.key, i.state]), [[healthItemKey("dental"), "overdue"]]);
+  assert.equal(r.required, SET_SIZE);
+  assert.deepEqual(r.notDue, []);
 });
 
 test("N/A with a reason is excluded from the count and shown with its reason", () => {

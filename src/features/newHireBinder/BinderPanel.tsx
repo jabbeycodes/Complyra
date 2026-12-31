@@ -59,6 +59,7 @@ import {
   binderDonutSegments,
   binderStatusCounts,
 } from "./binderBoardStats";
+import { hubStaffLabel } from "../employeeHub/staffRoster";
 import type { HubStaffEntry } from "../employeeHub/EmployeeHubPage";
 
 const STATUS_BADGE: Record<BinderItemStatus, string> = {
@@ -527,7 +528,7 @@ export function BinderTab({
             >
               {staffList.map((s) => (
                 <option key={s.userId} value={s.userId}>
-                  {s.fullName}
+                  {hubStaffLabel(s)}
                   {s.userId === session.userId ? " (you)" : ""}
                 </option>
               ))}

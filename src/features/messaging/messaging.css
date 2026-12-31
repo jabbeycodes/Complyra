@@ -428,3 +428,13 @@
     display: none;
   }
 }
+
+.message-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.message-form-actions .button {
+  min-height: var(--tap-min);
+}

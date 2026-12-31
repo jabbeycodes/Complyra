@@ -394,3 +394,24 @@ test("D55: item 21 never fails or cites anyone on training hours", () => {
   }
   assert.equal(computeItem21(feed.slice(0, 1)).answer, "Y");
 });
+
+test("someone who oversees every house can pick every house, and opens on one that has a checklist", () => {
+  const sites = [
+    { id: "site-a", name: "Aspen House" },
+    { id: "site-j", name: "Juniper House" },
+    { id: "site-m", name: "Maple House" },
+  ];
+  const options = checklistSiteOptions([{ siteId: "site-m" }], sites, true);
+  assert.deepEqual(options.map((option) => option.id), ["site-a", "site-j", "site-m"]);
+  const pick = (chosenSiteId: string | null) =>
+    resolveChecklistSiteId({ options, chosenSiteId, storedSiteId: null, sessionSiteId: null });
+  assert.equal(pick(null), "site-m", "with no pick, a house with a checklist opens first");
+  assert.equal(pick("site-a"), "site-a", "a house without one can still be picked");
+});
+
+test("item 21 names every person it counts", () => {
+  const staff = Array.from({ length: 8 }, (_, i) => ({ staffId: `s${i}`, staffName: `Person ${i + 1}`, fullySignedOff: false }));
+  const { note } = computeItem21(staff);
+  assert.match(note, /^8 of 8 staff not fully signed off: /);
+  assert.equal(note.replace(/^.*?: /, "").split(", ").length, 8);
+});

@@ -422,25 +422,34 @@ export function formatDueAt(dueAt: string | null | undefined): string {
   return `${weekdays[d.getUTCDay()]}, ${formatShortDate(d.toISOString().slice(0, 10))} · ${h12}:${mm} ${hh >= 12 ? "PM" : "AM"} UTC`;
 }
 
-/** A house that has at least one visible checklist — a picker option. */
+/** A house the checklist page can show — a picker option. */
 export interface ChecklistSiteOption {
   id: string;
   name: string;
+  /** Set only when the picker also holds houses with no checklist. */
+  hasLists?: boolean;
 }
 
 /**
  * Houses the checklist page can show for the loaded lists, in a stable
- * (name) order. Houses with no lists never appear — the picker only ever
- * names a house the viewer actually has checklists for.
+ * (name) order. A house manager's picker only names houses they have
+ * checklists for. Someone who oversees checklists (`allSites`) gets every
+ * house: one missing from the picker looked like a missing house, when it
+ * only had no checklist yet.
  */
 export function checklistSiteOptions(
   lists: readonly { siteId: string }[],
   sites: readonly { id: string; name: string }[],
+  allSites = false,
 ): ChecklistSiteOption[] {
   const present = new Set(lists.map((list) => list.siteId));
   return sites
-    .filter((site) => present.has(site.id))
-    .map((site) => ({ id: site.id, name: site.name }))
+    .filter((site) => allSites || present.has(site.id))
+    .map((site) => ({
+      id: site.id,
+      name: site.name,
+      ...(allSites ? { hasLists: present.has(site.id) } : {}),
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -451,7 +460,8 @@ export function checklistSiteOptions(
  * selection now resolves deterministically: the house the viewer picked
  * (while it still has lists), then the house they chose in the phone
  * shell (the stored pick), then their membership home, then the only
- * option, then the first option by name — never list order.
+ * option, then the first option by name that has a checklist — never list
+ * order.
  */
 export function resolveChecklistSiteId(input: {
   options: readonly ChecklistSiteOption[];
@@ -466,7 +476,7 @@ export function resolveChecklistSiteId(input: {
   if (has(input.chosenSiteId)) return input.chosenSiteId;
   if (has(input.storedSiteId)) return input.storedSiteId;
   if (has(input.sessionSiteId)) return input.sessionSiteId;
-  return options[0].id;
+  return (options.find((option) => option.hasLists) ?? options[0]).id;
 }
 
 /** HM-per-site assignment the scheduler consumes (from memberships). */
