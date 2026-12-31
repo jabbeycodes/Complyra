@@ -282,4 +282,98 @@ describe("HealthTrackSection (X8)", () => {
     );
     await view.cleanup();
   });
+
+  /** The app shell's confirm host, so Cancel's question can be answered. */
+  async function withConfirmHost() {
+    const { ConfirmDialogHost } = await import("../../components/ConfirmDialog");
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await React.act(async () => {
+      root.render(React.createElement(ConfirmDialogHost));
+      await settle();
+    });
+    return async () => {
+      await React.act(async () => root.unmount());
+      host.remove();
+    };
+  }
+  const buttonNamed = (scope: ParentNode, name: string) =>
+    [...scope.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
+  const question = () => document.querySelector('[role="alertdialog"]');
+
+  for (const [kind, field, value] of [
+    ["weight", "Weight (lb)", "151.2"],
+    ["elimination", "Color", "Brown"],
+    ["vitals", "Pulse", "72"],
+  ] as const) {
+    it(`${kind}: Cancel asks, then clears the form and saves nothing`, async () => {
+      const closeHost = await withConfirmHost();
+      const view = await setup();
+      const count = async () =>
+        (await view.api.listHealthTrackEntries({ individualId: view.person.id, kind })).length;
+      const before = await count();
+      await click(view.container.querySelector(`#health-track-tab-${kind}`)!);
+      const form = view.container.querySelector("form.health-track-form")!;
+      const cancel = () => buttonNamed(form, "Cancel changes")!;
+      assert.ok(cancel(), "the form has a Cancel");
+      assert.equal(cancel().disabled, true, "nothing to cancel on an untouched form");
+      const restingDate = control(form, "Date")!.value;
+
+      await type(form, "Date", "2026-10-01");
+      await type(form, field, value);
+      await type(form, "Note", "typed by mistake");
+      assert.equal(cancel().disabled, false);
+
+      await click(cancel());
+      assert.match(question()?.textContent ?? "", /Clear this entry without saving\?/);
+      await click(buttonNamed(question()!, "Keep editing")!);
+      assert.equal(control(form, field)!.value, value, "Keep editing keeps the input");
+
+      await click(cancel());
+      await click(buttonNamed(question()!, "Clear without saving")!);
+      assert.equal(control(form, field)!.value, "");
+      assert.equal(control(form, "Note")!.value, "");
+      assert.equal(control(form, "Date")!.value, restingDate);
+      assert.match(control(form, "Time")!.value, /^\d\d:\d\d$/, "the time is prefilled again");
+      assert.equal(cancel().disabled, true, "back at rest");
+      assert.match(view.container.querySelector(".save-confirm")!.textContent!, /Nothing was saved/);
+      assert.equal(await count(), before, "no record was written");
+      await view.cleanup();
+      await closeHost();
+    });
+  }
+
+  it("typing and deleting, or saving, leaves nothing to cancel", async () => {
+    const view = await setup();
+    await click(view.container.querySelector("#health-track-tab-weight")!);
+    const form = view.container.querySelector("form.health-track-form")!;
+    const cancel = () => buttonNamed(form, "Cancel changes")!;
+    assert.ok(cancel(), "the form has a Cancel");
+    await type(form, "Weight (lb)", "15");
+    await type(form, "Weight (lb)", "");
+    assert.equal(cancel().disabled, true);
+    await type(form, "Date weighed", "2026-10-01");
+    await type(form, "Weight (lb)", "151.2");
+    await submit(form);
+    assert.equal(cancel().disabled, true, "a saved entry is not unsaved input");
+    await view.cleanup();
+  });
+
+  it("dropdown options are capitalized, and the stored value is unchanged", async () => {
+    const view = await setup();
+    await click(view.container.querySelector("#health-track-tab-elimination")!);
+    const form = view.container.querySelector("form.health-track-form")!;
+    const options = [...(control(form, "Type") as unknown as HTMLSelectElement).options].slice(1);
+    assert.deepEqual(options.map((o) => o.textContent), ["Bowel", "Urination", "Emesis"]);
+    assert.deepEqual(options.map((o) => o.value), ["bowel", "urination", "emesis"]);
+    await type(form, "Type", "urination");
+    await submit(form);
+    const [saved] = await view.api.listHealthTrackEntries({
+      individualId: view.person.id,
+      kind: "elimination",
+    });
+    assert.equal(saved.details.entryType, "urination");
+    await view.cleanup();
+  });
 });
