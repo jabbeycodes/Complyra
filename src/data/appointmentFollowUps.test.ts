@@ -100,7 +100,7 @@ function renderHealthCard(
       onGenerate: noPacket,
       onComplete: noop,
       onOpenConsultation: noop,
-      onSaveAllergies: noop,
+      onSaveAllergies: async () => true,
     }),
   );
 }

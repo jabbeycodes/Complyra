@@ -1353,6 +1353,8 @@ export interface MedInventoryView extends MedInventory, MedInventoryProjection {
   lastCountedOn?: string | null;
   /** Set while the count is marked unknown; null/absent when it is not. */
   countUnknown?: MedCountUnknown | null;
+  /** The medication matches an active allergy on the chart; null/absent when it does not. */
+  allergyAlert?: import("./medicationAllergy").MedAllergyAlert | null;
 }
 
 /** Aggregate supply picture for one home — read by the HM weekly checklist. */

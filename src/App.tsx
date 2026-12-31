@@ -3611,7 +3611,7 @@ function WorkspaceApp() {
                 />
               )}
               {page === "Medication orders" && (
-                <MedicationOrdersPage onOpenPerson={openPersonChart} />
+                <MedicationOrdersPage individuals={individuals} onOpenPerson={openPersonChart} />
               )}
               {/* LIFEPATH-P7-PAGE (mileage tracking) */}
               {page === "Mileage" && <MileagePage />}

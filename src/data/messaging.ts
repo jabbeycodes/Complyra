@@ -194,6 +194,27 @@ export function canRenameThread(thread: {
   return !isSiteGroup(thread) && thread.participants.length >= GROUP_MIN_PEOPLE;
 }
 
+/* T839 — leaving a group                                              */
+
+export const GROUP_LEAVE_NEEDS_GROUP =
+  "Only a group conversation (three or more people) can be left. You can hide this one instead.";
+
+/** D67: house-group membership follows the house, so nobody leaves by hand. */
+export const SITE_GROUP_LEAVE_MESSAGE =
+  "House groups follow house assignments. You leave this group when your assignment to or oversight of this house ends.";
+
+/**
+ * Who can leave: anyone in a staff-started group (the same groups that can be
+ * renamed). Leaving ends the membership; hiding only tidies the person's own
+ * list. (Enforced again by public.leave_message_thread.)
+ */
+export const canLeaveThread = canRenameThread;
+
+/** The visible note a leaver leaves (same words as the database writes). */
+export function threadLeftBody(name: string): string {
+  return `${name} left this conversation.`;
+}
+
 /** A tidy one-line name; "" means "show the people's names instead". */
 export function validateGroupName(name: string): string {
   const text = plainText((name ?? "").replace(/[\s\p{Cc}]+/gu, " ")).trim();
@@ -354,6 +375,20 @@ export function assembleThreadView(input: ThreadAssemblyInput): MessageThreadVie
       self?.hiddenAt && self.hiddenAt >= thread.lastMessageAt,
     ),
   };
+}
+
+/**
+ * Everyone a conversation shows by name: the people in it and the people who
+ * wrote in it, who may have left since (T839).
+ */
+export function threadPeopleIds(
+  participants: ReadonlyArray<Pick<MessageParticipantRow, "userId">>,
+  messages: ReadonlyArray<Pick<MessageRow, "senderId">>,
+): string[] {
+  return [...new Set([
+    ...participants.map((row) => row.userId),
+    ...messages.flatMap((row) => (row.senderId ? [row.senderId] : [])),
+  ])];
 }
 
 export function assembleMessageViews(
@@ -609,6 +644,8 @@ export function messageSearchHits(
   threads: MessageThreadView[],
   messages: ReadonlyArray<Pick<MessageRow, "id" | "threadId" | "senderId" | "kind" | "body" | "createdAt">>,
   query: string,
+  /** Names people who wrote and have since left (T839); "" when unknown. */
+  nameFor: (userId: string) => string = () => "",
   limit = MESSAGE_SEARCH_LIMIT,
 ): MessageSearchHit[] {
   const q = normalizeSearchQuery(query).toLowerCase();
@@ -626,7 +663,7 @@ export function messageSearchHits(
         threadId: row.threadId,
         threadTitle: thread.title,
         messageId: row.id,
-        senderName: sender?.fullName ?? "Staff member",
+        senderName: sender?.fullName || nameFor(row.senderId ?? "") || "Staff member",
         snippet: searchSnippet(row.body, query),
         createdAt: row.createdAt,
       };

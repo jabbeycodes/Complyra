@@ -76,6 +76,18 @@ test("appointments in the month are listed with what came of them, and the next 
   assert.deepEqual(packet.upcoming.rows.map((row) => row[0]), ["2026-12-20"]);
 });
 
+test("T845: a visit completed before its date is printed with that said, not as a plain outcome", () => {
+  const visit = (startsOn: string, completedAt: string, visitComments: string) => ({ id: startsOn, startsOn, startTime: "10:00", timezone: "America/Chicago", consultant: "Test Doctor", specialty: "", reason: "", visitComments, completedAt, deletedAt: null }) as unknown as Appointment;
+  const packet = buildMonthlyPacket(input({ appointments: [
+    visit("2026-11-12", "2026-11-02T18:00:00Z", ""), visit("2026-11-14", "2026-11-02T18:00:00Z", "No changes"), visit("2026-11-16", "2026-11-16T18:00:00Z", "All well"),
+  ] }));
+  assert.deepEqual(packet.appointments.rows.map((row) => row[3]), [
+    "Marked completed before this date. Check the date. No visit notes recorded",
+    "Marked completed before this date. Check the date. No changes",
+    "All well",
+  ]);
+});
+
 test("readings that need a look come with a plain reason; meals and fluids are counted, not listed", () => {
   const entry = (kind: string, details: Record<string, string>, over: Partial<HealthTrackEntry> = {}) => ({ id: Math.random().toString(), kind, details, occurredOn: "2026-11-08", title: "", note: "", flaggedAbnormal: false, recordedByName: "Test Staff", ...over }) as unknown as HealthTrackEntry;
   const packet = buildMonthlyPacket(input({ health: [

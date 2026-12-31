@@ -359,7 +359,7 @@ export const GER_STATUS_LABELS: Record<GerReport["status"], string> = {
 // ───────────────────────────── Health status ─────────────────────────────
 
 export interface HealthTodayStatus {
-  /** Entries across the seven mobile trackers dated today, house-wide. */
+  /** Entries across the mobile trackers dated today, house-wide. */
   count: number;
   text: string;
 }

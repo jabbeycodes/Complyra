@@ -70,8 +70,8 @@ const TILE_DEFS: {
     visible: (ctx) => canSeeShiftNotes(ctx.roleKey),
   },
   {
-    // HEALTH: the seven day-to-day trackers (intake, elimination, vitals,
-    // glucose, skin, seizures, menses) as a phone view over the chart's
+    // HEALTH: the day-to-day trackers (intake, elimination, vitals,
+    // weight, glucose, skin, seizures, menses) as a phone view over the chart's
     // health-entry store — and, under the same door, the Medications
     // section that opens the MAR (that section follows its own gate,
     // canSeeMeds, inside the Health surface). The tile gate mirrors

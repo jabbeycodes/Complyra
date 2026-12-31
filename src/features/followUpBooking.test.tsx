@@ -92,7 +92,7 @@ async function chart() {
           },
           onComplete: async () => {},
           onOpenConsultation: async () => {},
-          onSaveAllergies: async () => {},
+          onSaveAllergies: async () => true,
         }),
       );
     });

@@ -47,7 +47,8 @@ const faults = (page: Page) =>
     const form = document.querySelector("form.message-rename")!;
     const row = form.parentElement!.getBoundingClientRect();
     const hideButton = [...form.parentElement!.children].find((el) => /Hide conversation/.test(el.textContent ?? ""))!;
-    const items = [...form.querySelectorAll("input, p, button"), hideButton];
+    const leaveButton = [...form.parentElement!.children].find((el) => /Leave group/.test(el.textContent ?? ""))!;
+    const items = [...form.querySelectorAll("input, p, button"), leaveButton, hideButton];
     const name = (el: Element) => (el.matches("input") ? "Group name" : (el.textContent ?? "").trim());
     for (const el of items) {
       const box = el.getBoundingClientRect();
@@ -98,16 +99,19 @@ for (const [view, widths] of [
     }
     expect(found).toEqual({});
 
-    // The keyboard goes down the page: name, Save, Cancel, then Hide. Escape goes back.
+    // The keyboard goes down the page: name, Save, Cancel, Leave, then Hide.
+    // Escape in the form goes back.
     const rename = page.getByRole("button", { name: "Rename group" });
     await expect(rename).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("textbox", { name: "Group name" })).toBeFocused();
-    for (const next of ["Save name", "Cancel", "Hide conversation"]) {
+    for (const next of ["Save name", "Cancel", "Leave group", "Hide conversation"]) {
       await page.keyboard.press("Tab");
       await expect(page.getByRole("button", { name: next })).toBeFocused();
     }
     await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(rename).toBeFocused();
   });

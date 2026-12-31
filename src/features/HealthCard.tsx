@@ -81,7 +81,8 @@ export default function HealthCard({
   onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<PrintOutcome>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenConsultation: (fileId: string) => Promise<void>;
-  onSaveAllergies: (allergies: Allergy[]) => Promise<void>;
+  /** Resolves false when nothing was saved; the editor then stays open. */
+  onSaveAllergies: (allergies: Allergy[]) => Promise<boolean>;
   buildPacketFile?: (appointment: Appointment, visit: ConsultationForm | null) => Promise<File>;
 }) {
   const [tab, setTab] = useState<"overview" | "appointments">(startOnAppointments ? "appointments" : "overview");
@@ -163,8 +164,7 @@ export default function HealthCard({
             onEdit={() => setEditingAllergies(true)}
             onCancel={() => setEditingAllergies(false)}
             onSave={async (allergies) => {
-              await onSaveAllergies(allergies);
-              setEditingAllergies(false);
+              if (await onSaveAllergies(allergies)) setEditingAllergies(false);
             }}
           />
           <FollowUpsBlock

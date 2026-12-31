@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -7,6 +7,7 @@ import {
 import { CheckCircle2, History, Pencil, XCircle } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Badge, Empty, formatDate, formatDateLong } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import { useData } from "../../data/DataProvider";
 import { formatHealthDateTime } from "../../data/appointments";
 import { centralTodayIso } from "../../data/menuRecords";
@@ -34,6 +35,7 @@ import {
   HEALTH_DATE_LABELS,
   HEALTH_KIND_FIELDS,
   formatHealthTime,
+  healthOptionLabel,
   healthTrackDetailLines,
   shownHealthDetails,
 } from "./kindFields";
@@ -83,7 +85,7 @@ function FieldInputs({
                 <option value="">—</option>
                 {(field.options ?? []).map((option) => (
                   <option key={option} value={option}>
-                    {option}
+                    {healthOptionLabel(option)}
                   </option>
                 ))}
               </select>
@@ -102,6 +104,13 @@ function FieldInputs({
           ),
         )}
     </>
+  );
+}
+
+/** Same values, counting a field typed in and emptied again as untouched. */
+function sameDetails(a: Record<string, string>, b: Record<string, string>): boolean {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
+    (key) => (a[key] ?? "") === (b[key] ?? ""),
   );
 }
 
@@ -186,6 +195,9 @@ export default function HealthTrackSection({
   const [details, setDetails] = useState<Record<string, string>>(() =>
     initialHealthDetails("immunization"),
   );
+  // What the add form held at rest, so Cancel knows if anything was entered.
+  const [resting, setResting] = useState({ occurredOn, details });
+  const dateInput = useRef<HTMLInputElement>(null);
   const [flaggedAbnormal, setFlaggedAbnormal] = useState(false);
   const [note, setNote] = useState("");
 
@@ -241,6 +253,38 @@ export default function HealthTrackSection({
   }, [load]);
 
   if (!visible) return null;
+
+  const dirty =
+    occurredOn !== resting.occurredOn ||
+    !sameDetails(details, resting.details) ||
+    flaggedAbnormal ||
+    note !== "";
+
+  /** Put the add form back to rest; the time of day is prefilled afresh. */
+  const resetForm = (forKind: HealthTrackKind, restingDate: string) => {
+    const fresh = initialHealthDetails(forKind);
+    setDetails(fresh);
+    setResting({ occurredOn: restingDate, details: fresh });
+    setFlaggedAbnormal(false);
+    setNote("");
+  };
+
+  const cancelEntry = async () => {
+    const ok = await confirmDialog({
+      title: "Clear this entry without saving?",
+      body: "What you entered here will not be kept.",
+      confirmLabel: "Clear without saving",
+      cancelLabel: "Keep editing",
+    });
+    if (!ok) return;
+    const day = centralTodayIso();
+    setOccurredOn(day);
+    resetForm(kind, day);
+    setError("");
+    setNotice("Entry cleared. Nothing was saved.");
+    // Cancel is off again, so it cannot hold the focus the question hands back.
+    dateInput.current?.focus();
+  };
 
   const weights = kind === "weight" ? weightReadings([...entries, ...vitals]) : [];
 
@@ -315,9 +359,7 @@ export default function HealthTrackSection({
         onValueChange={(value) => {
           const next = value as HealthTrackKind;
           setKind(next);
-          setDetails(initialHealthDetails(next));
-          setFlaggedAbnormal(false);
-          setNote("");
+          resetForm(next, resting.occurredOn);
           setEditing(null);
           setVoidTarget(null);
           setNotice("");
@@ -370,9 +412,7 @@ export default function HealthTrackSection({
                 note,
               })
               .then((saved) => {
-                setDetails(initialHealthDetails(kind));
-                setFlaggedAbnormal(false);
-                setNote("");
+                resetForm(kind, occurredOn);
                 setNotice(
                   `Saved: ${saved.title} — ${whenLabel(saved)}. Recorded by ${
                     saved.recordedByName ?? session?.fullName ?? "you"
@@ -392,6 +432,7 @@ export default function HealthTrackSection({
             <label>
               {HEALTH_DATE_LABELS[kind]}
               <input
+                ref={dateInput}
                 type="date"
                 value={occurredOn}
                 onChange={(e) => setOccurredOn(e.target.value)}
@@ -417,6 +458,14 @@ export default function HealthTrackSection({
           <div className="form-actions">
             <button type="submit" className="button primary" disabled={busy}>
               {busy ? "Saving…" : "Add record"}
+            </button>
+            <button
+              type="button"
+              className="button ghost"
+              disabled={busy || !dirty}
+              onClick={() => void cancelEntry()}
+            >
+              Cancel changes
             </button>
             <PrintDownloadButtons key={kind} what={HEALTH_TRACK_KIND_LABELS[kind]} printOnly load={printFile} />
           </div>

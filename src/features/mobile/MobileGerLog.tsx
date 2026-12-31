@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
@@ -322,6 +322,9 @@ function GerReportForm({
       };
     });
 
+  // T849: saved but not submitted; trying again updates it, never a second one.
+  const savedId = useRef<string | null>(null);
+
   const save = async (submitAfter: boolean) => {
     const full: GerReportDraft = {
       ...draft,
@@ -340,7 +343,10 @@ function GerReportForm({
     setBusy(true);
     setError("");
     try {
-      const saved = await api.createGerReport(full);
+      const saved = savedId.current
+        ? await api.updateGerReport(savedId.current, full)
+        : await api.createGerReport(full);
+      savedId.current = saved.id;
       if (submitAfter) await api.submitGerReport(saved.id);
       onSaved(saved.id);
     } catch (err) {

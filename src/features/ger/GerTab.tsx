@@ -282,6 +282,10 @@ export default function GerTab({
     }
   };
 
+  // T849: a report that saved but did not submit. Trying again updates it;
+  // it used to create the same event a second and third time.
+  const savedId = useRef<string | null>(null);
+
   const saveDraft = async (submitAfter: boolean) => {
     if (!draft) return;
     if (submitAfter && gerUnanswered(draft.eventType, draft.typeDetails).length > 0) {
@@ -289,10 +293,13 @@ export default function GerTab({
       return;
     }
     await run(async () => {
-      const saved = editingId
-        ? await api.updateGerReport(editingId, draft)
+      const existing = editingId ?? savedId.current;
+      const saved = existing
+        ? await api.updateGerReport(existing, draft)
         : await api.createGerReport(draft);
+      savedId.current = saved.id;
       if (submitAfter) await api.submitGerReport(saved.id);
+      savedId.current = null;
       setDraft(null);
       setBlankTries(0);
       setEditingId(null);
@@ -650,6 +657,7 @@ export default function GerTab({
                 type="button"
                 className="button ghost"
                 onClick={() => {
+                  savedId.current = null;
                   setDraft(null);
                   setBlankTries(0);
                   setEditingId(null);
