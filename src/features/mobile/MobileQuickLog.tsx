@@ -100,6 +100,7 @@ import {
   type SpendingEntriesByPerson,
 } from "./money";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Quick log — one door for the field logs that used to live only
@@ -191,7 +192,7 @@ export default function MobileQuickLog({
   people: WorkspaceIndividual[];
   /** The current home's scheduled drill rows (workspace monthly data). */
   drills: EmergencyDrill[];
-  onOpenChart: (name: string, sectionId?: string) => void;
+  onOpenChart: (person: ChartPerson, sectionId?: string) => void;
   /** The Health flow's Medications row deep-links to the MAR. */
   onOpenMedications: () => void;
   /** The full mobile House Card view (Today / This month / print). */
@@ -565,7 +566,7 @@ function MenuLogScreen({
   people: WorkspaceIndividual[];
   entries: MenuEntryView[];
   todayIso: string;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
   onLogged: () => void;
 }) {
@@ -1570,7 +1571,7 @@ function SpendingLogScreen({
   entriesByPerson: SpendingEntriesByPerson | null;
   canRecord: boolean;
   todayIso: string;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onOpenSpending: (person: WorkspaceIndividual) => void;
   onBack: () => void;
   onLogged: () => void;

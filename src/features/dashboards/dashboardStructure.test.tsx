@@ -33,9 +33,10 @@ function session(roleKey: string, siteId: string | null): SessionUser {
   } as unknown as SessionUser;
 }
 
+const PERSON_IDS: Record<string, string> = { "Individual one": "ind-1", "Individual two": "ind-2", "Individual three": "ind-3" };
 function req(id: string, person: string, site: string, status: Requirement["status"]): Requirement {
   return {
-    id, title: `Requirement ${id}`, person, site, category: "Required forms", owner: "Staff member",
+    id, title: `Requirement ${id}`, person, individualId: PERSON_IDS[person], site, category: "Required forms", owner: "Staff member",
     role: "dsp", due: TODAY, status, source: "Register", page: 1, frequency: "Monthly", evidence: "",
   } as Requirement;
 }
@@ -163,7 +164,7 @@ describe("Overview houses and the house hero", () => {
         siteId: "site-a",
         onBack: () => {},
         backLabel: "Back to Overview",
-        onOpenIndividual: (name: string) => opened.push(name),
+        onOpenIndividual: (person: { individualId: string }) => opened.push(person.individualId),
       }),
       { api: api(), session: session("house_manager", "site-a"), workspace: workspace() },
     );
@@ -179,7 +180,7 @@ describe("Overview houses and the house hero", () => {
     assert.match(container.querySelector(".site-hero-people-summary")?.textContent ?? "", /1 overdue · 1 due soon · 1 on track/);
     assert.match(container.textContent ?? "", /Back to Overview/);
     await click(buttons[0]);
-    assert.equal(opened.length, 1, "an Individual opens their chart");
+    assert.deepEqual(opened, ["ind-1"], "an Individual opens their chart");
     await cleanup();
   });
 

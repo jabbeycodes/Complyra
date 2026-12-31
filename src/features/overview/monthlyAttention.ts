@@ -1,7 +1,7 @@
 import type { WorkspaceView } from '../../data/localApi';
 import { asMonthlyCollections, drillComplete, equipmentViewForPerson, monthDueOn, monthKeyFrom, safetyComplete } from '../../data/monthlyChecks';
 
-export interface MonthlyAttentionItem { id: string; title: string; dueOn: string; siteName: string; personName?: string; }
+export interface MonthlyAttentionItem { id: string; title: string; dueOn: string; siteName: string; personName?: string; individualId?: string; }
 /** Uses only the caller's already-authorized workspace; never an agency-wide fetch. */
 export function monthlyAttention(workspace: WorkspaceView, visibleSites: { id: string; name: string }[], today: string): MonthlyAttentionItem[] {
   const result: MonthlyAttentionItem[] = [];
@@ -18,7 +18,7 @@ export function monthlyAttention(workspace: WorkspaceView, visibleSites: { id: s
     }
     for (const person of workspace.individuals.filter(row => row.siteId === site.id)) {
       const view = equipmentViewForPerson(collections,person.id,key,today,due.equipmentDay);
-      if (view.items.length && !view.complete) result.push({id:`equipment-${person.id}-${key}`,title:'Adaptive equipment check',dueOn:monthDueOn(key,due.equipmentDay),siteName:site.name,personName:person.name});
+      if (view.items.length && !view.complete) result.push({id:`equipment-${person.id}-${key}`,title:'Adaptive equipment check',dueOn:monthDueOn(key,due.equipmentDay),siteName:site.name,personName:person.name,individualId:person.id});
     }
   }
   return result.sort((a,b)=>a.dueOn.localeCompare(b.dueOn));

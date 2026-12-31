@@ -50,6 +50,7 @@ import {
 } from "./chartSections";
 import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 const emptyRightsCompletion = (): RightsPacketCompletion => ({
   reviewedBy: "",
@@ -92,7 +93,7 @@ export default function MobileConsents({
   person: WorkspaceIndividual;
   /** Agency logo for the packet PDF headers, when one is configured. */
   logoDataUrl?: string | null;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
 }) {
   const { refresh } = useData();
