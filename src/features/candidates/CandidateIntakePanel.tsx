@@ -5,6 +5,7 @@ import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } fro
 import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./DocumentPreviewDialog";
 import { activationUrl } from "./activation";
 import { CandidateRecordSummary, DocumentRequestSummary, RecordStateChip, ShareLinkBox } from "./CandidateRecord";
+import { confirmLinkAction, type LinkAction } from "./confirmLinkAction";
 import { candidateLinkUrl, requestsForApplication, requestTime } from "./documentRequests";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -396,6 +397,11 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
     }
   }
 
+  /** T850: every link button asks first; Cancel leaves the link as it was. */
+  async function askThenAct(action: LinkAction, row: IntakeRow) {
+    if (await confirmLinkAction(action, row)) await act(action, row.id);
+  }
+
   // T676: one clock and one status per row for the summary, filters and cards.
   const now = Date.now();
   const stageCounts = candidateStageCounts(rows, now);
@@ -609,14 +615,14 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
         if (row.follow_up) {
           return <article key={row.id} className="candidate-record">
             <DocumentRequestSummary row={row} busy={busy} now={now}
-              onResend={() => void act("resend_request", row.id)} onRevoke={() => void act("revoke", row.id)} />
+              onResend={() => void askThenAct("resend_request", row)} onRevoke={() => void askThenAct("revoke", row)} />
             {row.application_id !== selected && linkBox}
           </article>;
         }
         if (row.pipeline) {
           return <article key={row.id} className="candidate-record">
             <CandidateRecordSummary row={row} busy={busy} now={now}
-              onSendLink={() => void act("issue_link", row.id)} onRevokeLink={() => void act("revoke", row.id)} />
+              onSendLink={() => void askThenAct("issue_link", row)} onRevokeLink={() => void askThenAct("revoke", row)} />
             {coverSheetButton && <span className="candidate-actions">{coverSheetButton}</span>}
             {linkBox}
           </article>;
@@ -633,7 +639,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
             <AlertCircle size={16} aria-hidden="true" /> {rowMissing} missing
           </p>}
           {!row.status && <p>Link works until {requestTime(row.expires_at)}</p>}
-          {isOpen && <button disabled={busy} onClick={() => void act("revoke", row.id)}>Revoke link</button>}
+          {isOpen && <button disabled={busy} onClick={() => void askThenAct("revoke", row)}>Revoke link</button>}
           {coverSheetButton}
           {linkBox}
           {row.status && <button disabled={busy} onClick={() => {
@@ -693,7 +699,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
               <h5>Document requests</h5>
               <ul className="candidate-requests">{requests.map((request) => <li key={request.id}>
                 <DocumentRequestSummary row={request} busy={busy} showName={false}
-                  onResend={() => void act("resend_request", request.id)} onRevoke={() => void act("revoke", request.id)} />
+                  onResend={() => void askThenAct("resend_request", request)} onRevoke={() => void askThenAct("revoke", request)} />
                 {linkBoxFor(request.id)}
               </li>)}</ul>
             </section>}

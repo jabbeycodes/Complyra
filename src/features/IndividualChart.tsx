@@ -24,7 +24,7 @@ import {
   unchartedDosesNote,
   unchartedDosesSinceCount,
 } from "../data/medInventory";
-import { APPOINTMENTS_TAB_ID } from "./sectionLinks";
+import { APPOINTMENTS_TAB_ID, NEW_MED_ORDER_ID } from "./sectionLinks";
 import { landOnSection, openAtSection } from "../navigation/scrollPlace";
 import { formatCentralTime } from "./mobile/mar";
 import type {
@@ -118,6 +118,7 @@ import ChartOverview from "./ChartOverview";
 import ProfilePhoto from "./photos/ProfilePhoto";
 import HealthCard from "./HealthCard";
 import HealthTrackSection from "./healthTrack/HealthTrackSection";
+import type { LeaveCheck } from "./healthTrack/leaveCheck";
 import BehaviorSection from "./behavior/BehaviorSection";
 import MonthlyEquipmentCard from "./MonthlyEquipmentCard";
 import AloneTimeCard from "./AloneTimeCard";
@@ -224,6 +225,12 @@ export default function IndividualChart({
   // HIPAA audit controls: the server keeps a record of who opened this chart.
   useRecordChartView(api, individualId, Boolean(session && stack && person));
   const [error, setError] = useState("");
+  // The chart's own ways out ask before an unsaved tracker entry goes.
+  const trackerLeave = useRef<LeaveCheck | null>(null);
+  const leaveChart = (go: () => void) => {
+    if (trackerLeave.current) trackerLeave.current(go);
+    else go();
+  };
   const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).
   const [formDelegationId, setFormDelegationId] = useState<string | null>(null);
@@ -705,7 +712,7 @@ export default function IndividualChart({
           profile.dmhId ? ` · DMH ${profile.dmhId}` : ""
         }`}
       >
-        <button className="button" onClick={onBack}>
+        <button className="button" onClick={() => leaveChart(onBack)}>
           <ArrowLeft size={16} /> {backLabel}
         </button>
         <PersonalFundsGlance individualId={individualId} />
@@ -852,7 +859,7 @@ export default function IndividualChart({
             <IntakeStatus
               individualId={chartPerson.id}
               providerContacts={profile.providerContacts}
-              onOpenExtraction={onOpenExtraction}
+              onOpenExtraction={onOpenExtraction && ((id) => leaveChart(() => onOpenExtraction(id)))}
             />
           }
           run={run}
@@ -1152,7 +1159,11 @@ export default function IndividualChart({
           </div>
         )}
 
-        <MedicationOrdersCard individualId={individualId} allergies={profile.allergies} />
+        <MedicationOrdersCard
+          individualId={individualId}
+          allergies={profile.allergies}
+          startNew={initialSection === NEW_MED_ORDER_ID}
+        />
         <ReconciliationCard
           individualId={individualId}
           individualName={person.name}
@@ -1160,7 +1171,7 @@ export default function IndividualChart({
         />
         {/* THERAP-CORE-GAPS-1: health trackers + behavior supports. Both
             sections self-gate on the session (auditors read-only, HR out). */}
-        <HealthTrackSection individualId={individualId} individualName={person.name} />
+        <HealthTrackSection individualId={individualId} individualName={person.name} leaveRef={trackerLeave} />
         <BehaviorSection individualId={individualId} />
 
         {showMeds && (
@@ -1549,7 +1560,7 @@ export default function IndividualChart({
             only to their participants (the card renders nothing otherwise). */}
         <ChartMessagesCard
           individualId={individualId}
-          onOpenThread={onOpenMessageThread}
+          onOpenThread={onOpenMessageThread && ((id) => leaveChart(() => onOpenMessageThread(id)))}
         />
 
         <section className="chart-widget" id="chart-staff" aria-labelledby="staff-heading">

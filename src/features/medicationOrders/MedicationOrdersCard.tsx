@@ -39,6 +39,7 @@ import {
   orderActiveWithoutScript,
   orderExpiry,
 } from "../../data/medicationOrders";
+import { NEW_MED_ORDER_ID } from "../sectionLinks";
 import MedicationScriptLink from "./MedicationScriptLink";
 import OrderForm, { useReturnFocus } from "./OrderForm";
 import {
@@ -160,16 +161,22 @@ const NEW_ORDER_ID = "med-order-new";
 export default function MedicationOrdersCard({
   individualId,
   allergies = [],
+  startNew = false,
 }: {
   individualId: string;
   /** The chart's allergy list (IndividualProfile.allergies) for live warnings. */
   allergies?: readonly Allergy[];
+  /** Opened to write an order: the form is already open, for a seat that may use it. */
+  startNew?: boolean;
 }) {
   const { api, session, refresh } = useData();
   const [orders, setOrders] = useState<MedicationOrder[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(startNew);
+  useEffect(() => {
+    if (startNew) setShowForm(true);
+  }, [startNew]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<DraftForm>(EMPTY_FORM);
   // The form as it opened, so Escape can tell whether anything was typed.
@@ -370,7 +377,7 @@ export default function MedicationOrdersCard({
   }
 
   return (
-    <section className="chart-widget" aria-labelledby="med-orders-heading">
+    <section className="chart-widget" id={NEW_MED_ORDER_ID} aria-labelledby="med-orders-heading">
       <div className="chart-widget-head">
         <h2 id="med-orders-heading">
           <Pill size={16} aria-hidden="true" /> Medication orders

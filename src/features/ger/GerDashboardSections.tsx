@@ -7,6 +7,7 @@ import {
   deriveGerResolutionDisplay,
   gerNeedsFollowUp,
   gerOverdueKinds,
+  gerQueue,
   type GerReport,
 } from "../../data/ger";
 import { gerOwnerText } from "../../data/ownership";
@@ -15,9 +16,10 @@ import { useGerOverdueNotices } from "./useGerOverdueNotices";
 
 /**
  * Overview dashboard sections for event reports: what is waiting for a
- * reviewer's decision, and what follow-up is still open (unaddressed or
- * overdue first). Data comes from listAgencyGerReports, which is already
- * site-scoped per session; rows open the Individual's chart.
+ * reviewer's decision, and what follow-up is still open on approved reports
+ * (unaddressed or overdue first). A report is in one of them, never both.
+ * Data comes from listAgencyGerReports, which is already site-scoped per
+ * session; rows open the Individual's chart.
  */
 export default function GerDashboardSections({
   onOpenPerson,
@@ -63,15 +65,23 @@ export default function GerDashboardSections({
   const siteNameOf = (siteId: string) =>
     workspace?.sites.find((s) => s.id === siteId)?.name ?? "";
 
-  const awaitingReview = scopedReports.filter((r) => r.status === "submitted");
-  const followUp = scopedReports.filter((r) => gerNeedsFollowUp(r));
-  const unassigned = followUp.filter((r) => !gerOwnerText(r, workspace).assigned).length;
+  const awaitingReview = scopedReports.filter((r) => gerQueue(r) === "review");
+  const followUp = scopedReports.filter((r) => gerQueue(r) === "followUp");
 
-  const lateText = (rows: GerReport[]) => {
+  const headingNotes = (rows: GerReport[]) => {
     const late = rows.filter((r) => gerOverdueKinds(r).length > 0);
     const untold = late.filter((r) => !toldAbout(r).complete).length;
-    return `${late.length ? ` · ${late.length} overdue` : ""}${untold ? ` · ${untold} not notified` : ""}`;
+    const unassigned = rows.filter((r) => gerNeedsFollowUp(r) && !gerOwnerText(r, workspace).assigned).length;
+    return `${late.length ? ` · ${late.length} overdue` : ""}${untold ? ` · ${untold} not notified` : ""}${unassigned ? ` · ${unassigned} not assigned` : ""}`;
   };
+  const dueAndOwner = (report: GerReport) => gerNeedsFollowUp(report) && (
+    <>
+      {report.resolutionDueOn && (
+        <> · <span className="ger-when">due {formatDate(report.resolutionDueOn)}</span></>
+      )}
+      {` · ${gerOwnerText(report, workspace).text}`}
+    </>
+  );
 
   if (awaitingReview.length === 0 && followUp.length === 0) return null;
 
@@ -81,7 +91,7 @@ export default function GerDashboardSections({
         <section className="panel ger-dashboard-panel">
           <div className="panel-heading">
             <h2>Event reports (GER) awaiting review</h2>
-            <span className="muted">{`${awaitingReview.length} waiting${lateText(awaitingReview)}`}</span>
+            <span className="muted">{`${awaitingReview.length} waiting${headingNotes(awaitingReview)}`}</span>
           </div>
           <ul className="record-list">
             {awaitingReview.map((report) => (
@@ -93,6 +103,7 @@ export default function GerDashboardSections({
                   <span className="muted">
                     {" "}
                     · {siteNameOf(report.siteId)} · <span className="ger-when">{formatDate(report.eventDate)}</span>
+                    {dueAndOwner(report)}
                   </span>
                   <GerRowNotes report={report} told={toldAbout(report).text} />
                 </EventReportSource>
@@ -106,7 +117,7 @@ export default function GerDashboardSections({
         <section className="panel ger-dashboard-panel">
           <div className="panel-heading">
             <h2>Event report (GER) follow-up</h2>
-            <span className="muted">{`${followUp.length} open${lateText(followUp)}${unassigned ? ` · ${unassigned} not assigned` : ""}`}</span>
+            <span className="muted">{`${followUp.length} open${headingNotes(followUp)}`}</span>
           </div>
           <ul className="record-list">
             {followUp.map((report) => {
@@ -120,13 +131,9 @@ export default function GerDashboardSections({
                     <span className="muted">
                       {" "}
                       · {siteNameOf(report.siteId)} · <span className="ger-when">{formatDate(report.eventDate)}</span>
-                      {report.resolutionDueOn && (
-                        <> · <span className="ger-when">due {formatDate(report.resolutionDueOn)}</span></>
-                      )}
-                      {` · ${gerOwnerText(report, workspace).text}`}
+                      {dueAndOwner(report)}
                     </span>
-                    {/* A submitted report already says this in the list above. */}
-                    {report.status !== "submitted" && <GerRowNotes report={report} told={toldAbout(report).text} />}
+                    <GerRowNotes report={report} told={toldAbout(report).text} />
                   </EventReportSource>
                   <Badge
                     status={

@@ -13,7 +13,7 @@
  *     numbers (see cleaner in emergencySheet.ts): the lists, the names in the
  *     heading, and the MAR grid.
  */
-import { addCalendarDays, formatClock, isAppointmentRemoved, type Appointment } from "./appointments";
+import { addCalendarDays, completedBeforeVisit, formatClock, isAppointmentRemoved, type Appointment } from "./appointments";
 import { ageOn, cleaner, diagnosisList, isNoKnownAllergy, type IdentityNumbers } from "./emergencySheet";
 import type { GerReport } from "./ger";
 import {
@@ -245,7 +245,10 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
         .filter(([, n]) => n > 0).map(([label, n]) => `${label}: ${n}`).join(". ")
       : "",
     appointments: part("Appointments this month", "No appointments this month.", seen, (row) => [
-      ...visitRow(row), row.completedAt ? row.visitComments.trim() || "Completed. No visit notes recorded" : row.startsOn > today ? "Coming up" : "Not marked complete",
+      ...visitRow(row), completedBeforeVisit(row)
+        // T845: signed before the visit's date; the page must not state it as the outcome.
+        ? `Marked completed before this date. Check the date. ${row.visitComments.trim() || "No visit notes recorded"}`
+        : row.completedAt ? row.visitComments.trim() || "Completed. No visit notes recorded" : row.startsOn > today ? "Coming up" : "Not marked complete",
     ]),
     upcoming: part("Next appointments", "None scheduled in the next 90 days.", upcoming, visitRow),
     events: part("Event reports", "No event reports were sent in for this month.", events, (row) => [
