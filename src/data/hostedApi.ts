@@ -476,6 +476,7 @@ import {
   requiredForSigning,
   sortObligations,
   staffCanSignDelegation,
+  type AllergiesOnFile,
   type Allergy,
   type ClinicalEvidenceKind,
   type ClinicalRenewal,
@@ -9019,7 +9020,7 @@ export class HostedApi implements ComplyraApi {
     individualId: string,
     allergies: Allergy[],
     options?: { confirmedMedicationIds?: string[] },
-  ) {
+  ): Promise<AllergiesOnFile> {
     const session = await this.requireSession();
     if (!canEditAllergies(session.roleKey)) {
       throw new Error("You cannot edit allergies.");
@@ -9031,7 +9032,9 @@ export class HostedApi implements ComplyraApi {
     const current = await this.individualProfile(person);
     const nextAllergies = normalizeAllergies(allergies);
     // T167: an untouched save records nothing — no stamp bump, no audit row.
-    if (allergiesUnchanged(current.allergies, nextAllergies)) return;
+    if (allergiesUnchanged(current.allergies, nextAllergies)) {
+      return { allergies: current.allergies, allergiesStamp: current.allergiesStamp };
+    }
     // The database refuses the same save (guard_allergy_medication_conflict)
     // and writes the Activity log entry; asking first names the medication ids
     // the person can confirm.
@@ -9052,10 +9055,13 @@ export class HostedApi implements ComplyraApi {
       throw new AllergyConflictError("allergy", conflicts);
     }
     const now = new Date().toISOString();
-    const next = {
-      ...current,
+    const onFile: AllergiesOnFile = {
       allergies: nextAllergies,
       allergiesStamp: nextAllergiesStamp(current.allergiesStamp, session, now),
+    };
+    const next = {
+      ...current,
+      ...onFile,
       // Read once by the database guard, which removes it before storing the row.
       ...(conflicts.length > 0 ? { allergyConflictConfirmed: confirmed } : {}),
     };
@@ -9075,6 +9081,7 @@ export class HostedApi implements ComplyraApi {
       "individual",
       person.id,
     );
+    return onFile;
   }
   async getConsultationForm(appointmentId: string): Promise<ConsultationForm | null> {
     const session = await this.requireSession();
