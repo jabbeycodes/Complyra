@@ -45,6 +45,7 @@ import {
 import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { generateConsultationPacket } from "./generateConsultationPacket";
 import type { ConsultationForm } from "../../data/consultationForms";
+import type { ChartPerson } from "../../navigation/routes";
 import "./appointments.css";
 
 const ADD_APPOINTMENT_ID = "appointments-add";
@@ -52,7 +53,7 @@ const ADD_APPOINTMENT_ID = "appointments-add";
 export default function AppointmentsPage({
   onOpenPerson,
 }: {
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
 }) {
   const { api, session, workspace, refresh } = useData();
   const [error, setError] = useState("");
@@ -602,7 +603,7 @@ function DayAppointmentCard({
   canManage?: boolean;
   onEdit?: () => void;
   onDelete?: () => void;
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
   onGenerate: (appointment: Appointment, mode: "download" | "print") => Promise<PrintOutcome>;
   onComplete: (appointment: Appointment, file: File, comments: string) => Promise<void>;
   onOpenFile: (fileId: string) => Promise<void>;
@@ -621,7 +622,7 @@ function DayAppointmentCard({
         {row.specialty ? <span className="appointment-specialty"> · {row.specialty}</span> : null}
       </h3>
       <p className="appointment-who">
-        <button className="link-button" type="button" onClick={() => onOpenPerson(row.individualName)}>
+        <button className="link-button" type="button" onClick={() => onOpenPerson(row)}>
           {row.individualName}
         </button>
         {` · ${row.siteName}`}

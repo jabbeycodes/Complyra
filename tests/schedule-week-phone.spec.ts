@@ -1,6 +1,6 @@
-import { test, expect, type Page } from "./fixtures";
-// Real clock for Back: the fixtures' fake clock hides the browser's own
-// navigation entries (as in phone-screens-keep-place).
+import { test, expect, fixDateOnly, type Page } from "./fixtures";
+// For Back: the fixtures' fake clock hides the browser's own navigation entries
+// (as in phone-screens-keep-place), so only the date is fixed.
 import { test as realClockTest } from "@playwright/test";
 
 /**
@@ -219,6 +219,8 @@ for (const [width, height] of WIDTHS) {
   });
 
   realClockTest(`${width}px: Back from another page finds the week and filters again`, async ({ page }) => {
+    // On the live date, "this week" becomes the week picked below when Saturday ends mid-test.
+    await fixDateOnly(page);
     await page.setViewportSize({ width, height });
     await signIn(page);
     for (const screen of SCREENS) {
