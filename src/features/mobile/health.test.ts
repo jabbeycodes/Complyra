@@ -30,10 +30,11 @@ function entry(
   };
 }
 
-test("the mobile home carries exactly the seven day-to-day trackers", () => {
+test("the mobile home carries exactly the eight day-to-day trackers", () => {
   // Vital signs lead; medications sit above every log as the MAR door.
   assert.deepEqual([...MOBILE_HEALTH_KINDS], [
     "vitals",
+    "weight",
     "intake",
     "elimination",
     "glucose",
@@ -147,7 +148,7 @@ test("a tracker never logged says so plainly", () => {
   assert.equal(status.text, "Nothing logged yet");
 });
 
-test("the home statuses come back in display order for all seven kinds", () => {
+test("the home statuses come back in display order for every kind", () => {
   const statuses = healthHomeStatuses(
     [entry({ kind: "glucose", occurredOn: TODAY, title: "Glucose 96 mg/dL" })],
     TODAY,
@@ -159,17 +160,18 @@ test("the home statuses come back in display order for all seven kinds", () => {
   assert.equal(statuses.find((row) => row.kind === "glucose")?.todayCount, 1);
 });
 
-test("today's entry count sums the seven trackers and nothing else", () => {
+test("today's entry count sums the phone trackers and nothing else", () => {
   const entries = [
     entry({ kind: "intake", occurredOn: TODAY }),
     entry({ kind: "intake", occurredOn: TODAY }),
     entry({ kind: "seizure", occurredOn: TODAY }),
+    entry({ kind: "weight", occurredOn: TODAY }),
     entry({ kind: "vitals", occurredOn: "2026-10-28" }),
-    // Chart-only kinds are not part of the mobile seven — never counted.
+    // Chart-only kinds are not on the phone — never counted.
     entry({ kind: "lab", occurredOn: TODAY }),
     entry({ kind: "sleep", occurredOn: TODAY }),
   ];
-  assert.equal(todaysHealthEntryCount(entries, TODAY), 3);
+  assert.equal(todaysHealthEntryCount(entries, TODAY), 4);
   assert.equal(todaysHealthEntryCount([], TODAY), 0);
 });
 
@@ -230,4 +232,30 @@ test("the day summary counts trackers logged today, never a target", () => {
     healthTodaySummary(healthHomeStatuses([entry({ kind: "skin", occurredOn: TODAY })], TODAY)),
     "1 tracker logged today",
   );
+});
+
+test("weight is logged when it is taken, and a newer weight from vitals is named", () => {
+  const weighIn = entry({
+    kind: "weight", occurredOn: "2026-10-20", title: "Weight 152 lb", details: { weightLb: "152" },
+  });
+  const vitals = entry({
+    kind: "vitals", occurredOn: "2026-10-27", title: "Pulse 72", details: { pulse: "72", weightLb: "154.5" },
+  });
+
+  const alone = trackerStatus([weighIn], "weight", TODAY);
+  assert.equal(alone.when, "Last logged Tue, Oct 20", "never a missing-today frame");
+  assert.equal(alone.detail, "Weight 152 lb");
+
+  const newer = trackerStatus([weighIn, vitals], "weight", TODAY);
+  assert.equal(newer.detail, "154.5 lb with vitals Tue, Oct 27. Weight 152 lb");
+  assert.equal(newer.todayCount, 0, "the vitals check is counted once, under Vitals");
+
+  const onlyVitals = trackerStatus([vitals], "weight", TODAY);
+  assert.equal(onlyVitals.when, "Nothing logged yet");
+  assert.equal(onlyVitals.detail, "154.5 lb with vitals Tue, Oct 27.");
+  assert.match(onlyVitals.text, /154\.5 lb with vitals/);
+
+  // An older vitals weight says nothing the weigh-in does not.
+  const older = { ...vitals, occurredOn: "2026-10-01" };
+  assert.equal(trackerStatus([weighIn, older], "weight", TODAY).detail, "Weight 152 lb");
 });

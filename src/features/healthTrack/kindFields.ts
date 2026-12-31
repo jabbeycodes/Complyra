@@ -238,6 +238,14 @@ export const HEALTH_KIND_FIELDS: Record<HealthTrackKind, KindField[]> = {
   ],
 };
 
+/**
+ * An option as a dropdown shows it: stored "bowel" reads "Bowel". Display
+ * only; the option's own text is still the value that is saved.
+ */
+export function healthOptionLabel(option: string): string {
+  return option.charAt(0).toUpperCase() + option.slice(1);
+}
+
 /** The date field's label per kind ("Date given", "Night of", …). */
 export const HEALTH_DATE_LABELS: Record<HealthTrackKind, string> = {
   immunization: "Date given",
