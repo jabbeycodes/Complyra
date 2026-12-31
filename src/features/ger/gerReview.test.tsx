@@ -245,6 +245,43 @@ describe("event report review screens", () => {
     await React.act(async () => root.unmount());
   });
 
+  it("T849: on the phone too, submitting again after a failed submit keeps one report", async () => {
+    const { default: MobileGerLog } = await import("../mobile/MobileGerLog");
+    const made: string[] = [], updated: string[] = [], submitted: string[] = [];
+    let failures = 2;
+    const api = {
+      listFallPrompts: async () => [],
+      createGerReport: async (draft: Partial<GerReport>) => { made.push(`g${made.length + 1}`); return report({ ...draft, id: made.at(-1)!, status: "draft" }); },
+      updateGerReport: async (id: string, draft: Partial<GerReport>) => { updated.push(id); return report({ ...draft, id, status: "draft" }); },
+      submitGerReport: async (id: string) => { if (failures-- > 0) throw new Error("Could not submit the event report."); submitted.push(id); },
+    };
+    const session = { userId: "me", roleKey: "administrator", agencyId: "a", agencyName: "A", fullName: "R", permissions: { "ger.create": true } };
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await React.act(async () => {
+      root.render(React.createElement(DataContext.Provider, { value: { api, session, workspace: null } as never },
+        React.createElement(MobileGerLog, { api, session, siteId: "s", siteName: "Home A", people: [{ id: "p", name: "Person One" }],
+          reports: [], canCreate: true, canView: true, onLogged: () => {} } as never)));
+    });
+    const press = (label: RegExp) => React.act(async () => {
+      [...container.querySelectorAll("button")].find((b) => label.test(b.textContent ?? ""))!.click();
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    const fill = (el: HTMLElement, value: string) => React.act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+      el.dispatchEvent(new dom.window.Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+    });
+    await press(/File an incident report/);
+    await fill(container.querySelector<HTMLTextAreaElement>("textarea[required]")!, "A plate broke.");
+    const signature = [...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Electronic signature"))!.querySelector("input")!;
+    await fill(signature, "R");
+    for (let tries = 0; tries < 3; tries += 1) await press(/^File report$/);
+    assert.deepEqual(made, ["g1"], container.querySelector('[role="alert"], .msh-error')?.textContent ?? "one event, one report");
+    assert.deepEqual(updated, ["g1", "g1"]);
+    assert.deepEqual(submitted, ["g1"]);
+    await React.act(async () => root.unmount());
+  });
+
   it("T836: an answered fall reads its questions and answers back; one filed before them says so", async () => {
     const answered = await render("report", report({ eventType: "Fall", severity: "Low", typeDetails: {
       hurt: "Yes", injury: "Bruise", bodyPart: "Left knee", head: "No", vitals: "No", vitalsWhy: "She refused",
