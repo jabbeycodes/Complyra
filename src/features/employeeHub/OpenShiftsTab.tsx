@@ -5,7 +5,7 @@
  * database functions in 20260925150000_open_shifts.sql.
  */
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Check, CircleSlash, Plus, Send, Users, X } from "lucide-react";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../../components";
@@ -156,7 +156,11 @@ export function OpenShiftsTab({
   const readOnlyAuditor = session.roleKey === "auditor";
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? "Program site";
 
+  // A save reloads the list without holding the buttons, so two reloads can
+  // overlap. Only the newest one is shown.
+  const loadTicket = useRef(0);
   const load = () => {
+    const ticket = ++loadTicket.current;
     setLoading(true);
     Promise.all([
       store.listOpenShifts(),
@@ -164,12 +168,14 @@ export function OpenShiftsTab({
       store.listEligibility?.().catch(() => null) ?? null,
     ])
       .then(([s, r, e]) => {
+        if (ticket !== loadTicket.current) return;
         setShifts(s);
         setResponses(r);
         setEligibility(e);
         setLoading(false);
       })
       .catch((err) => {
+        if (ticket !== loadTicket.current) return;
         setError(errMessage(err, "Could not load open shifts."));
         setLoading(false);
       });
