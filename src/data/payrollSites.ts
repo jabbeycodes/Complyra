@@ -152,7 +152,7 @@ export function approvedSnapshotPunches(
  * the approval (it falls on a period day) but not its clock-in; only the
  * missing clock-in is added, so the pair counts once.
  */
-function withRestOfWeeks(
+export function withRestOfWeeks(
   approved: readonly HrPunch[],
   live: readonly HrPunch[],
   period: PayPeriodRange,

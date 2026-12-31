@@ -88,14 +88,14 @@ test("T658: Back from a full page opened over the shell returns to the phone scr
   await expect(page.locator(".topbar")).toHaveCount(0);
 });
 
-test("T658/T727: the landing page opened from My Tasks comes back with Back and opens again with Forward", async ({ page }) => {
+test("T658/T727: a page opened from My Tasks comes back with Back and opens again with Forward", async ({ page }) => {
   await openPhone(page);
   await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: /Tasks/ }).click();
   await expect(page).toHaveURL(/#\/tasks$/);
-  // A task about the whole home, not one person, opens the Overview page.
+  // A task about the whole home opens its own details (T837; it was the Overview).
   await page.locator(".msh-main .msh-row", { hasText: "Site-wide" }).first().click();
-  await expect(page.locator(".topbar")).toBeVisible();
-  await expect(page).toHaveURL(/#\/overview$/);
+  await expect(page.getByRole("dialog", { name: "Requirement details" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/requirements$/);
   await page.goBack();
   await expect(title(page)).toHaveText("My Tasks");
   await expect(page).toHaveURL(/#\/tasks$/);

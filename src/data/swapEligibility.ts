@@ -8,7 +8,7 @@ import type { HrStore } from "./hrStore";
 import { shiftHasEnded } from "./shiftSafeguards";
 
 export interface SwapOffer {
-  /** Published, not started, not already offered: these can be offered. */
+  /** Published, not started, not on a swap that can still go ahead. */
   eligible: HrShift[];
   drafts: number;
   alreadyOffered: number;
@@ -20,11 +20,14 @@ export function swapOffer(input: {
   staffId: string;
   now?: Date;
 }): SwapOffer {
-  const now = (input.now ?? new Date()).getTime();
+  const at = input.now ?? new Date();
+  const now = at.getTime();
   const upcoming = input.shifts.filter(
     (shift) => shift.staffId === input.staffId && shift.status !== "cancelled" && Date.parse(shift.startsAt) > now,
   );
-  const pending = new Set(input.swaps.filter((swap) => swap.status === "pending").map((swap) => swap.offeredShiftId));
+  const pending = new Set(
+    input.swaps.filter((swap) => swapStillPending({ swap, shifts: input.shifts, now: at })).map((swap) => swap.offeredShiftId),
+  );
   const published = upcoming.filter((shift) => shift.status === "published");
   return {
     eligible: published
@@ -77,7 +80,8 @@ export function swapClaimBlocker(input: {
  * still can. Worked out when shown, as a lapsed binder request is: the row
  * stays as it was saved, so nothing is lost or rewritten. The rule is the
  * stores' own: an ended shift cannot be handed over, and a started one cannot
- * be claimed. A shift that could not be read is not called past.
+ * be claimed. A shift that could not be read is not called past. The database
+ * holds the same rule in private.hr_shift_swap_expired.
  */
 export function swapExpiredReason(input: { swap: HrShiftSwap; shifts: HrShift[]; now?: Date }): string | null {
   const { swap, shifts } = input;
@@ -93,6 +97,14 @@ export function swapExpiredReason(input: { swap: HrShiftSwap; shifts: HrShift[];
     return `This shift started before anyone claimed it, ${unchanged}`;
   }
   return null;
+}
+
+/**
+ * Whether a swap is still waiting on someone. Every list, count and check of
+ * pending swaps asks this, not `status`, which stays "pending" on an expired one.
+ */
+export function swapStillPending(input: { swap: HrShiftSwap; shifts: HrShift[]; now?: Date }): boolean {
+  return input.swap.status === "pending" && !swapExpiredReason(input);
 }
 
 /**

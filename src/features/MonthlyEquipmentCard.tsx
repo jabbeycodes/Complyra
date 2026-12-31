@@ -16,6 +16,7 @@ import {
 } from "../data/monthlyChecks";
 import { openPrintable, printableWithin } from "../data/openFile";
 import { useData } from "../data/DataProvider";
+import { EQUIPMENT_SECTION } from "../data/taskQueue";
 
 function badgeFor(tone: MonthlyTone) {
   if (tone === "current") return "Compliant";
@@ -25,12 +26,15 @@ function badgeFor(tone: MonthlyTone) {
 
 export default function MonthlyEquipmentCard({
   individualId,
+  startMonth,
 }: {
   individualId: string;
+  /** The month a task opened the log for; otherwise this month. */
+  startMonth?: string;
 }) {
   const { api, session, workspace, refresh } = useData();
   const today = centralTodayIso();
-  const [monthKey, setMonthKey] = useState(monthKeyFrom(today));
+  const [monthKey, setMonthKey] = useState(startMonth ?? monthKeyFrom(today));
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   if (!session || !workspace) return null;
@@ -68,7 +72,7 @@ export default function MonthlyEquipmentCard({
   if (!view.items.length && !canAdd) return null;
 
   return (
-    <section className="chart-widget" aria-labelledby="equipment-log-heading">
+    <section className="chart-widget" id={EQUIPMENT_SECTION} aria-labelledby="equipment-log-heading">
       <h2 id="equipment-log-heading">Adaptive equipment log</h2>
       <p className="stack-help">
         Anyone with equipment on file must be checked by the{" "}

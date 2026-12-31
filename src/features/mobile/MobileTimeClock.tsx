@@ -10,6 +10,7 @@ import {
 import type { HrPunch, HrShift } from "../../data/hr";
 import {
   isRemotePunchAvailable,
+  punchWaitReason,
   resolvePunchAccess,
   type PunchAccess,
 } from "../employeeHub/kioskContracts";
@@ -143,6 +144,8 @@ export default function MobileTimeClock({
   const [locationNote, setLocationNote] = useState<string | null>(null);
   const asksLocation = useClockLocationNeeded(clockLocation);
 
+  const waitReason = punchWaitReason({ loading, access: grant, clockedIn });
+
   const act = async () => {
     setBusy(true);
     setError("");
@@ -220,15 +223,19 @@ export default function MobileTimeClock({
           at your work site instead.
         </p>
       ) : (
-        <button
-          type="button"
-          className="msh-button block"
-          disabled={busy || loading || grant === "unknown"}
-          onClick={() => void act()}
-        >
-          <Clock size={18} aria-hidden="true" />{" "}
-          {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock out" : "Clock in"}
-        </button>
+        <>
+          <button
+            type="button"
+            className="msh-button block"
+            disabled={busy || waitReason !== null}
+            aria-describedby={waitReason ? "msh-clock-wait-reason" : undefined}
+            onClick={() => void act()}
+          >
+            <Clock size={18} aria-hidden="true" />{" "}
+            {locating ? "Checking your location…" : busy ? "Saving…" : clockedIn ? "Clock out" : "Clock in"}
+          </button>
+          {waitReason && !busy && <p id="msh-clock-wait-reason" className="msh-note" role="status">{waitReason}</p>}
+        </>
       )}
       {locationNote ? (
         <p className="msh-note" role="status">

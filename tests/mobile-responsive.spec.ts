@@ -170,7 +170,7 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
   });
   await backHome(page);
 
-  // My Tasks: a queue item lands on the chart or the Overview dashboard.
+  // My Tasks: a requirement opens its own details (T837).
   await page
     .getByRole("navigation", { name: "Mobile" })
     .getByRole("button", { name: "Tasks", exact: true })
@@ -184,6 +184,7 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
     path: shot("after-my-tasks-target.png"),
     fullPage: true,
   });
+  await page.getByRole("button", { name: "Close dialog" }).click();
   await backHome(page);
 });
 

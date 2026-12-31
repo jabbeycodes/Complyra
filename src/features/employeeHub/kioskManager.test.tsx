@@ -25,6 +25,8 @@ import {
   adaptRemotePunchStore,
   isKioskStoreAvailable,
   isRemotePunchAvailable,
+  punchWaitReason,
+  resolvePunchAccess,
   type KioskToken,
   type MissedPunchReport,
   type PunchRules,
@@ -1009,6 +1011,25 @@ describe("TimeClockTab remote-punch gate", () => {
       "house message shown",
     );
     assert.ok(!html.includes("hub-clock-btn"), "no punch buttons available");
+  });
+
+  it("a Clock In that cannot be pressed yet says why, and the button points at the reason", () => {
+    const html = renderToStaticMarkup(
+      <TimeClockTab session={makeSession()} store={baseStore} onChanged={() => {}} phoneClockAllowed={async () => true} />,
+    );
+    assert.match(html, /<button[^>]*disabled=""[^>]*aria-describedby="clock-wait-reason"/);
+    assert.match(html, /id="clock-wait-reason"[^>]*>Clock In opens in a moment\. Loading today&#x27;s punches\./);
+    assert.ok(!html.includes("You are clocked out."), "it does not claim a state it has not read");
+  });
+
+  it("says when it is still checking whether this device may punch", () => {
+    assert.match(punchWaitReason({ loading: false, access: "unknown", clockedIn: false })!, /^Clock In opens in a moment\. Checking whether you can clock in from this device\.$/);
+    assert.equal(punchWaitReason({ loading: false, access: "allowed", clockedIn: false }), null);
+  });
+
+  it("a device check that never answers does not keep Clock In disabled", async () => {
+    const never = () => new Promise<boolean>(() => {});
+    assert.equal(await resolvePunchAccess(baseStore, "u", never, 5), "allowed");
   });
 
   it("keeps legacy punching when the store predates the grant surface", () => {

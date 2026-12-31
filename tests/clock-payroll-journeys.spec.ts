@@ -278,6 +278,66 @@ for (const width of [320, 390]) {
   });
 }
 
+// Two periods made before overlaps were refused share Aug 27 – Sep 2, and the
+// person was approved in both. Their files together pay the shared time once.
+test("two overlapping pay periods pay a shared shift and leave day in one file only, at 390px", async ({ page }) => {
+  const punches = [
+    punch("a-in", ALEX, "in", "2026-08-24 08:00"), punch("a-out", ALEX, "out", "2026-08-24 16:00"),
+    punch("b-in", ALEX, "in", "2026-08-31 08:00"), punch("b-out", ALEX, "out", "2026-08-31 16:00"),
+    punch("c-in", ALEX, "in", "2026-09-07 08:00"), punch("c-out", ALEX, "out", "2026-09-07 16:00"),
+  ];
+  const approved = (payPeriodId: string, day: string, from: number) => {
+    const covered = punches.slice(from, from + 4);
+    return {
+      id: `card-${payPeriodId}`, payPeriodId, staffId: ALEX, status: "approved", submittedAt: at(`${day} 08:00`), decidedBy: SARAH,
+      decidedAt: at(`${day} 09:00`), note: null, approvedMinutes: 960, approvedOvertimeMinutes: 0,
+      approvedPunchIds: covered.map((p) => p.id), approvedPunches: covered.map(({ id, kind, punchedAt }) => ({ id, kind, punchedAt })),
+    };
+  };
+  await start(page, {
+    width: 390, view: "mobile", userId: SARAH, username: "sarah.mitchell", now: NOON,
+    rows: {
+      periods: [
+        { ...period("first", "2026-08-20", "2026-09-02"), status: "locked" },
+        { ...period("second", "2026-08-27", "2026-09-09"), status: "locked" },
+      ],
+      punches,
+      approvals: [approved("first", "2026-09-10", 0), approved("second", "2026-09-11", 2)],
+      timeOff: [{
+        id: "pto", agencyId: AGENCY, staffId: ALEX, kind: "pto", startsOn: "2026-09-01", endsOn: "2026-09-01", status: "approved",
+        days: [{ date: "2026-09-01", hours: 8 }], note: null, decidedBy: SARAH, decidedAt: at("2026-08-20 08:00"), createdAt: at("2026-08-19 08:00"),
+      }],
+    },
+  });
+  await openFullHub(page, "Payroll");
+  const payroll = page.getByRole("region", { name: "Payroll", exact: true });
+  await expect(payroll.getByTestId("payroll-existing-overlaps")).toContainText("An export file pays shared time once");
+
+  const totals: Record<string, string>[] = [];
+  for (const dates of ["Aug 27", "Aug 20"]) {
+    const card = payroll.locator(".payroll-period").filter({ hasText: dates });
+    await card.getByRole("button", { name: "Export CSV" }).click();
+    const out = page.getByTestId("payroll-close-export");
+    if (dates === "Aug 27") {
+      await expect(out.getByTestId("payroll-paid-elsewhere")).toContainText(
+        "Alex Morgan — 8.00 h worked and 8.00 h paid leave, paid in Aug 20 – Sep 2, 2026 (locked)",
+      );
+      await noSidewaysScroll(page);
+      await shot(page, "payroll-overlap-390");
+    } else {
+      await expect(out).toContainText("Total 24.00 h");
+      await expect(out.getByTestId("payroll-paid-elsewhere")).toHaveCount(0);
+    }
+    await out.getByLabel("Why are you going ahead anyway?").fill("Made before overlaps were stopped");
+    const download = page.waitForEvent("download");
+    await out.getByRole("button", { name: "Export anyway" }).click();
+    const [header, ...lines] = (await readFile((await (await download).path())!, "utf8")).trim().split(/\r?\n/);
+    for (const line of lines) totals.push(Object.fromEntries(header.split(",").map((name, i) => [name, line.split(",")[i]])));
+  }
+  const sum = (column: string) => totals.reduce((acc, row) => acc + Number(row[column]), 0);
+  expect([sum("regular_hours"), sum("pto_hours"), sum("total_hours")]).toEqual([24, 8, 32]);
+});
+
 test("a signature in the employee's file keeps the house's day and time", async ({ page }) => {
   await start(page, {
     width: 390, view: "mobile", userId: SARAH, username: "sarah.mitchell", now: NOON,

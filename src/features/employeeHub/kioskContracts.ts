@@ -40,6 +40,7 @@
  * `isKioskStoreAvailable(store)` first and render a setup note instead.
  */
 
+import { settleWithin } from "../../data/settleWithin";
 import { agencyDay } from "../../data/agencyDay";
 import type {
   HrKioskToken,
@@ -361,18 +362,29 @@ const REMOTE_METHODS = [
  */
 export type PunchAccess = "unknown" | "allowed" | "denied" | "house_off";
 
+/** A check that never answers counts as failed, so it cannot hold the button. */
+const PUNCH_ACCESS_LIMIT_MS = 10_000;
+
+/** Why the punch button cannot be pressed yet, in words; null when it can. */
+export function punchWaitReason(state: { loading: boolean; access: PunchAccess; clockedIn: boolean }): string | null {
+  const button = state.clockedIn ? "Clock Out" : "Clock In";
+  if (state.loading) return `${button} opens in a moment. Loading today's punches.`;
+  if (state.access === "unknown") return `${button} opens in a moment. Checking whether you can ${button.toLowerCase()} from this device.`;
+  return null;
+}
+
 export async function resolvePunchAccess(
   store: HrStore,
   staffId: string,
   phoneClockAllowed?: () => Promise<boolean>,
+  limitMs = PUNCH_ACCESS_LIMIT_MS,
 ): Promise<Exclude<PunchAccess, "unknown">> {
   if (phoneClockAllowed) {
-    const house = await phoneClockAllowed().catch(() => true);
+    const house = await settleWithin(phoneClockAllowed(), limitMs).catch(() => true);
     if (!house) return "house_off";
   }
   if (!isRemotePunchAvailable(store)) return "allowed";
-  return adaptRemotePunchStore(store)
-    .hasRemotePunch(staffId)
+  return settleWithin(adaptRemotePunchStore(store).hasRemotePunch(staffId), limitMs)
     .then((ok): Exclude<PunchAccess, "unknown"> => (ok ? "allowed" : "denied"))
     .catch((): Exclude<PunchAccess, "unknown"> => "allowed");
 }

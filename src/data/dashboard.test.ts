@@ -609,3 +609,63 @@ test("staffVisibleTo: agency-wide roles see the whole directory; assignments wid
     ["hm-a", "user-dsp"],
   );
 });
+
+/* T837: the queue carries what grouping and opening a task need. */
+
+test("queue items carry their due date and what they open", async () => {
+  const client = api();
+  const dsp = await client.signIn({
+    agencyCode: DEMO_AGENCY_CODE,
+    username: DEMO_DSP_USERNAME,
+    password: DEMO_PASSWORD,
+  });
+  const workspace = await client.loadWorkspace(dsp);
+  const queue = personalQueue({
+    session: dsp,
+    items: workspace.requirements,
+    packets: workspace.packets,
+    planStacks: workspace.planStacks,
+    canApprove: false,
+  });
+  for (const item of queue.filter((row) => row.requirementId)) {
+    assert.equal(item.dueOn, workspace.requirements.find((row) => row.id === item.requirementId)!.due.slice(0, 10));
+  }
+  for (const item of queue.filter((row) => row.id.startsWith("ack-"))) {
+    assert.equal(item.id, `ack-${item.obligationId}`);
+  }
+  for (const item of queue.filter((row) => row.id.startsWith("packet-"))) {
+    assert.equal(item.id, `packet-${item.packetId}`);
+  }
+  assert.ok(queue.some((row) => row.dueOn) && queue.some((row) => row.obligationId));
+});
+
+test("monthly checks carry the month and day they are due", () => {
+  const queue = personalQueue({
+    session: fakeSession("dsp", "site-juniper"),
+    items: [],
+    packets: [],
+    planStacks: [],
+    canApprove: false,
+    individuals: [{ id: "person-1", name: "Dana Juniper", site: "Juniper House" }],
+    sites: [{ id: "site-juniper", name: "Juniper House" }],
+    monthly: monthlyFixture(["2026-10"]),
+    today: "2026-10-01",
+  });
+  assert.equal(queue.length, 3);
+  for (const item of queue) {
+    assert.equal(item.monthKey, "2026-10");
+    assert.ok(item.dueOn && item.detail.endsWith(`due ${item.dueOn}`));
+  }
+});
+
+test("a requirement whose day passed since the workspace loaded reads overdue, not due", () => {
+  const session = fakeSession("dsp", "site-juniper");
+  const row = {
+    id: "r", title: "Plan", person: "Site-wide", site: "Juniper House", owner: session.fullName,
+    due: "2026-10-01", status: "Due soon", category: "Required forms",
+  } as Requirement;
+  const read = (today: string) =>
+    personalQueue({ session, items: [row], packets: [], planStacks: [], canApprove: false, today })[0].tone;
+  assert.equal(read("2026-10-01"), "due");
+  assert.equal(read("2026-10-02"), "overdue");
+});
