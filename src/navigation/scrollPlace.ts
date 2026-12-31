@@ -24,6 +24,8 @@
  * replaceState (the shell rewrites addresses in place). Safari before 26.2 has
  * no Navigation API, so there each entry carries a key in its own state.
  */
+import { pageMovesItself } from "../features/mobile/useScrollCollapse";
+
 const STORE_KEY = "complyrer.scrollPlaces";
 const MAX_ENTRIES = 60;
 
@@ -155,12 +157,24 @@ export function movedByPerson(y: number, expected: number, maxTop: number): bool
   return !shortened;
 }
 
+/**
+ * Moves the page and says it was the app, so the phone navigation does not fold
+ * as if the reader had scrolled down. Said only when the page did go down: said
+ * without a move, it would be taken for the reader's next scroll, and a move up
+ * brings a folded navigation back as it always has.
+ */
+function moveByApp(move: () => void): void {
+  const from = window.scrollY;
+  move();
+  if (window.scrollY > from) pageMovesItself();
+}
+
 /** Moves the page now and at each change of its size, until the person moves it. */
 function holdPage(move: () => void, returning: boolean, onRelease?: (top: number) => void): () => void {
   hold?.stop();
   let expected = window.scrollY;
   const settle = () => {
-    move();
+    moveByApp(move);
     expected = window.scrollY;
   };
   const onScroll = () => {
@@ -223,7 +237,7 @@ export function landOnSection(
   const find = typeof section === "string" ? () => document.getElementById(section) : section;
   const move = () => find()?.scrollIntoView({ behavior: "instant", block: "start" });
   // Now, so what follows (focus, a phone jump's own gap) sees it in place.
-  move();
+  moveByApp(move);
   if (typeof ResizeObserver === "undefined") {
     onRelease?.(window.scrollY);
     return () => {};
