@@ -536,6 +536,10 @@ describe("An open appointment form keeps what was typed", () => {
     });
     const card = [...container.querySelectorAll(".appointment-card")].find((el) => el.textContent?.includes("Dr. Early"))!;
     assert.match(card.textContent ?? "", /Completed before the visit date\. Check the date/);
+    // T845: its status chip does not say a plain, all-clear "Completed" either.
+    const chip = card.querySelector(".kind-pill")!;
+    assert.equal(chip.textContent?.trim(), "Completed early");
+    assert.ok(chip.classList.contains("due_soon"));
     await React.act(async () => root.unmount());
   });
 
