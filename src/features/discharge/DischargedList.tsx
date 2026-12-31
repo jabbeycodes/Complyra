@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { Archive, ChevronDown, ChevronRight } from "lucide-react";
 import type { DischargedIndividualView } from "../../data/localApi";
+import type { ChartPerson } from "../../navigation/routes";
 
 export function DischargedList({
   people,
@@ -16,7 +17,7 @@ export function DischargedList({
 }: {
   people: readonly DischargedIndividualView[];
   query: string;
-  onOpen: (name: string) => void;
+  onOpen: (person: ChartPerson) => void;
 }) {
   const [open, setOpen] = useState(false);
   if (people.length === 0) return null;
@@ -42,7 +43,7 @@ export function DischargedList({
           <p className="stack-help">No discharged person matches your search.</p>
         ) : (
           shown.map((person) => (
-            <button key={person.id} type="button" className="discharged-row" onClick={() => onOpen(person.name)}>
+            <button key={person.id} type="button" className="discharged-row" onClick={() => onOpen({ individualId: person.id })}>
               <span className="discharged-row-main">
                 <strong>{person.name}</strong>
                 <span>Last lived at {person.site}</span>

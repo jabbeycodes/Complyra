@@ -195,7 +195,7 @@ async function renderDashboard(roleKey: string, siteId: string | null, opts: { l
       consentScore: opts.loading ? ({ kind: "unknown" } as never) : ({ kind: "ready", items: [] } as never),
       onNavigate: () => {},
       onOpenHouse: (id: string) => opened.houses.push(id),
-      onOpenPerson: (name: string) => opened.people.push(name),
+      onOpenPerson: (person: { individualId: string }) => opened.people.push(person.individualId),
       onOpenRequirement: () => {},
     }),
     { api: api(opts), session: viewer, workspace: ws },

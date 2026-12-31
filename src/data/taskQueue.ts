@@ -52,9 +52,9 @@ export type TaskTarget =
   /** The requirement's details, where it is completed or approved. */
   | { to: "requirement"; requirementId: string }
   /** One acknowledgment sheet. */
-  | { to: "sheet"; packetId: string; personName: string }
+  | { to: "sheet"; packetId: string }
   /** A person's chart, at the card that finishes the task. */
-  | { to: "chart"; personName: string; section?: string; monthKey?: string }
+  | { to: "chart"; individualId: string; section?: string; monthKey?: string }
   /** A home's monthly checks or its site review. */
   | { to: "site"; siteName: string; section: string; monthKey?: string }
   | { to: "overview" };
@@ -62,13 +62,13 @@ export type TaskTarget =
 export function taskTarget(item: PersonalWorkItem): TaskTarget {
   if (item.requirementId) return { to: "requirement", requirementId: item.requirementId };
   const month = item.monthKey ? { monthKey: item.monthKey } : {};
-  if (item.personName) {
-    const { personName } = item;
-    if (item.packetId) return { to: "sheet", packetId: item.packetId, personName };
-    if (item.obligationId) return { to: "chart", personName, section: taskSectionId(item.obligationId) };
-    if (item.kind === "training") return { to: "chart", personName, section: MY_TRAINING_SECTION };
-    if (item.kind === "monthly") return { to: "chart", personName, section: EQUIPMENT_SECTION, ...month };
-    return { to: "chart", personName };
+  if (item.individualId) {
+    const { individualId } = item;
+    if (item.packetId) return { to: "sheet", packetId: item.packetId };
+    if (item.obligationId) return { to: "chart", individualId, section: taskSectionId(item.obligationId) };
+    if (item.kind === "training") return { to: "chart", individualId, section: MY_TRAINING_SECTION };
+    if (item.kind === "monthly") return { to: "chart", individualId, section: EQUIPMENT_SECTION, ...month };
+    return { to: "chart", individualId };
   }
   if (item.siteName) {
     const section = item.kind === "site_review" ? SITE_REVIEW_SECTION : SITE_MONTHLY_SECTION;

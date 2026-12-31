@@ -38,6 +38,7 @@ import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
 import { isNoReadableTextError } from "./documents/extractText";
 import { addIndividualNeeds } from "./intake/addIndividualNeeds";
+import type { ChartPerson } from "../navigation/routes";
 
 type Mode = "pcsp" | "manual" | "existing";
 
@@ -76,7 +77,7 @@ export default function AddIndividualForm({
   onDraftSaved,
 }: {
   initialSiteId?: string | null;
-  onCreated?: (name: string, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
+  onCreated?: (created: ChartPerson, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
   /**
    * D62: resume this Intake draft. Remount the form (React key) to resume a
    * different one. A draft is not an Individual; only activating creates one.
@@ -480,7 +481,7 @@ export default function AddIndividualForm({
             }
           }
           onCreated?.(
-            created.name,
+            { individualId: created.id },
             mode !== "manual",
             (existing ? selectedPerson?.site : selectedSite?.name) ?? "this site",
             followUp,

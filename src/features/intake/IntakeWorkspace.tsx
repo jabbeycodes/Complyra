@@ -23,6 +23,7 @@ import {
 import { findLikelyMatches, likelyReasonText } from "../../data/admission";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import AddIndividualForm, { type IntakeFollowUp } from "../AddIndividualForm";
+import type { ChartPerson } from "../../navigation/routes";
 import "./intakeDrafts.css";
 
 const WHEN = new Intl.DateTimeFormat("en-US", {
@@ -42,7 +43,7 @@ function when(iso: string) {
 export default function IntakeWorkspace({
   onCreated,
 }: {
-  onCreated: (name: string, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
+  onCreated: (created: ChartPerson, uploaded: boolean, siteName: string, followUp?: IntakeFollowUp) => void;
 }) {
   const { api, session, workspace } = useData();
   const mayDraft = Boolean(session && canSaveIntakeDraft(session));
@@ -273,10 +274,10 @@ export default function IntakeWorkspace({
             showSaved(saved);
             void load();
           }}
-          onCreated={(name, uploaded, siteName, followUp) => {
+          onCreated={(created, uploaded, siteName, followUp) => {
             setResuming(null);
             void load();
-            onCreated(name, uploaded, siteName, followUp);
+            onCreated(created, uploaded, siteName, followUp);
           }}
         />
       </section>
