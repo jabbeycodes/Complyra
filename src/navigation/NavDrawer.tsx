@@ -6,7 +6,7 @@
  * Individual's chart (thousands of elements) the tap looked ignored. It is a
  * small store now, and only the pieces below render when it changes.
  */
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Menu } from "lucide-react";
 
 let open = false;
@@ -32,12 +32,37 @@ function useDrawerOpen(): boolean {
 /** The sidebar and, while it is open as a drawer, the backdrop behind it. */
 export function NavDrawer({ children }: { children: ReactNode }) {
   const isOpen = useDrawerOpen();
+  const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     document.body.classList.toggle("nav-open", isOpen);
     return () => document.body.classList.remove("nav-open");
   }, [isOpen]);
   // Signing out or returning to the phone shell removes it; it comes back closed.
   useEffect(() => () => setDrawerOpen(false), []);
+  // T835: a menu item closes it through navigate(). Back, Forward and a
+  // followed or typed address change the page without navigate(), which left
+  // the menu over the new page, so it closes on those here.
+  useEffect(() => {
+    const close = () => setDrawerOpen(false);
+    window.addEventListener("popstate", close);
+    window.addEventListener("hashchange", close);
+    return () => {
+      window.removeEventListener("popstate", close);
+      window.removeEventListener("hashchange", close);
+    };
+  }, []);
+  // A window widened to the docked sidebar has no drawer left to close, and the
+  // page stayed locked behind it. The styles decide where the drawer ends, and
+  // they hide its close button there: that button losing its box is the signal.
+  useEffect(() => {
+    const button = panel.current?.querySelector(".sidebar-close");
+    if (!isOpen || !button) return;
+    const watch = new ResizeObserver(() => {
+      if (button.getClientRects().length === 0) setDrawerOpen(false);
+    });
+    watch.observe(button);
+    return () => watch.disconnect();
+  }, [isOpen]);
   return (
     <>
       {isOpen && (
@@ -47,7 +72,7 @@ export function NavDrawer({ children }: { children: ReactNode }) {
           onClick={() => setDrawerOpen(false)}
         />
       )}
-      <aside className={`sidebar ${isOpen ? "mobile-open" : ""}`}>{children}</aside>
+      <aside ref={panel} className={`sidebar ${isOpen ? "mobile-open" : ""}`}>{children}</aside>
     </>
   );
 }

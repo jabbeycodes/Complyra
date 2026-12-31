@@ -827,12 +827,14 @@ import {
   gerDecisionRefusal,
   gerOverdueKinds,
   isGerReporter,
+  gerSubmitErrors,
   type GerDeadlineKind,
   type GerReport,
   type GerReportFilter,
   type GerReportDraft,
   type GerResolutionPatch,
 } from "./ger";
+import { gerKeptDetails } from "./gerTypeQuestions";
 import {
   canDismissFallPrompt,
   fallPromptDue,
@@ -16603,6 +16605,7 @@ export class LocalApi implements ComplyraApi {
       immediateActions: draft.immediateActions ?? "",
       notificationsMade: draft.notificationsMade ?? [],
       witnesses: draft.witnesses ?? "",
+      typeDetails: gerKeptDetails(draft.eventType, draft.typeDetails),
       reporterName: draft.reporterName.trim(),
       reporterSignature: draft.reporterSignature.trim(),
       reporterDate: draft.reporterDate,
@@ -16665,6 +16668,7 @@ export class LocalApi implements ComplyraApi {
       immediateActions: draft.immediateActions ?? "",
       notificationsMade: draft.notificationsMade ?? [],
       witnesses: draft.witnesses ?? "",
+      typeDetails: gerKeptDetails(draft.eventType, draft.typeDetails),
       reporterName: draft.reporterName.trim(),
       reporterSignature: draft.reporterSignature.trim(),
       reporterDate: draft.reporterDate,
@@ -16687,7 +16691,7 @@ export class LocalApi implements ComplyraApi {
     ) {
       throw new Error("Only the author or a reviewer can submit this report.");
     }
-    const errors = validateGerDraft(report);
+    const errors = gerSubmitErrors(report);
     if (errors.length > 0) throw new Error(errors[0]);
     report.status = "submitted";
     this.stampGerDeadlines(report);

@@ -238,6 +238,12 @@ export default function MobileConsents({
                       : "No completed rights packet on file."}
                   </small>
                 )}
+                {rightsSummary.beside && (
+                  <>
+                    <small className="msh-status-text">{rightsSummary.beside.title}</small>
+                    <small>{rightsSummary.beside.detail}</small>
+                  </>
+                )}
                 {rightsSummary.history.map((packet) => (
                   <small key={packet.id}>{rightsHistoryLine(packet)}</small>
                 ))}
@@ -277,7 +283,7 @@ export default function MobileConsents({
                         disabled={busy}
                         onClick={() => beginRightsComplete(rightsSummary.awaiting!, false)}
                       >
-                        Record signature
+                        {rightsSummary.beside?.recordLabel ?? "Record signature"}
                       </button>
                       <button
                         type="button"
@@ -285,7 +291,7 @@ export default function MobileConsents({
                         disabled={busy}
                         onClick={() => beginRightsComplete(rightsSummary.awaiting!, true)}
                       >
-                        File signed paper copy
+                        {rightsSummary.beside?.fileLabel ?? "File signed paper copy"}
                       </button>
                     </>
                   )}
@@ -299,7 +305,7 @@ export default function MobileConsents({
                         setRightsSignerName("");
                       }}
                     >
-                      Start a new Rights packet
+                      {rightsSummary.latest ? "Start renewal" : "Start a new Rights packet"}
                     </button>
                   )}
                 </span>
