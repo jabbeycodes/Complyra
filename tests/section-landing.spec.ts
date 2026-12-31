@@ -60,3 +60,32 @@ test("phone: once the person scrolls, late cards no longer move the page, and Ba
   await expect(page.locator(CARD)).toBeAttached();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(left);
 });
+
+test("phone: landing on a section, and again as cards load above it, leaves the navigation open; a scroll folds it", async ({ page }) => {
+  await openFromReport(page);
+  const nav = page.getByRole("navigation", { name: "Mobile" });
+  const folded = page.getByRole("button", { name: "Show navigation" });
+  for (let late = 0; late < 2; late += 1) {
+    const before = await page.evaluate(() => window.scrollY);
+    await lateCard(page);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 2000);
+    // Two frames: the navigation has read the move.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(folded).toHaveCount(0);
+    await expect(nav).toBeVisible();
+  }
+  // A card loading below resizes the page without moving it, so the very next
+  // scroll is still the reader's.
+  await page.evaluate(async (card) => {
+    const below = document.createElement("div");
+    below.style.height = "3000px";
+    document.querySelector(card)!.after(below);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }, CARD);
+  await page.mouse.move(200, 500);
+  await page.mouse.wheel(0, 300);
+  await expect(folded).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await page.mouse.wheel(0, -200);
+  await expect(nav).toBeVisible();
+});
