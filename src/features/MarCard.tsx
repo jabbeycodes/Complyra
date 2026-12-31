@@ -32,6 +32,8 @@ import {
 import { formatClock, hhmmToMinutes } from "../data/dueItems";
 import { doseSlotScheduled } from "../data/doseSchedule";
 import { AllergyLine, MedFacts } from "./MedVerify";
+import { MedAllergyFlag, MedAllergyTag, confirmGiven } from "./medAllergy";
+import { isAllergyConflictError, mustNotGive } from "../data/medicationAllergy";
 import type { IndividualProfile } from "../data/planStack";
 import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
 import {
@@ -220,6 +222,8 @@ export default function MarCard({
     }
   }
 
+  // An allergy saved on this chart flags its medication here at once.
+  const allergiesOnChart = JSON.stringify(profile?.allergies ?? []);
   useEffect(() => {
     let live = true;
     setViews(null);
@@ -245,7 +249,7 @@ export default function MarCard({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, individualId, dateIso]);
+  }, [api, individualId, dateIso, allergiesOnChart]);
 
   const doses = useMemo<DoseRow[]>(() => {
     const rows: DoseRow[] = [];
@@ -320,6 +324,8 @@ export default function MarCard({
     if (!status) return;
     const existing = markFor(form.medicationId, form.doseTime);
     const reason = form.reason.trim();
+    const med = views?.find((view) => view.medicationId === form.medicationId);
+    if (status === "given" && !(await confirmGiven(med))) return;
     setError("");
     setNotice("");
     setBusy(form.key);
@@ -333,6 +339,7 @@ export default function MarCard({
         lateReason: form.needsLate && form.lateReason.trim() ? form.lateReason.trim() : undefined,
         baseMarkedAt: form.mode === "correct" ? existing?.markedAt : undefined,
         correctionReason: form.mode === "correct" ? reason : undefined,
+        allergyConfirmed: med ? mustNotGive(med) : undefined,
       });
       marked = true;
       if (NEEDS_REASON.has(status)) {
@@ -383,7 +390,9 @@ export default function MarCard({
 
   /** T617: log a PRN dose from the MAR Day — reason required. */
   async function submitPrn(medicationId: string, reason: string, followUp: string) {
-    const name = prnViews.find((view) => view.medicationId === medicationId)?.medicationName ?? "";
+    const med = prnViews.find((view) => view.medicationId === medicationId);
+    const name = med?.medicationName ?? "";
+    if (!(await confirmGiven(med))) return;
     setError("");
     setNotice("");
     setBusy(`prn:${medicationId}`);
@@ -392,6 +401,7 @@ export default function MarCard({
         pills: 1,
         reason: reason.trim(),
         followUp: followUp.trim() || undefined,
+        allergyConfirmed: med ? mustNotGive(med) : undefined,
       });
       setPrnForm(null);
       setNotice(`PRN dose logged · ${name}`.trim());
@@ -411,6 +421,9 @@ export default function MarCard({
     lateReason?: string,
   ) {
     const key = `${medicationId}:${doseTime}`;
+    const med = views?.find((view) => view.medicationId === medicationId);
+    // A late reason means this dose was already asked about on the first try.
+    if (status === "given" && !lateReason && !(await confirmGiven(med))) return;
     setError("");
     setNotice("");
     setBusy(key);
@@ -432,6 +445,7 @@ export default function MarCard({
         // marked the dose meanwhile the API refuses ("Already … by").
         // Corrections go through submitOutcome with a reason.
         baseMarkedAt: undefined,
+        allergyConfirmed: med ? mustNotGive(med) : undefined,
       });
       setLatePrompt(null);
       await reloadMarks();
@@ -440,6 +454,10 @@ export default function MarCard({
       const message = (err as Error).message;
       if (!lateReason && message.includes("past its recording window")) {
         setLatePrompt({ key, status, reason: "" });
+      } else if (isAllergyConflictError(err)) {
+        // The allergy was recorded after this screen loaded: show the flag too.
+        await reloadAll();
+        setError(message);
       } else {
         setError(message);
         if (message.startsWith("Already ")) {
@@ -596,7 +614,7 @@ export default function MarCard({
                       {view.medicationName} {view.strength}
                     </strong>{" "}
                     · {onHandHeadline(state)}
-                    {days ? ` · ${days}` : ""}
+                    {days ? ` · ${days}` : ""} <MedAllergyTag med={view} />
                   </span>
                 </li>
               );
@@ -616,6 +634,7 @@ export default function MarCard({
                     {dose.medName} {dose.strength}
                   </strong>
                   <span className="muted"> · {formatClock(dose.minutes)}</span>
+                  <MedAllergyFlag med={dose.view} />
                   <MedFacts med={dose.view} />
                   {existing ? (
                     <p className="muted mar-status">
@@ -775,6 +794,7 @@ export default function MarCard({
                       {view.medicationName} {view.strength}
                     </strong>
                     <span className="muted"> · PRN</span>
+                    <MedAllergyFlag med={view} />
                     <MedFacts med={view} />
                     {dayLogs.length === 0 ? (
                       <p className="muted mar-status">No PRN dose logged this day</p>

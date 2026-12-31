@@ -429,7 +429,7 @@ describe("Tabs migration (slice 7)", () => {
         onGenerate={async () => "download"}
         onComplete={async () => {}}
         onOpenConsultation={async () => {}}
-        onSaveAllergies={async () => {}}
+        onSaveAllergies={async () => true}
       />
     );
   }

@@ -44,8 +44,12 @@ import OrderForm, { useReturnFocus } from "./OrderForm";
 import {
   findAllergyConflicts,
   isAllergyConflictError,
+  medicationAllergyAlert,
+  mustNotGive,
+  orderAllergyReview,
   type AllergyConflict,
 } from "../../data/medicationAllergy";
+import { MedAllergyFlag } from "../medAllergy";
 import type { Allergy } from "../../data/planStack";
 import type {
   CreateMedicationOrderInput,
@@ -555,6 +559,9 @@ export default function MedicationOrdersCard({
               order.status === "draft"
                 ? findAllergyConflicts(order.medicationName, allergies)
                 : [];
+            const activeAlert = medicationAllergyAlert(
+              order.medicationName, allergies, orderAllergyReview(order),
+            );
             const activationConflicts =
               activateId === order.id && serverActivationConflicts.length > 0
                 ? serverActivationConflicts
@@ -606,6 +613,12 @@ export default function MedicationOrdersCard({
                     <FileWarning size={16} aria-hidden="true" />
                     <span>{ACTIVE_WITHOUT_SCRIPT_TEXT}</span>
                   </p>
+                )}
+                {order.status === "active" && mustNotGive({ allergyAlert: activeAlert }) && (
+                  <MedAllergyFlag
+                    med={{ allergyAlert: activeAlert }}
+                    next="Check with the prescriber now. If it must stop, discontinue this order. If it may continue, discontinue it and enter a new order with the reason recorded."
+                  />
                 )}
                 {order.status === "draft" && activateId !== order.id && (
                   <AllergyWarning

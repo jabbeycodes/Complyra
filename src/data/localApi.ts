@@ -631,6 +631,7 @@ import {
   isReconciliationTrigger,
   EMPTY_ORDER_SAFETY_FIELDS,
   assertPrescriptionUpload,
+  activeOrderFor,
   medicationStaysOnMar,
   missingScriptMessage,
   orderExpiry,
@@ -641,6 +642,10 @@ import {
 import { firstDueDose } from "./doseSchedule";
 import {
   AllergyConflictError,
+  allergySavedOverMedicationDetail,
+  allergySaveConflicts,
+  medicationAllergyAlert,
+  orderAllergyReview,
   allergyOverrideLogDetail,
   allergyWarningLogDetail,
   conflictAllergens,
@@ -1454,6 +1459,8 @@ export interface ComplyraApi {
     baseMarkedAt?: string;
     /** T616: required when correcting a recorded dose (baseMarkedAt set). */
     correctionReason?: string;
+    /** The person confirmed the dose was really given despite an allergy nobody has reviewed. */
+    allergyConfirmed?: boolean;
   }): Promise<void>;
   // ===== MEDICATION ORDERS + RECONCILIATION =====
   /** Prescriber orders for one Individual, newest first. */
@@ -1598,7 +1605,7 @@ export interface ComplyraApi {
   markMedCountUnknown(input: { medicationId: string; reason: string }): Promise<void>;
   logPrnDose(
     medicationId: string,
-    input: { pills?: number; reason: string; followUp?: string },
+    input: { pills?: number; reason: string; followUp?: string; allergyConfirmed?: boolean },
   ): Promise<void>;
   /** Per-dose PRN administration records for one Individual, newest first. */
   listPrnDoses(
@@ -1855,7 +1862,15 @@ export interface ComplyraApi {
     file: File;
     comments?: string;
   }): Promise<void>;
-  updateIndividualAllergies(individualId: string, allergies: Allergy[]): Promise<void>;
+  /**
+   * Refused with AllergyConflictError when a newly active allergy matches a
+   * medication on the MAR, unless `confirmedMedicationIds` names each one.
+   */
+  updateIndividualAllergies(
+    individualId: string,
+    allergies: Allergy[],
+    options?: { confirmedMedicationIds?: string[] },
+  ): Promise<void>;
   recordConsultationPacketGenerated(appointmentId: string): Promise<void>;
   /** The filled consultation packet for an appointment; null when not started. */
   getConsultationForm(appointmentId: string): Promise<ConsultationForm | null>;
@@ -9062,6 +9077,7 @@ export class LocalApi implements ComplyraApi {
       doseExceptions: this.p6doseExceptions().filter(
         (exception) => exception.medicationId === med.id,
       ),
+      allergyAlert: this.medAllergyAlert(med),
       today,
     });
   }
@@ -9603,6 +9619,7 @@ export class LocalApi implements ComplyraApi {
       timeZone: clock.timeZone,
     });
     if (early) throw new Error(early);
+    if (input.status === "given") this.assertGivenOverAllergy(med, input.allergyConfirmed);
     const rows = this.medDoseMarkRows();
     const existing = rows.find(
       (m) =>
@@ -9766,6 +9783,46 @@ export class LocalApi implements ComplyraApi {
         med.individualId === individualId &&
         medicationStaysOnMar(med, orders),
     );
+  }
+
+  /** The allergy flag every medication surface reads. */
+  private medAllergyAlert(med: Medication) {
+    const person = this.store.db.individuals.find((row) => row.id === med.individualId);
+    return medicationAllergyAlert(
+      med.name,
+      person?.profile?.allergies,
+      orderAllergyReview(activeOrderFor(med, this.medOrderRows())),
+    );
+  }
+
+  /** A dose is not recorded as given over an unreviewed allergy without a deliberate confirmation. */
+  private assertGivenOverAllergy(med: Medication, confirmed: boolean | undefined) {
+    if (confirmed || this.medAllergyAlert(med)?.review !== null) return;
+    const person = this.store.db.individuals.find((row) => row.id === med.individualId);
+    throw new AllergyConflictError("administration", findAllergyConflicts(med.name, person?.profile?.allergies));
+  }
+
+  /** The allergy side of the T94 gate. Returns the conflicts the person confirmed. */
+  private assertAllergySave(
+    person: IndividualRecord,
+    agencyId: string,
+    before: Allergy[],
+    after: Allergy[],
+    confirmedMedicationIds: readonly string[] = [],
+  ) {
+    const conflicts = allergySaveConflicts(
+      before,
+      after,
+      this.marMedicationsFor(person.id, agencyId).map((med) => ({
+        id: med.id,
+        name: med.name,
+        review: orderAllergyReview(activeOrderFor(med, this.medOrderRows())),
+      })),
+    );
+    if (conflicts.some((conflict) => !confirmedMedicationIds.includes(conflict.medicationId!))) {
+      throw new AllergyConflictError("allergy", conflicts);
+    }
+    return conflicts;
   }
 
   private medOrderOrThrow(orderId: string) {
@@ -10958,7 +11015,7 @@ export class LocalApi implements ComplyraApi {
 
   async logPrnDose(
     medicationId: string,
-    input: { pills?: number; reason: string; followUp?: string },
+    input: { pills?: number; reason: string; followUp?: string; allergyConfirmed?: boolean },
   ) {
     const session = assertSession(this.store);
     if (!canLogPrnDose(session.roleKey)) {
@@ -10970,6 +11027,7 @@ export class LocalApi implements ComplyraApi {
       throw new Error("PRN medication not found.");
     }
     accessibleIndividual(this.store, session, med.individualId);
+    this.assertGivenOverAllergy(med, input.allergyConfirmed);
     const pills = input.pills ?? 1;
     if (!Number.isFinite(pills) || pills <= 0) throw new Error("Enter how many pills were given.");
     const reason = (input.reason ?? "").trim();
@@ -13352,7 +13410,11 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async updateIndividualAllergies(individualId: string, allergies: Allergy[]) {
+  async updateIndividualAllergies(
+    individualId: string,
+    allergies: Allergy[],
+    options?: { confirmedMedicationIds?: string[] },
+  ) {
     const session = assertSession(this.store);
     if (!canEditAllergies(session.roleKey)) {
       throw new Error("You cannot edit allergies.");
@@ -13362,6 +13424,9 @@ export class LocalApi implements ComplyraApi {
     const nextAllergies = normalizeAllergies(allergies);
     // T167: an untouched save records nothing — no stamp bump, no audit row.
     if (allergiesUnchanged(current.allergies, nextAllergies)) return;
+    const conflicts = this.assertAllergySave(
+      person, session.agencyId, current.allergies, nextAllergies, options?.confirmedMedicationIds,
+    );
     const now = new Date().toISOString();
     person.profile = {
       ...current,
@@ -13376,6 +13441,17 @@ export class LocalApi implements ComplyraApi {
       "individual",
       person.id,
     );
+    if (conflicts.length > 0) {
+      // Hosted twin: private.guard_allergy_medication_conflict writes this entry.
+      log(
+        this.store,
+        session,
+        "allergies.saved_over_medication",
+        allergySavedOverMedicationDetail(session.fullName, conflicts),
+        "individual",
+        person.id,
+      );
+    }
     await persistMeta(this.store);
   }
   async getConsultationForm(appointmentId: string): Promise<ConsultationForm | null> {
@@ -18023,6 +18099,7 @@ export class LocalApi implements ComplyraApi {
           doseExceptions: this.p6doseExceptions().filter(
             (exception) => exception.medicationId === med.id,
           ),
+          allergyAlert: this.medAllergyAlert(med),
           today,
         }),
       )
@@ -23306,6 +23383,8 @@ export class LocalApi implements ComplyraApi {
       skipped(`Allergy ${entry.allergen} is already on ${individual.fullName}'s chart (${status})`);
       return { already_on_chart: true, existing_status: status };
     }
+    // Nothing to confirm here: the conflict is confirmed on the chart's Health section.
+    this.assertAllergySave(individual, individual.agencyId, profile.allergies, [...profile.allergies, entry]);
     individual.profile = {
       ...profile,
       allergies: [...profile.allergies, entry],

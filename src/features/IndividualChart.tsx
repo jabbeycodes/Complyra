@@ -99,6 +99,7 @@ import {
   isObligationActive,
   renewalBadge,
   type ClinicalEvidenceKind,
+  type Allergy,
 } from "../data/planStack";
 import { can, roleLabel } from "../data/status";
 import {
@@ -122,6 +123,8 @@ import MonthlyEquipmentCard from "./MonthlyEquipmentCard";
 import AloneTimeCard from "./AloneTimeCard";
 import MarCard from "./MarCard";
 import MedicationOrdersCard from "./medicationOrders/MedicationOrdersCard";
+import { MedAllergyFlag, confirmGiven, saveCheckingMedications } from "./medAllergy";
+import { medicationAllergyAlert, mustNotGive, orderAllergyReview } from "../data/medicationAllergy";
 import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
 import ReconciliationCard from "./medicationOrders/ReconciliationCard";
 import ChartMessagesCard from "./messaging/ChartMessagesCard";
@@ -473,6 +476,16 @@ export default function IndividualChart({
       if (err instanceof ChartChangeIncompleteError) await refresh().catch(() => undefined);
       return false;
     }
+  }
+
+  async function saveAllergies(allergies: Allergy[]): Promise<boolean> {
+    let saved = false;
+    const ok = await run(async () => {
+      saved = await saveCheckingMedications((confirmedMedicationIds) =>
+        api.updateIndividualAllergies(individualId, allergies, { confirmedMedicationIds }),
+      );
+    });
+    return ok && saved;
   }
 
   // T732: what is printed (or picked to print) here is what the Report
@@ -1131,9 +1144,7 @@ export default function IndividualChart({
               ).then(() => undefined)
             }
             onOpenConsultation={(fileId) => openFile("consultation", fileId, "download")}
-            onSaveAllergies={(allergies) =>
-              run(() => api.updateIndividualAllergies(individualId, allergies)).then(() => undefined)
-            }
+            onSaveAllergies={saveAllergies}
             />
           </div>
         )}
@@ -1208,6 +1219,14 @@ export default function IndividualChart({
                   const sourceOrder = med.sourceOrderId
                     ? medOrders.find((order) => order.id === med.sourceOrderId)
                     : undefined;
+                  // The view carries the flag. If it could not load, the
+                  // board still checks the chart: never silence on a failure.
+                  const flagged = view ?? {
+                    allergyAlert:
+                      medViewsLoad === "failed"
+                        ? medicationAllergyAlert(med.name, profile.allergies, orderAllergyReview(sourceOrder))
+                        : null,
+                  };
                   const orderExpiryNote = sourceOrder
                     ? orderExpiryBoardLabel(sourceOrder, todayIso())
                     : null;
@@ -1239,6 +1258,7 @@ export default function IndividualChart({
                     />
                   ) : null}
                 </header>
+                <MedAllergyFlag med={flagged} />
                 <p>
                   {med.strength} ·{" "}
                   {boardSupplyText(
@@ -1336,20 +1356,19 @@ export default function IndividualChart({
                           reason: "",
                           followUp: "",
                         };
-                        void run(() =>
-                          api
-                            .logPrnDose(med.id, {
-                              pills: 1,
-                              reason: draft.reason,
-                              followUp: draft.followUp || undefined,
-                            })
-                            .then(() => {
-                              setPrnDraft((prev) => ({
-                                ...prev,
-                                [med.id]: { reason: "", followUp: "" },
-                              }));
-                            }),
-                        );
+                        void run(async () => {
+                          if (!(await confirmGiven(flagged))) return;
+                          await api.logPrnDose(med.id, {
+                            pills: 1,
+                            reason: draft.reason,
+                            followUp: draft.followUp || undefined,
+                            allergyConfirmed: mustNotGive(flagged),
+                          });
+                          setPrnDraft((prev) => ({
+                            ...prev,
+                            [med.id]: { reason: "", followUp: "" },
+                          }));
+                        });
                       }}
                     >
                       <label>

@@ -267,6 +267,16 @@ export function projectOrderToMedication(
   };
 }
 
+/** The active order behind a medication, by either link; null when none is. */
+export function activeOrderFor(
+  med: { id: string; sourceOrderId?: string | null },
+  orders: readonly MedicationOrder[],
+): MedicationOrder | null {
+  const source = orders.find((order) => order.id === med.sourceOrderId);
+  if (source) return source.status === "active" ? source : null;
+  return orders.find((order) => order.medicationId === med.id && order.status === "active") ?? null;
+}
+
 /**
  * Whether a medication row still belongs on the MAR (and every other
  * active-med surface — chart board, inventory, forecasts — which all

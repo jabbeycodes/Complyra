@@ -37,11 +37,18 @@
  * check supports — it never replaces — the prescriber's and nurse's own
  * allergy review.
  *
+ * The same rule runs the other way: saving an allergy that matches a
+ * medication already on the MAR is refused by name until the person confirms
+ * that medication (allergySaveConflicts), and any conflict on file is carried
+ * on the medication view that the board, on hand and the MAR all read
+ * (medicationAllergyAlert).
+ *
  * The rules object below is mirrored byte-for-byte (as JSON) in the hosted
  * migration's private.medication_allergy_rules(); medicationAllergy.test.ts
  * fails if the two drift apart.
  */
 import type { Allergy } from "./planStack";
+import type { MedicationOrder } from "./types";
 
 export interface AllergyDrugClass {
   key: string;
@@ -188,6 +195,8 @@ export interface AllergyConflict {
   matchedOn: string;
   /** Plain-language sentence naming the drug and the recorded allergy. */
   message: string;
+  /** Set when the conflict is with a medication already on the MAR. */
+  medicationId?: string;
 }
 
 /** Lower-case word tokens with filler dropped and brand names expanded. */
@@ -269,25 +278,119 @@ export function findAllergyConflicts(
   return conflicts;
 }
 
+/** What an RN recorded when the order was activated over an allergy (T94). */
+export interface AllergyReview {
+  reason: string;
+  byName: string;
+  at: string | null;
+  allergens: readonly string[];
+}
+
+/** A medication on the MAR whose name matches an active allergy on the chart. */
+export interface MedAllergyAlert {
+  allergens: string[];
+  messages: string[];
+  /** The RN's recorded override when it names every matched allergy; else null: do not give. */
+  review: AllergyReview | null;
+}
+
+/** An allergen as compared: capitals and spacing never make it a different one. */
+const allergenKey = (allergen: string) => allergen.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** The order's override record, or null when nobody recorded one. */
+export function orderAllergyReview(
+  order:
+    | Pick<MedicationOrder, "allergyOverrideReason" | "allergyOverrideByName" | "allergyOverrideAt" | "allergyOverrideAllergens">
+    | null
+    | undefined,
+): AllergyReview | null {
+  if (!order?.allergyOverrideReason?.trim()) return null;
+  return {
+    reason: order.allergyOverrideReason,
+    byName: order.allergyOverrideByName,
+    at: order.allergyOverrideAt,
+    allergens: order.allergyOverrideAllergens ?? [],
+  };
+}
+
+function unreviewedConflicts(conflicts: AllergyConflict[], review: AllergyReview | null | undefined) {
+  const reviewed = new Set((review?.allergens ?? []).map(allergenKey));
+  return conflicts.filter((conflict) => !reviewed.has(allergenKey(conflict.allergen)));
+}
+
+export function medicationAllergyAlert(
+  medicationName: string,
+  allergies: Parameters<typeof findAllergyConflicts>[1],
+  review?: AllergyReview | null,
+): MedAllergyAlert | null {
+  const conflicts = findAllergyConflicts(medicationName, allergies);
+  if (conflicts.length === 0) return null;
+  return {
+    allergens: conflictAllergens(conflicts),
+    messages: conflicts.map((conflict) => conflict.message),
+    review: review && unreviewedConflicts(conflicts, review).length === 0 ? review : null,
+  };
+}
+
+/** Every surface asks this one question before it offers a dose as routine. */
+export function mustNotGive(med: { allergyAlert?: MedAllergyAlert | null }): boolean {
+  return Boolean(med.allergyAlert && !med.allergyAlert.review);
+}
+
+/**
+ * The medications on the MAR that a newly active allergy matches: added,
+ * renamed, or made active again. One already active on the chart, or one an RN
+ * recorded an override for, does not ask again. The database repeats this
+ * (private.guard_allergy_medication_conflict).
+ */
+export function allergySaveConflicts(
+  before: readonly Allergy[],
+  after: readonly Allergy[],
+  medications: readonly { id: string; name: string; review: AllergyReview | null }[],
+): AllergyConflict[] {
+  const known = new Set(before.filter((row) => row.status !== "resolved").map((row) => allergenKey(row.allergen)));
+  const added = after.filter((row) => row.status !== "resolved" && !known.has(allergenKey(row.allergen)));
+  if (added.length === 0) return [];
+  return medications.flatMap((med) =>
+    unreviewedConflicts(findAllergyConflicts(med.name, added), med.review).map((conflict) => ({
+      ...conflict,
+      medicationId: med.id,
+      message: `${med.name} is an active medication for this Individual, and it matches the allergy to ${conflict.allergen}.`,
+    })),
+  );
+}
+
+/** Activity-log line for an allergy saved over an active medication. */
+export function allergySavedOverMedicationDetail(actorName: string, conflicts: readonly AllergyConflict[]): string {
+  return `${actorName} confirmed and saved an allergy that matches an active medication. ${conflicts
+    .map((conflict) => conflict.message)
+    .join(" ")} The medication is marked do not give until a nurse reviews it.`;
+}
+
 /** "Penicillin, Sulfa" — the allergens named in a set of conflicts. */
 export function conflictAllergens(conflicts: readonly AllergyConflict[]): string[] {
   return [...new Set(conflicts.map((c) => c.allergen))];
 }
 
+const REFUSAL_LEAD = {
+  entry: "Allergy warning — confirm you have read it before saving this order.",
+  activation: "Allergy warning — this order cannot be activated without a recorded override reason.",
+  allergy: "Allergy not saved yet. Do not give the medication. Call the nurse or prescriber, then confirm to save the allergy.",
+  administration: "Do not give this medication. Call the nurse now.",
+} as const;
+
 /**
  * Raised by the order API when a matching order is saved without the
- * warning being acknowledged, or activated without an override reason.
+ * warning being acknowledged, or activated without an override reason; by the
+ * allergy save when it matches a medication on the MAR; and when a dose is
+ * recorded as given over an allergy nobody has reviewed.
  * The UI recognises it by `name` (it survives structured cloning / mocks).
  */
 export class AllergyConflictError extends Error {
   readonly conflicts: AllergyConflict[];
-  readonly stage: "entry" | "activation";
-  constructor(stage: "entry" | "activation", conflicts: AllergyConflict[]) {
-    const lead =
-      stage === "entry"
-        ? "Allergy warning — confirm you have read it before saving this order."
-        : "Allergy warning — this order cannot be activated without a recorded override reason.";
-    super(`${lead} ${conflicts.map((c) => c.message).join(" ")}`);
+  readonly stage: keyof typeof REFUSAL_LEAD;
+  constructor(stage: keyof typeof REFUSAL_LEAD, conflicts: AllergyConflict[]) {
+    super(`${REFUSAL_LEAD[stage]} ${conflicts.map((c) => c.message).join(" ")}`);
     this.name = "AllergyConflictError";
     this.conflicts = conflicts;
     this.stage = stage;
