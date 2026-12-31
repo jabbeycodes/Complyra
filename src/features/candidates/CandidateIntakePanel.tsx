@@ -4,9 +4,10 @@ import { CertificateForm } from "../certificates/CertificateManager";
 import EmployeeOnboardingPanel, { onboardingLabels, type OnboardingSummary } from "./EmployeeOnboardingPanel";
 import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./DocumentPreviewDialog";
 import { activationUrl } from "./activation";
+import { confirmCandidateDecision, confirmReplaceRequest, type CandidateDecision } from "./confirmCandidateDecision";
 import { CandidateRecordSummary, DocumentRequestSummary, RecordStateChip, ShareLinkBox } from "./CandidateRecord";
 import { confirmLinkAction, type LinkAction } from "./confirmLinkAction";
-import { candidateLinkUrl, requestsForApplication, requestTime } from "./documentRequests";
+import { candidateLinkUrl, documentRequestLive, documentRequestState, requestsForApplication, requestTime } from "./documentRequests";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, CheckCircle2, ClipboardSignature, Download, Eye, FileText, FolderCheck, Inbox, Lock,
@@ -402,6 +403,24 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
     if (await confirmLinkAction(action, row)) await act(action, row.id);
   }
 
+  /** Whether an application has a document request link that still works. */
+  function requestLinkOut(row: IntakeRow) {
+    return requestsForApplication(rows, row.id).some((entry) => documentRequestLive(documentRequestState(entry)));
+  }
+
+  /** Rejecting and withdrawing are final, so both ask first. */
+  async function askThenDecide(decision: CandidateDecision, row: IntakeRow) {
+    if (await confirmCandidateDecision(decision, { name: row.candidate_name, linkOut: requestLinkOut(row) })) {
+      await act(decision, row.id);
+    }
+  }
+
+  /** A new request turns off the one already out, so that case asks first. */
+  async function requestDocuments(row: IntakeRow, fields: Record<string, FormDataEntryValue>) {
+    if (requestLinkOut(row) && !(await confirmReplaceRequest(row.candidate_name))) return;
+    await act("request_documents", row.id, { fields });
+  }
+
   // T676: one clock and one status per row for the summary, filters and cards.
   const now = Date.now();
   const stageCounts = candidateStageCounts(rows, now);
@@ -691,8 +710,8 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
                 {detail.status === "hired" ? "Request hiring documents" : "Request additional information"}
               </button>}
               {detail.status !== "hired" && openStatuses.includes(detail.status) && <>
-                <button disabled={busy} onClick={() => void act("reject", row.id)}>Reject application</button>
-                <button disabled={busy} onClick={() => void act("withdraw", row.id)}>Record withdrawal</button>
+                <button disabled={busy} onClick={() => void askThenDecide("reject", row)}>Reject application</button>
+                <button disabled={busy} onClick={() => void askThenDecide("withdraw", row)}>Record withdrawal</button>
               </>}
             </div>
             {requests.length > 0 && <section className="candidate-doc-group" aria-label="Document requests">
@@ -707,7 +726,7 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
               event.preventDefault();
               const form = new FormData(event.currentTarget);
               const fields = Object.fromEntries([...form].filter(([, value]) => value !== "hidden"));
-              void act("request_documents", row.id, { fields });
+              void requestDocuments(row, fields);
             }}>
               <h5>{detail.status === "hired" ? "Request hiring documents" : "Request documents"}</h5>
               {documentOptions.map(({ key, label }) => <label key={key}>{label}
