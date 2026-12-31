@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { personLabel } from "../components/personLabel";
 import { AlertTriangle, FileText, Info, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
@@ -543,7 +544,7 @@ export default function AddIndividualForm({
           <select value={existingId} onChange={(e) => setExistingId(e.target.value)} required disabled={busy}>
             <option value="">Select an Individual…</option>
             {people.map((person) => (
-              <option key={person.id} value={person.id}>{person.name} · {person.site}</option>
+              <option key={person.id} value={person.id}>{personLabel(person, people, ["site"])} · {person.site}</option>
             ))}
           </select>
         </label>

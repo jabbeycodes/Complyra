@@ -23,6 +23,8 @@ export function installDom(): JSDOM {
     "HTMLOptionElement", "HTMLDataListElement", "MutationObserver", "CustomEvent", "Event",
     "MouseEvent", "KeyboardEvent", "FocusEvent", "InputEvent", "NodeFilter", "getComputedStyle",
     "SVGElement",
+    // A suggestion list listens with the page's own abort signal while it is open.
+    "AbortController", "AbortSignal",
   ]) {
     setGlobal(name, (dom.window as unknown as Record<string, unknown>)[name]);
   }

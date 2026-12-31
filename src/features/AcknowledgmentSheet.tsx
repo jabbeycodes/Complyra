@@ -27,6 +27,7 @@ import DocumentFileActions from "./documents/DocumentFileActions";
 import SignaturePad from "./SignaturePad";
 import ComplyrerRecordMark from "../components/ComplyrerRecordMark";
 import { formatAgencyDateTime } from "../data/agencyTime";
+import { personLabel } from "../components/personLabel";
 
 export default function AcknowledgmentSheet({
   detail,
@@ -216,7 +217,7 @@ export default function AcknowledgmentSheet({
             >
               {workspace?.staff.map((member) => (
                 <option key={member.id} value={member.id}>
-                  {member.name}
+                  {personLabel(member, workspace.staff)}
                 </option>
               ))}
             </select>

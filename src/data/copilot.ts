@@ -17,7 +17,32 @@ import type { Requirement } from "../domain";
  */
 
 export interface CopilotPerson {
+  id: string;
   name: string;
+}
+
+/** Lower case, no accents, words only ("José’s" reads "jose s"). */
+function words(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/**
+ * Every Individual a typed question could mean: those whose full name it
+ * holds, otherwise those whose first name it holds. The house the page is
+ * filtered to narrows them, when any of them lives there. More than one means
+ * the person asking must choose; the answer then goes by that Individual's ID.
+ */
+export function peopleInQuestion<T extends CopilotPerson & { site: string }>(
+  question: string,
+  people: readonly T[],
+  siteName?: string,
+): T[] {
+  const asked = ` ${words(question)} `;
+  const says = (name: string) => name !== "" && (asked.includes(` ${name} `) || asked.includes(` ${name}s `));
+  const full = people.filter((p) => says(words(p.name)));
+  const found = full.length ? full : people.filter((p) => says(words(p.name).split(" ")[0]));
+  const there = found.filter((p) => p.site === siteName);
+  return there.length ? there : found;
 }
 
 function firstNameOf(name: string): string {
@@ -35,7 +60,7 @@ export function copilotSuggestions(input: {
   ];
   const pcspPerson = input.individuals.find((person) =>
     input.requirements.some(
-      (r) => r.person === person.name && r.category === "PCSP acknowledgments",
+      (r) => r.individualId === person.id && r.category === "PCSP acknowledgments",
     ),
   );
   suggestions.push(

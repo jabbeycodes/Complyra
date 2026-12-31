@@ -4175,6 +4175,7 @@ function mapRequirement(store: MemoryStore, row: RequirementRecord): Requirement
     site: siteName(store, row.siteId),
     category: row.category,
     owner: ownerName(store, row.ownerUserId),
+    ownerUserId: row.ownerUserId,
     role: roleLabel(membership?.role ?? "dsp", owner?.jobTitle),
     due: row.dueOn,
     status: row.status === "Compliant" || row.status === "Pending review" ? row.status : computeRequirementStatus(row.dueOn, row.category),

@@ -1519,7 +1519,7 @@ export default function IndividualChart({
                   member.siteId === person.siteId &&
                   (!member.expiresOn || member.expiresOn >= todayIso()),
               )
-              .map((member) => ({ id: member.id, name: member.name }))}
+              .map(({ id, name, role, site, email }) => ({ id, name, role, site, email }))}
           />
         )}
 

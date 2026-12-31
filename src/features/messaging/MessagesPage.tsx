@@ -71,6 +71,7 @@ import { useLiveInbox } from "./useLiveInbox";
 import { canSendText, composerLength, readDraft, writeDraft } from "./composer";
 import MessagePrivacyNote from "./MessagePrivacyNote";
 import "./messaging.css";
+import { personLabel, personLabelById } from "../../components/personLabel";
 
 function timeLabel(iso: string) {
   return new Date(iso).toLocaleString("en-US", {
@@ -446,7 +447,7 @@ export default function MessagesPage({
                       )
                     }
                   />
-                  {contact.fullName} — {contact.roleLabel}
+                  {personLabelById(contact.userId, contact.fullName, workspace?.staff)} — {contact.roleLabel}
                 </label>
               ))}
             </div>
@@ -477,7 +478,7 @@ export default function MessagesPage({
               <option value="">Not linked to an Individual</option>
               {(workspace?.individuals ?? []).map((person) => (
                 <option key={person.id} value={person.id}>
-                  {person.name}
+                  {personLabel(person, workspace?.individuals ?? [])}
                 </option>
               ))}
             </select>
@@ -785,7 +786,7 @@ export default function MessagesPage({
                     <option value="">Choose a staff member…</option>
                     {addableContacts.map((contact) => (
                       <option key={contact.userId} value={contact.userId}>
-                        {contact.fullName} — {contact.roleLabel}
+                        {personLabelById(contact.userId, contact.fullName, workspace?.staff)} — {contact.roleLabel}
                       </option>
                     ))}
                   </select>

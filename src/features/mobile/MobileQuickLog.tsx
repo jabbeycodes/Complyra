@@ -1,4 +1,5 @@
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { personLabel } from "../../components/personLabel";
 import {
   Car,
   ClipboardList,
@@ -977,7 +978,7 @@ function MileageLogSheet({
                   checked={riderIds.includes(person.id)}
                   onChange={() => toggleRider(person.id)}
                 />
-                <span>{person.name}</span>
+                <span>{personLabel(person, people)}</span>
               </label>
             ))}
             {people.length === 0 && (

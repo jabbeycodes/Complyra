@@ -1662,6 +1662,7 @@ export default function SiteDetailPage({
               people={siteIndividuals.map((person) => ({
                 id: person.id,
                 name: person.name,
+                dateOfBirth: person.dateOfBirth,
               }))}
             />
           </div>

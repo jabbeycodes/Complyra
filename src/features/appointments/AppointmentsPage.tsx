@@ -46,6 +46,7 @@ import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
 import { generateConsultationPacket } from "./generateConsultationPacket";
 import type { ConsultationForm } from "../../data/consultationForms";
 import "./appointments.css";
+import { personLabel, pickedPerson, type LabelPerson } from "../../components/personLabel";
 
 const ADD_APPOINTMENT_ID = "appointments-add";
 
@@ -90,6 +91,17 @@ export default function AppointmentsPage({
     setEditingId(null);
   };
 
+  // A picked line is one person, by ID; anything else typed searches names.
+  const individualChoices = useMemo(() => {
+    const everyone = workspace?.individuals ?? [];
+    return everyone
+      .map((person) => ({ id: person.id, name: person.name, label: personLabel(person, everyone) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [workspace]);
+  const who = useMemo(() => {
+    const { text, id } = pickedPerson(individualChoices, individualQuery);
+    return id ? { individualId: id } : { name: text || undefined };
+  }, [individualChoices, individualQuery]);
   const caseload = useMemo(
     () =>
       workspace
@@ -107,20 +119,20 @@ export default function AppointmentsPage({
   const anyDate = useMemo(
     () =>
       filterCaseloadAppointments(caseload, {
-        name: individualQuery || undefined,
+        ...who,
         status,
         siteId: siteId || undefined,
         programName: programName || undefined,
         createdBy: createdBy || undefined,
       }),
-    [caseload, individualQuery, status, siteId, programName, createdBy],
+    [caseload, who, status, siteId, programName, createdBy],
   );
   const filtered = useMemo(
     // The shared filter reads a cleared From or To as no limit on that side.
     () => filterCaseloadAppointments(anyDate, { from, to }),
     [anyDate, from, to],
   );
-  const otherFilters = { name: individualQuery, status, siteId, programName, createdBy };
+  const otherFilters = { ...who, status, siteId, programName, createdBy };
   const filtersActive = hasActiveCaseloadFilters({ ...otherFilters, from, to }, range);
   // A picked day ignores From–To, so an empty one must not blame that range.
   const listFiltersActive = selectedDay
@@ -163,7 +175,10 @@ export default function AppointmentsPage({
   const staffOptions = [...new Map(
     caseload
       .filter((row) => row.createdBy && row.createdByName)
-      .map((row) => [row.createdBy, plainText(row.createdByName)] as const),
+      .map((row) => {
+        const member = workspace.staff.find((s) => s.id === row.createdBy);
+        return [row.createdBy, member ? personLabel(member, workspace.staff) : plainText(row.createdByName)] as const;
+      }),
   )].sort((a, b) => a[1].localeCompare(b[1]));
   // Secondary filters live in a collapsed "More filters" disclosure so the
   // toolbar shows Status + date range up front instead of a tall wall of
@@ -325,10 +340,10 @@ export default function AppointmentsPage({
               <SuggestionInput
                 type="search"
                 value={individualQuery}
-                onChange={setIndividualQuery}
+                onChange={(next) => setIndividualQuery(pickedPerson(individualChoices, next).text)}
                 placeholder="All Individuals"
                 ariaLabel="Filter by individual"
-                suggestions={individuals.map((person) => person.name)}
+                suggestions={individualChoices.map((person) => person.label)}
                 autoComplete="off"
               />
             </label>
@@ -658,7 +673,7 @@ function AddAppointmentForm({
   onCancel,
   onSave,
 }: {
-  individuals: { id: string; name: string }[];
+  individuals: LabelPerson[];
   defaultDate: string;
   /** The calendar's selected day; applied as the Date on each new pick. */
   pickedDay?: string | null;
@@ -729,7 +744,7 @@ function AddAppointmentForm({
           <option value="">Choose an Individual</option>
           {individuals.map((person) => (
             <option key={person.id} value={person.id}>
-              {person.name}
+              {personLabel(person, individuals)}
             </option>
           ))}
         </select>

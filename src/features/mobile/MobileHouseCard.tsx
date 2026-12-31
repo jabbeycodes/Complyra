@@ -47,6 +47,8 @@ import "../houseCard/houseCard.css";
 export interface MobileHouseCardPerson {
   id: string;
   name: string;
+  /** Tells apart two who share a name. */
+  dateOfBirth?: string;
 }
 
 type SheetRequest =

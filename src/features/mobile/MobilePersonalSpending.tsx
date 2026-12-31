@@ -41,6 +41,7 @@ import {
 } from "./money";
 import type { WorkspaceIndividual } from "./types";
 import "../personalSpending/personalSpending.css";
+import { personLabel } from "../../components/personLabel";
 
 export interface MobileSpendingStaffOption {
   id: string;
@@ -789,7 +790,7 @@ export default function MobilePersonalSpending({
                               { value: "", label: "Choose one…" },
                               ...secondStaffChoices.map((member) => ({
                                 value: member.id,
-                                label: member.name,
+                                label: personLabel(member, secondStaffChoices),
                               })),
                             ]}
                           />

@@ -5,6 +5,7 @@ import "./peoplePhone.css";
 import { centralTodayIso } from "./mar";
 import { ageOn, individualsCountText, type PersonStatus } from "./people";
 import type { WorkspaceIndividual } from "./types";
+import { personLabel } from "../../components/personLabel";
 
 /** The photo, or initials when there is none (or its link has expired). */
 export function PersonAvatar({
@@ -107,6 +108,7 @@ export default function MobilePeopleList({
   const filtered = asked ? people.filter(matches) : people;
   const foundElsewhere = asked ? elsewhere.filter(matches) : [];
   const todayIso = centralTodayIso();
+  const everyone = [...people, ...elsewhere];
   const homes = new Set(people.map((person) => person.site));
   const oneHome = homes.size <= 1;
   const row = (person: WorkspaceIndividual, nameHome: boolean) => {
@@ -123,7 +125,7 @@ export default function MobilePeopleList({
       >
         <PersonAvatar person={person} size={48} />
         <span className="msh-row-main">
-          <strong>{plainText(person.name)}</strong>
+          <strong>{plainText(personLabel(person, everyone))}</strong>
           {meta.length > 0 && <small>{meta.join(" · ")}</small>}
           {status && (
             <small className={`msh-person-status is-${status.tone}`}>

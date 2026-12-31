@@ -272,7 +272,7 @@ export default function GlobalSearch({
                     >
                       <Users size={17} />
                       <span>
-                        <strong>{h.name}</strong>
+                        <strong>{h.label ?? h.name}</strong>
                         <small>{h.site}</small>
                       </span>
                       <ChevronRight size={15} />

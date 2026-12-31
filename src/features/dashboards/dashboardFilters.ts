@@ -30,6 +30,10 @@ export interface DashboardFilterState {
   managerId: string | null;
   /** Person name search (Individuals and staff). */
   person: string;
+  /** The one Individual chosen (person then only shows their label), or null for a typed search. */
+  individualId: string | null;
+  /** The one staff member chosen, or null. Never set together with individualId. */
+  staffId: string | null;
   /** Item types; empty = every type. */
   types: WorkType[];
   /** Statuses; empty = every status. */
@@ -41,6 +45,8 @@ export const EMPTY_FILTERS: DashboardFilterState = {
   houseId: null,
   managerId: null,
   person: "",
+  individualId: null,
+  staffId: null,
   types: [],
   statuses: [],
   window: "any",
@@ -102,7 +108,11 @@ export function applyFilters(
     (item) =>
       (!f.houseId || item.siteId === f.houseId) &&
       (!f.managerId || (item.siteId != null && Boolean(managerSet?.has(item.siteId)))) &&
-      personMatches(item.subject.name, f.person) &&
+      (f.individualId
+        ? item.subject.kind === "individual" && item.subject.id === f.individualId
+        : f.staffId
+          ? item.subject.kind === "staff" && item.subject.id === f.staffId
+          : personMatches(item.subject.name, f.person)) &&
       (!f.types.length || f.types.includes(item.type)) &&
       (!f.statuses.length || f.statuses.includes(item.status)) &&
       inWindow(item, f.window, today),

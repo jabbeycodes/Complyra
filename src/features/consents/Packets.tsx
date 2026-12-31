@@ -1,4 +1,5 @@
 import { publicAppOrigin } from "../../mobile/native";
+import { personLabel } from '../../components/personLabel';
 import { consentSigningLink } from "../../data/consentSigningLink";
 import { useEffect, useState } from 'react';
 import { useData } from '../../data/DataProvider';
@@ -102,7 +103,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
         void run(async () => { await api.filePaperConsentPacket(paper.id, choices, signer, file); setPaper(null); await onFiled?.(); }); }}><h4>Confirm paper packet choices and signatures</h4><PacketForm paper snapshot={paper.snapshot} choices={choices} signer={signer} onChoices={setChoices} onSigner={setSigner}/><label>Signed copy (PDF, PNG, JPEG; up to 4 MB)<input required type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0])}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setPaper(null)}>Cancel</button><button className="button primary" disabled={busy || !file}>File signed packet</button></div></form>}
  {manage && <details className="cx-create" id={individualId ? `cx-create-${individualId}` : undefined}><summary>Create a packet</summary><form className="cx-form" onSubmit={e => { e.preventDefault(); void run(async () => { await api.createConsentPacket({ individualId: person, signerName, effectiveOn, reviewOn, outstandingAfterDays: windowDays }); }); }}>
  <div className="cx-form-grid">
- {individualId ? null : <label>Individual<select required value={person} onChange={e => setPerson(e.target.value)}><option value="">Choose Individual</option>{workspace?.individuals.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>}
+ {individualId ? null : <label>Individual<select required value={person} onChange={e => setPerson(e.target.value)}><option value="">Choose Individual</option>{workspace?.individuals.map(i => <option key={i.id} value={i.id}>{personLabel(i, workspace.individuals)}</option>)}</select></label>}
  <label>Expected signer<input required value={signerName} onChange={e => setSignerName(e.target.value)}/></label>
  <label>Effective date<input type="date" required value={effectiveOn} onChange={e => setEffective(e.target.value)}/></label><label>Expiry/review date<input type="date" required value={reviewOn} onChange={e => setReview(e.target.value)}/></label><label>Alert when unsigned for this many days<input type="number" min={1} max={90} required value={windowDays} onChange={e => setWindow(Number(e.target.value))}/></label>
  </div>

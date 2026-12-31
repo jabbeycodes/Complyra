@@ -58,7 +58,8 @@ export interface DirectorySite {
 }
 
 export type DirectoryHit =
-  | { kind: "individual"; id: string; name: string; site: string }
+  /** label: the name, plus what tells them apart when someone shares it. */
+  | { kind: "individual"; id: string; name: string; label?: string; site: string }
   | { kind: "staff"; id: string; name: string; role: string; site: string }
   | { kind: "site"; id: string; name: string };
 

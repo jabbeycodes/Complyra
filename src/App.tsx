@@ -110,7 +110,9 @@ import {
   copilotFallbackText,
   copilotScopeLabel,
   copilotSuggestions,
+  peopleInQuestion,
 } from "./data/copilot";
+import { personLabel } from "./components/personLabel";
 import { siteFilterForCreatedRecord } from "./data/siteFilterReveal";
 import AuthEntry from "./auth/AuthEntry";
 import SetPasswordScreen from "./auth/SetPasswordScreen";
@@ -679,6 +681,8 @@ function WorkspaceApp() {
   const [answer, setAnswer] = useState<{
     text: string;
     items: Requirement[];
+    /** The Individuals the question could mean, for the person asking to choose from. */
+    people?: { id: string; label: string; question: string }[];
   } | null>(null);
   const [auditCategory, setAuditCategory] = useState("All categories");
   const [auditPerson, setAuditPerson] = useState("All individuals");
@@ -1304,7 +1308,10 @@ function WorkspaceApp() {
       sites: sites.map((s) => ({ id: s.id, name: s.name })),
     },
     globalQuery,
-  );
+  ).map((hit) => {
+    const person = hit.kind === "individual" && individuals.find((p) => p.id === hit.id);
+    return person ? { ...hit, label: personLabel(person, individuals, ["site"]) } : hit;
+  });
   const alertItems = scoped.filter((r) =>
     ["Overdue", "Expired", "Pending review"].includes(r.status),
   );
@@ -1359,8 +1366,8 @@ function WorkspaceApp() {
   const auditItems = scoped.filter(
     (r) =>
       (auditCategory === "All categories" || r.category === auditCategory) &&
-      (auditPerson === "All individuals" || r.person === auditPerson) &&
-      (auditOwner === "All staff" || r.owner === auditOwner) &&
+      (auditPerson === "All individuals" || r.individualId === auditPerson) &&
+      (auditOwner === "All staff" || r.ownerUserId === auditOwner) &&
       r.due >= auditFrom &&
       r.due <= auditTo,
   );
@@ -1370,8 +1377,8 @@ function WorkspaceApp() {
     page: "Audit center",
     filters: [
       site !== "All sites" ? site : null,
-      auditPerson !== "All individuals" ? auditPerson : null,
-      auditOwner !== "All staff" ? auditOwner : null,
+      auditPerson !== "All individuals" ? individuals.find((p) => p.id === auditPerson)?.name ?? null : null,
+      auditOwner !== "All staff" ? staff.find((s) => s.id === auditOwner)?.name ?? null : null,
       auditCategory !== "All categories" ? auditCategory : null,
       auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
     ].filter((label): label is string => Boolean(label)),
@@ -1736,7 +1743,7 @@ function WorkspaceApp() {
     setFormError("");
     setEditDraft({
       title: selected.title,
-      ownerUserId: staff.find((s) => s.name === selected.owner)?.id ?? "",
+      ownerUserId: staff.find((s) => s.id === selected.ownerUserId)?.id ?? "",
       due: selected.due.slice(0, 10),
       frequency: selected.frequency,
     });
@@ -1763,21 +1770,31 @@ function WorkspaceApp() {
       setFormError((e as Error).message);
     }
   }
-  function askCopilot(question: string) {
+  function askCopilot(question: string, chosenId?: string) {
     setCopilotQuestion(question);
     const q = question.toLowerCase();
     let result = scoped.filter(
       (r) => r.status !== "Compliant" && r.status !== "Pending review",
     );
-    const matchingPerson = individuals.find((p) =>
-      q.includes(p.name.split(" ")[0].toLowerCase()),
-    );
     const matchingSite = sites.find(
       (s) =>
         q.includes(s.name.toLowerCase()) || q.includes(s.address.split(" ")[0]),
     );
+    const named = chosenId
+      ? individuals.filter((p) => p.id === chosenId)
+      : peopleInQuestion(question, individuals, site);
+    if (named.length > 1) {
+      setAnswer({
+        text: `${named.length} Individuals match. Choose one.`,
+        items: [],
+        people: named.map((p) => ({ id: p.id, label: personLabel(p, individuals), question })),
+      });
+      return;
+    }
+    const matchingPerson = named.at(0);
     if (matchingPerson)
-      result = scoped.filter((r) => r.person === matchingPerson.name);
+      result = scoped.filter((r) => r.individualId === matchingPerson.id);
+    const about = chosenId && matchingPerson ? `${personLabel(matchingPerson, individuals)}: ` : "";
     if (matchingSite)
       result = result.filter((r) => r.site === matchingSite.name);
     if (/delegat|expir/.test(q))
@@ -1800,9 +1817,9 @@ function WorkspaceApp() {
     setAnswer(
       understood
         ? {
-            text: result.length
+            text: about + (result.length
               ? `I found ${result.length} matching ${result.length === 1 ? "requirement" : "requirements"} in ${copilotScopeLabel(demoMode, site)}. ${overdueCount} ${overdueCount === 1 ? "is" : "are"} overdue or expired. Open a source below to see the responsible person and next action.`
-              : copilotEmptyText(demoMode),
+              : copilotEmptyText(demoMode)),
             items: result.slice(0, 8),
           }
         : {
@@ -3339,7 +3356,7 @@ function WorkspaceApp() {
                             (p) => site === "All sites" || p.site === site,
                           )
                           .map((p) => (
-                            <option key={p.id}>{p.name}</option>
+                            <option key={p.id} value={p.id}>{personLabel(p, individuals)}</option>
                           ))}
                       </select>
                     </label>
@@ -3351,7 +3368,7 @@ function WorkspaceApp() {
                       >
                         <option>All staff</option>
                         {staff.map((s) => (
-                          <option key={s.name}>{s.name}</option>
+                          <option key={s.id} value={s.id}>{personLabel(s, staff)}</option>
                         ))}
                       </select>
                     </label>
@@ -3932,7 +3949,7 @@ function WorkspaceApp() {
                     Assign responsibility
                     <select
                       value={
-                        staff.find((s) => s.name === selected.owner)?.id ?? ""
+                        staff.find((s) => s.id === selected.ownerUserId)?.id ?? ""
                       }
                       onChange={async (e) => {
                         try {
@@ -3953,7 +3970,7 @@ function WorkspaceApp() {
                         )
                         .map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.name}
+                            {personLabel(s, staff)}
                           </option>
                         ))}
                     </select>
@@ -4080,7 +4097,7 @@ function WorkspaceApp() {
                   )
                   .map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name}
+                      {personLabel(s, staff)}
                     </option>
                   ))}
               </select>
@@ -4336,6 +4353,12 @@ function WorkspaceApp() {
                 <Sparkles size={15} /> From your compliance records
               </strong>
               <p>{answer.text}</p>
+              {answer.people?.map((p) => (
+                <button className="answer-source" key={p.id} onClick={() => askCopilot(p.question, p.id)}>
+                  {p.label}
+                  <ArrowRight size={15} aria-hidden="true" />
+                </button>
+              ))}
               {answer.items.map((r) => (
                 <button
                   className="answer-source"
@@ -4652,7 +4675,7 @@ function CreateForm({
 }: {
   upload: boolean;
   onClose: () => void;
-  individuals: { id: string; name: string; site: string; siteId?: string; profile?: { enrolledOn: string } | null }[];
+  individuals: { id: string; name: string; site: string; siteId?: string; dateOfBirth?: string; profile?: { enrolledOn: string; dmhId?: string } | null }[];
   staff: { id: string; name: string; site: string }[];
   sites: { id: string; name: string }[];
   preferredSiteName: string;
@@ -4683,7 +4706,7 @@ function CreateForm({
   const [personId, setPersonId] = useState(people[0]?.id ?? "");
   const person = people.find((row) => row.id === personId) ?? people[0];
   const defaultDueOn = plans.reduce((latest, plan) =>
-    plan.person === person?.name && plan.status !== "Archived" && plan.effective > latest
+    person && plan.individualId === person.id && plan.status !== "Archived" && plan.effective > latest
       ? plan.effective
       : latest,
   [centralTodayIso(), person?.profile?.enrolledOn ?? ""].sort().at(-1)!);
@@ -4859,7 +4882,7 @@ function CreateForm({
               <option value="">{siteName ? "Select…" : "Choose a site first"}</option>
               {people.map((row) => (
                 <option key={row.id} value={row.id}>
-                  {row.name}
+                  {personLabel(row, people)}
                 </option>
               ))}
             </select>
@@ -4899,7 +4922,7 @@ function CreateForm({
                 )
                 .map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {personLabel(s, staff)}
                   </option>
                 ))}
             </select>
