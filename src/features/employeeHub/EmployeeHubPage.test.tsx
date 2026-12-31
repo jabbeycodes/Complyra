@@ -1901,7 +1901,10 @@ describe("schedule reads after a reload (T168)", () => {
     });
   }
 
-  it("a fresh mount over the same records (a reload) shows the same week", async () => {
+  it("a fresh mount over the same records (a reload) shows the same week", async (t) => {
+    // Each mount builds its own stub store, whose shift starts "now" and is printed to the minute.
+    // One clock for both, or a minute turning between them makes them different records.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
     const read = () =>
       withDom(async () => {
         const { createRoot } = await import("react-dom/client");
