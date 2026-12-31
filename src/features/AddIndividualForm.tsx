@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { personLabel } from "../components/personLabel";
 import { AlertTriangle, FileText, Info, UserPlus } from "lucide-react";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { useData } from "../data/DataProvider";
@@ -37,6 +36,7 @@ import { confirmDialog } from "../components/ConfirmDialog";
 import { routeHash } from "../navigation/routes";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
+import { personLabel } from "../components/personLabel";
 import { isNoReadableTextError } from "./documents/extractText";
 import { addIndividualNeeds } from "./intake/addIndividualNeeds";
 
