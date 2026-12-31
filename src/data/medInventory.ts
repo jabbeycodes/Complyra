@@ -16,6 +16,7 @@ import {
   type MedCountdown,
 } from "../features/mobile/medcount";
 import { formatCentralTime, formatIsoDay } from "../features/mobile/mar";
+import { pairMarksWithExceptions } from "./marMonth";
 import type { MedDoseMark } from "./types";
 import {
   DEFAULT_MED_LOW_THRESHOLD_DAYS,
@@ -831,7 +832,10 @@ const UNCHARTED_SCAN_DAYS = 400;
  * when its scheduled moment (Central) is after the count was recorded,
  * not after `nowMs`, on or after the first-dose date/time, and has no
  * mark of any status (Missed / LOA / On hold / Refused are charted and do
- * not count here). Display only — it never changes the on-hand figure.
+ * not count here). T849: a Refused / Held / Wasted record saved without a
+ * dose time (this forecast's own form writes those) covers that day's
+ * earliest unmarked dose, as it does on the MAR month (buildMarMonth).
+ * Display only — it never changes the on-hand figure.
  */
 export function unchartedDosesSinceCount(
   view: MedInventoryView,
@@ -840,7 +844,7 @@ export function unchartedDosesSinceCount(
   nowMs: number = Date.now(),
 ): number {
   if (view.kind !== "scheduled" || !marks) return 0;
-  const times = [...new Set(view.doseTimes ?? [])].filter((t) => /^\d{2}:\d{2}$/.test(t));
+  const times = [...new Set(view.doseTimes ?? [])].filter((t) => /^\d{2}:\d{2}$/.test(t)).sort();
   if (times.length === 0) return 0;
   const record = newestCountRecord(view);
   if (!record) return 0;
@@ -848,11 +852,13 @@ export function unchartedDosesSinceCount(
     countedOn: record.countedOn.slice(0, 10),
     countedAt: record.countedAt ?? null,
   });
-  const charted = new Set(
-    marks
-      .filter((mark) => mark.medicationId === view.medicationId)
-      .map((mark) => `${mark.doseDate.slice(0, 10)} ${mark.doseTime}`),
-  );
+  const ownMarks = marks.filter((mark) => mark.medicationId === view.medicationId);
+  const charted = new Set(ownMarks.map((mark) => `${mark.doseDate.slice(0, 10)} ${mark.doseTime}`));
+  const untimed = new Map<string, number>();
+  for (const { occurredOn } of pairMarksWithExceptions(ownMarks, view.doseExceptions ?? []).unpaired) {
+    const day = occurredOn.slice(0, 10);
+    untimed.set(day, (untimed.get(day) ?? 0) + 1);
+  }
   const firstDate = view.firstDoseDate?.slice(0, 10) ?? null;
   const firstTime = view.firstDoseTime ?? null;
   let missing = 0;
@@ -861,9 +867,14 @@ export function unchartedDosesSinceCount(
     if (!firstDate || day >= firstDate) {
       for (const time of times) {
         if (firstDate && day === firstDate && firstTime && time < firstTime) continue;
+        if (charted.has(`${day} ${time}`)) continue;
+        const covered = untimed.get(day) ?? 0;
+        if (covered > 0) {
+          untimed.set(day, covered - 1);
+          continue;
+        }
         const at = centralWallTimeMs(day, time);
-        if (at <= baselineMs || at > nowMs) continue;
-        if (!charted.has(`${day} ${time}`)) missing += 1;
+        if (at > baselineMs && at <= nowMs) missing += 1;
       }
     }
     day = addIsoDays(day, 1);

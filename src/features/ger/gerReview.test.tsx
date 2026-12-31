@@ -198,6 +198,53 @@ describe("event report review screens", () => {
     await view.done();
   });
 
+  it("T849: one report is one row, in the list for what it needs next", async () => {
+    const titles = (view: { container: HTMLElement }) =>
+      [...view.container.querySelectorAll(".ger-dashboard-panel")].map((panel) =>
+        [panel.querySelector("h2")?.textContent, panel.querySelectorAll("li").length]);
+    const waiting = await render("dashboard", report({ resolutionDueOn: "2026-01-05" }), handoff());
+    assert.deepEqual(titles(waiting), [["Event reports (GER) awaiting review", 1]]);
+    // What the second row used to add is still said.
+    assert.match(waiting.text, /1 waiting · 1 overdue · 1 not notified · 1 not assigned/);
+    assert.match(waiting.text, /· due Jan 5/);
+    assert.match(waiting.text, /Not assigned to anyone/);
+    await waiting.done();
+    const approved = await render("dashboard", report({ status: "approved" }), handoff());
+    assert.deepEqual(titles(approved), [["Event report (GER) follow-up", 1]]);
+    await approved.done();
+  });
+
+  it("T849: submitting again after a failed submit keeps one report", async () => {
+    const made: string[] = [], submitted: string[] = [];
+    let failures = 2;
+    const api = {
+      listGerReports: async () => [], listFallPrompts: async () => [], getGerOverdueNotices: async () => [], getGerHandoff: async () => handoff(),
+      createGerReport: async (draft: Partial<GerReport>) => { made.push(`g${made.length + 1}`); return report({ ...draft, id: made.at(-1)!, status: "draft" }); },
+      updateGerReport: async (id: string, draft: Partial<GerReport>) => report({ ...draft, id, status: "draft" }),
+      submitGerReport: async (id: string) => { if (failures-- > 0) throw new Error("Could not submit the event report."); submitted.push(id); },
+    };
+    const session = { userId: "me", roleKey: "administrator", agencyId: "a", agencyName: "A", permissions: { "ger.create": true } };
+    const workspace = { individuals: [{ id: "p", name: "Person One" }], staff: [], sites: [], branding: {} };
+    const draft = { siteId: "s", individualId: "p", linkedIndividualIds: [], eventDate: "2026-01-01", eventTime: "09:00", location: "Kitchen",
+      eventType: "Other" as const, severity: "Low" as const, description: "A plate broke.", immediateActions: "Swept it up.", notificationsMade: [],
+      witnesses: "", reporterName: "R", reporterSignature: "R", reporterDate: "2026-01-01" };
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await React.act(async () => {
+      root.render(React.createElement(DataContext.Provider, { value: { api, session, workspace } as never },
+        React.createElement(GerTab, { siteId: "s", siteName: "Home A", individuals: [{ id: "p", name: "Person One" }], startWith: draft })));
+    });
+    for (let press = 0; press < 3; press += 1) {
+      await React.act(async () => {
+        [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save and submit")!.click();
+        await new Promise((done) => setTimeout(done, 0));
+      });
+    }
+    assert.deepEqual(made, ["g1"], "one event, one report");
+    assert.deepEqual(submitted, ["g1"]);
+    await React.act(async () => root.unmount());
+  });
+
   it("T836: an answered fall reads its questions and answers back; one filed before them says so", async () => {
     const answered = await render("report", report({ eventType: "Fall", severity: "Low", typeDetails: {
       hurt: "Yes", injury: "Bruise", bodyPart: "Left knee", head: "No", vitals: "No", vitalsWhy: "She refused",

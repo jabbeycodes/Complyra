@@ -501,6 +501,17 @@ export function gerNeedsFollowUp(
   return deriveGerResolutionDisplay(report, now) !== "resolved";
 }
 
+/**
+ * T849: the one work queue a report sits in, by what it needs next: a decision
+ * while it is submitted, then its follow-up once approved. A submitted report
+ * also needs follow-up, so lists and counts that asked both questions showed
+ * it twice.
+ */
+export function gerQueue(report: GerFollowUpFields, now: Date = new Date()): "review" | "followUp" | null {
+  if (report.status === "submitted") return "review";
+  return gerNeedsFollowUp(report, now) ? "followUp" : null;
+}
+
 /** One home's reports, or (T690) only one Individual's, in a range of event dates. */
 export interface GerReportFilter {
   siteId: string;
