@@ -15,7 +15,7 @@ const TODAY = "2026-12-07";
 
 function req(id: string, person: string, site: string, status: Requirement["status"], due = "2026-12-01"): Requirement {
   return {
-    id, title: `Item ${id}`, person, site, category: "Required forms", owner: "Staff", role: "dsp",
+    id, title: `Item ${id}`, person, individualId: PEOPLE.find((p) => p.name === person)?.id ?? "p-other", site, category: "Required forms", owner: "Staff", role: "dsp",
     due, status, source: "", page: 1, frequency: "", evidence: "",
   } as Requirement;
 }
@@ -88,7 +88,7 @@ describe("individual work items", () => {
     assert.equal(byId["renewal:rn2"], undefined, "an Individual outside scope is dropped");
     const consent = byId["req:consent:p2:photo"];
     assert.equal(consent.type, "consent");
-    assert.deepEqual(consent.drill, { kind: "chart", name: "Person two", section: "chart-consents" });
+    assert.deepEqual(consent.drill, { kind: "chart", individualId: "p2", section: "chart-consents" });
   });
 
   it("gives one indicator per person, ranked by urgency", () => {

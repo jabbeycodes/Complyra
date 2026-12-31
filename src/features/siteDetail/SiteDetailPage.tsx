@@ -97,6 +97,7 @@ import "./siteDetail.css";
 import { useScoreSet } from "../scores/useScoreSet";
 import { ScoreCardRow } from "../scores/ScoreCards";
 import HowScoredLink from "../scoresGuide/HowScoredLink";
+import type { ChartPerson } from "../../navigation/routes";
 
 interface SiteDetailPageProps {
   siteId: string;
@@ -105,7 +106,7 @@ interface SiteDetailPageProps {
   initialTab?: SiteDetailTabId;
   /** Back button text; defaults to "Back to sites". */
   backLabel?: string;
-  onOpenIndividual: (name: string) => void;
+  onOpenIndividual: (person: ChartPerson) => void;
   /** Open the matching full page so site tabs stay a summary, not a gutted copy. */
   onOpenPage?: (page: string) => void;
   onOpenControlledCounts?: (siteId: string) => void;
@@ -747,7 +748,7 @@ export default function SiteDetailPage({
                   key={p.id}
                   type="button"
                   className="site-hero-person"
-                  onClick={() => onOpenIndividual(p.name)}
+                  onClick={() => onOpenIndividual({ individualId: p.id })}
                   aria-label={`${p.name}: ${
                     insight
                       ? insight.tone === "overdue"
@@ -898,7 +899,7 @@ export default function SiteDetailPage({
                           onClick={() =>
                             item.kind === "controlled_count"
                               ? onOpenControlledCounts?.(site.id)
-                              : onOpenIndividual(item.individualName)
+                              : onOpenIndividual(item)
                           }
                         >
                           {dueItemCtaLabel(item, session.userId, session.roleKey)}
@@ -1029,7 +1030,7 @@ export default function SiteDetailPage({
                         type="button"
                         className="individual-highlight-card"
                         aria-label={`${p.name} — open chart`}
-                        onClick={() => onOpenIndividual(p.name)}
+                        onClick={() => onOpenIndividual({ individualId: p.id })}
                       >
                         <div className="individual-highlight-top">
                           <Avatar
@@ -1117,7 +1118,7 @@ export default function SiteDetailPage({
                 key={p.id}
                 type="button"
                 className="panel person-card"
-                onClick={() => onOpenIndividual(p.name)}
+                onClick={() => onOpenIndividual({ individualId: p.id })}
               >
                 <div className="person-card-top">
                   <Avatar name={p.name} color={p.color} src={p.photoUrl} />

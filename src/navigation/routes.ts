@@ -106,6 +106,12 @@ const PHONE_PERSON_VIEW_BY_SLUG: Record<string, string> = Object.fromEntries(
   Object.entries(PHONE_PERSON_SLUGS).map(([view, slug]) => [slug, view]),
 );
 
+/**
+ * Whose chart to open. An ID, never a name: two Individuals may share a name.
+ * It is an object so that a name (a plain string) cannot be passed by mistake.
+ */
+export type ChartPerson = { individualId: string };
+
 export type Route = {
   page: string;
   /** T658: the phone shell screen the address names (PHONE_VIEW_SLUGS, PHONE_PERSON_SLUGS). */

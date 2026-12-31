@@ -77,6 +77,7 @@ import {
   type TrackableItemKind,
   type UploadStatus,
 } from "./documents";
+import type { ChartPerson } from "../../navigation/routes";
 
 /** Confidence label + "Needs human check" flag. Pass `kind` wherever the
  *  proposal kind is known: allergy and medication rows are always flagged,
@@ -626,7 +627,7 @@ export default function ExtractionReviewPage({
   initialUploadId: string | null;
   onSelectUpload: (uploadId: string | null) => void;
   /** Open the Individual's chart, at one section when given. */
-  onOpenChart?: (individualName: string, sectionId?: string) => void;
+  onOpenChart?: (person: ChartPerson, sectionId?: string) => void;
 }) {
   const { api, session, workspace, refresh } = useData();
   const docs = useMemo(
@@ -951,7 +952,7 @@ export default function ExtractionReviewPage({
                 await placeDates();
                 setActing(false);
               }}
-              onOpenChart={onOpenChart && ((section) => onOpenChart(extraction.individualName, section))}
+              onOpenChart={onOpenChart && ((section) => onOpenChart(extraction, section))}
             />
           )}
 

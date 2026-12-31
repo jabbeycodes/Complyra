@@ -16,6 +16,7 @@ import type { PlanStackView } from "../../data/planStack";
 import { todayIso } from "../../data/chart";
 import InsightChip from "./InsightChip";
 import { individualWorkItems, itemsBySubject, personInsight, type PersonInsight } from "./workItems";
+import type { ChartPerson } from "../../navigation/routes";
 import "./dashboards.css";
 
 export interface RosterSite {
@@ -73,7 +74,7 @@ export default function HouseRoster({
   people: RosterPerson[];
   insights: Map<string, PersonInsight> | null;
   onOpenHouse: (siteId: string) => void;
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
 }) {
   if (!sites.length) return null;
   return (
@@ -130,7 +131,7 @@ export default function HouseRoster({
                 <ul className="house-roster-people" aria-label={`Individuals at ${site.name}`}>
                   {shown.map((p) => (
                     <li key={p.id}>
-                      <button type="button" className="house-roster-person" onClick={() => onOpenPerson(p.name)}>
+                      <button type="button" className="house-roster-person" onClick={() => onOpenPerson({ individualId: p.id })}>
                         <Avatar name={p.name} color={p.color} src={p.photoUrl ?? undefined} small />
                         <span className="house-roster-person-name">{p.name}</span>
                         <InsightChip insight={insights?.get(p.id) ?? null} />

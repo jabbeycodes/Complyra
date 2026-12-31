@@ -27,6 +27,7 @@ import { Download, FileWarning, PlusCircle, Printer, RefreshCw, TriangleAlert } 
 import { Empty, PageHeading, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { canManageMedicationOrders, canViewMedicationOrders } from "../../data/permissions";
+import type { ChartPerson } from "../../navigation/routes";
 import { NEW_MED_ORDER_ID } from "../sectionLinks";
 import MedicationScriptLink from "./MedicationScriptLink";
 import OrderForm, { useReturnFocus } from "./OrderForm";
@@ -113,7 +114,7 @@ export default function MedicationOrdersPage({
 }: {
   /** The people whose charts this viewer can open. */
   individuals: readonly OrderPerson[];
-  onOpenPerson: (name: string, sectionId?: string) => void;
+  onOpenPerson: (person: ChartPerson, sectionId?: string) => void;
 }) {
   const { api, session, workspace } = useData();
   const [orders, setOrders] = useState<MedicationOrderView[] | null>(null);
@@ -227,7 +228,7 @@ export default function MedicationOrdersPage({
       {isRn && picking && (
         <NewOrderPicker
           individuals={individuals}
-          onPick={(person) => onOpenPerson(person.name, NEW_MED_ORDER_ID)}
+          onPick={(person) => onOpenPerson({ individualId: person.id }, NEW_MED_ORDER_ID)}
           onClose={() => {
             returnFocus(NEW_ORDER_BUTTON_ID);
             setPicking(false);
@@ -304,7 +305,7 @@ export default function MedicationOrdersPage({
               </h3>
             </header>
             <p>
-              <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
+              <button className="table-title" onClick={() => onOpenPerson(order)}>
                 {plainText(order.individualName)}
               </button>
               {order.siteName ? ` · ${order.siteName}` : ""} · {reviewPhrase(order)}
@@ -341,13 +342,13 @@ export default function MedicationOrdersPage({
                 </h3>
               </header>
               <p>
-                <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
+                <button className="table-title" onClick={() => onOpenPerson(order)}>
                   {plainText(order.individualName)}
                 </button>
                 {order.siteName ? ` · ${order.siteName}` : ""} · Active
               </p>
               <div className="chart-actions">
-                <button className="button" onClick={() => onOpenPerson(order.individualName)}>
+                <button className="button" onClick={() => onOpenPerson(order)}>
                   {isRn ? "Open chart to upload the script" : "Open chart"}
                 </button>
               </div>
@@ -385,7 +386,7 @@ export default function MedicationOrdersPage({
               </h3>
             </header>
             <p>
-              <button className="table-title" onClick={() => onOpenPerson(order.individualName)}>
+              <button className="table-title" onClick={() => onOpenPerson(order)}>
                 {plainText(order.individualName)}
               </button>
               {order.siteName ? ` · ${order.siteName}` : ""} · {order.route}
@@ -406,7 +407,7 @@ export default function MedicationOrdersPage({
               </p>
             )}
             <div className="chart-actions">
-              <button className="button" onClick={() => onOpenPerson(order.individualName)}>
+              <button className="button" onClick={() => onOpenPerson(order)}>
                 {isRn ? "Open chart to activate" : "Open chart"}
               </button>
             </div>
