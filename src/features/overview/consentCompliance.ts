@@ -107,6 +107,7 @@ export function consentRequirementItems(
         title: type.label,
         // Cleaned like the workspace's names, which these rows are matched to.
         person: plainText(person.fullName),
+        individualId: person.id,
         site: siteNameForId.get(person.siteId) ?? "",
         category: "Consents",
         owner: "",

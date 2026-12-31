@@ -8,12 +8,32 @@ export type { Page } from "@playwright/test";
 // doses on the America/Chicago agency clock, and a timezone-naive string is
 // parsed in the host's local timezone (on a UTC host noon becomes 07:00 CDT
 // and morning doses are still inside their window instead of overdue).
+const SAMPLE_DATE = "2026-09-12T12:00:00-05:00";
 export const test = base.extend<{ sampleDate: void }>({
   sampleDate: [async ({ page }, use) => {
-    await page.clock.setFixedTime(new Date("2026-09-12T12:00:00-05:00"));
+    await page.clock.setFixedTime(new Date(SAMPLE_DATE));
     await use();
   }, { auto: true }],
 });
+
+/**
+ * The sample date for tests that need the browser's real navigation entries.
+ *
+ * `page.clock` replaces `performance` along with `Date`, and the app reads from
+ * `performance` whether a page was reloaded or reached with Back. A test about
+ * reload or Back therefore uses Playwright's own `test`, on the live clock. If
+ * it also reads a day or a week, call this before the first `goto`: only `Date`
+ * is fixed, in every page of the context, so midnight cannot pass mid-test.
+ */
+export async function fixDateOnly(page: Page, at = SAMPLE_DATE) {
+  await page.context().addInitScript((now) => {
+    window.Date = new Proxy(Date, {
+      construct: (target, args, self) => Reflect.construct(target, args.length ? args : [now], self),
+      apply: (target) => new target(now).toString(),
+      get: (target, key, self) => (key === "now" ? () => now : Reflect.get(target, key, self)),
+    });
+  }, new Date(at).getTime());
+}
 
 /**
  * Mobile shell: open the MAR's person picker from the home screen.
