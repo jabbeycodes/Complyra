@@ -27,6 +27,7 @@ import { Download, FileWarning, PlusCircle, Printer, RefreshCw, TriangleAlert } 
 import { Empty, PageHeading, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
 import { canManageMedicationOrders, canViewMedicationOrders } from "../../data/permissions";
+import type { ChartPerson } from "../../navigation/routes";
 import { NEW_MED_ORDER_ID } from "../sectionLinks";
 import MedicationScriptLink from "./MedicationScriptLink";
 import OrderForm, { useReturnFocus } from "./OrderForm";
@@ -37,7 +38,6 @@ import {
   medicationOrdersReportFileName,
 } from "../../pdf/medicationOrdersReportPdf";
 import type { MedicationOrderExpiry, MedicationOrderView } from "../../data/types";
-import type { ChartPerson } from "../../navigation/routes";
 
 const EXPIRY_LABEL: Record<MedicationOrderExpiry, string> = {
   expired: "Past review date",
