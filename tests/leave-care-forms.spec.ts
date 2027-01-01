@@ -380,3 +380,62 @@ for (const width of WIDTHS) {
     }
   });
 }
+
+/** A second tab of the same person, on the chart, where an allergy can be saved. */
+async function secondTab(page: Page) {
+  const other = await page.context().newPage();
+  await other.clock.setFixedTime(new Date("2026-09-12T12:00:00-05:00"));
+  await other.setViewportSize({ width: 1440, height: 1050 });
+  await other.addInitScript(() => localStorage.setItem("complyrer.viewMode", "desktop"));
+  await other.goto(`/${CHART}`);
+  await expect(other.locator(".allergy-card")).toBeVisible({ timeout: 30_000 });
+  return async (allergen: string) => {
+    const editor = other.getByRole("form", { name: "Edit allergies" });
+    await other.getByRole("button", { name: "Edit allergies" }).click();
+    await editor.getByRole("button", { name: "Add allergen" }).click();
+    await editor.getByLabel("Allergen").last().fill(allergen);
+    await editor.getByRole("button", { name: "Save allergies" }).click();
+    await expect(editor).toBeHidden();
+  };
+}
+
+for (const form of FORMS) {
+  const width = form.view === "mobile" ? 390 : 1440;
+  test(`${width}px: a save in another tab leaves a half-written ${form.name} alone, and leaving asks once`, async ({ page }) => {
+    await signIn(page, width, form.view);
+    await form.open(page);
+    const box = form.box(page);
+    await box.fill(WORDS);
+    await page.evaluate(() => {
+      const heard = { channel: new BroadcastChannel("complyrer-saved"), saves: 0 };
+      heard.channel.onmessage = () => void (heard.saves += 1);
+      Object.assign(window, { heard });
+    });
+    const heard = () => page.evaluate(() => (window as unknown as { heard: { saves: number } }).heard.saves);
+    const saveAllergy = await secondTab(page);
+    const onScreen = async (allergen: string) => {
+      if (form.name === "chart shift note") await expect(page.locator(".allergy-card")).toContainText(allergen);
+    };
+
+    await saveAllergy("Latex gloves");
+    await expect.poll(heard).toBeGreaterThan(0);
+    await onScreen("Latex gloves");
+    await expect(box).toHaveValue(WORDS);
+
+    await menu(page, form);
+    await expect(question(page, form.title)).toBeVisible();
+    const before = await heard();
+    await saveAllergy("Bee stings");
+    await expect.poll(heard).toBeGreaterThan(before);
+    await onScreen("Bee stings");
+    await expect(anyQuestion(page)).toHaveCount(1);
+    await answer(page, form.title, "Keep editing");
+    await expect(anyQuestion(page)).toHaveCount(0);
+    await expect(box).toHaveValue(WORDS);
+
+    await menu(page, form);
+    await answer(page, form.title, form.discard);
+    await arrived(page, form);
+    await expect(anyQuestion(page)).toHaveCount(0);
+  });
+}
