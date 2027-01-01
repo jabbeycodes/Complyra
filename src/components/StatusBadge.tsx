@@ -19,10 +19,7 @@ export interface StatusBadgeProps {
    * must still read "N/A"). The icon shape stays the same.
    */
   label?: string;
-  /**
-   * Optional description override (tooltip + SR context). Medication supply
-   * badges use this to avoid the shared order-lifecycle "Expired" wording.
-   */
+  /** Optional hover-text override, for the same reason. */
   description?: string;
 }
 

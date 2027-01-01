@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Complyrer</string>
+    <string name="title_activity_main">Complyrer</string>
+    <string name="package_name">com.complyrer.app</string>
+    <string name="custom_url_scheme">com.complyrer.app</string>
+</resources>

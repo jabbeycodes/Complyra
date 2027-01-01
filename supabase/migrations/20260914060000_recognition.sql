@@ -578,33 +578,10 @@ commit;
 -- ----------------------------------------------------------------------------
 -- 5. Weekly selection wiring (register at deploy time — NOT in this migration)
 --
--- Recommended production wiring (pick ONE), Sundays 06:05 UTC, right after
--- the HM-checklist scheduler:
---
---   A) External cron (RECOMMENDED — Vercel Cron / GitHub Actions / any
---      scheduler), Sundays 06:05 UTC:
---        POST https://<project-ref>.supabase.co/functions/v1/select-weekly-winners
---        Authorization: Bearer <service_role_key>
---
---   B) pg_cron — only where the extension is actually available (it also
---      needs the pg_net extension for the HTTP call):
-/*
-select cron.schedule(
-  'select-weekly-winners-sunday',
-  '5 6 * * 0',  -- Sundays 06:05 UTC, after schedule-hm-checklists-sunday
-  $$
-  select net.http_post(
-    url := 'https://<project-ref>.supabase.co/functions/v1/select-weekly-winners',
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'Authorization', 'Bearer <service_role_key>'
-    ),
-    body := '{}'::jsonb
-  );
-  $$
-);
--- To remove: select cron.unschedule('select-weekly-winners-sunday');
-*/
+-- Production wiring: the pg_cron job 'select-weekly-winners-sunday' calls the edge function.
+-- 20261204190000_weekly_jobs_key_from_vault.sql sets its command, which reads
+-- the project URL and service key from Vault when it runs. Never paste a key
+-- into a cron command: cron.job keeps commands as plain text.
 
 -- ----------------------------------------------------------------------------
 -- 5. Atomic review submission RPCs

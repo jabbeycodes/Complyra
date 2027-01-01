@@ -5,10 +5,9 @@ const TABS = [
   "Individuals",
   "QA Review",
   "Checklists",
-  "Training",
+  "Training & Readiness",
   "Medications",
   "Mileage",
-  "Drills",
   "Shift notes",
   "Staff",
 ] as const;
@@ -18,6 +17,15 @@ function shotPath(name: string) {
 }
 
 async function signIn(page: Page) {
+  // These specs drive the desktop layout, including at phone width
+  // (mid-test resizes included). Since PR #134 a phone sign-in lands
+  // in the mobile shell and a mid-session narrow resize swaps to it;
+  // the desktop layout is what a user gets after picking "Desktop
+  // view" once — the pick persists (the app reads complyrer.viewMode
+  // at boot), so seed it before the app loads.
+  await page.addInitScript(() => {
+    localStorage.setItem("complyrer.viewMode", "desktop");
+  });
   await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("sarah.mitchell");
@@ -32,8 +40,15 @@ async function signIn(page: Page) {
 }
 
 async function closeMobileNav(page: Page) {
-  const close = page.locator(".sidebar-close");
-  if (await close.count()) await close.click({ force: true });
+  // Only click the close button when the drawer is actually open:
+  // at desktop widths .sidebar-close is display:none with an empty
+  // box at the sidebar's top-left, and a force click there lands on
+  // the brand button and navigates to Overview (the pattern the
+  // mobile / page-edge-spacing helpers already guard against).
+  const open = page.locator(".sidebar.mobile-open");
+  if (await open.count()) {
+    await page.locator(".sidebar-close").click();
+  }
   await expect
     .poll(async () =>
       page.evaluate(() => {
@@ -105,15 +120,56 @@ test("every site-detail tab at 1280 and 390: overflow, Staff last, no People", a
         await expect(page.locator(".site-detail-panel")).not.toContainText("Projects this home");
       }
       if (label === "Checklists") {
-        await expect(page.getByRole("heading", { name: /Monthly home checks/ })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Start weekly checklist" })).toBeVisible();
-      }
-      if (label === "Drills") {
-        await expect(page.locator(".site-detail-panel")).not.toContainText("severe_weather");
-        await expect(page.locator(".site-detail-panel")).not.toContainText("date not set");
+        // Issue #94: Drills FIRST — visible to everyone, rebuilt around the
+        // annual Emergency Drills Schedule.
+        const drillsSection = page.locator(".site-drills");
+        await expect(drillsSection).toBeVisible();
+        await expect(
+          drillsSection.getByRole("heading", { name: "Emergency drills" }),
+        ).toBeVisible();
+        await expect(drillsSection).toContainText("by the 7th of each month");
+        await expect(drillsSection.locator(".dsv-month")).toHaveCount(12);
+        // Each drill row is an accessible collapsible control.
+        const firstRow = drillsSection.locator(".dsv-drill-toggle").first();
+        await expect(firstRow).toHaveAttribute("aria-expanded", "false");
+        await firstRow.click();
+        await expect(firstRow).toHaveAttribute("aria-expanded", "true");
+        // Month filter narrows to one month and back.
+        const monthFilter = page.getByRole("combobox", {
+          name: "Drills month filter",
+        });
+        await monthFilter.selectOption("8");
+        await expect(drillsSection.locator(".dsv-month")).toHaveCount(1);
+        await expect(drillsSection).toContainText("August");
+        await monthFilter.selectOption("all");
+        await expect(drillsSection.locator(".dsv-month")).toHaveCount(12);
+        // Section order: drills, monthly home checks, HM checklists, service
+        // logs (HM content at the bottom).
+        const order = await page.evaluate(() => {
+          const html = document.querySelector(".site-detail-panel")?.innerHTML ?? "";
+          return [
+            html.indexOf("Emergency drills"),
+            html.indexOf("Monthly home checks"),
+            html.indexOf("HM weekly checklists"),
+            html.indexOf("Weekly service logs"),
+          ];
+        });
+        expect(order[0], "drills first").toBeGreaterThan(-1);
+        expect(order[1], "monthly checks after drills").toBeGreaterThan(order[0]);
+        expect(order[2], "HM checklists near bottom").toBeGreaterThan(order[1]);
+        expect(order[3], "service logs at bottom").toBeGreaterThan(order[2]);
+        await expect(
+          page.getByRole("heading", { name: /Monthly home checks/ }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "HM weekly checklists" }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "Weekly service logs" }),
+        ).toBeVisible();
       }
       if (label === "QA Review") {
-        await expect(page.locator(".site-detail-panel .empty svg")).toHaveCount(0);
+        await expect(page.locator(".site-detail-panel .empty-state svg")).toHaveCount(0);
         await expect(page.getByRole("button", { name: /Start review/ })).toBeVisible();
       }
       if (label === "Shift notes") {
@@ -135,7 +191,12 @@ test("every site-detail tab at 1280 and 390: overflow, Staff last, no People", a
       report.push({ width, label, ...metrics });
       expect(metrics.lastTab, `${label} @${width} Staff last`).toMatch(/Staff/);
       expect(metrics.peopleHits, `${label} @${width} People wording`).toBe(0);
-      expect(metrics.tabWrap, `${label} @${width} nowrap tabs`).toBe("nowrap");
+      // UI rectification 2026-10-28: at desktop widths the strip wraps so
+      // every tab label stays fully visible (no fade over the active pill);
+      // at phone widths it remains a single scrolling row.
+      expect(metrics.tabWrap, `${label} @${width} tab wrap mode`).toBe(
+        width >= 861 ? "wrap" : "nowrap",
+      );
       expect(metrics.bodyOverflow, `${label} @${width} page overflow`).toBeLessThanOrEqual(8);
     }
   }

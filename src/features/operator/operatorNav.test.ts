@@ -1,0 +1,59 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { defaultLandingPage, pageVisible } from "../../data/status";
+import type { PendingAgency, SessionUser } from "../../data/types";
+import { parseRouteHash, routeHash } from "../../navigation/routes";
+import { OPERATOR_NAV, OPERATOR_PAGES, agencyCounts, filterAgencies, operatorTab } from "./operatorNav";
+
+const session = (patch: Partial<SessionUser> = {}): SessionUser => ({
+  userId: "u", email: "", username: "platform.owner", fullName: "Op", jobTitle: "Platform owner",
+  role: "administrator", roleKey: "administrator", agencyId: "p", agencyName: "Complyrer",
+  agencyCode: "COMPLYRER-MO", siteId: null, mustChangePassword: false, expiresOn: null,
+  permissions: { "roles.manage": true, "hr.view_staff": true, "audit.read": true, "individuals.view": true } as SessionUser["permissions"],
+  platformAdmin: true, agencyStatus: "active", ...patch,
+});
+const agency = (id: string, status: PendingAgency["status"], name = id): PendingAgency => ({
+  id, name, agencyCode: `${id.toUpperCase()}-MO`, stateCode: "MO", provisionedBy: "self", status,
+});
+
+test("an operator lands on Platform and can open every operator page", () => {
+  assert.equal(defaultLandingPage(session()), "Platform");
+  for (const page of OPERATOR_PAGES) assert.equal(pageVisible(session(), page), true, page);
+});
+
+test("an operator is not offered care pages", () => {
+  for (const page of ["Overview", "Individuals", "Scheduling", "Medication orders", "Weekly checklist", "Consents", "Sites & programs", "Site detail", "Individual chart", "Nursing delegations"])
+    assert.equal(pageVisible(session(), page), false, page);
+});
+
+test("operator pages still honour the account's own permissions", () => {
+  assert.equal(pageVisible(session({ role: "dsp", roleKey: "dsp", permissions: {} as SessionUser["permissions"] }), "Roles & access"), false);
+});
+
+test("an agency administrator keeps agency pages and gets no operator pages", () => {
+  const admin = session({ platformAdmin: false });
+  assert.equal(pageVisible(admin, "Agencies"), false);
+  assert.equal(pageVisible(admin, "Platform"), false);
+  assert.equal(pageVisible(admin, "Overview"), true);
+  assert.equal(pageVisible(admin, "Settings"), true);
+});
+
+test("the Agencies page has a stable address", () => {
+  assert.equal(routeHash({ page: "Agencies" }), "#/agencies");
+  assert.equal(parseRouteHash("#/agencies")?.page, "Agencies");
+});
+
+test("the phone bar marks the current page, and More owns the rest", () => {
+  assert.equal(operatorTab("Platform"), "Platform");
+  assert.equal(operatorTab("Settings"), "Settings");
+  assert.equal(operatorTab("Activity log"), "More");
+  assert.deepEqual(OPERATOR_NAV.flatMap((g) => g.pages).sort(), [...OPERATOR_PAGES].filter((p) => p !== "Settings" && p !== "Help").sort());
+});
+
+test("counts and filters cover every agency status", () => {
+  const rows = [agency("a", "active", "Evergreen"), agency("b", "pending", "Maplewood"), agency("c", "rejected", "Old Oak")];
+  assert.deepEqual(agencyCounts(rows), { active: 1, pending: 1, rejected: 1, total: 3 });
+  assert.deepEqual(filterAgencies(rows, "", "pending").map((r) => r.id), ["b"]);
+  assert.deepEqual(filterAgencies(rows, "ever", "all").map((r) => r.id), ["a"]);
+  assert.deepEqual(filterAgencies(rows, "c-mo", "all").map((r) => r.id), ["c"]);
+});

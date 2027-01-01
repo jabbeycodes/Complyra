@@ -1,0 +1,42 @@
+/* A labelled field: Required/Optional in words, its rule, then its problem. */
+.form-label .field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.field-tag {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--moss);
+}
+.field-tag.is-optional {
+  font-weight: 500;
+  color: var(--color-h-4a4036);
+}
+.login-split .form-label .form-help {
+  font-size: 15px !important;
+}
+.setup-field .form-help ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-status-missing);
+}
+.field-error svg {
+  flex: none;
+  margin-top: 1px;
+}
+.login-split .form-label [aria-invalid="true"] {
+  border-color: var(--color-status-missing);
+  border-width: 2px;
+}

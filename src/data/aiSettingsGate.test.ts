@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canManageAiSettings } from "../features/documents/documents";
 import { pageVisible } from "./status";
+import { canSeeConsents } from "./consents";
 import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_ADMIN_USERNAME, DEMO_AGENCY_CODE } from "./seed";
 import * as appTypes from "./types";
@@ -49,7 +50,7 @@ test("canManageAiSettings is platformAdmin only", () => {
   );
   assert.equal(
     canManageAiSettings(
-      session({ role: "compliance_admin", platformAdmin: false }),
+      session({ role: "manager", platformAdmin: false }),
     ),
     false,
   );
@@ -112,6 +113,39 @@ test("pageVisible Appointments follows Health access, not HR", () => {
   );
 });
 
+test("pageVisible Medication orders is nurses, PMs, house managers, auditors — not DSPs", () => {
+  assert.equal(
+    pageVisible(session({ roleKey: "nurse", role: "nurse" }), "Medication orders"),
+    true,
+  );
+  assert.equal(
+    pageVisible(
+      session({ roleKey: "program_manager", role: "manager" }),
+      "Medication orders",
+    ),
+    true,
+  );
+  assert.equal(
+    pageVisible(
+      session({ roleKey: "house_manager", role: "manager" }),
+      "Medication orders",
+    ),
+    true,
+  );
+  assert.equal(
+    pageVisible(session({ roleKey: "auditor", role: "auditor" }), "Medication orders"),
+    true,
+  );
+  assert.equal(
+    pageVisible(session({ roleKey: "dsp", role: "dsp" }), "Medication orders"),
+    false,
+  );
+  assert.equal(
+    pageVisible(session({ roleKey: "hr", role: "hr" }), "Medication orders"),
+    false,
+  );
+});
+
 test("pageVisible AI settings is platformAdmin only", () => {
   assert.equal(
     pageVisible(session({ role: "administrator", platformAdmin: false }), "AI settings"),
@@ -125,6 +159,37 @@ test("pageVisible AI settings is platformAdmin only", () => {
     pageVisible(session({ role: "dsp", platformAdmin: false }), "AI settings"),
     false,
   );
+});
+
+test("pageVisible Consents agrees with canSeeConsents for every role", async () => {
+  // Regression (role audit 2026-10-30, M1): PR #171 added administrator to
+  // canSeeConsents, but the Consents page gate in status.ts kept its own
+  // stale role list, so the agency Consents page never rendered for admins.
+  // The page gate and the data predicate must agree for all seven roles.
+  const api = new LocalApi(new MemoryStore(createEvergreenSeed()));
+  const usernames = [
+    "sarah.mitchell", // administrator
+    "melissa.grant", // program_manager
+    "james.wilson", // house_manager
+    "alex.morgan", // dsp
+    "cameron.price", // nurse
+    "tanya.brooks", // hr
+    "omar.haddad", // administrator
+    "mark.delaney", // auditor
+  ];
+  for (const username of usernames) {
+    const session = await api.signIn({
+      agencyCode: DEMO_AGENCY_CODE,
+      username,
+      password: DEMO_PASSWORD_VALUE,
+    });
+    assert.equal(
+      pageVisible(session, "Consents"),
+      canSeeConsents(session.roleKey),
+      `${session.roleKey}: page gate must match canSeeConsents`,
+    );
+    await api.signOut();
+  }
 });
 
 test("agency admin cannot write AI settings; operator can", async () => {
@@ -181,7 +246,7 @@ test("latest SQL RPC and extract-pcsp verify require platform admin", () => {
   );
   assert.ok(edge.includes("platform_admin"));
   assert.ok(
-    edge.includes("Only the Complyrer operator can verify the AI service account."),
+    edge.includes("Only the Complyrer operator can check the AI connection."),
   );
   assert.ok(!edge.includes('r.permissions?.["roles.manage"]'));
 });

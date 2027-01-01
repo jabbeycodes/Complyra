@@ -1,4 +1,11 @@
+import { plainText } from "../../data/plainText";
 import { useEffect, useMemo, useState } from "react";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import {
   Camera,
   Check,
@@ -6,11 +13,21 @@ import {
   Flag,
   History,
   LockKeyhole,
+  FileText,
   Minus,
   X,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@ui-sdk/react/alert-dialog";
 import { Empty, PageHeading, formatDate } from "../../components";
 import { useData } from "../../data/DataProvider";
+import { downloadBlob } from "../../data/openFile";
 import { can } from "../../data/status";
 import {
   QA_ITEM_MAP,
@@ -18,7 +35,10 @@ import {
   qaPeriodLabel,
   qaUndecidedItems,
   scoreQaAudit,
-  QA_MAX_PHOTO_BYTES,
+  QA_EVIDENCE_ACCEPT,
+  QA_RESULT_LABELS,
+  isQaEvidenceImage,
+  qaEvidenceFileProblem,
   type QaAudit,
   type QaAuditItemState,
   type QaItemResult,
@@ -27,20 +47,20 @@ import {
 import { buildQaAuditPdf, qaFileName } from "../../pdf/qaAuditPdf";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import { asQaBlockedError } from "./qaApiShim";
+import HowScoredLink from "../scoresGuide/HowScoredLink";
+import QaScoreDonut from "./QaScoreDonut";
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read that photo."));
+    reader.onerror = () => reject(new Error("Could not read that file."));
     reader.readAsDataURL(file);
   });
 }
 
 const RESULT_LABEL: Record<Exclude<QaItemResult, null>, string> = {
-  yes: "Yes",
-  no: "No",
-  na: "N/A",
+  ...QA_RESULT_LABELS,
   skipped: "Skip",
 };
 
@@ -89,12 +109,9 @@ function ItemCard({
     if (!files) return;
     const next: QaPhotoInput[] = [];
     for (const file of Array.from(files)) {
-      if (!file.type.startsWith("image/")) {
-        setPhotoError("Only image files can be attached as evidence.");
-        continue;
-      }
-      if (file.size > QA_MAX_PHOTO_BYTES) {
-        setPhotoError("Each photo must be 2 MB or smaller.");
+      const problem = qaEvidenceFileProblem(file);
+      if (problem) {
+        setPhotoError(problem);
         continue;
       }
       next.push({
@@ -114,7 +131,7 @@ function ItemCard({
         <div>
           <p className="qa-item-text">{def?.text ?? item.itemId}</p>
           {item.individualName && (
-            <p className="qa-item-person">{item.individualName}</p>
+            <p className="qa-item-person">{plainText(item.individualName)}</p>
           )}
         </div>
         <ResultBadge result={item.result} />
@@ -134,20 +151,29 @@ function ItemCard({
       )}
 
       {!item.locked && canScore && item.status !== "disputed" && (
-        <div className="qa-score-row" role="group" aria-label="Score this item">
+        <ToggleGroup
+          className="qa-score-row"
+          aria-label="Score this item"
+          deselectable={false}
+          disabled={busy}
+          value={item.result ? [item.result] : []}
+          onValueChange={(next) => {
+            const v = next[0];
+            if (v) onScore(item.key, v as Exclude<QaItemResult, null>, comment);
+          }}
+        >
           {(["yes", "no", "na", "skipped"] as const).map((r) => (
-            <button
+            <Toggle
               key={r}
-              type="button"
-              disabled={busy}
-              aria-pressed={item.result === r}
-              className={`qa-score-btn ${item.result === r ? "active" : ""} ${r === "no" ? "qa-score-btn--no" : ""}`}
-              onClick={() => onScore(item.key, r, comment)}
+              value={r}
+              className={({ pressed }) =>
+                `qa-score-btn${pressed ? " active" : ""}${r === "no" ? " qa-score-btn--no" : ""}`
+              }
             >
               {RESULT_LABEL[r]}
-            </button>
+            </Toggle>
           ))}
-        </div>
+        </ToggleGroup>
       )}
 
       {!item.locked && (canScore || item.comment) && (
@@ -174,16 +200,23 @@ function ItemCard({
           <div>
             <strong>
               Disputed by {item.disputeRaisedByName ?? "staff"}
-              {item.disputeRaisedAt ? ` · ${formatDate(item.disputeRaisedAt.slice(0, 10))}` : ""}
+              {item.disputeRaisedAt ? ` · ${formatDate(item.disputeRaisedAt)}` : ""}
             </strong>
             <p>{item.disputeNote}</p>
             {item.disputePhotos.length > 0 && (
               <div className="qa-photos">
-                {item.disputePhotos.map((p) => (
-                  <a key={p.id} href={p.dataUrl} target="_blank" rel="noreferrer">
-                    <img src={p.dataUrl} alt={p.name || "Dispute photo evidence"} />
-                  </a>
-                ))}
+                {item.disputePhotos.map((p) =>
+                  isQaEvidenceImage(p) ? (
+                    <a key={p.id} href={p.dataUrl} target="_blank" rel="noreferrer">
+                      <img src={p.dataUrl} alt={p.name || "Dispute picture evidence"} />
+                    </a>
+                  ) : (
+                    <a key={p.id} className="qa-evidence-file" href={p.dataUrl} download={p.name || "evidence"}>
+                      <FileText size={18} aria-hidden="true" />
+                      <span>{p.name || "Evidence file"}</span>
+                    </a>
+                  ),
+                )}
               </div>
             )}
           </div>
@@ -226,10 +259,10 @@ function ItemCard({
                 />
               </label>
               <label className="qa-photo-label">
-                <Camera size={16} /> Add photo evidence (required, up to 6)
+                <Camera size={16} /> Add a picture or file as evidence (required, up to 6)
                 <input
                   type="file"
-                  accept="image/*"
+                  accept={QA_EVIDENCE_ACCEPT}
                   multiple
                   onChange={(e) => void addPhotos(e.target.files)}
                 />
@@ -239,7 +272,14 @@ function ItemCard({
                 <div className="qa-photos">
                   {photos.map((p) => (
                     <span key={p.id} className="qa-photo-thumb">
-                      <img src={p.dataUrl} alt={p.name} />
+                      {isQaEvidenceImage(p) ? (
+                        <img src={p.dataUrl} alt={p.name} />
+                      ) : (
+                        <span className="qa-evidence-file">
+                          <FileText size={18} aria-hidden="true" />
+                          <span>{p.name}</span>
+                        </span>
+                      )}
                       <button
                         type="button"
                         aria-label={`Remove ${p.name}`}
@@ -346,29 +386,86 @@ function ItemCard({
       )}
 
       {item.history.length > 0 && (
-        <div className="qa-history">
-          <button
-            type="button"
-            className="qa-history-toggle"
-            onClick={() => setShowHistory((v) => !v)}
-            aria-expanded={showHistory}
-          >
+        <Collapsible
+          className="qa-history"
+          open={showHistory}
+          onOpenChange={(next) => setShowHistory(next)}
+        >
+          <CollapsibleTrigger className="qa-history-toggle">
             <History size={14} /> Change history ({item.history.length})
-          </button>
-          {showHistory && (
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
             <ul>
               {item.history.map((h, i) => (
                 <li key={i}>
                   <strong>{h.action.replaceAll("_", " ")}</strong> — {h.actorName}
-                  {h.at ? ` · ${formatDate(h.at.slice(0, 10))}` : ""}
+                  {h.at ? ` · ${formatDate(h.at)}` : ""}
                   {h.detail ? `: ${h.detail}` : ""}
                 </li>
               ))}
             </ul>
-          )}
-        </div>
+          </CollapsiblePanel>
+        </Collapsible>
       )}
     </div>
+  );
+}
+
+// The "Can't mark this missing" prompt on ui-sdk Alert Dialog parts,
+// carrying the same classes the hand-rolled overlay used. Mounted only
+// while a score is blocked (the shared Modal's pattern): the element
+// focused at first render is captured so focus returns to it on close.
+function BlockedAlert({
+  evidence,
+  busy,
+  onCancel,
+  onMarkPresent,
+}: {
+  evidence: string;
+  busy: boolean;
+  onCancel: () => void;
+  onMarkPresent: () => void;
+}) {
+  const [returnFocusTo] = useState<HTMLElement | null>(() =>
+    typeof document !== "undefined"
+      ? (document.activeElement as HTMLElement | null)
+      : null,
+  );
+  useEffect(() => {
+    return () => {
+      if (returnFocusTo?.isConnected) returnFocusTo.focus();
+    };
+  }, [returnFocusTo]);
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+    >
+      <AlertDialogBackdrop className="qa-blocked-overlay" />
+      <AlertDialogContent
+        className="qa-blocked"
+        finalFocus={() => returnFocusTo}
+      >
+        <AlertDialogTitle>Can't mark this missing</AlertDialogTitle>
+        <AlertDialogDescription>
+          The system detected this item is already present:{" "}
+          <strong>{evidence}</strong>. It can't be marked missing.
+        </AlertDialogDescription>
+        <div className="qa-dispute-form-actions">
+          <AlertDialogClose className="button">Cancel</AlertDialogClose>
+          <button
+            type="button"
+            className="button primary"
+            disabled={busy}
+            onClick={onMarkPresent}
+          >
+            Mark as present
+          </button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -377,11 +474,13 @@ export default function QaAuditDetail({
   siteName,
   onBack,
   onChanged,
+  onReviewUpdated,
 }: {
   audit: QaAudit;
   siteName: string;
   onBack: () => void;
   onChanged: (audit: QaAudit) => void;
+  onReviewUpdated?: () => void;
 }) {
   const { api, session, workspace } = useData();
   const [items, setItems] = useState<QaAuditItemState[]>([]);
@@ -431,6 +530,7 @@ export default function QaAuditDetail({
       if ("siteId" in result && "year" in result) {
         onChanged(result as QaAudit);
       }
+      onReviewUpdated?.();
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -458,6 +558,7 @@ export default function QaAuditDetail({
     setBusy(true);
     try {
       await api.scoreQaItem(audit.id, key, result, itemComment);
+      onReviewUpdated?.();
       await load();
     } catch (err) {
       const blockedErr = asQaBlockedError(err);
@@ -478,6 +579,7 @@ export default function QaAuditDetail({
       const liveSite = workspace?.sites.find((row) => row.name === siteName || row.id === audit.siteId);
       const doc = buildQaAuditPdf({
         agencyName: session!.agencyName,
+        logoDataUrl: workspace?.branding.logoUrl ?? null,
         siteName,
         audit,
         items,
@@ -485,7 +587,7 @@ export default function QaAuditDetail({
           ? siteLocationFrom(liveSite, agencyStateCode(null, session?.agencyCode))
           : { name: siteName },
       });
-      doc.save(qaFileName(siteName, audit.year, audit.quarter));
+      downloadBlob(qaFileName(siteName, audit.year, audit.quarter), doc.output("blob"));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -522,6 +624,7 @@ export default function QaAuditDetail({
       {error && <p className="form-error">{error}</p>}
 
       <div className="qa-score-summary">
+        <QaScoreDonut score={score} label={audit.status === "finalized" ? "Final score" : "Score so far"} />
         <div>
           <span className="qa-score-label">{audit.status === "finalized" ? "Final score" : "Score so far"}</span>
           <strong>{score.pct === null ? "—" : `${score.pct}%`}</strong>
@@ -549,13 +652,14 @@ export default function QaAuditDetail({
           <strong>{undecided.length}</strong>
         </div>
       </div>
+      <HowScoredLink section="qa-audit" />
 
       {!loading && audit.status !== "finalized" && (
         <p className="muted">In progress: this score covers assessed items only. {undecided.length} item{undecided.length === 1 ? "" : "s"} still need a decision or dispute resolution.</p>
       )}
 
       {loading ? (
-        <Empty title="Loading audit…" text="Fetching the checklist items." />
+        <Empty loading title="Loading audit…" text="Fetching the checklist items." />
       ) : (
         QA_SECTIONS.map((section) => {
           const sectionItems = items.filter(
@@ -568,14 +672,13 @@ export default function QaAuditDetail({
           ).length;
           return (
             <section key={section.id} className="qa-section">
-              <button
-                type="button"
-                className="qa-section-head"
-                aria-expanded={open}
-                onClick={() =>
-                  setOpenSections((prev) => ({ ...prev, [section.id]: !open }))
+              <Collapsible
+                open={open}
+                onOpenChange={(next) =>
+                  setOpenSections((prev) => ({ ...prev, [section.id]: next }))
                 }
               >
+              <CollapsibleTrigger className="qa-section-head">
                 <span>
                   <strong>{section.title}</strong>
                   <span className="qa-section-count">
@@ -583,9 +686,8 @@ export default function QaAuditDetail({
                   </span>
                 </span>
                 <span aria-hidden>{open ? "▾" : "▸"}</span>
-              </button>
-              {open && (
-                <div className="qa-section-items">
+              </CollapsibleTrigger>
+              <CollapsiblePanel className="qa-section-items">
                   {sectionItems.map((item) => (
                     <ItemCard
                       key={item.key}
@@ -605,8 +707,8 @@ export default function QaAuditDetail({
                       }
                     />
                   ))}
-                </div>
-              )}
+              </CollapsiblePanel>
+              </Collapsible>
             </section>
           );
         })
@@ -665,8 +767,8 @@ export default function QaAuditDetail({
         <div className="qa-finalize qa-finalize--done">
           <h2>Finalized</h2>
           <p>
-            Signed by {audit.auditorSignatureName ?? audit.auditorName ?? "auditor"}
-            {audit.signedAt ? ` on ${formatDate(audit.signedAt.slice(0, 10))}` : ""}.
+            Signed by {plainText(audit.auditorSignatureName ?? audit.auditorName ?? "auditor")}
+            {audit.signedAt ? ` on ${formatDate(audit.signedAt)}` : ""}.
             Disputes can still be raised on scored items; the score updates when the
             auditor resolves them.
           </p>
@@ -678,42 +780,16 @@ export default function QaAuditDetail({
       </div>
 
       {blocked && (
-        <div
-          className="qa-blocked-overlay"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="qa-blocked-title"
-          aria-describedby="qa-blocked-desc"
-        >
-          <div className="qa-blocked">
-            <h2 id="qa-blocked-title">Can't mark this missing</h2>
-            <p id="qa-blocked-desc">
-              The system detected this item is already present:{" "}
-              <strong>{blocked.evidence}</strong>. It can't be marked missing.
-            </p>
-            <div className="qa-dispute-form-actions">
-              <button
-                type="button"
-                className="button"
-                onClick={() => setBlocked(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="button primary"
-                disabled={busy}
-                onClick={() => {
-                  const b = blocked;
-                  setBlocked(null);
-                  void handleScore(b.key, "yes", b.comment);
-                }}
-              >
-                Mark as present
-              </button>
-            </div>
-          </div>
-        </div>
+        <BlockedAlert
+          evidence={blocked.evidence}
+          busy={busy}
+          onCancel={() => setBlocked(null)}
+          onMarkPresent={() => {
+            const b = blocked;
+            setBlocked(null);
+            void handleScore(b.key, "yes", b.comment);
+          }}
+        />
       )}
     </div>
   );

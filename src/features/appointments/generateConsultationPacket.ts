@@ -1,15 +1,39 @@
 import type { Appointment } from "../../data/appointments";
 import type { Medication } from "../../data/chart";
 import type { WorkspaceView } from "../../data/localApi";
-import { openPrintable } from "../../data/openFile";
+import { runPrintable, type PrintOutcome } from "../../data/openFile";
 import type { IndividualProfile } from "../../data/planStack";
+import type { ConsultationForm } from "../../data/consultationForms";
 import type { SessionUser } from "../../data/types";
 import {
   buildConsultationPacketPdf,
   consultationPacketFileName,
+  filledConsultationFileName,
 } from "../../pdf/consultationPacketPdf";
 
-export async function generateConsultationPacket(input: {
+/**
+ * Makes the packet and hands it to the browser or phone. Resolves to what
+ * really happened, and throws when nothing was printed or saved; the button
+ * that asked says either one beside itself (X10).
+ */
+export async function generateConsultationPacket(
+  input: PacketInput & { mode: "file" },
+): Promise<File>;
+export async function generateConsultationPacket(
+  input: PacketInput & { mode: "download" | "print" },
+): Promise<PrintOutcome>;
+export async function generateConsultationPacket(input: PacketInput): Promise<File | PrintOutcome> {
+  if (input.mode === "file") {
+    const { name, blob } = await makePacket(input);
+    return new File([blob], name, { type: "application/pdf" });
+  }
+  // The button that saves the packet is not called "Download", so a blocked
+  // print must not name one. makePacket always makes a file, so there is
+  // always an outcome.
+  return (await runPrintable(input.mode, () => makePacket(input), { hasDownload: false }))!.outcome;
+}
+
+interface PacketInput {
   recordGenerated: (appointmentId: string) => Promise<void>;
   session: SessionUser;
   workspace: WorkspaceView;
@@ -17,8 +41,13 @@ export async function generateConsultationPacket(input: {
   profile: IndividualProfile;
   appointment: Appointment;
   medications: Medication[];
-  mode: "download" | "print";
-}) {
+  /** "file" builds the PDF and returns it without opening it. */
+  mode: "download" | "print" | "file";
+  /** A form filled in the app: the packet prints its answers. */
+  visit?: ConsultationForm | null;
+}
+
+async function makePacket(input: PacketInput) {
   const generatedAt = new Date().toISOString();
   await input.recordGenerated(input.appointment.id);
   const site = input.workspace.sites.find((row) => row.id === input.person.siteId);
@@ -34,10 +63,10 @@ export async function generateConsultationPacket(input: {
     generatedByName: input.session.fullName,
     generatedAt,
     logoDataUrl: input.workspace.branding.logoUrl ?? null,
+    visit: input.visit ?? null,
   });
-  await openPrintable(
-    consultationPacketFileName(input.person.name, input.appointment.startsOn),
-    doc.output("blob") as Blob,
-    input.mode,
-  );
+  const name = input.visit
+    ? filledConsultationFileName(input.person.name, input.appointment.startsOn)
+    : consultationPacketFileName(input.person.name, input.appointment.startsOn);
+  return { name, blob: doc.output("blob") as Blob };
 }

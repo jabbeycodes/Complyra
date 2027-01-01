@@ -1,0 +1,18 @@
+/* T837: My Tasks under its due headings, like the notice days. */
+.msh-task-group h2 {
+  margin: 18px 0 8px;
+  font-size: 16px;
+  color: var(--text);
+}
+.msh-task-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+.msh-task-status svg {
+  flex: none;
+  margin-top: 2px;
+}
+.msh-row-main small.msh-task-status.overdue {
+  color: var(--color-h-7a3e1d);
+}

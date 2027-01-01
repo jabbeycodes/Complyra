@@ -25,7 +25,8 @@ import {
   adaptRemotePunchStore,
   isKioskStoreAvailable,
   isRemotePunchAvailable,
-  type ClockCredential,
+  punchWaitReason,
+  resolvePunchAccess,
   type KioskToken,
   type MissedPunchReport,
   type PunchRules,
@@ -40,7 +41,7 @@ import {
   type PunchException,
 } from "./punchInsights";
 import { DEFAULT_PUNCH_RULES } from "../../data/hr";
-import type { HrPunch, HrShift } from "../../data/hr";
+import type { ClockSignInStatus, HrPunch, HrShift } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 
@@ -136,14 +137,12 @@ const RULES: PunchRules = {
  * "still being set up" tests use a bare store.
  */
 function makeKioskStore(): HrStore {
-  const credential = (staffId: string) => ({
+  const status = (staffId: string): ClockSignInStatus => ({
     staffId,
-    agencyId: "agency-1",
-    employeeIdNumber: "1042",
-    failedAttempts: 0,
+    fullName: "",
+    employeeNumber: 1042,
+    last4Source: "hr",
     lockedUntil: null,
-    pinUpdatedAt: "2026-09-16T09:00:00",
-    updatedBy: "user-pat",
   });
   return {
     listKioskTokens: async () => [],
@@ -176,10 +175,10 @@ function makeKioskStore(): HrStore {
       },
       rawToken: "raw-token-stub-2",
     }),
-    issueClockCredential: async (staffId: string) => credential(staffId),
-    resetClockPin: async (staffId: string) => credential(staffId),
-    listClockCredentials: async () => [],
-    unlockCredential: async (staffId: string) => credential(staffId),
+    listClockSignIn: async () => [],
+    setClockSsnLast4: async (staffId: string) => status(staffId),
+    clearClockSsnLast4: async (staffId: string) => status(staffId),
+    unlockClockSignIn: async (staffId: string) => status(staffId),
     listOpenPunches: async () => [],
     listMissedPunchReports: async () => [],
     reportMissedPunch: async (input: {
@@ -258,6 +257,26 @@ describe("WhosHereNow", () => {
     assert.ok(!html.includes("<img"), "no photo thumbnails");
   });
 
+  it("names the shift a clock-in is for, not the person's first shift of the day", () => {
+    const at = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+    const html = renderToStaticMarkup(
+      <WhosHereNow
+        session={makeSession()}
+        store={makeKioskStore()}
+        staffList={staffList}
+        sites={sites}
+        // Early for the second of two shifts: worked the first, back 20 minutes ago.
+        initialOpenPunches={[punch({ id: "op-2", punchedAt: at(-1 / 3), shiftId: null })]}
+        initialShifts={[
+          shift({ id: "first", title: "Morning shift", startsAt: at(-10), endsAt: at(-6) }),
+          shift({ id: "second", title: "Evening shift", startsAt: at(0.5), endsAt: at(8) }),
+        ]}
+      />,
+    );
+    assert.ok(html.includes("Evening shift"), html);
+    assert.ok(!html.includes("Morning shift"));
+  });
+
   it("renders a setup note when the kiosk store surface is missing", () => {
     const store = {} as unknown as HrStore;
     assert.equal(isKioskStoreAvailable(store), false);
@@ -329,13 +348,13 @@ describe("PunchExceptions", () => {
     );
     assert.ok(html.includes("Punch exceptions"));
     assert.ok(html.includes("Late (1)"), "late filter chip with count");
-    assert.ok(html.includes("Overtime trending (1)"), "overtime filter chip with count");
+    assert.ok(html.includes("Over schedule (1)"), "over-schedule filter chip with count");
     assert.ok(html.includes("Remote (1)"), "remote filter chip with count");
     assert.ok(html.includes("Alex Rivera"));
     assert.ok(html.includes("Sam Chen"));
     assert.ok(html.includes("Approve"), "one-tap approve action");
     assert.ok(html.includes("Flag"), "one-tap flag action");
-    assert.ok(html.includes("Review upcoming shifts"), "overtime hint for system-level rows");
+    assert.ok(html.includes("Weekly overtime is tracked separately"), "over-schedule hint for system-level rows");
     assert.ok(html.includes("not a scoring demerit"), "remote hint for review rows");
     assert.ok(!html.includes("<img"), "no photo thumbnails");
   });
@@ -425,6 +444,9 @@ describe("PunchRulesConfig", () => {
     assert.ok(html.includes("for payroll only"), "rounding scope summary");
     assert.ok(html.includes("within 5 minutes of a shift start"), "grace summary");
     assert.ok(html.includes("30 minutes after their shift end"), "auto-clock-out summary");
+    // T640: the summary never claims an automatic clock-out that nothing performs.
+    assert.ok(html.includes("Nobody is clocked out automatically"), "no false auto-clock-out claim");
+    assert.ok(!html.includes("are clocked out automatically"), "no false auto-clock-out claim");
     assert.ok(html.includes("scoring 90 or higher"), "auto-approval summary");
   });
 
@@ -436,7 +458,7 @@ describe("PunchRulesConfig", () => {
       autoApprovalScoreThreshold: 0,
     });
     assert.ok(summary.includes("not rounded"));
-    assert.ok(summary.includes("Automatic clock-out is off"));
+    assert.ok(summary.includes("The still-clocked-in alert is off"));
     assert.ok(summary.includes("No timecard auto-approvals"));
   });
 
@@ -476,6 +498,62 @@ describe("PunchRulesConfig", () => {
     await assert.rejects(() => kiosk.getPunchRules(), /still being set up/);
   });
 
+  it("adaptKioskStore binds class-store methods so `this.client` resolves (pass 16 batch 212)", async () => {
+    // SupabaseHrStore / LocalHrStore are CLASSES whose kiosk methods read
+    // `this.client` / `this.load()`. The adapter used to hand the bare
+    // method to components, so the call ran with `this` undefined and the
+    // Missed-punch review rendered the raw exception "Cannot read
+    // properties of undefined (reading 'client')" (batches 33–35, 212).
+    class ClassStore {
+      private client = {
+        marker: "supabase-client",
+        reports: [
+          {
+            id: "mpr-1",
+            agency_id: "agency-1",
+            staff_id: "staff-1",
+            site_id: "site-1",
+            work_date: "2026-10-30",
+            claimed_in_at: "2026-10-30T13:05:00Z",
+            claimed_out_at: null,
+            reason: "Forgot to clock in",
+            status: "pending",
+            reviewed_by: null,
+            reviewed_at: null,
+            review_note: null,
+            created_at: "2026-10-30T15:00:00Z",
+          },
+        ],
+      };
+      async listMissedPunchReports() {
+        // Reading through `this` is the whole point: unbound, this line
+        // throws TypeError "Cannot read properties of undefined".
+        return this.client.reports;
+      }
+      async getPunchRules() {
+        throw new TypeError(
+          "Cannot read properties of undefined (reading 'client')",
+        );
+      }
+    }
+    const kiosk = adaptKioskStore(new ClassStore() as unknown as HrStore);
+    const reports = await kiosk.listMissedPunchReports({});
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].id, "mpr-1");
+    assert.equal(reports[0].staffId, "staff-1");
+    // A genuine store-layer TypeError must surface as plain language,
+    // never as the raw exception text the sections used to render.
+    await assert.rejects(
+      () => kiosk.getPunchRules(),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /could not be loaded/i);
+        assert.doesNotMatch(err.message, /Cannot read properties/);
+        return true;
+      },
+    );
+  });
+
   it("hr.ts DEFAULT_PUNCH_RULES carries the migration defaults", () => {
     assert.equal(DEFAULT_PUNCH_RULES.roundingMinutes, 0);
     assert.equal(DEFAULT_PUNCH_RULES.roundingApplies, "payroll");
@@ -501,28 +579,28 @@ describe("KioskAdmin", () => {
       revokedAt: null,
     },
   ];
-  const credentials: ClockCredential[] = [
-    {
-      staffId: "user-alex",
-      agencyId: "agency-1",
-      employeeIdNumber: "1042",
-      failedAttempts: 0,
-      lockedUntil: null,
-      pinUpdatedAt: "2026-09-10T09:00:00",
-      updatedBy: "user-pat",
-    },
+  const signIn: ClockSignInStatus[] = [
+    { staffId: "user-alex", fullName: "Alex Rivera", employeeNumber: 1042, last4Source: "cover_sheet", lockedUntil: null },
+    { staffId: "user-sam", fullName: "Sam Chen", employeeNumber: 1043, last4Source: null, lockedUntil: null },
+    { staffId: "user-pat", fullName: "Pat Morgan", employeeNumber: 1044, last4Source: "hr", lockedUntil: null },
   ];
+  const hrSession = () =>
+    makeSession({
+      role: "hr",
+      roleKey: "hr",
+      permissions: { ...PM_PERMISSIONS, "members.invite": true },
+    } as Partial<SessionUser>);
 
-  it("lists tokens with rotate/revoke and credentials with reset", () => {
+  it("lists tokens with rotate/revoke; no PIN issuance or reset anywhere (T262)", () => {
     const store = makeKioskStore();
     const html = renderToStaticMarkup(
       <KioskAdmin
-        session={makeSession()}
+        session={hrSession()}
         store={store}
         sites={sites}
         staffList={staffList}
         initialTokens={tokens}
-        initialCredentials={credentials}
+        initialSignIn={signIn}
       />,
     );
     assert.ok(html.includes("Pairing tokens"));
@@ -530,44 +608,100 @@ describe("KioskAdmin", () => {
     assert.ok(html.includes("Maple House"), "token site");
     assert.ok(html.includes("Rotate"), "rotate action");
     assert.ok(html.includes("Revoke"), "revoke action");
-    assert.ok(html.includes("Clock credentials"));
-    assert.ok(html.includes("Alex Rivera"), "credential staff");
-    assert.ok(html.includes("ID 1042"), "employee ID number");
-    assert.ok(html.includes("Reset PIN"), "reset action");
-    assert.ok(html.includes("never recoverable"), "PIN warning");
+    for (const gone of ["Clock credentials", "Issue credential", "Reset PIN", "Generate PIN", "PIN — shown once"]) {
+      assert.ok(!html.includes(gone), `no PIN surface left: ${gone}`);
+    }
   });
 
-  it("gates the token section on hub.manage_staffing and credentials on hub.manage_pay_settings", () => {
+  it("HR sees each person's sign-in status and who is missing a last 4 — never the digits", () => {
     const store = makeKioskStore();
+    const html = renderToStaticMarkup(
+      <KioskAdmin
+        session={hrSession()}
+        store={store}
+        sites={sites}
+        staffList={staffList}
+        initialTokens={tokens}
+        initialSignIn={signIn}
+      />,
+    );
+    assert.ok(html.includes("Kiosk clock sign-in"));
+    assert.ok(html.includes("Alex Rivera · Employee #1042"), "employee number shown");
+    assert.ok(html.includes("from the signed cover sheet"), "the cover sheet is the source");
+    assert.ok(html.includes("entered by HR"), "an HR entry is labelled");
+    assert.ok(html.includes("1 person is missing a last 4"), "HR sees who is missing");
+    assert.ok(html.includes("Add last 4"), "missing rows offer Add");
+    assert.ok(html.includes("Correct last 4"), "filled rows offer Correct");
+    assert.ok(html.includes('type="password"') === false, "no entry field until HR picks a row");
+  });
+
+  it("gates the token section on timeclock.manage_kiosk_credentials and the sign-in card on the HR seat", () => {
+    const store = makeKioskStore();
+    // D64 ripple: a default Program Manager (hub.manage_staffing, no grant)
+    // is no longer offered the pairing tokens.
+    const pmDefault = renderToStaticMarkup(
+      <KioskAdmin
+        session={makeSession({
+          role: "manager",
+          roleKey: "program_manager",
+          permissions: { ...PM_PERMISSIONS, "hub.manage_pay_settings": false, "timeclock.manage_kiosk_credentials": false },
+        } as Partial<SessionUser>)}
+        store={store}
+        sites={sites}
+        staffList={staffList}
+        initialTokens={tokens}
+        initialSignIn={signIn}
+      />,
+    );
+    assert.ok(!pmDefault.includes("Pairing tokens"), "a default PM is not offered the kiosk tokens");
+    assert.ok(!pmDefault.includes("Rotate"), "nor rotate");
+
     const staffingOnly = renderToStaticMarkup(
       <KioskAdmin
         session={makeSession({
-          permissions: { "hub.access": true, "hub.manage_staffing": true, "hub.manage_pay_settings": false },
+          permissions: { "hub.access": true, "timeclock.manage_kiosk_credentials": true, "hub.manage_pay_settings": false },
         })}
         store={store}
         sites={sites}
         staffList={staffList}
         initialTokens={tokens}
-        initialCredentials={credentials}
+        initialSignIn={signIn}
       />,
     );
-    assert.ok(staffingOnly.includes("Pairing tokens"));
-    assert.ok(!staffingOnly.includes("Clock credentials"), "credentials hidden without hub.manage_pay_settings");
+    assert.ok(staffingOnly.includes("Pairing tokens"), "a granted seat is offered the kiosk tokens");
+    assert.ok(!staffingOnly.includes("Kiosk clock sign-in"), "a program manager does not get the last-4 card");
 
     const payOnly = renderToStaticMarkup(
       <KioskAdmin
         session={makeSession({
-          permissions: { "hub.access": true, "hub.manage_staffing": false, "hub.manage_pay_settings": true },
+          permissions: { "hub.access": true, "timeclock.manage_kiosk_credentials": false, "hub.manage_pay_settings": true },
         })}
         store={store}
         sites={sites}
         staffList={staffList}
         initialTokens={tokens}
-        initialCredentials={credentials}
+        initialSignIn={signIn}
       />,
     );
-    assert.ok(!payOnly.includes("Pairing tokens"), "tokens hidden without hub.manage_staffing");
-    assert.ok(payOnly.includes("Clock credentials"));
+    assert.ok(!payOnly.includes("Pairing tokens"), "tokens hidden without timeclock.manage_kiosk_credentials");
+    assert.ok(!payOnly.includes("Kiosk clock sign-in"), "pay settings alone is not the HR seat");
+
+    const hrNoInvite = renderToStaticMarkup(
+      <KioskAdmin
+        session={makeSession({
+          role: "hr",
+          roleKey: "hr",
+          permissions: { ...PM_PERMISSIONS, "members.invite": false },
+        } as Partial<SessionUser>)}
+        store={store}
+        sites={sites}
+        staffList={staffList}
+        initialTokens={tokens}
+        initialSignIn={signIn}
+      />,
+    );
+    assert.ok(!hrNoInvite.includes("Kiosk clock sign-in"), "the HR role still needs members.invite");
+    assert.ok(hrSession().roleKey === "hr");
   });
 
   it("KioskTokenReveal shows the token once with the kiosk URL and bookmark instructions", () => {
@@ -863,11 +997,201 @@ describe("TimeClockTab remote-punch gate", () => {
     assert.ok(!html.includes("Clock in on the house kiosk laptop"), "no kiosk message");
   });
 
+  it("shows the house kiosk message when the home has phone clock-in off", () => {
+    const html = renderToStaticMarkup(
+      <TimeClockTab
+        session={makeSession()}
+        store={baseStore}
+        onChanged={() => {}}
+        initialGrant="house_off"
+      />,
+    );
+    assert.ok(
+      html.includes("Phone clock-in is turned off for your home. Use the house kiosk."),
+      "house message shown",
+    );
+    assert.ok(!html.includes("hub-clock-btn"), "no punch buttons available");
+  });
+
+  it("a Clock In that cannot be pressed yet says why, and the button points at the reason", () => {
+    const html = renderToStaticMarkup(
+      <TimeClockTab session={makeSession()} store={baseStore} onChanged={() => {}} phoneClockAllowed={async () => true} />,
+    );
+    assert.match(html, /<button[^>]*disabled=""[^>]*aria-describedby="clock-wait-reason"/);
+    assert.match(html, /id="clock-wait-reason"[^>]*>Clock In opens in a moment\. Loading today&#x27;s punches\./);
+    assert.ok(!html.includes("You are clocked out."), "it does not claim a state it has not read");
+  });
+
+  it("says when it is still checking whether this device may punch", () => {
+    assert.match(punchWaitReason({ loading: false, access: "unknown", clockedIn: false })!, /^Clock In opens in a moment\. Checking whether you can clock in from this device\.$/);
+    assert.equal(punchWaitReason({ loading: false, access: "allowed", clockedIn: false }), null);
+  });
+
+  it("a device check that never answers does not keep Clock In disabled", async () => {
+    const never = () => new Promise<boolean>(() => {});
+    assert.equal(await resolvePunchAccess(baseStore, "u", never, 5), "allowed");
+  });
+
   it("keeps legacy punching when the store predates the grant surface", () => {
     const html = renderToStaticMarkup(
       <TimeClockTab session={makeSession()} store={baseStore} onChanged={() => {}} />,
     );
     assert.ok(html.includes("Clock In"), "punch button available without the grant surface");
     assert.ok(!html.includes("Clock in on the house kiosk laptop"), "no kiosk message");
+  });
+});
+
+/* ------------- Wave 6 item 1: class-store binding regression ------------ */
+
+/**
+ * Regression for simulation batches 33–35: hosted sessions crashed the
+ * Missed-punch review (Attendance), Clock settings (Payroll), Punch
+ * exceptions, Who's here now and Kiosk admin sections with
+ * "Cannot read properties of undefined (reading 'client')".
+ * SupabaseHrStore and LocalHrStore are CLASSES whose kiosk methods read
+ * `this.client` / `this.load()`; adaptKioskStore returned those methods
+ * unbound, so every call ran with `this === undefined`. The fixtures below
+ * mirror both class shapes — plain-object arrow-function stores (used by
+ * the older tests) cannot reproduce the defect.
+ */
+class HostedShapeStore {
+  constructor(private client: { agencyId: string }) {}
+  async listMissedPunchReports() {
+    // Reads this.client exactly like SupabaseHrStore.listMissedPunchReports.
+    void this.client.agencyId;
+    return [
+      {
+        id: "mpr-hosted",
+        agencyId: "agency-1",
+        staffId: "user-alex",
+        siteId: "site-1",
+        workDate: "2026-09-15",
+        claimedInAt: null,
+        claimedOutAt: "2026-09-15T16:05:00",
+        reason: "Kiosk was unplugged at clock-out.",
+        status: "pending",
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+        createdAt: "2026-09-15T16:10:00",
+      },
+    ];
+  }
+  async getPunchRules() {
+    void this.client.agencyId;
+    return RULES;
+  }
+  async listOpenPunches() {
+    void this.client.agencyId;
+    return [punch({ id: "punch-open" })];
+  }
+  async listKioskTokens() {
+    void this.client.agencyId;
+    return [];
+  }
+}
+
+class LocalShapeStore {
+  private load() {
+    return { agencyId: "agency-1" };
+  }
+  async listMissedPunchReports() {
+    // Reads this.load() exactly like LocalHrStore.listMissedPunchReports.
+    void this.load().agencyId;
+    return [];
+  }
+  async getPunchRules() {
+    void this.load().agencyId;
+    return RULES;
+  }
+  async listOpenPunches() {
+    void this.load().agencyId;
+    return [];
+  }
+}
+
+class FaultyStore {
+  async listMissedPunchReports(): Promise<never> {
+    throw new TypeError("Cannot read properties of undefined (reading 'client')");
+  }
+  async getPunchRules(): Promise<never> {
+    throw new TypeError("Cannot read properties of undefined (reading 'client')");
+  }
+}
+
+describe("adaptKioskStore class-store binding (wave 6 item 1)", () => {
+  it("preserves `this` for hosted-shape (this.client) store methods", async () => {
+    const kiosk = adaptKioskStore(new HostedShapeStore({ agencyId: "agency-1" }) as unknown as HrStore);
+    const reports = await kiosk.listMissedPunchReports();
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].id, "mpr-hosted");
+    const rules = await kiosk.getPunchRules();
+    assert.equal(rules.roundingMinutes, 5);
+    const open = await kiosk.listOpenPunches("site-1");
+    assert.equal(open.length, 1);
+    assert.deepEqual(await kiosk.listKioskTokens(), []);
+  });
+
+  it("preserves `this` for local-shape (this.load()) store methods", async () => {
+    const kiosk = adaptKioskStore(new LocalShapeStore() as unknown as HrStore);
+    assert.deepEqual(await kiosk.listMissedPunchReports(), []);
+    const rules = await kiosk.getPunchRules();
+    assert.equal(rules.graceMinutes, 5);
+    assert.deepEqual(await kiosk.listOpenPunches("site-1"), []);
+  });
+
+  it("converts a store-layer TypeError into plain language, never raw exception text", async () => {
+    const kiosk = adaptKioskStore(new FaultyStore() as unknown as HrStore);
+    await assert.rejects(
+      () => kiosk.listMissedPunchReports(),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.ok(!/Cannot read properties/.test(err.message), "raw TypeError text must not surface");
+        assert.match(err.message, /could not be loaded/i);
+        return true;
+      },
+    );
+    await assert.rejects(() => kiosk.getPunchRules(), /could not be loaded/i);
+  });
+
+  it("renders Missed-punch review and Clock settings for the session shapes that crashed (admin, nurse, HR)", () => {
+    const store = new HostedShapeStore({ agencyId: "agency-1" }) as unknown as HrStore;
+    const shapes: Array<Partial<SessionUser>> = [
+      { role: "administrator", roleKey: "administrator", fullName: "Sim Admin" },
+      { role: "nurse", roleKey: "nurse", fullName: "Morgan Quinn" },
+      { role: "hr", roleKey: "hr", fullName: "Harper HR" },
+    ];
+    for (const shape of shapes) {
+      const review = renderToStaticMarkup(
+        <MissedPunchReview
+          session={makeSession(shape)}
+          store={store}
+          staffList={staffList}
+          initialReports={[
+            {
+              id: "mpr-1",
+              agencyId: "agency-1",
+              staffId: "user-alex",
+              siteId: "site-1",
+              workDate: "2026-09-15",
+              claimedInAt: null,
+              claimedOutAt: "2026-09-15T16:05:00",
+              reason: "Kiosk was unplugged at clock-out.",
+              status: "pending",
+              reviewedBy: null,
+              reviewedAt: null,
+              reviewNote: null,
+              createdAt: "2026-09-15T16:10:00",
+            },
+          ]}
+        />,
+      );
+      assert.ok(review.includes("Missed-punch review"), `${shape.roleKey} sees the section`);
+      assert.ok(!review.includes("Cannot read properties"), `${shape.roleKey} sees no raw TypeError`);
+
+      const rules = renderToStaticMarkup(<PunchRulesConfig store={store} initialRules={RULES} />);
+      assert.ok(rules.includes("Clock settings"), `${shape.roleKey} sees clock settings`);
+      assert.ok(!rules.includes("Cannot read properties"), `${shape.roleKey} sees no raw TypeError`);
+    }
   });
 });

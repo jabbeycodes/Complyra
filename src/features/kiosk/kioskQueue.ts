@@ -5,6 +5,13 @@
  * offline=true in the input) and flushed by useKioskSync on the `online`
  * event and on an interval. The queue is the single source of truth for
  * unsent punches; removal happens only after submitKioskPunch succeeds.
+ *
+ * T262: a punch can only be queued AFTER an online sign-in (employee number
+ * + SSN last 4 checked by the server). The record keeps the punch's original
+ * punchedAt and that sign-in's clock pass — never the employee number's
+ * last 4, which the kiosk never holds. At sync the server accepts the punch
+ * when its time sits inside the pass's sign-in window (and the pass is under
+ * 7 days old) and stores it with the original time and offline=true.
  */
 
 import type { KioskPunchInput } from "./kioskClient";

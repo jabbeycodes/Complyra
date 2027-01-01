@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { Badge } from "../components";
-import { todayIso } from "../data/chart";
+import { centralTodayIso } from "../data/menuRecords";
 import {
   asMonthlyCollections,
   monthKeyFrom,
   siteSafetyView,
 } from "../data/monthlyChecks";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import {
   SERVICE_TYPE_LABELS,
   SITE_REVIEW_LINE_DEFS,
@@ -23,7 +23,9 @@ import {
   type SiteReviewLineStatus,
   type SiteServiceType,
 } from "../data/siteReview";
+import { shiftClockFromFacts, shiftScheduleProblem, shiftScheduleSummary } from "../data/dueItems";
 import { useData } from "../data/DataProvider";
+import { SITE_REVIEW_SECTION } from "../data/taskQueue";
 
 const STATUS_OPTIONS: { value: SiteReviewLineStatus; label: string }[] = [
   { value: "unchecked", label: "Not marked" },
@@ -46,7 +48,7 @@ function parseYesNo(value: string): boolean | null {
 
 export default function SiteReviewPanel({ siteId }: { siteId: string }) {
   const { api, session, workspace, refresh } = useData();
-  const today = todayIso();
+  const today = centralTodayIso();
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<SiteReview | null>(null);
   const [factsDraft, setFactsDraft] = useState<SiteFacts | null>(null);
@@ -96,7 +98,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
   if (!site || !review || !facts) return null;
 
   return (
-    <section className="panel site-review" aria-labelledby="site-review-heading">
+    <section className="panel site-review" id={SITE_REVIEW_SECTION} aria-labelledby="site-review-heading">
       <div className="panel-heading">
         <div>
           <h2 id="site-review-heading">Site review pack · {site.name}</h2>
@@ -122,7 +124,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
             className="button"
             onClick={() =>
               run(async () => {
-                const file = await api.downloadSiteReviewPdf(siteId);
+                const file = await printableWithin(() => api.downloadSiteReviewPdf(siteId));
                 await openPrintable(file.name, file.blob, "download");
               })
             }
@@ -133,7 +135,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
             className="button"
             onClick={() =>
               run(async () => {
-                const file = await api.downloadPreSurveyPdf(siteId);
+                const file = await printableWithin(() => api.downloadPreSurveyPdf(siteId));
                 await openPrintable(file.name, file.blob, "download");
               })
             }
@@ -214,6 +216,64 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
           />
           24-hour staff
         </label>
+        <label>
+          Day shift starts
+          <input
+            type="time"
+            aria-label="Day shift starts"
+            value={facts.dayShiftStart}
+            onChange={(e) => setFactsDraft({ ...facts, dayShiftStart: e.target.value })}
+          />
+        </label>
+        <label>
+          Day shift ends
+          <input
+            type="time"
+            aria-label="Day shift ends"
+            value={facts.dayShiftEnd}
+            onChange={(e) => setFactsDraft({ ...facts, dayShiftEnd: e.target.value })}
+          />
+        </label>
+        <label>
+          Evening shift starts
+          <input
+            type="time"
+            aria-label="Evening shift starts"
+            value={facts.eveningShiftStart}
+            onChange={(e) => setFactsDraft({ ...facts, eveningShiftStart: e.target.value })}
+          />
+        </label>
+        <label>
+          Evening shift ends
+          <input
+            type="time"
+            aria-label="Evening shift ends"
+            value={facts.eveningShiftEnd}
+            onChange={(e) => setFactsDraft({ ...facts, eveningShiftEnd: e.target.value })}
+          />
+        </label>
+        <label>
+          Overnight shift starts
+          <input
+            type="time"
+            aria-label="Overnight shift starts"
+            value={facts.overnightShiftStart}
+            onChange={(e) => setFactsDraft({ ...facts, overnightShiftStart: e.target.value })}
+          />
+        </label>
+        <label>
+          Overnight shift ends
+          <input
+            type="time"
+            aria-label="Overnight shift ends"
+            value={facts.overnightShiftEnd}
+            onChange={(e) => setFactsDraft({ ...facts, overnightShiftEnd: e.target.value })}
+          />
+        </label>
+        <p>
+          {shiftScheduleSummary(shiftClockFromFacts(facts))}
+          . Shifts can overlap. A Shift note covers only the shift it is filed under.
+        </p>
         <label className="check-row">
           <input
             type="checkbox"
@@ -413,6 +473,8 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
             className="button primary"
             onClick={() =>
               run(async () => {
+                const scheduleProblem = shiftScheduleProblem(shiftClockFromFacts(facts));
+                if (scheduleProblem) throw new Error(scheduleProblem);
                 await api.saveSiteFacts(siteId, facts);
                 await api.saveSiteReview({
                   id: review.id,

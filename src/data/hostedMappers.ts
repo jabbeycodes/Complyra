@@ -1,5 +1,13 @@
+import { agencyDay } from "./agencyDay";
+import { normalizeReminders } from "./appointmentReminders";
 import type { Appointment } from "./appointments";
-import type { DelegationForm, IndividualRecord } from "./types";
+import type {
+  DelegationForm,
+  IndividualRecord,
+  MedicationOrder,
+  MedicationReconciliation,
+  MedicationReconciliationItem,
+} from "./types";
 import { blankDelegationForm, DELEGATION_ROSTER_ROWS } from "./types";
 import type {
   IndividualProfile,
@@ -24,12 +32,8 @@ import type {
   SafetyLine,
 } from "./monthlyChecks";
 import type { SiteReview, SiteReviewLine } from "./siteReview";
-import type {
-  MarAdministration,
-  MarConcern,
-  MarPrnLog,
-  MedicationMarConfig,
-} from "./mar";
+import { normalizeCodeStatus } from "./planStack";
+import { normalizeReadinessExclusions } from "./readinessExclusions";
 
 type Row = Record<string, unknown>;
 
@@ -139,6 +143,7 @@ export function mapDelegationForm(value: unknown): DelegationForm | null {
     return {
       printName: str(r.printName),
       title: str(r.title),
+      staffUserId: strOrNull(r.staffUserId),
       staffSignature: strOrNull(r.staffSignature),
       signatureName: strOrNull(r.signatureName),
       signedAt: isoDateTime(r.signedAt),
@@ -217,6 +222,10 @@ export function mapChartFile(row: Row): ChartFile {
     name: str(row.name),
     mime: str(row.mime) || "application/pdf",
     storagePath: str(row.storage_path),
+    renewalId: (row.renewal_id as string | null) ?? null,
+    evidenceKind: (row.evidence_kind as string | null) ?? null,
+    title: (row.title as string | null) ?? null,
+    uploadedOn: row.created_at ? agencyDay(str(row.created_at)) : null,
   };
 }
 
@@ -254,6 +263,40 @@ export function mapAppointment(row: Row): Appointment {
     completedAt: isoDateTime(row.completed_at),
     visitComments: str(row.visit_comments),
     consultationFileId: strOrNull(row.consultation_file_id),
+    reminders: normalizeReminders(row.reminders),
+    followUpForFormId: strOrNull(row.follow_up_for_form_id),
+  };
+}
+
+export function mapConsultationForm(
+  row: Row,
+): import("./consultationForms").ConsultationForm {
+  const followUp = row.follow_up_required;
+  return {
+    id: str(row.id),
+    agencyId: str(row.agency_id),
+    individualId: str(row.individual_id),
+    appointmentId: str(row.appointment_id),
+    reasonForVisit: str(row.reason_for_visit),
+    findings: str(row.findings),
+    ordersAndChanges: str(row.orders_and_changes),
+    medicationChanges: str(row.medication_changes),
+    comments: str(row.comments),
+    followUpRequired: typeof followUp === "boolean" ? followUp : null,
+    followUpDate: isoDate(row.follow_up_date),
+    followUpDetails: str(row.follow_up_details),
+    providerName: str(row.provider_name),
+    providerSignature: strOrNull(row.provider_signature),
+    signedOn: isoDate(row.signed_on),
+    status: str(row.status) === "signed" ? "signed" : "draft",
+    filledBy: str(row.filled_by),
+    filledByName: str(row.filled_by_name),
+    signedBy: str(row.signed_by),
+    signedByName: str(row.signed_by_name),
+    signedAt: isoDateTime(row.signed_at),
+    createdAt: isoDateTime(row.created_at) ?? "",
+    updatedByName: str(row.updated_by_name),
+    updatedAt: isoDateTime(row.updated_at) ?? "",
   };
 }
 
@@ -266,107 +309,98 @@ export function mapMedication(row: Row): Medication {
     strength: str(row.strength),
     kind: (row.kind as Medication["kind"]) ?? "scheduled",
     controlled: bool(row.controlled),
+    controlledSince: strOrNull(row.controlled_since),
     pillsPerDay: num(row.pills_per_day),
     remainingPills: num(row.remaining_pills),
     lastDeliveryOn: isoDate(row.last_delivery_on),
     lastCountdownOn: isoDate(row.last_countdown_on),
-    marConfig: mapMedicationMarConfig(row),
+    countUnknownAt: strOrNull(row.count_unknown_at),
+    countUnknownBy: strOrNull(row.count_unknown_by),
+    countUnknownReason: strOrNull(row.count_unknown_reason),
+    sourceOrderId: strOrNull(row.source_order_id),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
+    route: strOrNull(row.route),
+    directions: strOrNull(row.directions),
   };
 }
 
-/** Issue #100 — map the MAR configuration columns onto the medication row. */
-export function mapMedicationMarConfig(row: Row): MedicationMarConfig {
-  const status =
-    row.status === "discontinued" ? "discontinued" : ("active" as const);
-  const orderPath = strOrNull(row.order_attachment_path);
-  const orderName = strOrNull(row.order_attachment_name);
+export function mapMedicationOrder(row: Row): MedicationOrder {
   return {
-    dosageForm: str(row.dosage_form),
-    indication: str(row.indication),
-    instructions: str(row.instructions),
-    beginAt: isoDateTime(row.begin_at),
-    frequencyLabel: str(row.frequency_label),
-    scheduleRepeat: str(row.schedule_repeat),
-    timeSlots: stringArray(row.time_slots).sort(),
+    id: str(row.id),
+    agencyId: str(row.agency_id),
+    individualId: str(row.individual_id),
+    medicationName: str(row.medication_name),
+    dose: str(row.dose),
     route: str(row.route),
-    prescriber: str(row.prescriber),
-    prnCriteria: str(row.prn_criteria),
-    status,
-    discontinuedOn: isoDate(row.discontinued_on),
-    orderAttachment: orderPath ? { path: orderPath, name: orderName ?? "order.pdf" } : null,
-  };
-}
-
-/** Issue #100 — snake_case mar_config columns for insert/update payloads. */
-export function marConfigColumns(config: MedicationMarConfig): Record<string, unknown> {
-  return {
-    dosage_form: config.dosageForm,
-    indication: config.indication,
-    instructions: config.instructions,
-    begin_at: config.beginAt,
-    frequency_label: config.frequencyLabel,
-    schedule_repeat: config.scheduleRepeat,
-    time_slots: config.timeSlots,
-    route: config.route,
-    prescriber: config.prescriber,
-    prn_criteria: config.prnCriteria,
-    status: config.status,
-    discontinued_on: config.discontinuedOn,
-    order_attachment_path: config.orderAttachment?.path ?? null,
-    order_attachment_name: config.orderAttachment?.name ?? null,
-  };
-}
-
-export function mapMarAdministration(row: Row): MarAdministration {
-  return {
-    id: str(row.id),
-    agencyId: str(row.agency_id),
-    individualId: str(row.individual_id),
-    medicationId: str(row.medication_id),
-    administeredOn: isoDate(row.administered_on) ?? "",
-    timeSlot: str(row.time_slot),
-    pillsGiven: num(row.pills_given, 1),
-    status: (row.status as MarAdministration["status"]) ?? "given",
-    initials: str(row.initials),
-    administeredByName: str(row.administered_by_name),
-    administeredByUserId: strOrNull(row.administered_by_user_id),
+    schedule: str(row.schedule),
+    scheduleTimes: stringArray(row.schedule_times),
+    isPrn: bool(row.is_prn),
+    startDate: isoDate(row.start_date) ?? "",
+    endReviewDate: isoDate(row.end_review_date),
+    prescriberName: str(row.prescriber_name),
     reason: str(row.reason),
-    notifyNurse: bool(row.notify_nurse),
+    status: (row.status as MedicationOrder["status"]) ?? "draft",
+    medicationId: strOrNull(row.medication_id),
+    createdBy: strOrNull(row.created_by),
+    createdByName: str(row.created_by_name),
+    activatedBy: strOrNull(row.activated_by),
+    activatedByName: str(row.activated_by_name),
+    activatedAt: isoDateTime(row.activated_at),
+    discontinuedBy: strOrNull(row.discontinued_by),
+    discontinuedByName: str(row.discontinued_by_name),
+    discontinuedAt: isoDateTime(row.discontinued_at),
+    discontinueReason: str(row.discontinue_reason),
+    allergyOverrideReason: str(row.allergy_override_reason),
+    allergyOverrideBy: strOrNull(row.allergy_override_by),
+    allergyOverrideByName: str(row.allergy_override_by_name),
+    allergyOverrideAt: isoDateTime(row.allergy_override_at),
+    allergyOverrideAllergens: stringArray(row.allergy_override_allergens),
+    discardedBy: strOrNull(row.discarded_by),
+    discardedByName: str(row.discarded_by_name),
+    discardedAt: isoDateTime(row.discarded_at),
+    discardReason: str(row.discard_reason),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
+    source: row.source === "pcsp" ? "pcsp" : "manual",
+    sourceItemId: strOrNull(row.source_item_id),
     createdAt: isoDateTime(row.created_at) ?? "",
+    updatedAt: isoDateTime(row.updated_at) ?? "",
   };
 }
 
-export function mapMarPrnLog(row: Row): MarPrnLog {
+export function mapMedicationReconciliation(row: Row): MedicationReconciliation {
   return {
     id: str(row.id),
     agencyId: str(row.agency_id),
     individualId: str(row.individual_id),
-    medicationId: str(row.medication_id),
-    givenAt: isoDateTime(row.logged_at) ?? "",
-    pillsGiven: num(row.pills_used, 1),
-    reasonGiven: str(row.reason_given),
-    effectiveness: str(row.effectiveness),
-    initials: str(row.initials),
-    administeredByName: str(row.administered_by_name),
+    trigger: (row.trigger as MedicationReconciliation["trigger"]) ?? "admission",
+    status: (row.status as MedicationReconciliation["status"]) ?? "in_progress",
+    startedBy: strOrNull(row.started_by),
+    startedByName: str(row.started_by_name),
+    startedAt: isoDateTime(row.started_at) ?? "",
+    signedOffBy: strOrNull(row.signed_off_by),
+    signedOffByName: str(row.signed_off_by_name),
+    signedOffAt: isoDateTime(row.signed_off_at),
+    signOffNote: str(row.sign_off_note),
     createdAt: isoDateTime(row.created_at) ?? "",
+    updatedAt: isoDateTime(row.updated_at) ?? "",
   };
 }
 
-export function mapMarConcern(row: Row): MarConcern {
+export function mapMedicationReconciliationItem(
+  row: Row,
+): MedicationReconciliationItem {
   return {
     id: str(row.id),
     agencyId: str(row.agency_id),
-    individualId: str(row.individual_id),
-    medicationId: str(row.medication_id),
-    administrationId: strOrNull(row.administration_id),
-    prnLogId: strOrNull(row.prn_log_id),
-    concernType: (row.concern_type as MarConcern["concernType"]) ?? "med_error",
-    description: str(row.description),
-    initials: str(row.initials),
-    flaggedByName: str(row.flagged_by_name),
-    nurseNotified: bool(row.nurse_notified),
-    resolvedAt: isoDateTime(row.resolved_at),
+    reconciliationId: str(row.reconciliation_id),
+    orderId: strOrNull(row.order_id),
+    medicationId: strOrNull(row.medication_id),
+    medicationLabel: str(row.medication_label),
+    decision: (row.decision as MedicationReconciliationItem["decision"]) ?? "continue",
+    discrepancy: bool(row.discrepancy),
+    note: str(row.note),
     createdAt: isoDateTime(row.created_at) ?? "",
+    updatedAt: isoDateTime(row.updated_at) ?? "",
   };
 }
 
@@ -375,10 +409,17 @@ export function mapMedicationDelivery(row: Row): MedicationDelivery {
     id: str(row.id),
     medicationId: str(row.medication_id),
     countedOn: isoDate(row.counted_on) ?? "",
+    // The table's created_at is the auditable moment the count was
+    // recorded — the countdown baseline's effective timestamp.
+    countedAt: isoDateTime(row.created_at),
     remainingPills: num(row.remaining_pills),
     pillsPerDay: num(row.pills_per_day),
     recordedBy: str(row.recorded_by),
-    note: strOrNull(row.note) ?? undefined,
+    expectedPills:
+      row.expected_pills === null || row.expected_pills === undefined
+        ? null
+        : num(row.expected_pills),
+    varianceReason: row.variance_reason ? str(row.variance_reason) : null,
   };
 }
 
@@ -514,5 +555,17 @@ export function profileFromRow(
     enrolledOn: typeof stored.enrolledOn === "string" ? stored.enrolledOn : "",
     allergies: Array.isArray(stored.allergies) ? stored.allergies : [],
     allergiesStamp: stored.allergiesStamp ?? null,
+    // T521: the D63 Not-applicable records. Dropping them here meant the
+    // readiness score never saw an N/A the server had stored.
+    readinessExclusions: normalizeReadinessExclusions(stored.readinessExclusions),
+    // T520: admission details captured once at intake (data/admission.ts).
+    medicaidNumber: typeof stored.medicaidNumber === "string" ? stored.medicaidNumber : "",
+    fundingSource: typeof stored.fundingSource === "string" ? stored.fundingSource : "",
+    mobility: typeof stored.mobility === "string" ? stored.mobility : "",
+    communication: typeof stored.communication === "string" ? stored.communication : "",
+    risks: typeof stored.risks === "string" ? stored.risks : "",
+    // T689: printed on the emergency sheet.
+    codeStatus: normalizeCodeStatus(stored.codeStatus),
+    codeStatusNote: typeof stored.codeStatusNote === "string" ? stored.codeStatusNote : "",
   };
 }
