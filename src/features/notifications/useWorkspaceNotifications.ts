@@ -2,13 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { onThreadRead, unreadMessageNoticeIds } from "../messaging/messageEvents";
 import { forgetUnread, rememberedUnread, rememberUnread } from "../../data/bellMemory";
+import { savesSoFar } from "../../data/savedElsewhere";
 import { settleWithin } from "../../data/settleWithin";
+import { pollWhileVisible } from "../../data/visiblePolling";
 import { unreadCount, type NotificationRow, type UnreadState } from "./notify";
 
 export { forgetUnread, rememberedUnread, rememberUnread };
 
-/** How often the full (swept) read runs while the app is open. */
-export const NOTIFICATION_SWEEP_INTERVAL_MS = 60_000;
+/** How often the stored list is read while the tab is in view. */
+export const NOTIFICATION_POLL_INTERVAL_MS = 60_000;
+
+/**
+ * How often the full (swept) read runs while the tab is in view. It is over a
+ * hundred requests on a full agency, and the server sweeps the operating
+ * reminders every 5 minutes by itself (sweep-operating-reminders), so a tab
+ * does not need to do it more often. A save can settle a notice, so the next
+ * minute after one sweeps without waiting.
+ */
+export const NOTIFICATION_SWEEP_INTERVAL_MS = 5 * 60_000;
 
 /**
  * T818: how long one read may hold its slot. Without a limit, a read that
@@ -58,8 +69,11 @@ export function applyLocalReads(
  * T562/T577 — loading is never held hostage by the sweeps:
  *   - the FAST read (stored list, no sweeps) runs first on sign-in, so the
  *     badge shows on load, and again whenever the bell or phone list opens;
+ *   - the fast read repeats once a minute, and at once when the tab comes
+ *     back into view. A hidden tab reads nothing;
  *   - the FULL read (sweeps that raise/retire notices, then the list) runs
- *     after the first fast read and then once a minute;
+ *     after the first fast read, then every 5 minutes or the minute after a
+ *     save;
  *   - a refresh never cancels a read already in flight. Opening the list
  *     twice joins the same request instead of restarting it (the old hook
  *     discarded the in-flight read on every open, so a slow agency never
@@ -80,8 +94,10 @@ export function useWorkspaceNotifications() {
   const answerOwner = useRef("");
   /** Bumped only when the signed-in scope changes (or on unmount). */
   const scope = useRef(0);
-  const fastInFlight = useRef<Promise<void> | null>(null);
-  const fullInFlight = useRef<Promise<void> | null>(null);
+  const fastInFlight = useRef<Promise<unknown> | null>(null);
+  const fullInFlight = useRef<Promise<unknown> | null>(null);
+  /** When the last sweep started, and the saves counted by then. */
+  const lastSweep = useRef<{ at: number; saves: number } | null>(null);
   const localReads = useRef(new Map<string, string>());
   const userId = session?.userId;
   const agencyId = session?.agencyId;
@@ -89,30 +105,28 @@ export function useWorkspaceNotifications() {
   const settled = answer?.owner === owner ? answer.status : "pending";
   const ready = Boolean(workspace && session && !session.mustChangePassword);
 
+  /** Resolves to what went wrong, or null. Only the caller knows who asked. */
   const read = useCallback(
-    (sweep: boolean): Promise<void> => {
+    (sweep: boolean): Promise<unknown> => {
       const slot = sweep ? fullInFlight : fastInFlight;
       if (slot.current) return slot.current;
       const request = scope.current;
-      const run: Promise<void> = (async () => {
+      if (sweep) lastSweep.current = { at: Date.now(), saves: savesSoFar() };
+      const run: Promise<unknown> = (async () => {
         try {
           const rows = await settleWithin(
             api.listNotifications({ sweep }),
             sweep ? NOTIFICATION_SWEEP_LIMIT_MS : NOTIFICATION_READ_LIMIT_MS,
           );
-          if (scope.current !== request) return;
+          if (scope.current !== request) return null;
           setNotifications(applyLocalReads(rows, localReads.current));
           setAnswer({ owner: answerOwner.current, status: "ok" });
           setError(null);
+          return null;
         } catch (err) {
-          // A failed sweep is background upkeep — the list already shown
-          // stays, and the next open/minute tries again. A failed fast read
-          // is what the person asked for, so it says so (with Try again).
-          if (!sweep && scope.current === request) {
-            setError(err instanceof Error ? err.message : "Could not load notifications.");
-            // The remembered count is no longer known to be true.
-            setAnswer((current) => current ?? { owner: answerOwner.current, status: "failed" });
-          }
+          // The next minute sweeps again instead of waiting for its turn.
+          if (sweep && scope.current === request) lastSweep.current = null;
+          return err ?? new Error("Could not load notifications.");
         }
       })().finally(() => {
         if (slot.current === run) slot.current = null;
@@ -122,6 +136,20 @@ export function useWorkspaceNotifications() {
     },
     [api],
   );
+
+  /**
+   * A fast read the person asked for: if it fails, it says so (with Try
+   * again). The background reads stay quiet: the list already shown stays,
+   * and the next minute or open tries again.
+   */
+  const readAsked = useCallback(async () => {
+    const request = scope.current;
+    const failure = await read(false);
+    if (!failure || scope.current !== request) return;
+    setError(failure instanceof Error ? failure.message : "Could not load notifications.");
+    // The remembered count is no longer known to be true.
+    setAnswer((current) => current ?? { owner: answerOwner.current, status: "failed" });
+  }, [read]);
 
   /** Fast read — what opening the bell or the phone list calls. */
   const refresh = useCallback(async () => {
@@ -133,16 +161,17 @@ export function useWorkspaceNotifications() {
     const request = scope.current;
     setLoading(true);
     try {
-      await read(false);
+      await readAsked();
     } finally {
       if (scope.current === request) setLoading(false);
     }
-  }, [read, ready]);
+  }, [readAsked, ready]);
 
   useEffect(() => {
     scope.current++;
     fastInFlight.current = null;
     fullInFlight.current = null;
+    lastSweep.current = null;
     localReads.current = new Map();
     setNotifications([]);
     answerOwner.current = owner;
@@ -153,14 +182,18 @@ export function useWorkspaceNotifications() {
       return;
     }
     const request = scope.current;
+    const sweepIfDue = () => {
+      if (scope.current !== request) return;
+      const last = lastSweep.current;
+      const due = !last || Date.now() - last.at >= NOTIFICATION_SWEEP_INTERVAL_MS || last.saves !== savesSoFar();
+      if (due) void read(true);
+    };
     // Badge first, sweeps second.
-    void refresh().then(() => {
-      if (scope.current === request) void read(true);
-    });
-    const timer = setInterval(() => void read(true), NOTIFICATION_SWEEP_INTERVAL_MS);
+    void refresh().then(sweepIfDue);
+    const stopPolling = pollWhileVisible(() => void read(false).then(sweepIfDue), NOTIFICATION_POLL_INTERVAL_MS);
     return () => {
       scope.current++;
-      clearInterval(timer);
+      stopPolling();
     };
     // owner (agency + person): a different person or agency is a new scope.
   }, [refresh, read, ready, owner]);
@@ -198,7 +231,7 @@ export function useWorkspaceNotifications() {
         rows.map((row) => (row.read_at === now && ids.includes(row.id) ? { ...row, read_at: null } : row)),
       );
       setError(err instanceof Error ? err.message : "Could not mark notifications read.");
-      await read(false);
+      await readAsked();
     }
   }
 

@@ -1,4 +1,5 @@
 import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
+import { pollWhileVisible } from "./visiblePolling";
 import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
@@ -1237,6 +1238,8 @@ export class HostedApi implements ComplyraApi {
    */
   private sessionLookup: { at: number; promise: Promise<SessionUser | null> } | null = null;
   private static readonly SESSION_REUSE_MS = 15_000;
+  /** An ended session leaves the screen within 12 seconds (verify-local-hosted.ts). */
+  private static readonly SESSION_CHECK_MS = 10_000;
 
   constructor(private readonly client: SupabaseClient) {
     client.auth?.onAuthStateChange?.((event) => {
@@ -3366,15 +3369,15 @@ export class HostedApi implements ComplyraApi {
         checking = false;
       }
     };
-    const timer = setInterval(() => void check(), 5000);
-    const onVisible = () => { if (!document.hidden) void check(); };
-    globalThis.document?.addEventListener("visibilitychange", onVisible);
+    // The server refuses an ended session on every request by itself; this
+    // takes the records off the screen. Nobody is looking at a hidden tab, so
+    // it checks again the moment the tab is back in view.
+    const stopPolling = pollWhileVisible(() => void check(), HostedApi.SESSION_CHECK_MS);
     void check();
     return () => {
       stopped = true;
       subscription.unsubscribe();
-      clearInterval(timer);
-      globalThis.document?.removeEventListener("visibilitychange", onVisible);
+      stopPolling();
     };
   }
 

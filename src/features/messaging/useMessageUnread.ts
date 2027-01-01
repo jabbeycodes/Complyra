@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../../data/DataProvider";
+import { pollWhileVisible } from "../../data/visiblePolling";
 import { announceUnreadTotal, onThreadRead, onUnreadTotal } from "./messageEvents";
 
 /**
  * MESSAGING: total unread message count for the nav badge. Polls on the
- * same 60s cadence as the workspace notifications hook; best-effort (a
+ * same 60s cadence as the workspace notifications hook, only while the tab
+ * is in view; best-effort (a
  * failed poll keeps the last known count instead of blanking the badge).
  *
  * T595: it also recounts at once when a conversation is read (desktop
@@ -37,22 +39,17 @@ export function useMessageUnread() {
   }, [api, userId, agencyId, ready]);
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), 60_000);
+    const stopPolling = pollWhileVisible(() => void refresh(), 60_000);
     const stopReadListener = onThreadRead(() => void refresh());
     const stopInboxListener = onUnreadTotal("inbox", (total) => {
       generation.current++; // the list is newer than any count in flight
       setUnread(total);
     });
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
     return () => {
       generation.current++;
-      clearInterval(timer);
+      stopPolling();
       stopReadListener();
       stopInboxListener();
-      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
   return unread;
