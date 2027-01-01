@@ -41,6 +41,7 @@ import {
   type DocumentKind,
   type TextExtractLoaders,
 } from "./extractText";
+import { personLabel } from "../../components/personLabel";
 
 /** A read that succeeded but cannot be AI-processed (nothing readable, or over the scan limits). */
 interface NoTextOutcome {
@@ -352,7 +353,7 @@ export default function DocumentUploadCard({
                   <option value="">Select…</option>
                   {individuals.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}
+                      {personLabel(p, individuals)}
                     </option>
                   ))}
                 </select>

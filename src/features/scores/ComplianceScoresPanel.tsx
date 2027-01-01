@@ -71,14 +71,18 @@ export function individualForQuery(people: readonly ScopeIndividual[], query: st
   return hits.length === 1 ? hits[0] : null;
 }
 
+type PersonFilterValue = { person: string; individualId: string | null; staffId?: string | null };
+
 /**
  * The one Individual in view: the chosen one by ID, or the one a typed search
- * names. A chosen one who is not in these houses is nobody, never a namesake.
+ * names. A chosen one who is not in these houses is nobody, never a namesake;
+ * so is a chosen staff member.
  */
 export function focusedIndividual<T extends ScopeIndividual>(
   people: readonly T[],
-  filter: { person: string; individualId: string | null },
+  filter: PersonFilterValue,
 ): T | null {
+  if (filter.staffId) return null;
   if (filter.individualId) return people.find((p) => p.id === filter.individualId) ?? null;
   const id = individualForQuery(people, filter.person)?.id;
   return people.find((p) => p.id === id) ?? null;
@@ -123,12 +127,12 @@ export default function ComplianceScoresPanel({
   sites: { id: string; name: string }[];
   /** The houses the dashboard's house / house-manager filters leave in view. */
   focusSiteIds: readonly string[];
-  /** The dashboard's person filter: a typed search, or one chosen Individual. */
-  person: { person: string; individualId: string | null };
+  /** The dashboard's person filter: a typed search, or one chosen person. */
+  person: PersonFilterValue;
   /** Narrow the dashboard to one house (null = every house in scope). */
   onFocusHouse: (siteId: string | null) => void;
   /** Narrow the dashboard to one Individual (null clears the person filter). */
-  onFocusPerson: (person: { id: string; name: string } | null) => void;
+  onFocusPerson: (person: { id: string; label: string } | null) => void;
   onOpenHouse: (siteId: string) => void;
   onOpenPerson: (person: ChartPerson) => void;
   /** Per-house team readiness from the dashboard's own load (no second read). */

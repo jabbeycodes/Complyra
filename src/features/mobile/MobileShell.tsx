@@ -1344,9 +1344,11 @@ export default function MobileShell({
           <MobileMessages
             api={api}
             session={session}
+            staff={workspace.staff}
             individuals={workspace.individuals.map((person) => ({
               id: person.id,
               name: person.name,
+              dateOfBirth: person.dateOfBirth,
             }))}
             onOpenIndividual={(individualId) => {
               if (workspace.individuals.some((row) => row.id === individualId)) nav.openPersonChart({ individualId });
@@ -1387,6 +1389,7 @@ export default function MobileShell({
             people={people.map((person) => ({
               id: person.id,
               name: person.name,
+              dateOfBirth: person.dateOfBirth,
             }))}
           />
         )}
@@ -1413,6 +1416,9 @@ export default function MobileShell({
                 staffOptions={workspace.staff.map((member) => ({
                   id: member.id,
                   name: member.name,
+                  role: member.role,
+                  site: member.site,
+                  email: member.email,
                 }))}
                 onBack={() => setView("health")}
                 onOpenChart={nav.openPersonChart}

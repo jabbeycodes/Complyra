@@ -528,7 +528,7 @@ export function BinderTab({
             >
               {staffList.map((s) => (
                 <option key={s.userId} value={s.userId}>
-                  {hubStaffLabel(s)}
+                  {hubStaffLabel(s, staffList)}
                   {s.userId === session.userId ? " (you)" : ""}
                 </option>
               ))}

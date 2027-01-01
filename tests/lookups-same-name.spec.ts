@@ -92,7 +92,7 @@ test("Dashboard: tapping one of them narrows to that one", async ({ page }) => {
     await rows.nth(nth).click();
     await expect.soft(panel).toContainText(`${LABEL[nth]} at ${HOUSE}: only items that belong to this person.`);
     await expect.soft(panel).not.toContainText("does not name exactly one Individual");
-    await expect(page.getByLabel("Filter by person")).toHaveValue(NAME);
+    await expect(page.getByLabel("Filter by person")).toHaveValue(LABEL[nth]);
     await panel.getByRole("button", { name: "Whole house" }).click();
   }
   // Typing starts a new search: the name alone fits both, so it stays at the house.

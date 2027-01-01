@@ -15,6 +15,7 @@ import {
 import { delegationObligationLabel } from "../../data/delegationStatus";
 import DelegationFormDetail from "./DelegationFormDetail";
 import DelegationTemplatesSection from "./DelegationTemplatesSection";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Agency-wide delegations page: every RN delegation of a specified nursing
@@ -295,7 +296,7 @@ function NewDelegationForm({
             <option value="">{siteId ? "Select…" : "Choose a site first"}</option>
             {people.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {personLabel(p, people)}
               </option>
             ))}
           </select>

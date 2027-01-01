@@ -27,6 +27,7 @@ import {
   delegationStatusLabel,
 } from "../../data/delegationStatus";
 import { formatAgencyDateTime } from "../../data/agencyTime";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Delegation template library UI: common templates -> site activation
@@ -555,7 +556,7 @@ function SiteDelegationsTab({
   onMutate: (action: () => Promise<void>) => Promise<void>;
   perms: Perms;
   sites: { id: string; name: string }[];
-  individuals: { id: string; name: string; site: string }[];
+  individuals: { id: string; name: string; site: string; dateOfBirth?: string }[];
   defaultSiteId: string;
 }) {
   const [siteId, setSiteId] = useState(defaultSiteId);
@@ -649,7 +650,7 @@ function ActivationCard({
   siteName: string;
   onMutate: (action: () => Promise<void>) => Promise<void>;
   perms: Perms;
-  individuals: { id: string; name: string; site: string }[];
+  individuals: { id: string; name: string; site: string; dateOfBirth?: string }[];
 }) {
   const [assigning, setAssigning] = useState(false);
   const [individualId, setIndividualId] = useState("");
@@ -702,7 +703,7 @@ function ActivationCard({
               <option value="">Select…</option>
               {siteIndividuals.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {personLabel(p, siteIndividuals)}
                 </option>
               ))}
             </select>

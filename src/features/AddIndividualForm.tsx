@@ -38,6 +38,7 @@ import { withoutAsking } from "../navigation/leaveGuard";
 import { routeHash } from "../navigation/routes";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
+import { personLabel } from "../components/personLabel";
 import { isNoReadableTextError } from "./documents/extractText";
 import { useLeaveCheck, type LeaveCheck } from "./healthTrack/leaveCheck";
 import { addIndividualNeeds } from "./intake/addIndividualNeeds";
@@ -586,7 +587,7 @@ export default function AddIndividualForm({
           <select value={existingId} onChange={(e) => setExistingId(e.target.value)} required disabled={busy}>
             <option value="">Select an Individual…</option>
             {people.map((person) => (
-              <option key={person.id} value={person.id}>{person.name} · {person.site}</option>
+              <option key={person.id} value={person.id}>{personLabel(person, people, ["site"])} · {person.site}</option>
             ))}
           </select>
         </label>

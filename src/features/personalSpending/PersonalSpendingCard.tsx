@@ -49,10 +49,15 @@ import {
 } from "../../data/personalSpending";
 import { parseAmountToCents } from "../houseCard/HouseCardPanel";
 import "./personalSpending.css";
+import { personLabel } from "../../components/personLabel";
 
 export interface PersonalSpendingStaffOption {
   id: string;
   name: string;
+  /** These tell apart two who share a name. */
+  role?: string;
+  site?: string;
+  email?: string;
 }
 
 interface EntryFormState {
@@ -1005,7 +1010,7 @@ export function PersonalSpendingSection({
                           <option value="">Choose one…</option>
                           {secondStaffChoices.map((member) => (
                             <option key={member.id} value={member.id}>
-                              {member.name}
+                              {personLabel(member, secondStaffChoices)}
                             </option>
                           ))}
                         </select>

@@ -26,3 +26,11 @@ test("the scores follow the chosen Individual and never fall back to the name", 
   assert.equal(focusedIndividual(people.slice(0, 1), { person: NAME, individualId: "second" }), null, "out of view: not the other one");
   assert.equal(focusedIndividual(people.slice(0, 1), { person: NAME, individualId: null })?.id, "first");
 });
+
+test("a chosen staff member narrows the lists to their own items", () => {
+  assert.deepEqual(ids({ staffId: "first" }), ["c"], "not an Individual of that name, even with the same ID");
+  assert.deepEqual(ids({ staffId: "nobody" }), []);
+  assert.equal(filtersActive({ ...EMPTY_FILTERS, person: NAME, staffId: "first" }), 1);
+  const people = [{ id: "first", name: NAME, siteId: "a" }];
+  assert.equal(focusedIndividual(people, { person: NAME, individualId: null, staffId: "x" }), null, "scores never move to an Individual of that name");
+});

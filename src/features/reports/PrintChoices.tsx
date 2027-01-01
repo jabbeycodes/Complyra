@@ -4,6 +4,7 @@
  */
 import type { WorkspaceView } from "../../data/localApi";
 import type { PrintFields } from "../../data/printChoices";
+import { personLabel } from "../../components/personLabel";
 
 
 export default function PrintChoices({ workspace, value, onChange, onClear, maxMonth }: {
@@ -35,7 +36,7 @@ export default function PrintChoices({ workspace, value, onChange, onClear, maxM
             onChange={(event) => onChange({ individualId: event.target.value })}
           >
             <option value="">Choose in each report</option>
-            {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+            {people.map((person) => <option key={person.id} value={person.id}>{personLabel(person, people)}</option>)}
           </select>
         </label>
         <label>
