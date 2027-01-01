@@ -11,6 +11,8 @@ import {
 } from "@ui-sdk/react/collapsible";
 import { ChevronLeft, ChevronRight, FileText, Pill } from "lucide-react";
 import type { ComplyraApi } from "../../data/localApi";
+import { useData } from "../../data/DataProvider";
+import { useDosesSavedElsewhere } from "../../data/savedElsewhere";
 import {
   MAR_EXCEPTION_MARKS,
   type DoseExceptionKind,
@@ -867,15 +869,25 @@ export default function MobileMar({
   const canPrn = canLogPrnDose(session.roleKey) && !medLocked;
   const canReset = canRecordDelivery(session.roleKey);
 
-  const reload = useCallback(async () => {
+  const { workspace } = useData();
+  const dosesElsewhere = useDosesSavedElsewhere();
+  const loadSeq = useRef(0);
+  /** `quiet`: read again in place, with the list and any open form left up. */
+  const reload = useCallback(async (quiet = false) => {
     if (!personId) return;
-    setLoading(true);
-    setError("");
+    // A slower, older read never replaces a newer one.
+    const seq = ++loadSeq.current;
+    const current = () => seq === loadSeq.current;
+    if (!quiet) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const [nextInventory, nextMarks] = await Promise.all([
         api.getMedInventory(personId),
         api.getMedDoseMarks(personId, dateIso),
       ]);
+      if (!current()) return;
       setInventory(nextInventory);
       setMarks(nextMarks);
       // The countdown burns down from each med's count baseline, so it
@@ -886,34 +898,43 @@ export default function MobileMar({
         .sort();
       const earliest = baselines[0] ?? todayIso;
       try {
-        setMarksRange(
-          await api.getMedDoseMarksInRange(personId, earliest, todayIso),
-        );
+        const range = await api.getMedDoseMarksInRange(personId, earliest, todayIso);
+        if (!current()) return;
+        setMarksRange(range);
         setCountsUnavailable(false);
       } catch {
         // Never substitute an empty range and render a countdown as if
         // no doses had been given — that overstates supply. The
         // countdown area shows its unavailable state until a retry
         // loads the real dose records.
-        setCountsUnavailable(true);
+        if (current()) setCountsUnavailable(true);
       }
       // Per-dose PRN audit records (reason, giver, actual time) for the
       // history under each PRN med; a failed read just hides the history.
       try {
-        setPrnLogs(await api.listPrnDoses(personId));
+        const logs = await api.listPrnDoses(personId);
+        if (current()) setPrnLogs(logs);
       } catch {
-        setPrnLogs([]);
+        if (current()) setPrnLogs([]);
       }
     } catch (err) {
-      setError((err as Error).message);
+      if (current()) setError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [api, personId, dateIso, todayIso]);
 
+  // A workspace reload (an allergy or a medication saved) or a dose saved in
+  // another tab is read again in place.
+  const loadedFor = useRef<typeof reload | null>(null);
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    const quiet = loadedFor.current === reload;
+    loadedFor.current = reload;
+    void reload(quiet);
+  }, [reload, workspace, dosesElsewhere]);
+  /** The medication as last read, so a form opened earlier shows a new warning. */
+  const asRead = (med: MedInventoryView) =>
+    inventory.find((view) => view.medicationId === med.medicationId) ?? med;
 
   // Countdowns are always "as of Central today", whatever day the MAR is
   // browsing — supply is a now-fact, not a per-day one.
@@ -1273,7 +1294,7 @@ export default function MobileMar({
           api={api}
           session={session}
           person={person}
-          med={administer.inventory}
+          med={asRead(administer.inventory)}
           doseTime={activePass.doseTime}
           doseDate={dateIso}
           onCancel={() => setAdminister(null)}
@@ -1303,7 +1324,7 @@ export default function MobileMar({
       {refillMed && (
         <RefillCountForm
           api={api}
-          med={refillMed}
+          med={asRead(refillMed)}
           individualName={person.name}
           countdown={
             countdowns.get(refillMed.medicationId) ??
@@ -1322,7 +1343,7 @@ export default function MobileMar({
         <PrnDoseForm
           api={api}
           person={person}
-          med={prnMed}
+          med={asRead(prnMed)}
           onCancel={() => setPrnMed(null)}
           onDone={() => {
             setPrnMed(null);

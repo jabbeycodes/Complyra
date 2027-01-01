@@ -139,6 +139,19 @@ describe("closing a resumed intake draft", () => {
     await t.close();
   });
 
+  it("opening a draft over a new intake that is not saved asks too", async () => {
+    const t = await open({ resume: false });
+    await t.type("Never Saved Person");
+    await t.resumeRow("Other Draft Person");
+    assert.match(t.question(), /Discard this intake\?/);
+    await t.press("Keep editing");
+    assert.equal(t.nameField().value, "Never Saved Person");
+    await t.resumeRow("Other Draft Person");
+    await t.press("Discard intake");
+    assert.equal(t.nameField().value, "Other Draft Person");
+    await t.close();
+  });
+
   it("is not offered on a new intake", async () => {
     const t = await open({ resume: false });
     assert.equal(t.buttons("Close draft").length, 0);
