@@ -72,6 +72,7 @@ import type {
   TrainingRequirementView,
   TrainingSignoff,
 } from "../../data/types";
+import { personLabel, type LabelPerson } from "../../components/personLabel";
 
 /** Paper rule: "Staff must initial each item below... Do not leave blanks." */
 const LINES_GATE_MESSAGE =
@@ -787,7 +788,7 @@ function ProfilePanel({
               .filter((member) => member.id !== profile.userId)
               .map((member) => (
                 <option key={member.id} value={member.id}>
-                  {member.name}
+                  {personLabel(member, workspace?.staff ?? [])}
                 </option>
               ))}
           </select>
@@ -1255,7 +1256,7 @@ function InitialLineModal({
   /** True when re-stamping a line whose sign-off was edited after stamping. */
   reinit?: boolean;
   staffUserId: string;
-  roster: { id: string; name: string }[];
+  roster: LabelPerson[];
   busy: boolean;
   onClose: () => void;
   onSubmit: (input: {
@@ -1411,7 +1412,7 @@ function InitialLineModal({
             <option value="">Select a trainer…</option>
             {roster.map((member) => (
               <option key={member.id} value={member.id}>
-                {member.name}
+                {personLabel(member, roster)}
               </option>
             ))}
           </select>

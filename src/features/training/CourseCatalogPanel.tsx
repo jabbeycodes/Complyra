@@ -49,6 +49,7 @@ import {
   formatCreditHours,
   type CourseRow,
 } from "./courseCatalog";
+import { personLabel } from "../../components/personLabel";
 
 type Form =
   | { kind: "edit"; draft: SaveTrainingCourseInput }
@@ -428,7 +429,7 @@ export default function CourseCatalogPanel({
                 <option value="">Choose a staff member</option>
                 {staff.map((row) => (
                   <option key={row.id} value={row.id}>
-                    {row.name}
+                    {personLabel(row, staff)}
                   </option>
                 ))}
               </select>
@@ -486,7 +487,7 @@ export default function CourseCatalogPanel({
                 <option value="">Choose a staff member</option>
                 {staff.map((row) => (
                   <option key={row.id} value={row.id}>
-                    {row.name}
+                    {personLabel(row, staff)}
                   </option>
                 ))}
               </select>

@@ -27,6 +27,8 @@ export interface Requirement {
   site: string;
   category: Category;
   owner: string;
+  /** The staff member responsible, by ID (null = unassigned). Names can be shared. */
+  ownerUserId?: string | null;
   role: string;
   due: string;
   status: Status;

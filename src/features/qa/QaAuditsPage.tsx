@@ -23,6 +23,7 @@ import {
 } from "../../data/qaAudit";
 import QaAuditDetail from "./QaAuditDetail";
 import { loadQaPageData } from "./qaLoad";
+import { personLabel } from "../../components/personLabel";
 
 function currentQuarter(today = new Date()): { year: number; quarter: 1 | 2 | 3 | 4 } {
   const year = today.getUTCFullYear();
@@ -461,7 +462,7 @@ export default function QaAuditsPage() {
                             <option value="">No auditor</option>
                             {auditors.map((a) => (
                               <option key={a.id} value={a.id}>
-                                {a.name}
+                                {personLabel(a, auditors)}
                               </option>
                             ))}
                           </select>
@@ -596,7 +597,7 @@ export default function QaAuditsPage() {
                   <option value="">Unassigned</option>
                   {assigneeOptions.map((person) => (
                     <option key={person.id} value={person.id}>
-                      {person.name} — {person.site}
+                      {personLabel(person, assigneeOptions, ["site"])} — {person.site}
                     </option>
                   ))}
                 </select>

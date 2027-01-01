@@ -25,6 +25,7 @@ import type {
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import { certificatesByStaffCopy } from "./certificatesCopy";
 import CertificateReviewQueue from "./CertificateReviewQueue";
+import { personLabel } from "../../components/personLabel";
 
 // LIFEPATH-P4 (certificates): HR certificate management page — per-staff
 // certificate lists with the days-remaining countdown, file upload + manual
@@ -268,7 +269,7 @@ export default function CertificateManager() {
           >
             {staff.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name} — {s.role}
+                {personLabel(s, staff, ["role"])} — {s.role}
               </option>
             ))}
           </select>

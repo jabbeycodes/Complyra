@@ -23,6 +23,7 @@ import { printFieldsFor, type PrintChoicesState, type PrintFields } from "../../
 import PrintChoices from "./PrintChoices";
 import { usePrintChoices } from "./usePrintChoices";
 import { useReportRun, type ReportRunMode } from "./useReportRun";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Report Library — one catalog over the reports that already exist across
@@ -248,7 +249,7 @@ function ReportEntryCard({
               {individuals.length === 0 && <option value="">No Individuals in this home</option>}
               {individuals.map((person) => (
                 <option key={person.id} value={person.id}>
-                  {person.name}
+                  {personLabel(person, individuals)}
                 </option>
               ))}
             </select>
@@ -262,7 +263,7 @@ function ReportEntryCard({
               <option value="">Choose a staff member</option>
               {reportStaff(ctx).map((member) => (
                 <option key={member.id} value={member.id}>
-                  {member.name} · {member.role}
+                  {personLabel(member, reportStaff(ctx), ["role"])} · {member.role}
                 </option>
               ))}
             </select>

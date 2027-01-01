@@ -36,10 +36,13 @@ import {
   type HouseCardReceiptPhoto,
 } from "../../data/houseCard";
 import "./houseCard.css";
+import { personLabel } from "../../components/personLabel";
 
 export interface HouseCardPerson {
   id: string;
   name: string;
+  /** Tells apart two who share a name. */
+  dateOfBirth?: string;
 }
 
 interface EntryFormState {
@@ -226,7 +229,7 @@ function EntryFormFields({
                 <option value="">Choose one…</option>
                 {people.map((person) => (
                   <option key={person.id} value={person.id}>
-                    {person.name}
+                    {personLabel(person, people)}
                   </option>
                 ))}
               </select>

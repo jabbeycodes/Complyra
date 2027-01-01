@@ -35,6 +35,7 @@ import {
   type StaffAssignmentOptions,
   type StaffAssignmentView,
 } from "../../data/staffAssignments";
+import { personLabel } from "../../components/personLabel";
 
 /** Every history entry is a staff_assignment.* entry (the query asks for those only). */
 const HISTORY_ACTION = "staff_assignment.history";
@@ -50,7 +51,7 @@ export default function StaffAssignmentsControl({
   homeSiteName: string;
   onChanged: (message: string) => void;
 }) {
-  const { api, session, refresh } = useData();
+  const { api, session, workspace, refresh } = useData();
   const [rows, setRows] = useState<StaffAssignmentView[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [options, setOptions] = useState<StaffAssignmentOptions | null>(null);
@@ -105,6 +106,11 @@ export default function StaffAssignmentsControl({
 
   const houses = options?.houses ?? [];
   const people = options?.people ?? [];
+  // The list of choices has no birth dates; the workspace has them for the people this viewer reads.
+  const known = new Map((workspace?.individuals ?? []).map((p) => [p.id, p] as const));
+  const described = people.map((p) => ({ ...known.get(p.id), id: p.id, name: p.name, site: p.siteName }));
+  const labelOf = (person: { id: string; name: string }) =>
+    personLabel(described.find((p) => p.id === person.id) ?? person, described, ["site"]);
   const current = rows ?? [];
 
   async function afterChange(message: string) {
@@ -266,7 +272,7 @@ export default function StaffAssignmentsControl({
               <option value="">Choose a person…</option>
               {people.map((person) => (
                 <option key={person.id} value={person.id}>
-                  {person.siteName ? `${person.name} — ${person.siteName}` : person.name}
+                  {person.siteName ? `${labelOf(person)} — ${person.siteName}` : labelOf(person)}
                 </option>
               ))}
             </select>

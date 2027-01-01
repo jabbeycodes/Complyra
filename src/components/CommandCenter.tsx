@@ -88,6 +88,7 @@ import type {
 } from "../data/types";
 import type { WorkspaceSite, WorkspaceView } from "../data/localApi";
 import "./CommandCenter.css";
+import { personLabel } from "./personLabel";
 
 /** Everything the view needs, already loaded. */
 export interface CommandCenterData {
@@ -781,7 +782,7 @@ export function CommandCenterView({
                 <option value="">Unassigned</option>
                 {data.staff.map((person) => (
                   <option key={person.id} value={person.id}>
-                    {person.name} — {person.site}
+                    {personLabel(person, data.staff, ["site"])} — {person.site}
                   </option>
                 ))}
               </select>

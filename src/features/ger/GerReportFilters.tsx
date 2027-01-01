@@ -3,6 +3,7 @@ import Disclosure from "../../components/Disclosure";
 import { GER_EVENT_TYPES, GER_SEVERITIES, type GerReport } from "../../data/ger";
 import { gerFiltersActive, gerPeople, NO_GER_FILTERS, type GerFilters, type GerNameOf } from "./gerFilters";
 import "./gerFilters.css";
+import { personLabel, type LabelPerson } from "../../components/personLabel";
 
 /** T796: the search field and filters above a home's event reports, desktop and phone. */
 export default function GerReportFilters({
@@ -11,6 +12,7 @@ export default function GerReportFilters({
   filters,
   onChange,
   nameOf,
+  personOf,
 }: {
   /** Every report loaded for this home, before filtering. */
   reports: readonly GerReport[];
@@ -19,9 +21,12 @@ export default function GerReportFilters({
   filters: GerFilters;
   onChange: (next: GerFilters) => void;
   nameOf: GerNameOf;
+  /** The Individual behind an ID, to tell apart two who share a name. */
+  personOf: (individualId: string) => LabelPerson | undefined;
 }) {
   const set = (patch: Partial<GerFilters>) => onChange({ ...filters, ...patch });
   const picked = [filters.individualId, filters.eventType, filters.severity, filters.from, filters.to].filter(Boolean).length;
+  const people = gerPeople(reports, nameOf).map((person) => ({ ...personOf(person.id), ...person }));
   return (
     <div className="ger-find" role="search" aria-label="Event reports">
       <label className="ger-find-search">
@@ -40,8 +45,8 @@ export default function GerReportFilters({
             Individual
             <select aria-label="Individual" value={filters.individualId} onChange={(event) => set({ individualId: event.target.value })}>
               <option value="">All Individuals</option>
-              {gerPeople(reports, nameOf).map((person) => (
-                <option key={person.id} value={person.id}>{person.name}</option>
+              {people.map((person) => (
+                <option key={person.id} value={person.id}>{personLabel(person, people)}</option>
               ))}
             </select>
           </label>
