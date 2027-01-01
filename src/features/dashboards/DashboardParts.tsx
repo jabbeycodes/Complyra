@@ -30,11 +30,13 @@ import {
   type TimeWindow,
 } from "./dashboardFilters";
 import { StackBar, countsLine } from "./DashboardCharts";
+import { personLabel, type LabelPerson } from "../../components/personLabel";
 import {
   WORK_STATUS_LABELS,
   WORK_TYPE_LABELS,
   type WorkItem,
   type WorkStatus,
+  type WorkSubject,
   type WorkType,
 } from "./workItems";
 import { formatIsoDate } from "../roleHome/roleHome";
@@ -262,11 +264,18 @@ const SUBJECT_KIND: Record<WorkItem["subject"]["kind"], string> = {
   house: "House",
 };
 
+/** Who a row is about. An Individual who shares a name with another in view carries their birth date. */
+function subjectLabel(subject: WorkSubject, individuals: readonly LabelPerson[]): string {
+  const person = subject.kind === "individual" ? individuals.find((p) => p.id === subject.id) : undefined;
+  return person ? personLabel(person, individuals) : subject.name;
+}
+
 export function WorkList({
   id,
   title,
   description,
   items,
+  individuals,
   today,
   loading,
   emptyText,
@@ -276,6 +285,8 @@ export function WorkList({
   title: string;
   description: string;
   items: WorkItem[];
+  /** The Individuals in view. */
+  individuals: readonly LabelPerson[];
   today: string;
   loading: boolean;
   emptyText: string;
@@ -305,7 +316,7 @@ export function WorkList({
             <li key={item.id}>
               <button type="button" className="dash-row" onClick={() => onOpen(item)}>
                 <span className="dash-row-main">
-                  <strong>{item.subject.name}</strong>
+                  <strong>{subjectLabel(item.subject, individuals)}</strong>
                   <span className="dash-row-title">{item.title}</span>
                   <small>
                     {SUBJECT_KIND[item.subject.kind]} · {WORK_TYPE_LABELS[item.type]} · {whenText(item, today)}
@@ -330,17 +341,25 @@ export function WorkList({
 
 export function PeopleList({
   rows,
+  individuals,
   loading,
   onOpen,
   onFocus,
 }: {
   rows: PersonRow[];
+  /** The Individuals in view. */
+  individuals: readonly LabelPerson[];
   loading: boolean;
   onOpen: (row: PersonRow) => void;
-  onFocus: (name: string) => void;
+  /** Narrow to this row: an Individual by ID, staff and houses by name. */
+  onFocus: (person: { label: string; individualId: string | null }) => void;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, LIST_PREVIEW);
+  const shown = (all ? rows : rows.slice(0, LIST_PREVIEW)).map((row) => ({
+    row,
+    label: subjectLabel(row.top.subject, individuals),
+    individualId: row.kind === "individual" ? row.top.subject.id : null,
+  }));
   return (
     <section className="panel dash-list" aria-labelledby="dash-people-title" id="dash-people">
       <div className="panel-heading">
@@ -359,11 +378,11 @@ export function PeopleList({
         <p className="dash-empty">No one has open work in this view.</p>
       ) : (
         <ul className="dash-rows">
-          {shown.map((row) => (
+          {shown.map(({ row, label, individualId }) => (
             <li key={row.key} className="dash-person">
               <button type="button" className="dash-row" onClick={() => onOpen(row)}>
                 <span className="dash-row-main">
-                  <strong>{row.name}</strong>
+                  <strong>{label}</strong>
                   <small>
                     {SUBJECT_KIND[row.kind]} · {row.siteName} · next: {row.top.title}
                   </small>
@@ -390,8 +409,8 @@ export function PeopleList({
               <button
                 type="button"
                 className="text-button dash-person-focus"
-                onClick={() => onFocus(row.name)}
-                aria-label={`Show only ${row.name}'s items`}
+                onClick={() => onFocus({ label, individualId })}
+                aria-label={label === row.name ? `Show only ${row.name}'s items` : `Show only items for ${label}`}
               >
                 Show items
               </button>

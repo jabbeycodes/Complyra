@@ -18,6 +18,7 @@
 
 import { agencyClockTime } from "./agencyClock";
 import { formatClock } from "./appointments";
+import { canAccessSite } from "./dashboard";
 import { gerKeptDetails, gerUnanswered, type GerTypeDetails } from "./gerTypeQuestions";
 import { centralTodayIso } from "./menuRecords";
 import type { EventDeadlineRules, EventSeverityKey } from "./rules";
@@ -192,6 +193,18 @@ export function canReadAllGerReports(session: SessionUser | null): boolean {
     (session.roleKey !== "hr" &&
       (session.permissions["ger.review"] === true || session.permissions["ger.resolve"] === true))
   );
+}
+
+/**
+ * Whether listGerReports gives this session EVERY event report at a home.
+ * That read answers with an empty or shortened list instead of failing: when
+ * the reader may not view Individuals, when the home is outside their own
+ * site (a house manager covering a second house), and for a reporter-only
+ * seat. Ask this before printing "none"; when it is false, the list is unread.
+ */
+export function canReadWholeGerListAt(session: SessionUser | null, siteId: string): boolean {
+  if (!session || !canViewGerReports(session) || !canReadAllGerReports(session)) return false;
+  return canAccessSite(session, siteId) || session.roleKey === "nurse";
 }
 
 /**
