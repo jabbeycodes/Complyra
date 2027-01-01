@@ -390,10 +390,11 @@ export default function RoleDashboardPage({
         />
         <PeopleList
           rows={people}
+          individuals={workspace.individuals.filter((p) => focusSites.some((s) => s.id === p.siteId))}
           loading={loading}
           onOpen={openPerson}
-          onFocus={(name) => {
-            setFilters({ ...filters, person: name });
+          onFocus={({ label, individualId }) => {
+            setFilters({ ...filters, person: label, individualId });
             scrollToLists();
           }}
         />

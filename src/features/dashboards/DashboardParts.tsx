@@ -30,6 +30,7 @@ import {
   type TimeWindow,
 } from "./dashboardFilters";
 import { StackBar, countsLine } from "./DashboardCharts";
+import { personLabel, type LabelPerson } from "../../components/personLabel";
 import {
   WORK_STATUS_LABELS,
   WORK_TYPE_LABELS,
@@ -330,17 +331,24 @@ export function WorkList({
 
 export function PeopleList({
   rows,
+  individuals,
   loading,
   onOpen,
   onFocus,
 }: {
   rows: PersonRow[];
+  /** The Individuals in view: two who share a name are told apart by birth date. */
+  individuals: readonly LabelPerson[];
   loading: boolean;
   onOpen: (row: PersonRow) => void;
-  onFocus: (name: string) => void;
+  /** Narrow to this row: an Individual by ID, staff and houses by name. */
+  onFocus: (person: { label: string; individualId: string | null }) => void;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, LIST_PREVIEW);
+  const shown = (all ? rows : rows.slice(0, LIST_PREVIEW)).map((row) => {
+    const person = row.kind === "individual" ? individuals.find((p) => p.id === row.top.subject.id) : undefined;
+    return { row, label: person ? personLabel(person, individuals) : row.name, individualId: person?.id ?? null };
+  });
   return (
     <section className="panel dash-list" aria-labelledby="dash-people-title" id="dash-people">
       <div className="panel-heading">
@@ -359,11 +367,11 @@ export function PeopleList({
         <p className="dash-empty">No one has open work in this view.</p>
       ) : (
         <ul className="dash-rows">
-          {shown.map((row) => (
+          {shown.map(({ row, label, individualId }) => (
             <li key={row.key} className="dash-person">
               <button type="button" className="dash-row" onClick={() => onOpen(row)}>
                 <span className="dash-row-main">
-                  <strong>{row.name}</strong>
+                  <strong>{label}</strong>
                   <small>
                     {SUBJECT_KIND[row.kind]} · {row.siteName} · next: {row.top.title}
                   </small>
@@ -390,8 +398,8 @@ export function PeopleList({
               <button
                 type="button"
                 className="text-button dash-person-focus"
-                onClick={() => onFocus(row.name)}
-                aria-label={`Show only ${row.name}'s items`}
+                onClick={() => onFocus({ label, individualId })}
+                aria-label={label === row.name ? `Show only ${row.name}'s items` : `Show only items for ${label}`}
               >
                 Show items
               </button>
