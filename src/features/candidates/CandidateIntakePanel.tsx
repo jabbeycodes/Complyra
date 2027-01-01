@@ -6,7 +6,7 @@ import DocumentPreviewDialog, { watermarkText, type LoadedDocument } from "./Doc
 import { activationUrl } from "./activation";
 import { confirmCandidateDecision, confirmReplaceRequest, type CandidateDecision } from "./confirmCandidateDecision";
 import { CandidateRecordSummary, DocumentRequestSummary, RecordStateChip, ShareLinkBox } from "./CandidateRecord";
-import { confirmLinkAction, type LinkAction } from "./confirmLinkAction";
+import { confirmInvitationAction, confirmLinkAction, type InvitationAction, type LinkAction } from "./confirmLinkAction";
 import { candidateLinkUrl, documentRequestLive, documentRequestState, requestsForApplication, requestTime } from "./documentRequests";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -271,8 +271,9 @@ export default function CandidateIntakePanel({ session, store, onOpenBinder, onO
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employees, canManageFiles]);
 
-  async function manageInvitation(employee: Employee, action: "renew" | "revoke") {
-    if (!client) return;
+  /** Asks first, like the candidate links; Cancel leaves the invitation as it was. */
+  async function manageInvitation(employee: Employee, action: InvitationAction) {
+    if (!client || !(await confirmInvitationAction(action, employee))) return;
     setBusy(true);
     setError("");
     try {

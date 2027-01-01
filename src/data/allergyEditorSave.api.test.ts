@@ -6,9 +6,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { HostedApi } from "./hostedApi";
 import { LocalApi, MemoryStore } from "./localApi";
 import { createEvergreenSeed, DEMO_AGENCY_CODE, DEMO_NURSE_USERNAME } from "./seed";
-import { DEMO_PASSWORD } from "./types";
+import { DEMO_PASSWORD, type SessionUser } from "./types";
 import { allergyEditorRows, allergiesUnchanged, type Allergy } from "./planStack";
 
 async function setup() {
@@ -98,4 +100,62 @@ test("a real change still saves, stamps and logs", async () => {
   assert.equal(entries.length, 1);
   assert.match(entries[0].detail, /\(none\) → Sulfa \(active\) — Rash/);
   void session;
+});
+
+test("a save answers with what is now on file, so the chart shows it without a reload", async () => {
+  const { store, api, empty } = await setup();
+  const id = empty.individualId;
+  const rows: Allergy[] = [{ allergen: " Sulfa ", reaction: "Rash", status: "active" }];
+  const saved = await api.updateIndividualAllergies(id, rows);
+  assert.deepEqual(saved, {
+    allergies: profileOf(store, id)?.allergies,
+    allergiesStamp: profileOf(store, id)?.allergiesStamp,
+  });
+  assert.equal(saved.allergies[0].allergen, "Sulfa", "as stored, not as typed");
+  assert.deepEqual(await api.updateIndividualAllergies(id, rows), saved, "an unchanged save answers the same");
+  const removed = await api.updateIndividualAllergies(id, []);
+  assert.deepEqual(removed.allergies, []);
+  assert.ok(removed.allergiesStamp?.updatedAt, "reviewed: none on file, with who and when");
+});
+
+test("hosted: a save answers with the row it stored, without the one-time confirmation", async () => {
+  let stored: Record<string, unknown> = { allergies: [] };
+  const tables: Record<string, () => unknown> = {
+    individuals: () => ({ id: "person-1", agency_id: "agency-1", full_name: "Person One" }),
+    individual_profiles: () => ({ profile: stored }),
+    medications: () => [{
+      id: "med-1", agency_id: "agency-1", individual_id: "person-1", name: "Amoxicillin", strength: "500 mg",
+      kind: "scheduled", pills_per_day: 1, remaining_pills: 5, source_order_id: "order-1",
+    }],
+  };
+  const from = (table: string) => {
+    const data = () => tables[table]?.() ?? null;
+    const query: Record<string, unknown> = {
+      upsert: async (row: { profile: Record<string, unknown> }) => {
+        stored = row.profile;
+        return { error: null };
+      },
+      insert: async () => ({ error: null }),
+    };
+    for (const step of ["select", "eq", "in", "order", "limit"]) query[step] = () => query;
+    const single = async () => ({ data: data(), error: null });
+    return Object.assign(query, {
+      single, maybeSingle: single,
+      then: (done: (value: unknown) => unknown) => Promise.resolve({ data: data() ?? [], error: null }).then(done),
+    });
+  };
+  const rpc = async (name: string) =>
+    ({ data: name === "medication_mar_status" ? [{ medication_id: "med-1", on_mar: true }] : null, error: null });
+  const api = new HostedApi({ from, rpc } as unknown as SupabaseClient);
+  (api as unknown as { requireSession: () => Promise<SessionUser> }).requireSession = async () =>
+    ({ userId: "rn-1", agencyId: "agency-1", roleKey: "nurse", fullName: "Nurse One" }) as SessionUser;
+
+  const saved = await api.updateIndividualAllergies(
+    "person-1",
+    [{ allergen: "Amoxicillin", reaction: "Hives", status: "active" }],
+    { confirmedMedicationIds: ["med-1"] },
+  );
+  assert.deepEqual(stored.allergyConflictConfirmed, ["med-1"], "the database guard still gets the confirmation");
+  assert.deepEqual(saved, { allergies: stored.allergies, allergiesStamp: stored.allergiesStamp });
+  assert.equal(saved.allergiesStamp?.createdByName, "Nurse One");
 });
