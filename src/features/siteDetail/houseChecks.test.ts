@@ -85,6 +85,15 @@ test("supply: a medication that needs a count is not shown as stocked or as zero
 const notes = (count: number, noteDate: string, individualId = "i1") =>
   Array.from({ length: count }, (_, index) => ({ id: `${noteDate}-${index}`, individualId, noteDate }) as unknown as SiteShiftNoteView);
 
+test("supply: unavailable on-hand counts cannot look stocked", () => {
+  const supply = check("supply", {
+    reads: { supply: { totalMeds: 2, alerts: [], needsCount: [], allClear: false, summary: "On-hand counts unavailable.", checkedOn: "2026-09-10", criticalCount: 0, outCount: 0 } as MedSupplyStatus },
+  });
+  assert.equal(supply.value, "Needs review");
+  assert.equal(supply.status, "Needs attention");
+  assert.match(supply.empty, /could not be verified/);
+});
+
 test("notes: a person with none this month is named, last month's do not count", () => {
   const check1 = check("notes", { reads: { notes: [...notes(2, "2026-09-09"), ...notes(1, "2026-08-31", "i2")] } });
   assert.equal(check1.value, "2");
