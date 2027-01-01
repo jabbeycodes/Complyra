@@ -1,5 +1,7 @@
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
 import PrintBrandHeader from "../../components/PrintBrandHeader";
@@ -311,16 +313,23 @@ export default function HouseCardPanel({
   const canRecord = canRecordHouseCard(session.roleKey);
   const canClose = canCloseHouseCardMonth(session.roleKey);
 
-  const reload = useCallback(async () => {
-    setLoadError("");
+  // Another tab's save reads quietly: a read that fails keeps the ledger and
+  // the forms on screen.
+  const reads = useNewestRead();
+  const reload = useCallback(async (quiet = false) => {
+    const newest = reads.start();
+    if (!quiet) setLoadError("");
     try {
       const [nextEntries, nextCloses] = await Promise.all([
         api.listHouseCardEntries(siteId),
         api.listHouseCardMonthCloses(siteId),
       ]);
+      if (!newest()) return;
       setEntries(nextEntries);
       setCloses(nextCloses);
+      setLoadError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setEntries(null);
       setLoadError(
         err instanceof Error
@@ -328,11 +337,15 @@ export default function HouseCardPanel({
           : "Could not load the house card ledger.",
       );
     }
-  }, [api, siteId]);
+  }, [api, siteId, reads]);
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return reads.drop;
+  }, [reload, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "houseCard") void reload(true);
+  });
 
   const names = useMemo(
     () => new Map(people.map((person) => [person.id, person.name])),

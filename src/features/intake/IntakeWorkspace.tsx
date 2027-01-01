@@ -11,7 +11,7 @@
  * 20261218180000); this is the surface.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, CheckCircle2, FilePen, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, FilePen, Trash2, X } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { canActivateIntake, canSaveIntakeDraft } from "../../data/permissions";
 import {
@@ -56,6 +56,18 @@ export default function IntakeWorkspace({
   const [formKey, setFormKey] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Something entered in the open draft that is not saved yet.
+  const [unsaved, setUnsaved] = useState(false);
+  // The draft just closed: said in words, and focus goes back to its row.
+  const [closed, setClosed] = useState<IntakeDraft | null>(null);
+  const listRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!closed) return;
+    const row = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-draft-id]") ?? [])]
+      .find((item) => item.dataset.draftId === closed.id);
+    (row?.querySelector("button") ?? listRef.current)?.focus();
+  }, [closed]);
+
   // T612: reloads can overlap (a save, then another save or a discard);
   // only the newest one may write the list.
   const latest = useRef(0);
@@ -88,13 +100,37 @@ export default function IntakeWorkspace({
     void load();
   }, [load]);
 
+  /** Every way out of an open draft asks first, but only when something would be lost. */
+  async function leaveDraft(go: () => void) {
+    if (resuming && unsaved) {
+      const ok = await confirmDialog({
+        title: "Discard your changes?",
+        body: "The saved draft stays as it was. What you entered since the last save will not be kept.",
+        confirmLabel: "Discard changes",
+        cancelLabel: "Keep editing",
+      });
+      if (!ok) return;
+    }
+    go();
+  }
+
+  function closeDraft() {
+    const draft = resuming;
+    void leaveDraft(() => {
+      startFresh();
+      setClosed(draft);
+    });
+  }
+
   function resume(draft: IntakeDraft) {
     setActionError("");
+    setClosed(null);
     setResuming(draft);
     setFormKey((k) => k + 1);
   }
 
   function startFresh() {
+    setClosed(null);
     setResuming(null);
     setFormKey((k) => k + 1);
   }
@@ -109,6 +145,7 @@ export default function IntakeWorkspace({
     if (!ok) return;
     setBusyId(draft.id);
     setActionError("");
+    setClosed(null);
     try {
       await api.discardIntakeDraft(draft.id);
       if (resuming?.id === draft.id) startFresh();
@@ -125,7 +162,7 @@ export default function IntakeWorkspace({
   return (
     <div className="intake-workspace">
       {maySee && (
-        <section className="panel intake-drafts" aria-labelledby="intake-drafts-heading">
+        <section className="panel intake-drafts" ref={listRef} tabIndex={-1} aria-labelledby="intake-drafts-heading">
           <h2 id="intake-drafts-heading">Intake drafts</h2>
           <p className="cell-sub">
             Unfinished intakes. A draft is not an Individual yet: it is not on any roster or score
@@ -139,6 +176,12 @@ export default function IntakeWorkspace({
           {actionError && (
             <p className="inline-error" role="alert">
               {actionError}
+            </p>
+          )}
+          {closed && (
+            <p className="quiet-note intake-closed" role="status">
+              <CheckCircle2 size={16} aria-hidden="true" />
+              <span>Closed the draft for {intakeDraftTitle(closed)}. It is still saved here.</span>
             </p>
           )}
           {drafts === null && !loadError ? (
@@ -157,7 +200,7 @@ export default function IntakeWorkspace({
                   ? findLikelyMatches(workspace?.individuals ?? [], draft.fields)
                   : [];
                 return (
-                  <li key={draft.id} className={`intake-draft-row${open ? " is-open" : ""}`}>
+                  <li key={draft.id} data-draft-id={draft.id} className={`intake-draft-row${open ? " is-open" : ""}`}>
                     <div className="intake-draft-main">
                       <strong>{intakeDraftTitle(draft)}</strong>
                       <span className="cell-sub">
@@ -230,7 +273,7 @@ export default function IntakeWorkspace({
                         type="button"
                         className="button primary"
                         disabled={busyId === draft.id || open}
-                        onClick={() => resume(draft)}
+                        onClick={() => void leaveDraft(() => resume(draft))}
                       >
                         <FilePen size={16} aria-hidden="true" />
                         {open ? "Open below" : "Resume"}
@@ -260,15 +303,23 @@ export default function IntakeWorkspace({
             <p className="cell-sub">
               Resuming the draft for <strong>{intakeDraftTitle(resuming)}</strong>.
             </p>
-            <button type="button" className="button" onClick={startFresh}>
-              <ArrowLeft size={16} aria-hidden="true" />
-              Start a new intake instead
-            </button>
+            <div className="intake-resume-actions">
+              <button type="button" className="button" onClick={closeDraft}>
+                <X size={16} aria-hidden="true" />
+                Close draft
+              </button>
+              <button type="button" className="button" onClick={() => void leaveDraft(startFresh)}>
+                <ArrowLeft size={16} aria-hidden="true" />
+                Start a new intake instead
+              </button>
+            </div>
           </div>
         )}
         <AddIndividualForm
           key={formKey}
           draft={resuming}
+          onUnsaved={setUnsaved}
+          onClose={resuming ? closeDraft : undefined}
           onDraftSaved={(saved) => {
             setResuming(saved);
             showSaved(saved);

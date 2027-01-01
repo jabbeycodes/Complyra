@@ -1,6 +1,8 @@
 import { agencyDay } from "../../data/agencyDay";
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useState } from 'react';
+import { useNewestRead } from '../../data/newestRead';
+import { useOnSavedElsewhere } from '../../data/savedElsewhere';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
 import { evidenceBlob } from '../../data/consentPackets';
@@ -34,12 +36,14 @@ const emptyCompletion = (): RightsPacketCompletion => ({
  * typed date. Awaiting-signature and due/overdue states surface in the
  * attention view alongside consent gaps.
  */
-export default function RightsPackets({ individualId, attentionOnly = false, siteId, onChanged }: {
+export default function RightsPackets({ individualId, attentionOnly = false, siteId, onChanged, onList }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
     /** T611: a packet was started, signed or filed (the page summary re-reads). */
     onChanged?: () => void | Promise<void>;
+    /** Hands the loaded packets to the record around this section. Keep it stable. */
+    onList?: (packets: RightsPacket[]) => void;
 }) {
     const { api, session, workspace } = useData();
     // null until the packet list has actually loaded. An empty array is
@@ -58,17 +62,24 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
     const manage = canManageConsents(role);
     const visible = canSeeConsents(role) && role !== 'dsp';
 
-    const load = useCallback(async () => {
+    const reads = useNewestRead();
+    const load = useCallback(async (quiet = false) => {
         if (!visible) return;
+        const newest = reads.start();
         try {
-            setPackets(await api.listRightsPackets());
-            setError('');
+            const rows = await api.listRightsPackets();
+            if (!newest()) return;
+            setPackets(rows);
+            if (!quiet) setError('');
         } catch (e) {
+            if (quiet || !newest()) return;
             setError(e instanceof Error ? e.message : 'Could not load rights packets.');
         }
-    }, [api, visible]);
+    }, [api, visible, reads]);
 
-    useEffect(() => { void load(); }, [load, session?.userId]);
+    useEffect(() => { void load(); return reads.drop; }, [load, reads, session?.userId]);
+    useOnSavedElsewhere((kind) => { if (kind === 'consents') void load(true); });
+    useEffect(() => { if (packets) onList?.(packets); }, [packets, onList]);
 
     if (!visible) return null;
 

@@ -3,6 +3,8 @@ import { agencyDay } from "../../data/agencyDay";
 import { publicAppOrigin } from "../../mobile/native";
 import { consentSigningLink } from "../../data/consentSigningLink";
 import { useCallback, useEffect, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -40,11 +42,8 @@ import {
   type RightsPacketCompletion,
 } from "../../data/rightsPackets";
 import { PersonHeader } from "./MobileMar";
-import {
-  consentDeclinedText,
-  consentProblemsText,
-  individualConsentStanding,
-} from "../overview/consentCompliance";
+import { individualConsentStanding } from "../overview/consentCompliance";
+import { consentStandingText, unsignedItems } from "../consents/consentsView";
 import {
   consentRecordStatus,
   consentTypeRows,
@@ -138,28 +137,36 @@ export default function MobileConsents({
   const manage = canManageConsents(session.roleKey);
   const packetsVisible = visible && session.roleKey !== "dsp";
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
     if (!visible) return;
+    const newest = reads.start();
     try {
       const [reg, packs, rightsPacks] = await Promise.all([
         api.getConsents(),
         packetsVisible ? api.listConsentPackets() : Promise.resolve([]),
         packetsVisible ? api.listRightsPackets() : Promise.resolve([]),
       ]);
+      if (!newest()) return;
       setRegister(reg);
       setPackets(packs.filter((packet) => packet.individualId === person.id));
       setRights(rightsPacks.filter((packet) => packet.individualId === person.id));
-      setError("");
+      if (!quiet) setError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setError(
         err instanceof Error ? err.message : "Could not load consents.",
       );
     }
-  }, [api, person.id, visible, packetsVisible]);
+  }, [api, person.id, visible, packetsVisible, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "consents") void load(true);
+  });
 
   if (!visible) {
     return <p className="msh-empty">Consents are not part of your role.</p>;
@@ -375,12 +382,11 @@ export default function MobileConsents({
           const standing = individualConsentStanding(register, person.id);
           return (
             <p className="msh-section-note" role="status">
-              {standing.required === 0
-                ? "No required consent types are configured for this agency."
-                : standing.compliant
-                  ? `✓ Compliant — all ${standing.required} required consents are current.`
-                  : `Not compliant — required consents not current: ${consentProblemsText(standing, session.roleKey === "dsp")}.`}
-              {consentDeclinedText(standing)}
+              {consentStandingText(
+                standing,
+                unsignedItems({ register, individualId: person.id, rightsPackets: rights, consentPackets: packets }),
+                session.roleKey === "dsp",
+              )}
             </p>
           );
         })()}

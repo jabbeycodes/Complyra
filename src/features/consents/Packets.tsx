@@ -1,6 +1,8 @@
 import { publicAppOrigin } from "../../mobile/native";
 import { consentSigningLink } from "../../data/consentSigningLink";
 import { useEffect, useState } from 'react';
+import { useNewestRead } from '../../data/newestRead';
+import { useOnSavedElsewhere } from '../../data/savedElsewhere';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
 import { packetStatus, packetOutstanding, evidenceBlob, type ConsentPacket, type PacketChoices, type PacketSignature } from '../../data/consentPackets';
@@ -14,7 +16,7 @@ import { PacketSigners, blankPaperSigner } from './PacketSections';
 import { Download } from 'lucide-react';
 import { REQUEST_STEPS, requestStep } from './consentsView';
 import { formatConsentTimestamp } from './consentFormat';
-export default function Packets({ individualId, attentionOnly = false, siteId, onFiled, onChanged }: {
+export default function Packets({ individualId, attentionOnly = false, siteId, onFiled, onChanged, onList }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
@@ -26,9 +28,12 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
      * while a link is out.
      */
     onChanged?: () => void | Promise<void>;
+    /** Hands the loaded packets to the record around this section. Keep it stable. */
+    onList?: (packets: ConsentPacket[]) => void;
 }) {
     const { api, session, workspace } = useData();
     const [packets, setPackets] = useState<ConsentPacket[]>([]);
+    useEffect(() => { onList?.(packets); }, [packets, onList]);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [signerName, setSignerName] = useState('');
@@ -45,13 +50,19 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     const role = session?.roleKey ?? '';
     const manage = canManageConsents(role);
     const visible = canSeeConsents(role) && role !== 'dsp';
+    const reads = useNewestRead();
+    async function reread() {
+        const newest = reads.start();
+        const rows = await api.listConsentPackets();
+        if (newest()) setPackets(rows);
+    }
     useEffect(() => { if (!visible)
-        return; let live = true; api.listConsentPackets().then(p => { if (live)
-        setPackets(p); }).catch(e => { if (live)
-        setError(e.message); }); return () => { live = false; }; }, [api, session?.userId, visible]);
+        return; let live = true; reread().catch(e => { if (live)
+        setError(e.message); }); return () => { live = false; reads.drop(); }; }, [api, session?.userId, visible]);
+    useOnSavedElsewhere((kind) => { if (kind === 'consents' && visible) void reread().catch(() => {}); });
     async function run(action: () => Promise<unknown>) { setBusy(true); setError(''); try {
         await action();
-        setPackets(await api.listConsentPackets());
+        await reread();
         void onChanged?.();
     }
     catch (e) {

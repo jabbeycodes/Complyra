@@ -26,9 +26,9 @@
   color: var(--band-ink);
 }
 
-/* The month grid takes the chart's full width (both columns). */
+/* The month grid takes the chart's full width (a whole row). */
 .chart-grid > .mar-card.is-month {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
 }
 
 .mar-month {

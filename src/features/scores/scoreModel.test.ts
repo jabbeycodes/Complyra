@@ -6,6 +6,8 @@ import type { HmWeeklyChecklist } from "../../data/types";
 import type { EmergencyDrill } from "../../data/monthlyChecks";
 import { DEFAULT_MONTHLY_DUE } from "../../data/monthlyChecks";
 import { QA_ITEMS, buildQaAuditItems, scoreQaAudit, raiseQaDisputeState, resolveQaDisputeState, scoreQaItemState, type QaAuditItemState } from "../../data/qaAudit";
+import type { ConsentRegister } from "../../data/consents";
+import { consentRequirementItems } from "../overview/consentCompliance";
 import { QA_DIGITAL_ITEMS } from "./qaCatalog";
 import {
   buildScoreItems,
@@ -34,6 +36,8 @@ const PEOPLE = [
 
 function req(id: string, site: string, person: string, category: Requirement["category"], status: Requirement["status"]): Requirement {
   return {
+    // Real rows carry the ID (localApi and hostedApi both map it).
+    individualId: PEOPLE.find((p) => p.name === person)?.id ?? null,
     id, title: `${category} item`, person, site, category, owner: "", role: "", due: "2026-11-01",
     status, source: "ISP", page: 1, frequency: "Annual", evidence: "",
   };
@@ -353,4 +357,65 @@ test("an audit older than last quarter leaves the cadence item missing but its a
   assert.equal(cadence.state, "missing");
   assert.match(cadence.detail, /2026 Q2 — a newer one is due/);
   assert.equal(set.items.find((i) => i.id === "qa:s1:safety.flashlight")!.state, "met");
+});
+
+/* Two Individuals with one name in one house: the ID says whose item it is. */
+
+const TWINS = [
+  { id: "t1", name: "Same Name", siteId: "s1", photoUrl: null, enrolledOn: null },
+  { id: "t2", name: "Same Name", siteId: "s1", photoUrl: null, enrolledOn: null },
+];
+
+/** t1: one register item (in place), both consents missing. t2: three register items (none in place), one consent on file. */
+function twinInputs(people = TWINS): ScoreInputs {
+  const own = (individualId: string, id: string, status: Requirement["status"]) =>
+    ({ ...req(id, "House One", "Same Name", "Required forms", status), individualId });
+  const register = {
+    types: [
+      { id: "service", label: "Service consent", required: true, medication: false },
+      { id: "media", label: "Photo/media release", required: true, medication: false },
+    ],
+    individuals: TWINS.map((p) => ({ id: p.id, agencyId: "a", siteId: p.siteId, fullName: p.name })),
+    records: [{
+      id: "c1", individualId: "t2", typeId: "service", decision: "yes", givenOn: "2026-01-02",
+      effectiveOn: "2026-01-02", reviewOn: "2027-01-02", createdAt: "2026-01-02T00:00:00Z", activatedAt: "2026-01-02T00:00:00Z",
+    }],
+    revocations: [],
+  } as unknown as ConsentRegister;
+  return baseInputs({
+    individuals: people,
+    requirements: [
+      own("t1", "a1", "Compliant"),
+      own("t2", "b1", "Overdue"),
+      own("t2", "b2", "Overdue"),
+      own("t2", "b3", "Pending review"),
+    ],
+    consent: { kind: "ready", items: consentRequirementItems(register, new Map(SITES.map((s) => [s.id, s.name])), TODAY) },
+    planStacks: [],
+  });
+}
+
+test("same name, same house: each Individual's score counts only their own requirements and consents", () => {
+  for (const people of [TWINS, [...TWINS].reverse()]) {
+    const set = buildScoreSet(twinInputs(people));
+    const own = (individualId: string) => scoreOf(set, "dmh", { siteIds: ["s1"], individualId });
+    assert.deepEqual(own("t1").items.map((i) => i.id).sort(), ["req:a1", "req:consent:t1:media", "req:consent:t1:service"]);
+    assert.deepEqual(own("t2").items.map((i) => i.id).sort(), ["req:b1", "req:b2", "req:b3", "req:consent:t2:media", "req:consent:t2:service"]);
+    assert.equal(own("t1").score, 33, "1 of 3");
+    assert.equal(own("t2").score, 20, "1 of 5");
+    assert.ok(own("t2").items.every((i) => i.individualName === "Same Name"), "the name is still what is shown");
+  }
+});
+
+test("an item with no ID counts for its house and is never given to someone who shares its name", () => {
+  const inputs = twinInputs();
+  inputs.requirements = [
+    { ...inputs.requirements[0], id: "no-id", individualId: null },
+    { ...inputs.requirements[0], id: "site-wide", person: "Site-wide", individualId: null },
+  ];
+  const items = buildScoreItems(inputs);
+  for (const id of ["req:no-id", "req:site-wide"]) assert.equal(byId(items, id)[0].individualId, null, id);
+  assert.equal(byId(items, "req:no-id")[0].individualName, "Same Name");
+  const house = scoreRollup("dmh", items, "ready", { siteIds: ["s1"] });
+  assert.ok(house.items.some((i) => i.id === "req:no-id") && house.items.some((i) => i.id === "req:site-wide"));
 });

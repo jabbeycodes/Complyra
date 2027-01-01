@@ -155,6 +155,11 @@ export function intakeDraftHasContent(fields: IntakeDraftFields): boolean {
   return INTAKE_DRAFT_FIELD_KEYS.some((key) => fields[key] !== "");
 }
 
+/** Same entries, as saving would keep them (outer spaces do not count). */
+export function sameIntakeDraftFields(a: IntakeDraftFields, b: IntakeDraftFields): boolean {
+  return INTAKE_DRAFT_FIELD_KEYS.every((key) => (a[key] ?? "").trim() === (b[key] ?? "").trim());
+}
+
 function isCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);

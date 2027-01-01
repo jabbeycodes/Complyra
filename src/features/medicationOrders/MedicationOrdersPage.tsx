@@ -23,6 +23,8 @@
  */
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Download, FileWarning, PlusCircle, Printer, RefreshCw, TriangleAlert } from "lucide-react";
 import { Empty, PageHeading, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -124,26 +126,36 @@ export default function MedicationOrdersPage({
   const [picking, setPicking] = useState(false);
   const returnFocus = useReturnFocus(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      setOrders(await api.listMedicationOrderWorklist());
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setLoading(false);
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
+    const newest = reads.start();
+    if (!quiet) {
+      setLoading(true);
+      setError("");
     }
-  }, [api]);
+    try {
+      const rows = await api.listMedicationOrderWorklist();
+      if (newest()) setOrders(rows);
+    } catch (err) {
+      if (!quiet && newest()) setError((err as Error).message);
+    } finally {
+      if (!quiet) setLoading(false);
+    }
+  }, [api, reads]);
+  // Two windows side by side: neither event below fires, so the save's own
+  // signal is what reads the list again. An order save reloads the workspace.
+  useOnSavedElsewhere((kind) => {
+    if (kind === "workspace") void load(true);
+  });
 
   useEffect(() => {
-    let live = true;
     setOrders(null);
     setError("");
+    const newest = reads.start();
     api
       .listMedicationOrderWorklist()
-      .then((rows) => live && setOrders(rows))
-      .catch((err) => live && setError((err as Error).message));
+      .then((rows) => newest() && setOrders(rows))
+      .catch((err) => newest() && setError((err as Error).message));
     // T446: a draft written on a chart in another tab (or by another RN)
     // shows up as soon as this tab is looked at again.
     const onVisible = () => {
@@ -152,11 +164,11 @@ export default function MedicationOrdersPage({
     window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      live = false;
+      reads.drop();
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [api, load]);
+  }, [api, load, reads]);
 
   const drafts = useMemo(
     () => (orders ?? []).filter((order) => order.status === "draft"),

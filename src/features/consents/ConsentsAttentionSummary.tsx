@@ -21,12 +21,12 @@ export default function ConsentsAttentionSummary({ siteId, onOpen }: { siteId?: 
     const needing = scoped.filter(r => r.needsAction);
     if (needing.length === 0) return null;
     const count = (pred: (status: string) => boolean) => needing.reduce((n, r) => n + r.problems.filter(p => pred(p.badge.status)).length, 0);
-    const missing = count(s => s === 'missing' || s === 'expired' || s === 'attention');
+    const missing = count(s => s !== 'expiring');
     const expiring = count(s => s === 'expiring');
     const rights = needing.filter(r => r.rights.kind !== 'signed_current' && r.rights.kind !== 'unknown').length;
     const overdueRequests = needing.reduce((n, r) => n + r.outstandingRequests, 0);
     const parts = [
-        missing ? `${missing} consent${missing === 1 ? '' : 's'} missing or lapsed` : '',
+        missing ? `${missing} consent${missing === 1 ? '' : 's'} missing, not signed or lapsed` : '',
         expiring ? `${expiring} expiring soon` : '',
         rights ? `${rights} rights packet${rights === 1 ? '' : 's'} due` : '',
         overdueRequests ? `${overdueRequests} signature request${overdueRequests === 1 ? '' : 's'} overdue` : '',
