@@ -15,5 +15,5 @@ export async function demoWritesLocked(caller: Caller): Promise<boolean> {
   // PGRST202: the function is live before its migration. Any other failure
   // gives no answer, so nothing is written.
   if (error) return error.code !== "PGRST202";
-  return data === true;
+  return data !== false;
 }
