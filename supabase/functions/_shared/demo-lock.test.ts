@@ -14,6 +14,7 @@ test("a demo caller is held, everyone else is not", async () => {
 });
 
 test("no clear answer holds the caller, except before the migration is applied", async () => {
+  assert.equal(await demoWritesLocked(caller(null)), true);
   assert.equal(await demoWritesLocked(caller(null, { code: "57014" })), true);
   assert.equal(await demoWritesLocked(caller(null, { code: "PGRST202" })), false);
 });
