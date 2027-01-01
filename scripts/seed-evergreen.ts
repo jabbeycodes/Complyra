@@ -15,7 +15,6 @@ import { siteFactsFrom } from "../src/data/siteReview.ts";
 import { seedEvergreenShowcase } from "./seed-evergreen-showcase.ts";
 import { repairEvergreenSiteLocality } from "./repair-site-addresses.ts";
 import { requirementStatusToDb } from "../src/data/status.ts";
-import { randomBytes } from "node:crypto";
 import { DEMO_PASSWORD } from "../src/data/types.ts";
 import { getsDemoPassword } from "../src/data/operatorLogin.ts";
 
@@ -110,13 +109,13 @@ async function ensureAuthUser(input: {
   homeAgencyId: string;
   demoLogin: boolean;
 }): Promise<string> {
-  // A brand-new operator gets a random password nobody knows; set the real
-  // one with `npm run seed:repair-operator`. It is never printed.
-  const firstPassword = input.demoLogin ? DEMO_PASSWORD : randomBytes(24).toString("base64url");
+  // The operator is created without a password: Supabase Auth then makes a
+  // random one nobody sees. Set the real one with `npm run seed:repair-operator`.
+  const password = input.demoLogin ? DEMO_PASSWORD : undefined;
   const { data, error } = await admin.auth.admin.createUser({
     id: input.id,
     email: input.email,
-    password: firstPassword,
+    ...(password ? { password } : {}),
     email_confirm: true,
     user_metadata: authMetadata(input),
   });
@@ -130,7 +129,7 @@ async function ensureAuthUser(input: {
       throw new Error(`auth ${input.email}: already exists but could not be loaded`);
     }
   }
-  await setAuthPassword(userId, input, input.demoLogin ? DEMO_PASSWORD : undefined);
+  await setAuthPassword(userId, input, password);
   return userId;
 }
 

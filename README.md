@@ -43,7 +43,7 @@ Password for all sample accounts in the local, in-browser workspace: `Evergreen!
 - Provider code `EVERGREEN-MO` / `alex.morgan` — DSP
 - Provider code `COMPLYRER-MO` / `platform.owner` — Complyrer operator (local workspace only)
 
-On the hosted site, only the fictional Evergreen accounts use the demo password, and they are reset every night. The hosted operator login has its own private password. See [docs/demo-and-operator-logins.md](docs/demo-and-operator-logins.md).
+On the hosted site, only the fictional Evergreen accounts use the demo password. The hosted operator login has its own private password. See [docs/demo-and-operator-logins.md](docs/demo-and-operator-logins.md).
 
 ### Hosted Supabase
 

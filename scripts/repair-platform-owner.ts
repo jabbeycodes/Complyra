@@ -7,8 +7,8 @@
  * and is never printed or stored in the repo. Signing it in again ends every
  * other operator session, including any opened with the old password.
  *
- *   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
- *   PLATFORM_OWNER_PASSWORD='...' npm run seed:repair-operator
+ * Steps, without leaving the password in shell history:
+ * docs/demo-and-operator-logins.md
  *
  * Requires SUPABASE_SERVICE_ROLE_KEY. Does not rewrite Evergreen demo data.
  */
