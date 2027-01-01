@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useFollowSaved } from "../components/useFollowSaved";
 import { canConfigureMonthlyDue, dayOrdinal, MONTHLY_DUE_DAY_MAX, MONTHLY_DUE_DAY_MIN } from "../data/monthlyChecks";
 import { useData } from "../data/DataProvider";
 
@@ -13,6 +14,17 @@ export default function MonthlyDueSettings({
   const [drillDay, setDrillDay] = useState(due?.drillDay ?? 7);
   const [safetyDay, setSafetyDay] = useState(due?.safetyDay ?? 7);
   const [error, setError] = useState("");
+  // The workspace can arrive or change after this first renders.
+  useFollowSaved(
+    session?.agencyId,
+    due && { equipmentDay: due.equipmentDay, drillDay: due.drillDay, safetyDay: due.safetyDay },
+    { equipmentDay, drillDay, safetyDay },
+    (saved) => {
+      setEquipmentDay(saved.equipmentDay);
+      setDrillDay(saved.drillDay);
+      setSafetyDay(saved.safetyDay);
+    },
+  );
   if (!session || !due) return null;
 
   const canEdit = canConfigureMonthlyDue(session.roleKey);
@@ -23,8 +35,8 @@ export default function MonthlyDueSettings({
         <strong>Monthly check due dates</strong>
         <small>
           Equipment, emergency drills, and the home safety report are due by
-          this day each month. A PM sets this when the agency is stood up.
-          Default is the 7th.
+          this day each month. An administrator or program manager sets
+          this. Default is the 7th.
         </small>
       </span>
       {canEdit ? (
@@ -86,8 +98,7 @@ export default function MonthlyDueSettings({
         </form>
       ) : (
         <span className="monthly-due-readonly">
-          Equipment {dayOrdinal(due.equipmentDay)} · drills {dayOrdinal(due.drillDay)} ·
-          safety {dayOrdinal(due.safetyDay)}
+          {`Equipment ${dayOrdinal(due.equipmentDay)} · drills ${dayOrdinal(due.drillDay)} · safety ${dayOrdinal(due.safetyDay)}`}
         </span>
       )}
     </div>

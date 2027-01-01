@@ -34,6 +34,7 @@ import {
   certExpiryStatus,
   daysRemaining,
 } from "../../data/certificates";
+import { certificateReminder } from "../../data/certificateReminders";
 
 export type { NotificationRow };
 
@@ -211,7 +212,7 @@ export interface CertificateEventInput {
   certificateId: string;
   certName: string;
   expiresOn: string; // ISO date
-  today?: string; // ISO date, default = todayIso()
+  today?: string; // ISO date, default = centralTodayIso()
 }
 
 export interface MedEventInput {
@@ -227,6 +228,8 @@ export interface ClientEvents {
   agencyId: string;
   certificates?: CertificateEventInput[];
   meds?: MedEventInput[];
+  /** When set, an unexpired certificate notifies only inside this reminder list. */
+  certificateReminderDays?: number[];
 }
 
 export interface QueueResult {
@@ -282,6 +285,11 @@ export async function queueClientNotifications(
   for (const cert of events.certificates ?? []) {
     const remaining = daysRemaining(cert.expiresOn, cert.today);
     const status = certExpiryStatus(remaining);
+    if (events.certificateReminderDays) {
+      const reminder = certificateReminder(events.agencyId, cert, events.certificateReminderDays, cert.today);
+      if (reminder) payloads.push(reminder);
+      continue;
+    }
     if (status === "ok") continue;
     payloads.push(
       status === "expired"

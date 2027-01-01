@@ -1,15 +1,48 @@
-import { useState } from "react";
+import { SHIFT_NOTES_PREVIEW, visibleShiftNotes } from "../chartSectionList";
+import type { PlanForReadiness } from "../../data/planStaff";
+import { useEffect, useState } from "react";
+import { Download, Printer } from "lucide-react";
 import { Empty } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
+import { todayIso } from "../../data/chart";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import type { ComplyraApi } from "../../data/localApi";
+import { shiftNoteShiftOptions, type ShiftStarts } from "../../data/dueItems";
 import {
   activeIspProgram,
   canEditShiftNoteRow,
-  ISP_SHIFTS,
+  clinicianProvider,
+  clinicianTimes,
+  clocksFromShiftLabel,
+  currentNoteShift,
+  formatDurationHhmm,
+  formatMonthLabel,
+  isLateShiftNote,
+  openingDateFor,
+  LATE_SHIFT_NOTE_LABEL,
+  monthsWithNotes,
+  progressNoteName,
+  shiftDurationMinutes,
+  shiftNoteTimingProblem,
+  shiftNotesForMonth,
+  waiverServiceNames,
+  waiverServiceWriteAbout,
+  shiftNotesForPrint,
   type IspProgramView,
   type ShiftNoteView,
 } from "../../data/shiftNotes";
 import { currentPlanYear, type IspChartData } from "./useIspData";
+import { ispEntryUnlocked, levelsForTask } from "../../data/ispConfiguration";
+import { canAddPlanGoal, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
+import type { SessionUser } from "../../data/types";
+import { scrollToSectionId } from "../sectionLinks";
+import { PlanGoalList, PlanGoals, PlanScoring, PlanToday, TaskGoalLine, usePlanDay } from "./IspPlanParts";
+import type { IspScoringMethod } from "../../data/shiftNotes";
+import IspReadinessPanel from "../documents/IspReadinessPanel";
+import AiDraftPanel from "./AiDraftPanel";
+import FallPromptList from "../ger/FallPromptList";
+import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
+import { useAiDraftLink } from "./useAiDraftLink";
 
 /**
  * Issue #80 — staff shift-note entry against the active approved ISP program.
@@ -32,18 +65,52 @@ function NoteForm({
   individualId,
   runIsp,
   initial,
+  shiftOptions,
+  defaultLocation,
+  staffTitle,
+  staffName,
+  legalName,
+  dateOfBirth,
+  defaultWaiverService,
   onDone,
+  methods = [],
 }: {
   program: IspProgramView;
   api: ComplyraApi;
   individualId: string;
-  runIsp: (action: () => Promise<unknown>) => Promise<void>;
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
   initial?: ShiftNoteView;
+  /** This house's windows, including ones that overlap. */
+  shiftOptions: string[];
+  defaultLocation: string;
+  staffTitle: string;
+  staffName: string;
+  legalName: string;
+  dateOfBirth: string;
+  defaultWaiverService: string;
   onDone?: () => void;
+  /** Agency scoring methods: a configured task scores on its own scale. */
+  methods?: IspScoringMethod[];
 }) {
-  const levels = [...(program.scoringMethod?.levels ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
-  const [noteDate, setNoteDate] = useState(initial?.noteDate ?? new Date().toISOString().slice(0, 10));
-  const [shift, setShift] = useState(initial?.shift ?? ISP_SHIFTS[0]);
+  const allMethods = program.scoringMethod ? [program.scoringMethod, ...methods] : methods;
+  const choices = initial?.shift && !shiftOptions.includes(initial.shift)
+    ? [initial.shift, ...shiftOptions]
+    : shiftOptions;
+  // A new note opens on the shift running now, dated the day it began (T801).
+  const [openedAt] = useState(() => new Date());
+  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions, openedAt)));
+  const seededClock = opening ?? clocksFromShiftLabel(initial?.shift ?? choices[0] ?? "");
+  // Null until someone picks a date; a half-typed one is "".
+  const [pickedDate, setNoteDate] = useState<string | null>(initial?.noteDate ?? null);
+  const [shift, setShift] = useState(initial?.shift ?? opening?.shift ?? choices[0] ?? "");
+  const [beginTime, setBeginTime] = useState(initial?.beginTime || seededClock?.begin || "");
+  const [endTime, setEndTime] = useState(initial?.endTime || seededClock?.end || "");
+  const noteDate = pickedDate ?? openingDateFor(opening, beginTime, openedAt);
+  const [location, setLocation] = useState(initial?.location || defaultLocation);
+  const [waiverService, setWaiverService] = useState(
+    initial?.waiverService || defaultWaiverService || "",
+  );
+  const [signatureUrl, setSignatureUrl] = useState(initial?.signatureDataUrl ?? "");
   const [scores, setScores] = useState<ScoreDraft[]>(() =>
     program.tasks.map((task) => {
       const existing = initial?.scores.find((s) => s.taskId === task.id);
@@ -51,8 +118,54 @@ function NoteForm({
     }),
   );
   const [summary, setSummary] = useState(initial?.summary ?? "");
-  const [timeSpent, setTimeSpent] = useState(initial?.timeSpentMinutes?.toString() ?? "");
-  const canSave = noteDate.length > 0 && shift.trim().length > 0;
+  // AI Phase 2: the draft this new note is being written from. AI text and its
+  // link stay together; ISP notes use She / her roommate / staff, never names
+  // (a reminder, not a block), checked against the scrubber's full list.
+  const aiLink = useAiDraftLink({
+    api,
+    individualId,
+    programId: program.id,
+    summary,
+    setSummary,
+    scores,
+    setScores,
+    checkText: summary + " " + scores.map((s) => s.comment).join(" "),
+    knownNames: [
+      { name: legalName, role: "individual" },
+      { name: staffName, role: "staff" },
+    ],
+  });
+  const aiDraftId = aiLink.aiDraftId;
+  const namesInNote = aiLink.namesInNote;
+  const duration = shiftDurationMinutes(beginTime, endTime);
+  const goal = program.goalService?.trim() ?? "";
+  const signed = Boolean(signatureUrl || initial?.signatureDataUrl);
+  const timingProblem = shiftNoteTimingProblem({ noteDate, beginTime });
+  const canSave =
+    noteDate.length > 0 &&
+    shift.trim().length > 0 &&
+    duration !== null &&
+    !timingProblem &&
+    waiverServiceNames().includes(waiverService) &&
+    summary.trim().length > 0 &&
+    (Boolean(initial) || (signed && goal.length > 0));
+
+  useEffect(() => {
+    if (initial?.signatureDataUrl) return;
+    let cancelled = false;
+    void api.getMySignature().then(async (adopted) => {
+      if (!adopted || cancelled) return;
+      try {
+        const url = await api.getSignatureImageUrl(adopted.signaturePath);
+        if (!cancelled) setSignatureUrl(url);
+      } catch {
+        // An unreadable signature stays unsigned. The save explains why.
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, initial?.signatureDataUrl]);
 
   const setScore = (taskId: string, patch: Partial<ScoreDraft>) =>
     setScores((prev) => prev.map((s) => (s.taskId === taskId ? { ...s, ...patch } : s)));
@@ -71,40 +184,154 @@ function NoteForm({
               programId: program.id,
               noteDate,
               shift,
+              beginTime,
+              endTime,
+              location,
+              staffTitle: initial?.staffTitle || staffTitle,
+              waiverService,
+              signatureDataUrl: signatureUrl || initial?.signatureDataUrl,
               summary,
-              timeSpentMinutes: timeSpent.trim() === "" ? null : Number(timeSpent),
+              timeSpentMinutes: duration,
               scores: scores.filter((s) => s.levelId.length > 0),
+              ...(aiDraftId && !initial ? { aiDraftId } : {}),
             })
             .then(() => undefined),
-        ).then(() => onDone?.());
+          // Close ONLY on success: runIsp resolves false when the save
+          // failed (the error shows in the chart banner and the form must
+          // stay open with the note intact — simulation batch 9, Finding 1).
+        ).then((saved) => {
+          if (saved) onDone?.();
+        });
       }}
     >
       <h3>{initial ? "Edit shift note" : `New shift note — ${program.name}`}</h3>
+      <p className="muted">
+        {progressNoteName(legalName) || "Name not on file"}
+        {dateOfBirth ? ` · Date of birth ${dateOfBirth}` : " · Date of birth not on file"}
+      </p>
       <div className="overview-form-grid">
         <label>
           Date
           <input type="date" value={noteDate} onChange={(e) => setNoteDate(e.target.value)} required />
         </label>
         <label>
-          Shift
-          <select value={shift} onChange={(e) => setShift(e.target.value)}>
-            {ISP_SHIFTS.map((s) => (
-              <option key={s} value={s}>
-                {s}
+          Begin time
+          <input
+            type="time"
+            aria-label="Begin time"
+            value={beginTime}
+            onChange={(e) => setBeginTime(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          End time
+          <input
+            type="time"
+            aria-label="End time"
+            value={endTime}
+            onChange={(e) => setEndTime(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          Duration
+          <input
+            aria-label="Duration"
+            value={duration === null ? "" : formatDurationHhmm(duration)}
+            readOnly
+          />
+        </label>
+        <label>
+          Location
+          <input
+            aria-label="Location"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            autoComplete="off"
+            placeholder="House or address"
+          />
+        </label>
+        <label>
+          Counts toward
+          <select
+            value={shift}
+            aria-label="Counts toward"
+            onChange={(e) => {
+              const next = e.target.value;
+              const previous = clocksFromShiftLabel(shift);
+              const stillDefault =
+                !beginTime ||
+                !endTime ||
+                (previous !== null && beginTime === previous.begin && endTime === previous.end);
+              setShift(next);
+              const clock = clocksFromShiftLabel(next);
+              if (clock && stillDefault) {
+                setBeginTime(clock.begin);
+                setEndTime(clock.end);
+              }
+            }}
+          >
+            {choices.map((option) => (
+              <option key={option} value={option}>
+                {option}
               </option>
             ))}
             <option value="Other">Other</option>
           </select>
         </label>
+        <label className="overview-form-span">
+          Waiver service
+          <select
+            aria-label="Waiver service"
+            value={waiverService}
+            onChange={(e) => setWaiverService(e.target.value)}
+            required
+          >
+            <option value="">Choose the service</option>
+            {waiverServiceNames().map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+      {timingProblem && <p className="muted">{timingProblem}</p>}
+      {waiverServiceWriteAbout(waiverService) && (
+        <p className="muted">{waiverServiceWriteAbout(waiverService)}</p>
+      )}
+      <p className="muted">
+        {goal
+          ? `PCSP goal: ${goal}`
+          : "A program manager saves the goal or outcome from the current PCSP on this ISP before a progress note can be saved."}
+      </p>
+      {!initial && (
+        <AiDraftPanel
+          api={api}
+          individualId={individualId}
+          programId={program.id}
+          tasks={program.tasks.map((task) => ({ id: task.id, title: task.title }))}
+          currentSummary={summary}
+          onUseSummary={(text, mode) => setSummary((prev) => mergeDraftIntoSummary(prev, text, mode))}
+          onUseScore={(taskId, levelId, comment) =>
+            setScore(taskId, { levelId, ...(comment ? { comment } : {}) })
+          }
+          onDraftUsed={aiLink.onDraftUsed}
+          onDiscardInserted={aiLink.discardInserted}
+          inserted={aiLink.hasInserted}
+        />
+      )}
       {program.tasks.map((task) => {
         const draft = scores.find((s) => s.taskId === task.id)!;
+        const levels = levelsForTask(task, program, allMethods);
         return (
           <fieldset key={task.id} className="isp-score-field">
             <legend>
               {task.title}
               {task.instructions && <span className="muted"> — {task.instructions}</span>}
             </legend>
+            <TaskGoalLine task={task} program={program} />
             <div className="isp-score-group" role="radiogroup" aria-label={`Score for ${task.title}`}>
               {levels.map((level) => (
                 <label key={level.id} className="isp-score-option">
@@ -119,7 +346,7 @@ function NoteForm({
               ))}
             </div>
             <label className="isp-comment-label">
-              Comment
+              Scoring comment
               <input
                 value={draft.comment}
                 onChange={(e) => setScore(task.id, { comment: e.target.value })}
@@ -132,27 +359,46 @@ function NoteForm({
         );
       })}
       <label>
-        Other summary
+        Progress note
         <textarea
+          aria-label="Progress note"
           value={summary}
           onChange={(e) => setSummary(e.target.value)}
-          rows={3}
-          placeholder="Shift summary, time-relevant notes not tied to a task"
+          rows={4}
+          required
+          placeholder="What the person did, and how you supported a goal in the current PCSP"
         />
       </label>
+      {namesInNote.length > 0 && (
+        <p className="ai-draft-names" role="status">
+          This note names someone. ISP notes use She, her roommate or staff — please take the name out before you save.
+        </p>
+      )}
       <div className="overview-form-grid">
-        <label>
-          Time spent (minutes)
-          <input
-            value={timeSpent}
-            onChange={(e) => setTimeSpent(e.target.value)}
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="Optional"
-          />
-        </label>
+        <p>
+          Printed name
+          <br />
+          <strong>{initial?.staffName || staffName || "You"}</strong>
+        </p>
+        <p>
+          Title
+          <br />
+          <strong>{initial?.staffTitle || staffTitle || "Title not on file"}</strong>
+        </p>
       </div>
-      <div className="overview-editor-actions">
+      {signatureUrl ? (
+        <p>
+          Signature
+          <br />
+          <img src={signatureUrl} alt="Adopted signature" style={{ maxHeight: 48 }} />
+        </p>
+      ) : (
+        <p className="muted">Adopt your signature from Your profile before this progress note can be saved. A printed name is not a signature.</p>
+      )}
+      <p className="muted">
+        End time may be the same as begin time, or earlier when the shift crosses midnight. A note does not replace another note that overlaps it.
+      </p>
+      <div className="overview-editor-actions clear-of-nav">
         {onDone && (
           <button type="button" className="button" onClick={onDone}>
             Cancel
@@ -173,28 +419,59 @@ function NoteCard({
   individualId,
   program,
   runIsp,
+  shiftOptions,
+  defaultLocation,
+  staffTitle,
+  staffName,
+  staffTitles,
+  legalName,
+  dateOfBirth,
+  defaultWaiverService,
+  methods = [],
 }: {
   note: ShiftNoteView;
   canEdit: boolean;
   api: ComplyraApi;
   individualId: string;
   program: IspProgramView | null;
-  runIsp: (action: () => Promise<unknown>) => Promise<void>;
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
+  shiftOptions: string[];
+  defaultLocation: string;
+  staffTitle: string;
+  staffName: string;
+  staffTitles: Record<string, string>;
+  legalName: string;
+  dateOfBirth: string;
+  defaultWaiverService: string;
+  methods?: IspScoringMethod[];
 }) {
   const [editing, setEditing] = useState(false);
+  const times = clinicianTimes(note);
+  const shown = {
+    ...note,
+    location: note.location?.trim() || defaultLocation,
+    staffTitle: note.staffTitle?.trim() || staffTitles[note.staffUserId] || "",
+  };
+  // Every level of every scale this note could have used (per-task scales).
   const levelById = new Map(
-    (program?.scoringMethod?.levels ?? []).map((level) => [level.id, level]),
+    [...(program?.scoringMethod ? [program.scoringMethod] : []), ...methods]
+      .flatMap((method) => method.levels)
+      .map((level) => [level.id, level]),
   );
   return (
     <div className="isp-note-card">
       <div className="isp-program-head">
         <div>
           <strong>
-            {note.noteDate} · {note.shift}
+            {note.noteDate} · {times.beginLabel || note.shift}
+            {times.endLabel ? `–${times.endLabel}` : ""}
+            {times.durationLabel ? ` · ${times.durationLabel}` : ""}
+            {isLateShiftNote(note) ? ` · ${LATE_SHIFT_NOTE_LABEL}` : ""}
           </strong>
           <span className="muted">
             {" "}
-            · {note.programName} · {note.staffName}
+            · {clinicianProvider(shown)}
+            {shown.location ? ` · ${shown.location}` : ""}
           </span>
         </div>
         {canEdit && !editing && (
@@ -205,8 +482,13 @@ function NoteCard({
             <button
               type="button"
               className="button"
-              onClick={() => {
-                if (window.confirm("Delete this shift note? It will be kept as a soft-deleted record.")) {
+              onClick={async () => {
+                if (
+                  await confirmDialog({
+                    title: "Delete this shift note?",
+                    body: "It will be kept as a soft-deleted record.",
+                  })
+                ) {
                   void runIsp(() => api.deleteShiftNote(note.id));
                 }
               }}
@@ -223,26 +505,109 @@ function NoteCard({
           individualId={individualId}
           runIsp={runIsp}
           initial={note}
+          shiftOptions={shiftOptions}
+          defaultLocation={defaultLocation}
+          staffTitle={staffTitle}
+          staffName={staffName}
+          legalName={legalName}
+          dateOfBirth={dateOfBirth}
+          defaultWaiverService={defaultWaiverService}
           onDone={() => setEditing(false)}
+          methods={methods}
         />
       ) : (
         <>
-          <ul className="isp-note-scores">
-            {note.scores.map((score) => (
-              <li key={score.id}>
-                <span className="isp-score-chip">{levelById.get(score.levelId)?.shortLabel ?? "?"}</span>{" "}
-                {levelById.get(score.levelId)?.caption ?? "Scored"}
-                {score.comment && <span className="muted"> — {score.comment}</span>}
-              </li>
-            ))}
-          </ul>
-          {note.summary && <p>{note.summary}</p>}
-          {note.timeSpentMinutes !== null && (
-            <p className="muted">Time spent: {note.timeSpentMinutes} minutes</p>
-          )}
+          {/* Stacks to one block per task on a phone (layout.css, narrowLayout.ts). */}
+          <div className="table-scroll">
+            <table className="clinician-note">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Score</th>
+                  <th>Scoring comments</th>
+                </tr>
+              </thead>
+              <tbody>
+                {note.scores.map((score) => (
+                  <tr key={score.id}>
+                    <td>{score.taskTitle}</td>
+                    <td>{levelById.get(score.levelId)?.caption ?? "Scored"}</td>
+                    <td>{score.comment}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <th>Progress note</th>
+                  <td colSpan={2}>{note.summary}</td>
+                </tr>
+                {note.waiverService ? (
+                  <tr>
+                    <th>Waiver service</th>
+                    <td colSpan={2}>{note.waiverService}</td>
+                  </tr>
+                ) : null}
+                <tr>
+                  <th>Signature</th>
+                  <td colSpan={2}>
+                    {note.signatureDataUrl ? (
+                      <img src={note.signatureDataUrl} alt={`Signature of ${note.staffName}`} style={{ maxHeight: 40 }} />
+                    ) : (
+                      "Signature not on this note"
+                    )}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <ComplyrerRecordMark documentId={note.id} generatedAt={note.createdAt} />
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * ISP workflow P1 — the staff acknowledgement that unlocks data entry on a
+ * published configuration: the plan's tasks, how each is scored and how
+ * often, then one "I have read and acknowledge" action.
+ */
+function PlanAcknowledgement({
+  program,
+  api,
+  runIsp,
+  onAddGoal,
+}: {
+  program: IspProgramView;
+  api: ComplyraApi;
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
+  onAddGoal?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="isp-ack-panel" role="region" aria-label="Acknowledge the plan">
+      <p className="isp-ack-status">
+        <span aria-hidden="true">●</span> Acknowledgement needed before you enter data
+      </p>
+      <p className="muted">
+        Read this Individual&apos;s plan tasks below. Data entry opens for you once you acknowledge them.
+      </p>
+      <PlanGoalList program={program} withInstructions onAddGoal={onAddGoal} />
+      <div className="chart-actions clear-of-nav">
+        <button
+          type="button"
+          className="button primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await runIsp(() => api.acknowledgeIspProgram(program.id));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Saving…" : "I have read the plan and tasks — acknowledge"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -252,27 +617,96 @@ export default function ShiftNoteSection({
   data,
   api,
   runIsp,
-  sessionUserId,
-  roleKey,
+  session,
   canEnter,
   canConfigure,
+  shiftClock,
+  staffed24h,
+  defaultLocation,
+  staffTitle,
+  staffName,
+  staffTitles,
+  legalName,
+  dateOfBirth,
+  defaultWaiverService,
+  onOpenNotes,
+  canViewReadiness = false,
+  planSignatures,
 }: {
   individualId: string;
   data: IspChartData;
   api: ComplyraApi;
-  runIsp: (action: () => Promise<unknown>) => Promise<void>;
-  sessionUserId: string;
-  roleKey: string;
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
+  session: SessionUser;
   canEnter: boolean;
   canConfigure: boolean;
+  /** This house's shift clock. Omitted houses use 6:00 a.m. / 2:00 p.m. / 10:00 p.m. */
+  shiftClock?: ShiftStarts;
+  /** False when the house is not staffed around the clock. */
+  staffed24h?: boolean;
+  defaultLocation: string;
+  staffTitle: string;
+  staffName: string;
+  staffTitles?: Record<string, string>;
+  legalName: string;
+  dateOfBirth: string;
+  defaultWaiverService: string;
+  /** ISP workflow P1: HM / configurer readiness view on a published plan. */
+  canViewReadiness?: boolean;
+  /** The PCSP's signatures, for the readiness line. */
+  planSignatures?: PlanForReadiness;
+  /** Print or download the selected window. Omitted when the chart has no session. */
+  onOpenNotes?: (
+    mode: "download" | "print",
+    reportDescription: string,
+    range: { from: string; to: string },
+  ) => Promise<void>;
 }) {
+  const { userId: sessionUserId, roleKey } = session;
   const planYear = currentPlanYear();
   const program = activeIspProgram(data.programs, individualId, planYear);
+  const shiftOptions = shiftNoteShiftOptions(shiftClock ?? {
+    dayStart: "06:00",
+    dayEnd: "14:00",
+    eveningStart: "14:00",
+    eveningEnd: "22:00",
+    overnightStart: "22:00",
+    overnightEnd: "06:00",
+  });
   const [showForm, setShowForm] = useState(false);
+  const dayOf = usePlanDay({ api, session, individualId, shiftClock, staffed24h });
+  const today = program ? dayOf(program, data.notes) : null;
+  const addGoal =
+    program && canAddPlanGoal(program, session)
+      ? () => scrollToSectionId(planGoalSectionId(program))
+      : undefined;
+  // ISP workflow P1: a configuration published from a PCSP unlocks entry
+  // only after this person acknowledged the plan and tasks (the database
+  // refuses the note otherwise — this just says why up front).
+  const entryUnlocked = program
+    ? ispEntryUnlocked(program, program.acknowledgements ?? [], sessionUserId)
+    : false;
+  const [reportDescription, setReportDescription] = useState(program?.name ?? "");
+  const [windowKey, setWindowKey] = useState("recent");
+  const printed = shiftNotesForPrint(data.notes, todayIso());
+  const monthPacket = windowKey === "recent" ? null : shiftNotesForMonth(data.notes, windowKey);
+  const recent = monthPacket?.notes ?? printed.notes;
+  const windowFrom = monthPacket?.from ?? printed.from;
+  const windowTo = monthPacket?.to ?? printed.to;
+  const windowLabel = monthPacket ? formatMonthLabel(windowKey) : printed.coversToday ? "Last 14 days" : "Latest notes on file";
+  const months = monthsWithNotes(data.notes);
+  const [showAllNotes, setShowAllNotes] = useState(false);
+  const { shown: shownNotes } = visibleShiftNotes(recent, showAllNotes);
 
   return (
     <section className="chart-widget" id="chart-shift-notes" aria-labelledby="shift-notes-heading">
       <h2 id="shift-notes-heading">Shift notes</h2>
+      <FallPromptList
+        api={api}
+        session={session}
+        people={[{ id: individualId, name: legalName || "This person" }]}
+        refreshKey={data.notes}
+      />
       {!program ? (
         <Empty
           mark="quiet"
@@ -287,22 +721,44 @@ export default function ShiftNoteSection({
       ) : (
         <>
           <p className="stack-help">
-            Noting against <strong>{program.name}</strong> (plan year {program.planYear}).
+            Noting against <strong>{program.name}</strong> (plan year {program.planYear}, {planPeriodText(program)}).
           </p>
-          {canEnter && !showForm && (
+          {today && <PlanToday day={today} />}
+          <PlanScoring program={program} methods={data.scoringMethods} />
+          {!(canEnter && !entryUnlocked) && <PlanGoals program={program} withInstructions onAddGoal={addGoal} />}
+          {canViewReadiness && program.requiresAcknowledgement && (
+            <IspReadinessPanel
+              api={api}
+              programId={program.id}
+              version={program.acknowledgements?.length ?? 0}
+              planSignatures={planSignatures}
+            />
+          )}
+          {canEnter && !entryUnlocked && (
+            <PlanAcknowledgement program={program} api={api} runIsp={runIsp} onAddGoal={addGoal} />
+          )}
+          {canEnter && entryUnlocked && !showForm && (
             <div className="chart-actions">
               <button type="button" className="button primary" onClick={() => setShowForm(true)}>
                 New shift note
               </button>
             </div>
           )}
-          {canEnter && showForm && (
+          {canEnter && entryUnlocked && showForm && (
             <NoteForm
               program={program}
               api={api}
               individualId={individualId}
               runIsp={runIsp}
+              shiftOptions={shiftOptions}
+              defaultLocation={defaultLocation}
+              staffTitle={staffTitle}
+              staffName={staffName}
+              legalName={legalName}
+              dateOfBirth={dateOfBirth}
+              defaultWaiverService={defaultWaiverService}
               onDone={() => setShowForm(false)}
+              methods={data.scoringMethods}
             />
           )}
           {!canEnter && (
@@ -310,10 +766,69 @@ export default function ShiftNoteSection({
           )}
         </>
       )}
-      {data.notes.length > 0 && (
+      {recent.length > 0 && onOpenNotes && (
+        <div className="overview-form-grid">
+          <label className="overview-form-span">
+            Report description
+            <input
+              aria-label="Report description"
+              value={reportDescription}
+              onChange={(e) => setReportDescription(e.target.value)}
+              maxLength={150}
+              placeholder={program?.name ?? "Shift notes"}
+            />
+          </label>
+          <label>
+            Report window
+            <select
+              aria-label="Report window"
+              value={months.includes(windowKey) || windowKey === "recent" ? windowKey : "recent"}
+              onChange={(e) => setWindowKey(e.target.value)}
+            >
+              <option value="recent">{printed.coversToday ? "Last 14 days" : "Latest notes on file"}</option>
+              {months.map((month) => (
+                <option key={month} value={month}>
+                  {formatMonthLabel(month)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="chart-actions">
+            <button
+              type="button"
+              className="button"
+              onClick={() =>
+                void onOpenNotes("print", reportDescription.trim() || program?.name || "Shift notes", {
+                  from: windowFrom,
+                  to: windowTo,
+                })
+              }
+            >
+              <Printer size={16} aria-hidden="true" /> Print {windowLabel}
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={() =>
+                void onOpenNotes("download", reportDescription.trim() || program?.name || "Shift notes", {
+                  from: windowFrom,
+                  to: windowTo,
+                })
+              }
+            >
+              <Download size={16} aria-hidden="true" /> Download
+            </button>
+          </div>
+        </div>
+      )}
+      {recent.length > 0 && (
         <div className="isp-notes-list">
-          <h3>Recent notes</h3>
-          {data.notes.map((note) => (
+          <h3>{windowLabel}</h3>
+          <p className="muted">
+            {recent.length} notes, newest first
+            {` · ${windowFrom} to ${windowTo}.`}
+          </p>
+          {shownNotes.map((note) => (
             <NoteCard
               key={note.id}
               note={note}
@@ -322,8 +837,29 @@ export default function ShiftNoteSection({
               individualId={individualId}
               program={data.programs.find((p) => p.id === note.programId) ?? program}
               runIsp={runIsp}
+              shiftOptions={shiftOptions}
+              defaultLocation={defaultLocation}
+              staffTitle={staffTitle}
+              staffName={staffName}
+              staffTitles={staffTitles ?? {}}
+              legalName={legalName}
+              dateOfBirth={dateOfBirth}
+              defaultWaiverService={defaultWaiverService}
+              methods={data.scoringMethods}
             />
           ))}
+          {recent.length > SHIFT_NOTES_PREVIEW && (
+            <button
+              type="button"
+              className="button isp-notes-more"
+              aria-expanded={showAllNotes}
+              onClick={() => setShowAllNotes((open) => !open)}
+            >
+              {showAllNotes
+                ? `Show the ${SHIFT_NOTES_PREVIEW} newest only`
+                : `Show all ${recent.length} notes`}
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -1,5 +1,12 @@
 import { useState } from "react";
+import { CheckCircle2, Trash2 } from "lucide-react";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
 import { Badge, Empty } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import type { ComplyraApi } from "../../data/localApi";
 import {
   ispScheduleLabel,
@@ -7,6 +14,9 @@ import {
   type IspSchedule,
   type IspScoringMethod,
 } from "../../data/shiftNotes";
+import { planPeriodText, taskGoal } from "../../data/ispPlanDay";
+import { scrollToSectionId } from "../sectionLinks";
+import { PlanScoring, TaskGoalLine } from "./IspPlanParts";
 import { currentPlanYear, type IspChartData } from "./useIspData";
 
 /**
@@ -15,15 +25,29 @@ import { currentPlanYear, type IspChartData } from "./useIspData";
  * approved program is visible to staff entering shift notes.
  *
  * Wording: "Individual/Individuals" only — never client/patient, never T-Log.
+ *
+ * D49: a draft created here by hand ("New ISP program", no source PCSP) can
+ * be discarded from its card, with the same control as the PCSP draft's
+ * discard in IspConfigurationWorkspace: "Discard draft" → a required reason →
+ * "Confirm discard" / "Keep draft". It is the same isp_programs row and the
+ * same discard_isp_configuration_draft() RPC (isp.configure, the Individual
+ * in scope, drafts only — an approved program is refused by the database),
+ * logged to Activity. A draft built from a PCSP keeps its discard on the
+ * PCSP's ISP data entry, where its configuration is managed.
  */
 
 interface TaskDraft {
+  /** T151: an existing task keeps its id so the save edits it in place. */
+  id?: string;
   title: string;
   instructions: string;
 }
 
 function statusLabel(status: IspProgramView["status"]): string {
-  return status === "draft" ? "Draft" : status === "approved" ? "Approved" : "Superseded";
+  if (status === "draft") return "Draft";
+  if (status === "approved") return "Approved";
+  if (status === "discarded") return "Discarded";
+  return "Superseded";
 }
 
 function ProgramForm({
@@ -107,7 +131,7 @@ function ProgramForm({
           </select>
         </label>
       </div>
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         <button type="button" className="button" onClick={onNewMethod}>
           New scoring method
         </button>
@@ -182,7 +206,7 @@ function ScoringMethodForm({
           </label>
         </div>
       ))}
-      <div className="overview-editor-actions">
+      <div className="overview-editor-actions clear-of-nav">
         <button
           type="button"
           className="button"
@@ -205,10 +229,11 @@ function TaskEditor({
 }: {
   program: IspProgramView;
   pcspSeedTitles: string[];
-  onSave: (tasks: TaskDraft[]) => Promise<void>;
+  /** Resolves true when the save landed, false when it failed. */
+  onSave: (tasks: TaskDraft[]) => Promise<boolean>;
 }) {
   const [drafts, setDrafts] = useState<TaskDraft[]>(() =>
-    program.tasks.map((task) => ({ title: task.title, instructions: task.instructions })),
+    program.tasks.map((task) => ({ id: task.id, title: task.title, instructions: task.instructions })),
   );
   const [editing, setEditing] = useState(false);
   if (!editing) {
@@ -273,7 +298,12 @@ function TaskEditor({
           type="button"
           className="button primary"
           onClick={() => {
-            void onSave(drafts).then(() => setEditing(false));
+            // Stay in the editor when the save failed — runIsp already
+            // surfaced the error; closing here would hide it and drop
+            // the typed tasks (PR #197 pattern).
+            void onSave(drafts).then((saved) => {
+              if (saved) setEditing(false);
+            });
           }}
         >
           Save tasks
@@ -283,20 +313,115 @@ function TaskEditor({
   );
 }
 
+function ProgramNarrative({
+  program,
+  onSave,
+}: {
+  program: IspProgramView;
+  onSave: (patch: {
+    goalService: string;
+    completionCriteria: string;
+    scheduleComment: string;
+  }) => Promise<void>;
+}) {
+  const [goal, setGoal] = useState(program.goalService ?? "");
+  const [criteria, setCriteria] = useState(program.completionCriteria ?? "");
+  const [comment, setComment] = useState(program.scheduleComment ?? "");
+  return (
+    <form
+      className="overview-editor"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSave({ goalService: goal, completionCriteria: criteria, scheduleComment: comment });
+      }}
+    >
+      <label>
+        Goal / service
+        <textarea
+          aria-label="Goal / service"
+          value={goal}
+          onChange={(e) => setGoal(e.target.value)}
+          rows={3}
+        />
+      </label>
+      <label>
+        Criteria for completion
+        <textarea
+          aria-label="Criteria for completion"
+          value={criteria}
+          onChange={(e) => setCriteria(e.target.value)}
+          rows={3}
+        />
+      </label>
+      <label>
+        Schedule and frequency comment
+        <textarea
+          aria-label="Schedule and frequency comment"
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          rows={2}
+        />
+      </label>
+      <div className="overview-editor-actions clear-of-nav">
+        <button type="submit" className="button">
+          Save report header
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** D49: a hand-made draft (no source PCSP) is discarded from its own card. */
+export function canDiscardFromCard(program: IspProgramView): boolean {
+  return program.status === "draft" && !program.sourceUploadId;
+}
+
 function ProgramCard({
   program,
+  methods,
   api,
   runIsp,
   pcspSeedTitles,
+  canDiscard,
+  onDiscarded,
 }: {
   program: IspProgramView;
+  methods: IspScoringMethod[];
   api: ComplyraApi;
-  runIsp: (action: () => Promise<unknown>) => Promise<void>;
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
   pcspSeedTitles: string[];
+  canDiscard: boolean;
+  onDiscarded: (message: string) => void;
 }) {
-  const [open, setOpen] = useState(program.status === "draft");
+  const [open, setOpen] = useState(
+    program.status === "draft" || !(program.goalService ?? "").trim(),
+  );
+  const [discarding, setDiscarding] = useState(false);
+  const [discardReason, setDiscardReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const discardable = canDiscard && canDiscardFromCard(program);
+
+  async function discard() {
+    if (!discardable || !discardReason.trim()) return;
+    setBusy(true);
+    try {
+      // Same RPC and rules as the PCSP draft's discard; the chart reloads.
+      const ok = await runIsp(() => api.discardIspConfigurationDraft(program.id, discardReason));
+      if (ok) {
+        setDiscarding(false);
+        setDiscardReason("");
+        onDiscarded("Draft discarded. Nothing was published to staff.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
-    <div className="isp-program-card">
+    <Collapsible
+      className="isp-program-card"
+      open={open}
+      onOpenChange={(next) => setOpen(next)}
+    >
       <div className="isp-program-head">
         <div>
           <strong>{program.name}</strong>
@@ -308,15 +433,20 @@ function ProgramCard({
         </div>
         <div className="chart-actions">
           <Badge status={statusLabel(program.status)} />
-          <button type="button" className="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          <CollapsibleTrigger className="button">
             {open ? "Collapse" : "Configure"}
-          </button>
+          </CollapsibleTrigger>
           {program.status === "draft" && (
             <button
               type="button"
               className="button primary"
-              onClick={() => {
-                if (window.confirm(`Approve "${program.name}"? Staff will be able to enter shift notes against it.`)) {
+              onClick={async () => {
+                if (
+                  await confirmDialog({
+                    title: `Approve "${program.name}"?`,
+                    body: "Staff will be able to enter shift notes against it.",
+                  })
+                ) {
                   void runIsp(() => api.approveIspProgram(program.id));
                 }
               }}
@@ -324,19 +454,71 @@ function ProgramCard({
               Approve
             </button>
           )}
+          {discardable && !discarding && (
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() => {
+                setDiscarding(true);
+                setDiscardReason("");
+              }}
+            >
+              <Trash2 size={16} aria-hidden /> Discard draft
+            </button>
+          )}
         </div>
       </div>
-      {open && (
-        <div className="isp-program-body">
+      {discardable && discarding && (
+        <form
+          className="renewal-upload med-discard-confirm"
+          aria-label="Discard the draft ISP program"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void discard();
+          }}
+        >
+          <p className="med-discard-question">
+            <Trash2 size={16} aria-hidden="true" />
+            <span>
+              Discard this draft ISP program? Staff never saw it, and you can create a new program at any time.{" "}
+              The discard is recorded in the Activity log.
+            </span>
+          </p>
+          <label>
+            Reason
+            <input
+              value={discardReason}
+              required
+              onChange={(e) => setDiscardReason(e.target.value)}
+              placeholder="e.g. Opened by mistake"
+            />
+          </label>
+          <div className="chart-actions">
+            <button className="button primary" type="submit" disabled={busy || !discardReason.trim()}>
+              Confirm discard
+            </button>
+            <button
+              className="button"
+              type="button"
+              onClick={() => {
+                setDiscarding(false);
+                setDiscardReason("");
+              }}
+            >
+              Keep draft
+            </button>
+          </div>
+        </form>
+      )}
+      <CollapsiblePanel className="isp-program-body">
           <p className="muted">
-            {program.effectiveOn} → {program.expiresOn}
-            {" · "}Scoring: {program.scoringMethod?.name ?? "—"}
-            {program.scoringMethod &&
-              ` (${program.scoringMethod.levels.map((l) => l.caption).join(" / ")})`}
+            {planPeriodText(program)}
             {program.status === "approved" && program.approvedByName && (
               <> · Approved by {program.approvedByName}</>
             )}
           </p>
+          <PlanScoring program={program} methods={methods} />
           {program.tasks.length === 0 ? (
             <p className="muted">No tasks yet — add tasks before approving.</p>
           ) : (
@@ -345,18 +527,32 @@ function ProgramCard({
                 <li key={task.id}>
                   <strong>{task.title}</strong>
                   {task.instructions && <span className="muted"> — {task.instructions}</span>}
+                  <TaskGoalLine task={task} program={program} />
                 </li>
               ))}
             </ol>
           )}
+          {program.tasks.some((task) => !taskGoal(task, program)) &&
+            (program.sourceUploadId ? (
+              <div className="chart-actions">
+                <button type="button" className="button isp-goal-add" onClick={() => scrollToSectionId("chart-isp-data")}>
+                  Add the goal in ISP data
+                </button>
+              </div>
+            ) : (
+              <p className="muted">Write the goal in Goal / service below. It covers every task in this plan.</p>
+            ))}
+          <ProgramNarrative
+            program={program}
+            onSave={(patch) => runIsp(() => api.updateIspProgram(program.id, patch)).then(() => undefined)}
+          />
           <TaskEditor
             program={program}
             pcspSeedTitles={pcspSeedTitles}
             onSave={(tasks) => runIsp(() => api.saveIspProgramTasks(program.id, tasks))}
           />
-        </div>
-      )}
-    </div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
@@ -366,22 +562,34 @@ export default function IspConfigSection({
   api,
   runIsp,
   pcspSeedTitles,
+  canDiscard = false,
 }: {
   individualId: string;
   data: IspChartData;
   api: ComplyraApi;
-  runIsp: (action: () => Promise<unknown>) => Promise<void>;
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
   pcspSeedTitles: string[];
+  /**
+   * D49: the session holds isp.configure (role default or a grant), the
+   * permission the discard RPC checks. The database re-checks every call.
+   */
+  canDiscard?: boolean;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [showMethodForm, setShowMethodForm] = useState(false);
+  const [notice, setNotice] = useState("");
   return (
-    <section className="chart-widget" aria-labelledby="isp-config-heading">
+    <section className="chart-widget" id="chart-isp-tasks" aria-labelledby="isp-config-heading">
       <h2 id="isp-config-heading">ISP / PCSP tasks</h2>
       <p className="stack-help">
         ISP programs a DPM or administrator configures per plan year. Staff can
         enter shift notes only against an approved program.
       </p>
+      {notice && (
+        <p className="isp-config-notice isp-card-notice" role="status">
+          <CheckCircle2 size={16} aria-hidden /> {notice}
+        </p>
+      )}
       {data.programs.length === 0 && !showForm ? (
         <Empty
           mark="quiet"
@@ -399,9 +607,12 @@ export default function IspConfigSection({
             <ProgramCard
               key={program.id}
               program={program}
+              methods={data.scoringMethods}
               api={api}
               runIsp={runIsp}
               pcspSeedTitles={pcspSeedTitles}
+              canDiscard={canDiscard}
+              onDiscarded={setNotice}
             />
           ))}
           {!showForm && (
@@ -419,8 +630,9 @@ export default function IspConfigSection({
           individualId={individualId}
           scoringMethods={data.scoringMethods}
           onDone={async (action) => {
-            await runIsp(action);
-            setShowForm(false);
+            // Close only when the save landed (PR #197 pattern) — on
+            // failure the form stays open with the error visible.
+            if (await runIsp(action)) setShowForm(false);
           }}
           onNewMethod={() => setShowMethodForm(true)}
         />
@@ -429,8 +641,7 @@ export default function IspConfigSection({
         <ScoringMethodForm
           api={api}
           onDone={async (action) => {
-            await runIsp(action);
-            setShowMethodForm(false);
+            if (await runIsp(action)) setShowMethodForm(false);
           }}
         />
       )}

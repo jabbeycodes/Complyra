@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useState } from "react";
 import { PenLine } from "lucide-react";
 import { useData } from "../../data/DataProvider";
@@ -17,6 +18,9 @@ interface BaseFieldProps {
   documentId: string;
   fieldName: string;
   label: string;
+  /** The document's display title — the tamper seal names it when the
+   *  signature no longer verifies, so the alert is actionable. */
+  documentTitle?: string;
   /** Builds the canonical signable CONTENT of the document (no signature fields). */
   getDocumentPayload: () => object;
   /** Hide the sign action entirely (e.g. the viewer may never sign this field). */
@@ -32,6 +36,7 @@ interface BaseFieldProps {
   /** Compact rendering for table cells. */
   compact?: boolean;
   onSigned?: () => void;
+  formatSignError?: (message: string) => string;
 }
 
 /**
@@ -48,6 +53,7 @@ function BaseSignatureField({
   documentId,
   fieldName,
   label,
+  documentTitle,
   getDocumentPayload,
   canAct = true,
   cantActReason,
@@ -55,6 +61,7 @@ function BaseSignatureField({
   legacySigned,
   compact,
   onSigned,
+  formatSignError,
 }: BaseFieldProps & { kind: "signature" | "initials" }) {
   const { api, session, refresh } = useData();
   const [loading, setLoading] = useState(true);
@@ -116,7 +123,10 @@ function BaseSignatureField({
         // onVerified so the user never loses their place.
         setReauthOpen(true);
       } else {
-        setError((err as Error).message);
+        const message = typeof err === "string"
+          ? err
+          : (err as Error | null | undefined)?.message ?? "";
+        setError(formatSignError?.(message) ?? message);
       }
     } finally {
       setBusy(false);
@@ -143,14 +153,15 @@ function BaseSignatureField({
           documentId={documentId}
           fieldName={fieldName}
           getDocumentPayload={getDocumentPayload}
+          documentTitle={documentTitle}
         />
       ) : legacySigned ? (
         <div className="sig-stamp">
           <span className="sig-stamp-fallback" aria-hidden>
-            {legacySigned.signerName}
+            {plainText(legacySigned.signerName)}
           </span>
           <div className="sig-stamp-meta">
-            <strong>{legacySigned.signerName}</strong>
+            <strong>{plainText(legacySigned.signerName)}</strong>
             <span className="muted">
               {formatSignatureDate(legacySigned.signedAt)}
             </span>
@@ -170,7 +181,7 @@ function BaseSignatureField({
           </button>
           <p className="muted">
             Adopt your electronic signature once, then sign as{" "}
-            {session.fullName}.
+            {plainText(session.fullName)}.
           </p>
         </>
       ) : (
@@ -212,6 +223,7 @@ function SigStamp({
   documentId,
   fieldName,
   getDocumentPayload,
+  documentTitle,
 }: {
   event: SignatureEvent;
   kind: "signature" | "initials";
@@ -219,6 +231,7 @@ function SigStamp({
   documentId: string;
   fieldName: string;
   getDocumentPayload: () => object;
+  documentTitle?: string;
 }) {
   const { api } = useData();
   const [imgUrl, setImgUrl] = useState<string | null>(null);
@@ -245,16 +258,16 @@ function SigStamp({
       {imgUrl ? (
         <img
           src={imgUrl}
-          alt={`${kind === "signature" ? "Signature" : "Initials"} of ${event.signerName}`}
+          alt={`${kind === "signature" ? "Signature" : "Initials"} of ${plainText(event.signerName)}`}
           className="sig-stamp-img"
         />
       ) : (
         <span className="sig-stamp-fallback" aria-hidden>
-          {event.signerName}
+          {plainText(event.signerName)}
         </span>
       )}
       <div className="sig-stamp-meta">
-        <strong>{event.signerName}</strong>
+        <strong>{plainText(event.signerName)}</strong>
         <span className="muted">{formatSignatureDate(event.signedAt)}</span>
       </div>
       <SignatureSeal
@@ -263,6 +276,7 @@ function SigStamp({
         documentId={documentId}
         fieldName={fieldName}
         getDocumentPayload={getDocumentPayload}
+        documentTitle={documentTitle}
       />
     </div>
   );
