@@ -87,6 +87,9 @@ for (const width of [1440, 390, 320]) {
     await back.click();
     await expect(ask).toBeVisible();
     await ask.getByRole("button", { name: "Keep editing" }).click();
+    // Until the question has finished fading out, it swallows the next press,
+    // and Playwright cannot tell: the button under it already looks clickable.
+    await expect(ask).toHaveCount(0);
     await expect(weight).toHaveValue("154.5");
 
     // Saved: never asks.
@@ -103,6 +106,7 @@ for (const width of [1440, 390, 320]) {
     await ask.getByRole("button", { name: "Discard entry" }).click();
     await expect(tab("Elimination")).toHaveAttribute("aria-selected", "true");
     await expect(tab("Elimination")).toBeFocused();
+    await expect(ask).toHaveCount(0);
     await shot(page, `${width}-discarded`);
     await tab("Vitals").click();
     await expect(widget.getByLabel("Pulse").first()).toHaveValue("");
