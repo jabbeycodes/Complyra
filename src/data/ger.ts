@@ -535,6 +535,30 @@ export interface GerReportFilter {
   to?: string;
 }
 
+/**
+ * Every sent-in report about one Individual, wherever it was filed, or an
+ * error. A report keeps the home it was filed at when the Individual moves, so
+ * a list read at one home can miss some. `homesLeft` are the homes moved out of
+ * since the first day asked for: the database hides a report there that only
+ * names this Individual as also involved, so the move itself has to be asked
+ * about. When any of these homes is outside the reader's own list, nothing is
+ * handed over and nothing may be called "none".
+ */
+export function wholeGerListAbout(
+  session: SessionUser,
+  currentSiteId: string,
+  homesLeft: readonly (string | null)[],
+  rows: GerReport[],
+): GerReport[] {
+  const sentIn = rows.filter((row) => row.status === "submitted" || row.status === "approved");
+  const homes = [currentSiteId, ...homesLeft, ...sentIn.map((row) => row.siteId)];
+  // A home since deleted has no id; only agency-wide readers and nurses pass for it.
+  if (!homes.every((siteId) => canReadWholeGerListAt(session, siteId ?? ""))) {
+    throw new Error("Some event reports about this Individual are outside your access.");
+  }
+  return sortGerReports(sentIn);
+}
+
 /** Anything overdue first, then unaddressed, then in progress; newest events first. */
 export function sortGerReports<T extends GerReport>(reports: T[], now: Date = new Date()): T[] {
   const rank: Record<GerResolutionDisplay, number> = {
