@@ -31,7 +31,7 @@ const workspace = () => ({
 }) as unknown as WorkspaceView;
 
 const supply = { totalMeds: 3, alerts: [], needsCount: [{ id: "m1", individualId: "ind-1", medicationName: "Medication", strength: "", status: "unknown", lastCountedOn: null, deliveries: [] }], criticalCount: 0, outCount: 0, checkedOn: TODAY } as unknown as MedSupplyStatus;
-const stocked = { ...supply, needsCount: [] };
+const stocked = { ...supply, needsCount: [], allClear: true };
 const expired = { id: "c1", userId: "Staff B", staffName: "Staff B", certName: "CPR", expiresOn: "2026-01-01", daysRemaining: -5 } as unknown as ExpiringCertificate;
 
 function calls(over: Record<string, (...args: unknown[]) => Promise<unknown>> = {}) {
