@@ -85,22 +85,23 @@ describe("house checks on screen", () => {
     const { shareSavesAs } = await import("../../data/savedElsewhere");
     let held = [] as ExpiringCertificate[];
     const { api, made } = calls({ certificatesExpiringSoon: async () => held });
-    const other = new BroadcastChannel("complyrer-saved");
-    shareSavesAs("agency:viewer");
+    // Told through localStorage, as the demo does: jsdom's Event breaks Node's own BroadcastChannel on some versions.
+    shareSavesAs("agency:viewer", true);
     try {
       const { container, cleanup } = await housePage(api);
       const tile = () => byText(container, "button.house-check", "ertificates")?.textContent ?? "";
       assert.match(tile(), /On track/);
       held = [{ ...expired, userId: "Staff A", staffName: "Staff A" }];
       const before = made.length;
-      other.postMessage({ kind: "certificates", who: "agency:viewer" });
+      window.dispatchEvent(new dom.window.StorageEvent("storage", {
+        key: "complyrer-saved", newValue: JSON.stringify({ kind: "certificates", who: "agency:viewer" }),
+      }));
       for (let tries = 0; tries < 40 && !/expired/.test(tile()); tries += 1) await settle(2);
       assert.match(tile(), /1 expired.*Overdue/);
       assert.ok(made.length > before);
       await cleanup();
     } finally {
       shareSavesAs(null);
-      other.close();
     }
   });
 
