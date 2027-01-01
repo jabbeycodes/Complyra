@@ -222,6 +222,39 @@ describe("a save in another tab", () => {
     assert.equal(ctx.error, "");
   });
 
+  test("in the demo, a message that overtakes the saved records is followed by one that cannot", async () => {
+    const proto = dom.window.Storage.prototype;
+    const setItem = proto.setItem;
+    const written: string[] = [];
+    proto.setItem = function (key, value) {
+      if (key === CHANNEL) written.push(value);
+      setItem.call(this, key, value);
+    };
+    try {
+      void ctx.refresh();
+      await settle();
+      await reads[0].answer();
+      assert.deepEqual(heard, [SAVED]);
+      assert.deepEqual(written.map((message) => JSON.parse(message)), [SAVED], "told behind the records too");
+      assert.equal(dom.window.localStorage.getItem(CHANNEL), null, "nothing is left behind");
+    } finally {
+      proto.setItem = setItem;
+    }
+    // The message first, while this tab still holds the old records.
+    reads = [];
+    await savedInOtherTab("opened");
+    await reads[0].answer();
+    assert.equal(onScreen(), "opened");
+    server = "saved";
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.StorageEvent("storage", { key: CHANNEL, newValue: written[0] }));
+    });
+    await settle();
+    assert.equal(reads.length, 2);
+    await reads[1].answer();
+    assert.equal(onScreen(), "saved");
+  });
+
   test("without BroadcastChannel, the storage event carries it", async () => {
     await act(async () => root.unmount());
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, "BroadcastChannel")!;

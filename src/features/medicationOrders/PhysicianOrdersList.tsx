@@ -11,6 +11,8 @@
  * need documents.review (the same gate as activating extracted items).
  */
 import { useCallback, useEffect, useId, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Plus, XCircle } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
@@ -69,17 +71,25 @@ export default function PhysicianOrdersList({
     setAdding(false);
   }
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
+    const newest = reads.start();
     try {
-      setOrders(await api.listPhysicianOrders(individualId));
+      const rows = await api.listPhysicianOrders(individualId);
+      if (newest()) setOrders(rows);
     } catch (err) {
+      if (quiet || !newest()) return;
       setError((err as Error).message || "Could not load physician orders.");
     }
-  }, [api, individualId]);
+  }, [api, individualId, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "orderLetters") void load(true);
+  });
 
   async function add() {
     if (!description.trim()) {

@@ -1,5 +1,7 @@
 import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
 import PrintBrandHeader from "../../components/PrintBrandHeader";
@@ -169,16 +171,23 @@ export default function MobilePersonalSpending({
   const canRecord = canRecordPersonalSpending(session.roleKey);
   const canClose = canClosePersonalSpendingMonth(session.roleKey);
 
-  const reload = useCallback(async () => {
-    setLoadError("");
+  // Another tab's save reads quietly: a read that fails keeps the ledger and
+  // the forms on screen.
+  const reads = useNewestRead();
+  const reload = useCallback(async (quiet = false) => {
+    const newest = reads.start();
+    if (!quiet) setLoadError("");
     try {
       const [nextEntries, nextCloses] = await Promise.all([
         api.listPersonalSpendingEntries(individualId),
         api.listPersonalSpendingMonthCloses(individualId),
       ]);
+      if (!newest()) return;
       setEntries(nextEntries);
       setCloses(nextCloses);
+      setLoadError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setEntries(null);
       setLoadError(
         err instanceof Error
@@ -186,11 +195,15 @@ export default function MobilePersonalSpending({
           : "Could not load the personal spending ledger.",
       );
     }
-  }, [api, individualId]);
+  }, [api, individualId, reads]);
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return reads.drop;
+  }, [reload, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "spending") void reload(true);
+  });
 
   const balance = useMemo(
     () => (entries ? computePersonalBalanceCents(entries) : 0),

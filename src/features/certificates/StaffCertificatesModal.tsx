@@ -1,5 +1,6 @@
 import { openExternal } from "../../mobile/native";
 import { useEffect, useState } from "react";
+import { useSavesElsewhere } from "../../data/savedElsewhere";
 import { Download } from "lucide-react";
 import { Modal } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -31,13 +32,17 @@ export default function StaffCertificatesModal({
   const [certs, setCerts] = useState<StaffCertificate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const savedElsewhere = useSavesElsewhere("certificates");
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const list = await api.listCertificates(userId);
-        if (!cancelled) setCerts(list);
+        if (!cancelled) {
+          setCerts(list);
+          setError("");
+        }
       } catch (err) {
         if (!cancelled) setError((err as Error).message);
       } finally {
@@ -47,7 +52,7 @@ export default function StaffCertificatesModal({
     return () => {
       cancelled = true;
     };
-  }, [api, userId]);
+  }, [api, userId, savedElsewhere]);
 
   async function downloadFile(cert: StaffCertificate) {
     try {
