@@ -1409,8 +1409,8 @@ function WorkspaceApp() {
     page: "Audit center",
     filters: [
       site !== "All sites" ? site : null,
-      auditPerson !== "All individuals" ? individuals.find((p) => p.id === auditPerson)?.name ?? null : null,
-      auditOwner !== "All staff" ? staff.find((s) => s.id === auditOwner)?.name ?? null : null,
+      ...individuals.filter((p) => p.id === auditPerson).map((p) => personLabel(p, individuals)),
+      ...staff.filter((s) => s.id === auditOwner).map((s) => personLabel(s, staff)),
       auditCategory !== "All categories" ? auditCategory : null,
       auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
     ].filter((label): label is string => Boolean(label)),

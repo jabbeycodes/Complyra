@@ -210,3 +210,40 @@ test("Phone: the people list and the event report say which one", async ({ page 
   await page.locator("label").filter({ hasText: /^Individual/ }).getByRole("combobox").click();
   await told(page.getByRole("option"), "Event report");
 });
+
+test("Audit center: the line about the filters that are on says which staff member", async ({ page }) => {
+  await start(page);
+  await sidebar(page, "Audit center");
+  const filters = page.locator(".audit-filters");
+  await filters.getByLabel("Due from").fill("2031-01-01");
+  await filters.getByLabel("Due through").fill("2031-01-02");
+  const staff = filters.getByLabel("Staff member");
+  for (const nth of PEOPLE) {
+    const option = staff.locator("option").filter({ hasText: STAFF }).nth(nth);
+    const label = (await option.textContent())!.trim();
+    await staff.selectOption((await option.getAttribute("value"))!);
+    await expect.soft(page.getByText("Showing only:")).toContainText(`Showing only: ${label} · due `);
+  }
+});
+
+test("Dashboard: Show items on a staff card holds that one of two who share the name", async ({ page }) => {
+  await start(page);
+  await sidebar(page, "Dashboard");
+  const people = page.locator("#dash-people");
+  const cards = people.locator("li.dash-person").filter({ hasText: STAFF });
+  const box = page.getByLabel("Filter by person");
+  const more = people.getByRole("button", { name: /^Show all/ });
+  await expect(people.locator("li.dash-person").first()).toBeVisible({ timeout: 30_000 });
+  const held: string[] = [];
+  for (const nth of PEOPLE) {
+    if (await more.isVisible()) await more.click();
+    await expect(cards).toHaveCount(2);
+    const counts = (await cards.nth(nth).locator(".dash-person-counts").textContent())!;
+    await cards.nth(nth).locator(".dash-person-focus").click();
+    await expect(people.locator("li.dash-person"), "the other one's card is gone").toHaveCount(1);
+    await expect(cards.locator(".dash-person-counts")).toHaveText(counts);
+    held.push(await box.inputValue());
+    await page.locator(".dash-clear").click();
+  }
+  expect(new Set(held).size, "the Person box says which one").toBe(2);
+});
