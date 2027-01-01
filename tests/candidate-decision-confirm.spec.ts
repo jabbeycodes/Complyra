@@ -147,6 +147,8 @@ test("with no request link out, a decision does not mention one and a first requ
   await expect(dialog).toContainText("This cannot be undone.");
   await expect(dialog).not.toContainText("link");
   await dialog.getByRole("button", { name: "Cancel" }).click();
+  // A press outside the question is ignored until it has faded out.
+  await expect(dialog).toHaveCount(0);
   await page.getByRole("button", { name: "Request additional information" }).click();
   const form = page.locator("form.candidate-request");
   await form.getByRole("combobox").first().selectOption("required");
