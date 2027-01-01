@@ -122,6 +122,8 @@
 }
 
 .chart-documents .chart-documents-action {
+  justify-self: start;
+  width: min(100%, 24rem);
   min-height: var(--tap-min);
 }
 
@@ -141,6 +143,16 @@
 .chart-documents-list > li > .document-file-actions {
   grid-column: 1 / -1;
   margin: 0;
+}
+
+/* With room, a record is one line: name, status, then its actions. */
+@container (min-width: 48rem) {
+  .chart-documents-list > li {
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, max-content);
+  }
+  .chart-documents-list > li > .document-file-actions {
+    grid-column: auto;
+  }
 }
 
 .document-earlier-name {
