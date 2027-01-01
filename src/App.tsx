@@ -1412,7 +1412,7 @@ function WorkspaceApp() {
     page: "Audit center",
     filters: [
       site !== "All sites" ? site : null,
-      auditPerson !== "All individuals" ? individuals.find((p) => p.id === auditPerson)?.name ?? null : null,
+      ...individuals.filter((p) => p.id === auditPerson).map((p) => personLabel(p, individuals)),
       auditOwner !== "All staff" ? auditOwner : null,
       auditCategory !== "All categories" ? auditCategory : null,
       auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
