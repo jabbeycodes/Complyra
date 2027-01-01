@@ -29,6 +29,11 @@
   margin-bottom: 12px;
 }
 .intake-resume-head p { margin: 0; }
+.intake-resume-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.intake-closed { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+.intake-closed > svg { flex: none; margin-top: 2px; }
+.intake-drafts:focus { outline: none; }
+.intake-panel .intake-close { min-height: var(--tap-min); }
 /* The form's secondary Save draft button sits above the primary action. */
 .intake-panel .button.full + .button.full { margin-top: 10px; }
 
@@ -88,6 +93,22 @@
 }
 .intake-duplicate-list .button { min-height: var(--tap-min); margin-left: auto; }
 .intake-duplicates .form-check { min-height: var(--tap-min); align-items: center; }
+
+/* The Intake page is as wide as the drafts above it. When the form has the
+   room (never in the Add an Individual dialog), short fields that belong
+   together share a line in the order they are read and tabbed, so no field
+   stretches across the page. */
+.intake-panel { container: intake-panel / inline-size; }
+@container intake-panel (min-width: 44rem) {
+  .setup-form .choice-row { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+  .intake-section { column-gap: 16px; }
+  .intake-section.in-threes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .intake-section.in-threes > .form-two { display: contents; }
+  .intake-section.in-threes > .form-help { grid-column: 1 / -1; }
+  .intake-section > .intake-payer { grid-column: span 2; }
+  .intake-section.in-twos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-form > .button.full { justify-self: start; width: 24rem; }
+}
 
 /* T565 — a draft that may duplicate someone on the roster or another open
    draft. Same clay warning border as the form's duplicate panel; icon and

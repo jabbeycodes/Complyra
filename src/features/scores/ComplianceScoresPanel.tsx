@@ -37,6 +37,7 @@ import { personLabel } from "../../components/personLabel";
 import { ScoreCardRow } from "./ScoreCards";
 import { canSeeQaScores, useScoreSet } from "./useScoreSet";
 import { SCORE_LABELS, scoreOf, type ScoreFilter, type ScoreKind, type ScoreSet } from "./scoreModel";
+import type { ChartPerson } from "../../navigation/routes";
 import "./scores.css";
 
 type TeamLoad = "loading" | "ready" | "failed";
@@ -133,7 +134,7 @@ export default function ComplianceScoresPanel({
   /** Narrow the dashboard to one Individual (null clears the person filter). */
   onFocusPerson: (person: { id: string; label: string } | null) => void;
   onOpenHouse: (siteId: string) => void;
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
   /** Per-house team readiness from the dashboard's own load (no second read). */
   team?: { bySite: ReadonlyMap<string, TeamHouseReadiness>; state: TeamLoad };
 }) {
@@ -264,7 +265,7 @@ export default function ComplianceScoresPanel({
                         <button
                           type="button"
                           className="dash-icon-button"
-                          onClick={() => onOpenPerson(p.name)}
+                          onClick={() => onOpenPerson({ individualId: p.id })}
                           aria-label={`Open ${p.name}'s chart`}
                           aria-describedby={`score-person-${p.id}`}
                         >

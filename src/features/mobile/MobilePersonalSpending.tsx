@@ -40,6 +40,7 @@ import {
   type MoneySheetValues,
 } from "./money";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 import "../personalSpending/personalSpending.css";
 import { personLabel } from "../../components/personLabel";
 
@@ -131,7 +132,7 @@ export default function MobilePersonalSpending({
   siteName: string;
   staffOptions: MobileSpendingStaffOption[];
   onBack: () => void;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
 }) {
   const individualId = person.id;
   const individualName = person.name;

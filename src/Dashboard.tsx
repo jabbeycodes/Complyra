@@ -60,6 +60,7 @@ import HouseRoster, { rosterInsights } from "./features/dashboards/HouseRoster";
 import "./features/overview/dashboard.css";
 import { AGENCY_TIME_ZONE } from "./data/agencyDay";
 import { formatAgencyTime } from "./data/agencyTime";
+import type { ChartPerson } from "./navigation/routes";
 
 interface SiteCard {
   id: string;
@@ -122,7 +123,7 @@ interface Props {
   onSite: (s: string) => void;
   onNavigate: (page: string, status?: string) => void;
   onRequirement: (r: Requirement) => void;
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
   /** T663: one event report (GER) on its own page. */
   onOpenEventReport?: (reportId: string) => void;
   /** Open a house's detail page (the "Your houses" cards). */

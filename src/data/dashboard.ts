@@ -218,7 +218,8 @@ export type PersonalWorkItem = {
   detail: string;
   tone: "overdue" | "due" | "review";
   requirementId?: string;
-  personName?: string;
+  /** The Individual it is about; their chart opens by this. */
+  individualId?: string;
   siteName?: string;
   /** The Central day it is due (YYYY-MM-DD); absent when it has no due date. */
   dueOn?: string;
@@ -281,7 +282,7 @@ export function personalQueue(input: {
   const push = (item: PersonalWorkItem) => {
     if (seen.has(item.id)) return;
     seen.add(item.id);
-    // Display text only; personName stays as stored (it opens the chart).
+    // Display text only.
     out.push({ ...item, title: plainText(item.title), detail: plainText(item.detail) });
   };
 
@@ -303,7 +304,7 @@ export function personalQueue(input: {
       tone: item.status === "Due soon" && !(dueOn && dueOn < today) ? "due" : "overdue",
       dueOn,
       requirementId: item.id,
-      personName: item.person === "Site-wide" ? undefined : item.person,
+      individualId: item.individualId ?? undefined,
     });
   }
 
@@ -363,7 +364,7 @@ export function personalQueue(input: {
           tone: today <= dueOn ? "due" : "overdue",
           dueOn,
           monthKey,
-          personName: person.name,
+          individualId: person.id,
         });
       }
     }
@@ -446,7 +447,7 @@ export function personalQueue(input: {
         detail: stack.individualName,
         tone: "overdue",
         obligationId: view.item.id,
-        personName: stack.individualName,
+        individualId: stack.individualId,
       });
     }
 
@@ -461,7 +462,7 @@ export function personalQueue(input: {
             : "Finish in-home training",
         detail: stack.individualName,
         tone: "due",
-        personName: stack.individualName,
+        individualId: stack.individualId,
       });
     }
   }
@@ -478,7 +479,7 @@ export function personalQueue(input: {
       detail: `${packet.individual.fullName} · ${packet.site.name}`,
       tone: "overdue",
       packetId: packet.packet.id,
-      personName: packet.individual.fullName,
+      individualId: packet.individual.id,
     });
   }
 
@@ -492,7 +493,7 @@ export function personalQueue(input: {
         tone: "review",
         dueOn: item.due?.slice(0, 10) || undefined,
         requirementId: item.id,
-        personName: item.person === "Site-wide" ? undefined : item.person,
+        individualId: item.individualId ?? undefined,
       });
     }
   }

@@ -46,6 +46,7 @@ import {
   tallySegments,
   type StatusTally,
 } from "./roleHome";
+import type { ChartPerson } from "../../navigation/routes";
 import "./roleHome.css";
 
 type Load<T> = { state: "loading" } | { state: "error" } | { state: "ready"; value: T };
@@ -95,8 +96,8 @@ export default function NurseHome({
   sites: { id: string; name: string }[];
   onNavigate: (page: string) => void;
   onOpenHouses: (sites: { id: string; name: string }[]) => void;
-  /** Open an Individual's chart by name. */
-  onOpenPerson: (name: string) => void;
+  /** Open an Individual's chart. */
+  onOpenPerson: (person: ChartPerson) => void;
 }) {
   const { api, session, workspace } = useData();
   const isNurse = roleHomeKind(session?.roleKey) === "nurse";
@@ -133,8 +134,8 @@ export default function NurseHome({
   const siteNoun = sites.length === 1 ? "your site" : `your ${sites.length} sites`;
   const go = (page: string) => (pageVisible(session, page) ? () => onNavigate(page) : () => onOpenHouses(sites));
   const openChartOr = (tally: StatusTally) => {
-    const name = tally.next?.label.split(" · ")[0];
-    return name && people.some((p) => p.name === name) ? () => onOpenPerson(name) : go("Individuals");
+    const individualId = tally.next?.individualId;
+    return individualId && individualIds.has(individualId) ? () => onOpenPerson({ individualId }) : go("Individuals");
   };
 
   // Medication orders awaiting review.

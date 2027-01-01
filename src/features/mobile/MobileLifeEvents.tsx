@@ -14,6 +14,7 @@ import { groupLifeEventsByYear } from "./chartSections";
 import { useRecordChartView } from "../useRecordChartView";
 import { formatIsoDay } from "./mar";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Life Events — the chart's significant-events timeline as a
@@ -34,7 +35,7 @@ export default function MobileLifeEvents({
   api: ComplyraApi;
   session: SessionUser;
   person: WorkspaceIndividual;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
 }) {
   const [events, setEvents] = useState<LifeEventView[] | null>(null);

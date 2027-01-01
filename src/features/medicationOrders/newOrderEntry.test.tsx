@@ -117,7 +117,7 @@ describe("New order from the Medication orders page", () => {
       picker.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
     });
     await press(button(container, "Open order form"));
-    assert.deepEqual(opened, [["Ellis Hart", "chart-new-med-order"]]);
+    assert.deepEqual(opened, [[{ individualId: person.id }, "chart-new-med-order"]]);
     await unmount();
   });
 

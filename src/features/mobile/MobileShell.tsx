@@ -1343,10 +1343,7 @@ export default function MobileShell({
               dateOfBirth: person.dateOfBirth,
             }))}
             onOpenIndividual={(individualId) => {
-              const person = workspace.individuals.find(
-                (row) => row.id === individualId,
-              );
-              if (person) nav.openPersonChart(person.name);
+              if (workspace.individuals.some((row) => row.id === individualId)) nav.openPersonChart({ individualId });
             }}
             onThreadOpenChange={setMessagesInThread}
             threadId={messageThreadId}
@@ -1469,7 +1466,7 @@ export default function MobileShell({
             <MobilePeopleList
               people={people}
               elsewhere={peopleElsewhere}
-              onPick={(person) => nav.openPersonChart(person.name)}
+              onPick={(person) => nav.openPersonChart({ individualId: person.id })}
               emptyText="No Individuals at this home."
               showCount
               searchable
@@ -1487,7 +1484,7 @@ export default function MobileShell({
             {/* T538: the discharged people of this home, read-only charts. */}
             <MobileDischargedList
               people={dischargedPeople}
-              onPick={(person) => nav.openPersonChart(person.name)}
+              onPick={(person) => nav.openPersonChart({ individualId: person.id })}
             />
           </>
         )}
@@ -1631,7 +1628,7 @@ export default function MobileShell({
                       } else if (row.type.startsWith("appointment.")) {
                         const personId = row.deep_link.match(/^\/plans\/([^#/?]+)/)?.[1];
                         const person = workspace.individuals.find((entry) => entry.id === personId);
-                        if (person) nav.openPersonChart(person.name, APPOINTMENTS_TAB_ID);
+                        if (person) nav.openPersonChart({ individualId: person.id }, APPOINTMENTS_TAB_ID);
                       }
                     }}
                   >

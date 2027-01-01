@@ -60,6 +60,7 @@ import { FilterBar, KpiRow, ManagerGroups, PeopleList, WorkList } from "./Dashbo
 import { houseManagerHouses, managerGroups, programManagerScope } from "./dashboardScope";
 import { ROLE_TYPES, useDashboardData } from "./useDashboardData";
 import type { DrillTarget, WorkItem, WorkStatus } from "./workItems";
+import type { ChartPerson } from "../../navigation/routes";
 import "./dashboards.css";
 import { personLabel, personLabelById } from "../../components/personLabel";
 
@@ -72,7 +73,7 @@ export interface RoleDashboardProps {
   onNavigate: (page: string, status?: string) => void;
   onOpenHouse: (siteId: string) => void;
   onOpenControlledCounts?: (siteId: string) => void;
-  onOpenPerson: (name: string, section?: string) => void;
+  onOpenPerson: (person: ChartPerson, section?: string) => void;
   onOpenRequirement?: (requirementId: string) => void;
   onOpenStaff?: (name: string) => void;
 }
@@ -180,7 +181,7 @@ export default function RoleDashboardPage({
     if (target.kind === "requirement") {
       if (onOpenRequirement) onOpenRequirement(target.requirementId);
       else onNavigate("Requirements");
-    } else if (target.kind === "chart") onOpenPerson(target.name, target.section);
+    } else if (target.kind === "chart") onOpenPerson(target, target.section);
     else if (target.kind === "staff") (onOpenStaff ? onOpenStaff(target.name) : onNavigate("Staff"));
     else if (target.kind === "site") onOpenHouse(target.siteId);
     else if (target.kind === "controlled_count") {
@@ -255,7 +256,7 @@ export default function RoleDashboardPage({
         }
         onFocusPerson={(p) => setFilters({ ...filters, person: p?.label ?? "", individualId: p?.id ?? null, staffId: null })}
         onOpenHouse={onOpenHouse}
-        onOpenPerson={(name) => onOpenPerson(name)}
+        onOpenPerson={onOpenPerson}
         team={{ bySite: data.teamBySite, state: data.teamState }}
       />
 
@@ -282,7 +283,7 @@ export default function RoleDashboardPage({
             loading: consentScore.kind === "unknown",
           })}
           onOpenHouse={onOpenHouse}
-          onOpenPerson={(name) => onOpenPerson(name)}
+          onOpenPerson={onOpenPerson}
         />
       )}
 

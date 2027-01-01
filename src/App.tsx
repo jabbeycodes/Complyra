@@ -265,6 +265,7 @@ import { DEMO_TOUR_SEEN_KEY, isDemoSession } from "./demo/tourSteps";
 import KioskClockPage from "./features/kiosk/KioskClockPage";
 import { StaffReadinessLoaderCell } from "./features/readiness/ReadinessVerdict";
 import { requirementListEmpty, scopeHomesText } from "./data/emptyScope";
+import type { ChartPerson } from "./navigation/routes";
 
 const KIOSK_HASH_PREFIX = "#/clock/k/";
 
@@ -483,7 +484,8 @@ function WorkspaceApp() {
   );
   const [certAlerts, setCertAlerts] = useState<Record<string, number>>({});
   const [addPersonSiteId, setAddPersonSiteId] = useState<string | null>(null);
-  const [person, setPerson] = useState<string | null>(null);
+  // The Individual whose chart is open, by ID: two people may share a name.
+  const [chartPersonId, setChartPersonId] = useState<string | null>(null);
   // Wave 6 item 2: a pending chart section deep-link (e.g. the mobile
   // "Med count & supply" row opens the chart AT the medication board).
   const [chartSection, setChartSection] = useState<string | null>(null);
@@ -696,7 +698,7 @@ function WorkspaceApp() {
     setModal(null);
     setPacket(null);
     setSelectedId(null);
-    setPerson(null);
+    setChartPersonId(null);
     setDetailSiteId(null);
     setPlan(null);
     setSite("All sites");
@@ -939,7 +941,7 @@ function WorkspaceApp() {
         const raw = decodeURIComponent(window.location.hash.slice(1));
         if (!event || !raw || isStandaloneHash(window.location.hash) || document.getElementById(raw)) return;
         setPendingRoute(null);
-        setPerson(null);
+        setChartPersonId(null);
         setChartSection(null);
         setDetailSiteId(null);
         setPage("Overview");
@@ -958,7 +960,7 @@ function WorkspaceApp() {
         return;
       }
       setPendingRoute(null);
-      setPerson(null);
+      setChartPersonId(null);
       setChartSection(null);
       setDetailSiteId(null);
       // Back from a sheet closes it; its own address opens it.
@@ -1003,7 +1005,7 @@ function WorkspaceApp() {
         // T456: an archived (discharged) chart the viewer may read.
         workspace.dischargedIndividuals?.find((p) => p.id === pendingRoute.individualId);
       if (match && pageVisible(session, "Individual chart")) {
-        setPerson(match.name);
+        setChartPersonId(match.id);
         setChartSection(pendingRoute.anchor ?? null);
         setChartMonth(undefined);
         setDetailSiteId(null);
@@ -1017,7 +1019,7 @@ function WorkspaceApp() {
       return;
     }
     const siteMatch = visibleSites.find((row) => row.id === pendingRoute.siteId);
-    setPerson(null);
+    setChartPersonId(null);
     setSiteStartTab(undefined);
     if (siteMatch) {
       setDetailSiteId(siteMatch.id);
@@ -1084,7 +1086,7 @@ function WorkspaceApp() {
   useEffect(() => {
     setSearchOpen(false);
     setGlobalQuery("");
-  }, [page, person, detailSiteId, eventReportId, messageThreadId, forceDesktop]);
+  }, [page, chartPersonId, detailSiteId, eventReportId, messageThreadId, forceDesktop]);
   // KIOSK-TIME-CLOCK: punch-only standalone page — no session, no app
   // shell, no nav. Renders before every other gate so a kiosk never needs
   // a login. Leaving the hash unmounts the kiosk and restores the app.
@@ -1194,6 +1196,9 @@ function WorkspaceApp() {
   // D68 retest: plus anyone a person-level assignment opens — their house
   // is deliberately not a visible site, so placement alone would drop them.
   const individuals = individualsInScope(workspace.individuals, sites, workspace.assignedIndividualIds);
+  // The open chart's Individual, only if this viewer's own lists hold them.
+  const chartPerson = individuals.find((p) => p.id === chartPersonId) ??
+    workspace.dischargedIndividuals?.find((p) => p.id === chartPersonId);
   // Wave 6 item 4: the Staff directory follows the same site scoping as
   // every other staff list (staffVisibleTo) — a house manager sees the
   // staff of her homes, not the whole agency.
@@ -1398,7 +1403,7 @@ function WorkspaceApp() {
   }
   function navigate(next: string, nextStatus = "All statuses") {
     if (!pageVisible(session!, next)) return;
-    if (next !== "Individual chart") setPerson(null);
+    if (next !== "Individual chart") setChartPersonId(null);
     if (next !== "Individual chart") setChartSection(null);
     if (next !== "Site detail") setDetailSiteId(null);
     setSiteTask(null);
@@ -1482,7 +1487,7 @@ function WorkspaceApp() {
   // straight to review (same hand-off as Document upload); otherwise the
   // chart opens, with the reason when extraction did not finish.
   function finishIntake(
-    name: string,
+    created: ChartPerson,
     siteName: string,
     followUp?: import("./features/AddIndividualForm").IntakeFollowUp,
   ) {
@@ -1496,11 +1501,11 @@ function WorkspaceApp() {
       return;
     }
     if (followUp?.uploadId) {
-      openPersonChart(name);
+      openPersonChart(created);
       notify(`${summary} The extracted requirements are waiting for a program manager's review.`);
       return;
     }
-    openPersonChart(name);
+    openPersonChart(created);
     notify(
       followUp?.aiSkippedNoText
         ? `${summary} The PCSP is on the chart but was not AI-processed. ${followUp.aiSkippedReason ?? "No text could be read from it."}`
@@ -1551,7 +1556,7 @@ function WorkspaceApp() {
       notify("Extraction is ready for review.");
     }
   }
-  function openPersonChart(name: string, sectionId?: string, standsAlone = false) {
+  function openPersonChart({ individualId }: ChartPerson, sectionId?: string, standsAlone = false) {
     // NAV-AUDIT: remember where the chart was opened from (a site's
     // Individuals tab, Appointments, the Overview…) so its Back button
     // returns there with the same site, not always to the Individuals list.
@@ -1564,17 +1569,13 @@ function WorkspaceApp() {
       setChartReturn({ page, siteId: page === "Site detail" ? detailSiteId : null });
     }
     setTaskPage(null);
-    // T728: a name read outside the workspace may still carry typed tags.
-    name = plainText(name);
-    setPerson(name);
+    setChartPersonId(individualId);
     setChartSection(sectionId ?? null);
     setChartMonth(undefined);
     setPage("Individual chart");
     setQuery("");
     setDrawerOpen(false);
-    const id = individuals.find((p) => p.name === name)?.id ??
-      workspace?.dischargedIndividuals?.find((p) => p.name === name)?.id;
-    if (id) pushRoute(routeHash({ page: "Individual chart", individualId: id }));
+    pushRoute(routeHash({ page: "Individual chart", individualId }));
     if (!sectionId) startAtTop();
   }
   function closePersonChart() {
@@ -1599,7 +1600,7 @@ function WorkspaceApp() {
   // T663: open one event report, from a notice or an Overview row.
   function openEventReport(reportId: string) {
     if (!pageVisible(session!, "Event report")) return;
-    setPerson(null);
+    setChartPersonId(null);
     setChartSection(null);
     setDetailSiteId(null);
     setEventReportId(reportId);
@@ -1612,7 +1613,7 @@ function WorkspaceApp() {
   function openSiteDetail(siteId: string, from: string | null = null, tab?: SiteDetailTabId) {
     setSiteStartTab(tab);
     setSiteReturnPage(from);
-    setPerson(null);
+    setChartPersonId(null);
     setChartSection(null);
     setDetailSiteId(siteId);
     setPage("Site detail");
@@ -1655,7 +1656,7 @@ function WorkspaceApp() {
         return "Acknowledgments";
       }
     } else if (target.to === "chart") {
-      openPersonChart(target.personName, target.section, overShell);
+      openPersonChart(target, target.section, overShell);
       setChartMonth(target.monthKey);
       return "Individual chart";
     } else if (target.to === "site") {
@@ -1664,8 +1665,8 @@ function WorkspaceApp() {
       setSiteTask(target);
       return "Sites & programs";
     }
-    if (item.personName) {
-      openPersonChart(item.personName, undefined, overShell);
+    if (item.individualId) {
+      openPersonChart({ individualId: item.individualId }, undefined, overShell);
       return "Individual chart";
     }
     const landing = defaultLandingPage(session!);
@@ -1989,9 +1990,9 @@ function WorkspaceApp() {
               setHubFocusTab(tab);
               navigate("Employee Hub");
             },
-            openPersonChart: (name, sectionId) => {
+            openPersonChart: (person, sectionId) => {
               setForceDesktop(true);
-              openPersonChart(name, sectionId, true);
+              openPersonChart(person, sectionId, true);
             },
             openSite: (siteId) => {
               setForceDesktop(true);
@@ -2185,7 +2186,7 @@ function WorkspaceApp() {
               groupOf: (name) =>
                 navItems.find((group) => group.items.some(([item]) => item === name))?.title ?? null,
               isCategory,
-              personName: person,
+              personName: chartPerson?.name ?? null,
               chartFrom: chartReturn,
               siteName: (id) => sites.find((row) => row.id === id)?.name ?? null,
               detailSiteId,
@@ -2227,7 +2228,7 @@ function WorkspaceApp() {
               onSelectIndividual={(h) => {
                 setSearchOpen(false);
                 setGlobalQuery("");
-                openPersonChart(h.name);
+                openPersonChart({ individualId: h.id });
               }}
               onSelectStaff={(h) => {
                 setSearchOpen(false);
@@ -2491,7 +2492,7 @@ function WorkspaceApp() {
                         // tasks below are counted, never a second percent.
                         const readiness = readinessOf(p.id);
                         const registerOverdue = metrics(
-                          data.requirements.filter((r) => r.person === p.name),
+                          data.requirements.filter((r) => r.individualId === p.id),
                         ).overdue;
                         const renewals =
                           session && canSeeRenewals(session.roleKey)
@@ -2504,7 +2505,7 @@ function WorkspaceApp() {
                           <button
                             className="panel person-card"
                             key={p.id}
-                            onClick={() => openPersonChart(p.name)}
+                            onClick={() => openPersonChart({ individualId: p.id })}
                           >
                             <div className="person-card-top">
                               <Avatar name={p.name} color={p.color} src={p.photoUrl} />
@@ -2552,7 +2553,7 @@ function WorkspaceApp() {
                   <DischargedList
                     people={workspace.dischargedIndividuals ?? []}
                     query={query}
-                    onOpen={(name) => openPersonChart(name)}
+                    onOpen={openPersonChart}
                   />
                 </>
               )}
@@ -2564,9 +2565,9 @@ function WorkspaceApp() {
                   />
                   {/* D62: Intake drafts list + the intake form. */}
                   <IntakeWorkspace
-                    onCreated={(name, _uploaded, siteName, followUp) => {
+                    onCreated={(created, _uploaded, siteName, followUp) => {
                       revealCreatedSite(siteName);
-                      finishIntake(name, siteName, followUp);
+                      finishIntake(created, siteName, followUp);
                     }}
                   />
                 </>
@@ -2575,17 +2576,13 @@ function WorkspaceApp() {
               {page === "Appointments" && (
                 <AppointmentsPage onOpenPerson={openPersonChart} />
               )}
-              {page === "Individual chart" && person && (
+              {page === "Individual chart" && chartPersonId && (
                 // Keyed by the person: a search or a link can go straight from one
                 // chart to another, and a family link or half-filled form left
                 // open must not follow onto the next person's chart.
                 <IndividualChart
-                  key={person}
-                  individualId={
-                    individuals.find((p) => p.name === person)?.id ??
-                    workspace.dischargedIndividuals?.find((p) => p.name === person)?.id ??
-                    ""
-                  }
+                  key={chartPersonId}
+                  individualId={chartPerson?.id ?? ""}
                   initialSection={chartSection}
                   initialMonth={chartMonth}
                   onBack={closePersonChart}
@@ -2602,7 +2599,7 @@ function WorkspaceApp() {
                   onNavigate={(next, nextStatus) => navigate(next, nextStatus)}
                   onOpenHouse={(siteId) => openSiteDetail(siteId, "Dashboard")}
                   onOpenControlledCounts={openControlledCounts}
-                  onOpenPerson={(name, section) => openPersonChart(name, section)}
+                  onOpenPerson={openPersonChart}
                   onOpenRequirement={(id) => {
                     const row = visibleRequirements.find((r) => r.id === id);
                     if (row) selectRequirement(row);
@@ -2637,7 +2634,7 @@ function WorkspaceApp() {
                         : "Sites & programs",
                     )
                   }
-                  onOpenIndividual={(name) => openPersonChart(name)}
+                  onOpenIndividual={openPersonChart}
                   onOpenPage={(next) => navigate(next)}
                   onOpenControlledCounts={openControlledCounts}
                   onOpenReports={(siteId) => {
@@ -3672,7 +3669,7 @@ function WorkspaceApp() {
                     const target = workspace.individuals.find(
                       (item) => item.id === individualId,
                     );
-                    if (target) openPersonChart(target.name);
+                    if (target) openPersonChart({ individualId });
                   }}
                 />
               )}
@@ -3691,7 +3688,7 @@ function WorkspaceApp() {
                 <ExtractionReviewPage
                   initialUploadId={extractionUploadId}
                   onSelectUpload={openReview}
-                  onOpenChart={(name, sectionId) => openPersonChart(name, sectionId)}
+                  onOpenChart={openPersonChart}
                 />
               )}
               {/* QA-AUDIT-PAGE (2026-09-14) */}
@@ -4192,7 +4189,7 @@ function WorkspaceApp() {
             className="button full"
             onClick={() => {
               setPlan(null);
-              setPerson(null);
+              setChartPersonId(null);
               navigate("Requirements");
               setQuery(plan.person);
             }}
@@ -4227,16 +4224,16 @@ function WorkspaceApp() {
                 ? sites.find((row) => row.name === site)?.id ?? null
                 : null)
             }
-            onCreated={(name, uploaded, siteName, followUp) => {
+            onCreated={(created, uploaded, siteName, followUp) => {
               setAddPersonSiteId(null);
               setModal(null);
               revealCreatedSite(siteName);
               if (!followUp && uploaded) {
-                openPersonChart(name);
+                openPersonChart(created);
                 notify(`Individual added to ${siteName}. The PCSP is in Review queue.`);
                 return;
               }
-              finishIntake(name, siteName, followUp);
+              finishIntake(created, siteName, followUp);
             }}
           />
         </Modal>
@@ -4440,11 +4437,11 @@ function WorkspaceApp() {
                 }
               }
               if (person && row.type.startsWith("appointment.")) {
-                openPersonChart(person.name, APPOINTMENTS_TAB_ID, true);
+                openPersonChart({ individualId: person.id }, APPOINTMENTS_TAB_ID, true);
                 return;
               }
               if (person) {
-                openPersonChart(person.name, undefined, true);
+                openPersonChart({ individualId: person.id }, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
                 if (hash) landOnSection(hash.slice(1));
                 return;
