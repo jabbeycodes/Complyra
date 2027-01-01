@@ -12,10 +12,11 @@
  * as on the medication board. Never uses "eMAR" / "T-Log" jargon;
  * Individuals wording only.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Pill } from "lucide-react";
 import { Avatar, Empty } from "../components";
 import { useData } from "../data/DataProvider";
+import { useDosesSavedElsewhere } from "../data/savedElsewhere";
 import { canCorrectDoseMark, canLogDoseException, canLogPrnDose } from "../data/chart";
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
 import { useMedAdminLockState } from "./medAdminLock";
@@ -124,7 +125,8 @@ export default function MarCard({
   /** T746: the chart's allergies, shown beside the name while doses are recorded. */
   profile?: Pick<IndividualProfile, "allergies" | "allergiesStamp"> | null;
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
+  const dosesElsewhere = useDosesSavedElsewhere();
   // Wave 7M: the MAR day is the agency (Central) day — the same day the
   // phone MAR writes and the due-item clock uses. The old UTC day made
   // every dose read "Not marked" from 7 p.m. on, though the mark existed.
@@ -186,9 +188,18 @@ export default function MarCard({
     }
   }
 
+  // Only the newest read of the day's doses is shown: one begun before a dose
+  // was recorded here would put "Not marked" back.
+  const marksRead = useRef(0);
+  async function readMarks() {
+    const read = ++marksRead.current;
+    const rows = await api.getMedDoseMarks(individualId, dateIso);
+    if (read === marksRead.current) setMarks(rows);
+  }
+
   async function reloadMarks() {
     try {
-      setMarks(await api.getMedDoseMarks(individualId, dateIso));
+      await readMarks();
     } catch (err) {
       setError((err as Error).message);
     }
@@ -206,7 +217,7 @@ export default function MarCard({
       setError((err as Error).message);
     }
     try {
-      setMarks(await api.getMedDoseMarks(individualId, dateIso));
+      await readMarks();
     } catch (err) {
       setError((err as Error).message);
     }
@@ -222,34 +233,36 @@ export default function MarCard({
     }
   }
 
-  // An allergy saved on this chart flags its medication here at once.
-  const allergiesOnChart = JSON.stringify(profile?.allergies ?? []);
+  // Another person or day starts afresh. A workspace reload (an allergy or a
+  // medication saved) or a dose saved in another tab reads again in place: a
+  // dose form that is open keeps what was typed in it.
+  const page = `${individualId}|${dateIso}`;
+  const shownPage = useRef("");
   useEffect(() => {
     let live = true;
-    setViews(null);
-    setError("");
-    setMarksRange(null);
-    setRangeLoad("loading");
-    Promise.all([
-      api.getMedInventory(individualId),
-      api.getMedDoseMarks(individualId, dateIso),
-    ])
-      .then(([inv, m]) => {
+    if (shownPage.current !== page) {
+      shownPage.current = page;
+      setViews(null);
+      setError("");
+      setMarksRange(null);
+      setRangeLoad("loading");
+      setOutcomeForm(null);
+      setPrnForm(null);
+      setNotice("");
+    }
+    Promise.all([api.getMedInventory(individualId), readMarks()])
+      .then(([inv]) => {
         if (!live) return;
         setViews(inv);
-        setMarks(m);
         void reloadRange(inv);
         if (inv.some((view) => view.kind === "prn")) void reloadPrn();
       })
       .catch((err) => live && setError((err as Error).message));
-    setOutcomeForm(null);
-    setPrnForm(null);
-    setNotice("");
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, individualId, dateIso, allergiesOnChart]);
+  }, [api, page, workspace, dosesElsewhere]);
 
   const doses = useMemo<DoseRow[]>(() => {
     const rows: DoseRow[] = [];
