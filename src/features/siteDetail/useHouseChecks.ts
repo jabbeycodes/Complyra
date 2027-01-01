@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import { todayIso } from "../../data/chart";
 import { staffAtHouse } from "../../data/individualTransfer";
-import { useDosesSavedElsewhere } from "../../data/savedElsewhere";
+import { useDosesSavedElsewhere, useSavesElsewhere } from "../../data/savedElsewhere";
 import {
   CERTIFICATE_DAYS, houseChecks, visibleHouseChecks, type HouseCheck, type HouseCheckKind, type HouseReads,
 } from "./houseChecks";
@@ -21,6 +21,7 @@ export function useHouseChecks(
 ): { checks: Map<string, HouseCheck[]>; again: () => void } {
   const { api, session, workspace } = useData();
   const doses = useDosesSavedElsewhere();
+  const certificateSaves = useSavesElsewhere("certificates");
   const [tries, setTries] = useState(0);
   const [reads, setReads] = useState<ReadonlyMap<string, HouseReads>>(new Map());
   const siteKey = siteIds.join(",");
@@ -63,7 +64,7 @@ export function useHouseChecks(
       }
     })();
     return () => { current = false; };
-  }, [api, workspace, siteKey, kinds, enabled, doses, tries]);
+  }, [api, workspace, siteKey, kinds, enabled, doses, certificateSaves, tries]);
 
   const checks = useMemo(() => {
     const made = new Map<string, HouseCheck[]>();

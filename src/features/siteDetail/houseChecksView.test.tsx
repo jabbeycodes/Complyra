@@ -81,6 +81,29 @@ describe("house checks on screen", () => {
     await cleanup();
   });
 
+  it("a certificate saved in another tab shows here without a reload", async () => {
+    const { shareSavesAs } = await import("../../data/savedElsewhere");
+    let held = [] as ExpiringCertificate[];
+    const { api, made } = calls({ certificatesExpiringSoon: async () => held });
+    const other = new BroadcastChannel("complyrer-saved");
+    shareSavesAs("agency:viewer");
+    try {
+      const { container, cleanup } = await housePage(api);
+      const tile = () => byText(container, "button.house-check", "ertificates")?.textContent ?? "";
+      assert.match(tile(), /On track/);
+      held = [{ ...expired, userId: "Staff A", staffName: "Staff A" }];
+      const before = made.length;
+      other.postMessage({ kind: "certificates", who: "agency:viewer" });
+      for (let tries = 0; tries < 40 && !/expired/.test(tile()); tries += 1) await settle(2);
+      assert.match(tile(), /1 expired.*Overdue/);
+      assert.ok(made.length > before);
+      await cleanup();
+    } finally {
+      shareSavesAs(null);
+      other.close();
+    }
+  });
+
   it("a failed read says so and can be tried again", async () => {
     let fail = true;
     const { container, cleanup } = await housePage(calls({
