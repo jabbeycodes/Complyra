@@ -16,6 +16,8 @@ async function openReport(page: Page) {
   await page.evaluate((to) => void (location.hash = to), CHART);
   await page.getByRole("button", { name: "Open monthly report" }).click();
   const report = page.getByRole("region", { name: "Monthly report" });
+  // The seeded approved plan covers 2026; the default current month may be later.
+  await report.getByLabel("Report month").fill("2026-09");
   await expect(report.getByRole("heading", { name: "Data collection monthly summary note" })).toBeVisible({ timeout: 15_000 });
   return report;
 }
