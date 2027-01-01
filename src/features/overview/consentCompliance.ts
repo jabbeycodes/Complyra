@@ -85,7 +85,7 @@ export function consentScoreStatus(status: ConsentStatus): Status {
  * types never score. An Individual whose site is missing from
  * `siteNameForId` keeps an empty site name: house slices (which match on
  * site name) skip the item, while per-Individual slices (which match on
- * the person's name) still count it.
+ * the Individual's ID) still count it.
  */
 export function consentRequirementItems(
   register: ConsentRegister,
@@ -107,6 +107,7 @@ export function consentRequirementItems(
         title: type.label,
         // Cleaned like the workspace's names, which these rows are matched to.
         person: plainText(person.fullName),
+        individualId: person.id,
         site: siteNameForId.get(person.siteId) ?? "",
         category: "Consents",
         owner: "",

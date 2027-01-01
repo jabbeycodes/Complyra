@@ -33,9 +33,11 @@ import { ArrowLeft, ArrowUpRight, Gauge } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { HOUSE_DONUT_ROLES } from "../personalCompliance/personalCompliance";
 import type { TeamHouseReadiness } from "../overview/teamCompliance";
+import { personLabel } from "../../components/personLabel";
 import { ScoreCardRow } from "./ScoreCards";
 import { canSeeQaScores, useScoreSet } from "./useScoreSet";
 import { SCORE_LABELS, scoreOf, type ScoreFilter, type ScoreKind, type ScoreSet } from "./scoreModel";
+import type { ChartPerson } from "../../navigation/routes";
 import "./scores.css";
 
 type TeamLoad = "loading" | "ready" | "failed";
@@ -67,6 +69,19 @@ export function individualForQuery(people: readonly ScopeIndividual[], query: st
     (p) => normalize(p.name).includes(q) || q.split(" ").every((part) => words(p.name).some((w) => w.startsWith(part))),
   );
   return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * The one Individual in view: the chosen one by ID, or the one a typed search
+ * names. A chosen one who is not in these houses is nobody, never a namesake.
+ */
+export function focusedIndividual<T extends ScopeIndividual>(
+  people: readonly T[],
+  filter: { person: string; individualId: string | null },
+): T | null {
+  if (filter.individualId) return people.find((p) => p.id === filter.individualId) ?? null;
+  const id = individualForQuery(people, filter.person)?.id;
+  return people.find((p) => p.id === id) ?? null;
 }
 
 /** The score filter for one level of the drill-down. */
@@ -108,14 +123,14 @@ export default function ComplianceScoresPanel({
   sites: { id: string; name: string }[];
   /** The houses the dashboard's house / house-manager filters leave in view. */
   focusSiteIds: readonly string[];
-  /** The dashboard's person filter (free text). */
-  person: string;
+  /** The dashboard's person filter: a typed search, or one chosen Individual. */
+  person: { person: string; individualId: string | null };
   /** Narrow the dashboard to one house (null = every house in scope). */
   onFocusHouse: (siteId: string | null) => void;
-  /** Set the dashboard's person filter ("" clears it). */
-  onFocusPerson: (name: string) => void;
+  /** Narrow the dashboard to one Individual (null clears the person filter). */
+  onFocusPerson: (person: { id: string; name: string } | null) => void;
   onOpenHouse: (siteId: string) => void;
-  onOpenPerson: (name: string) => void;
+  onOpenPerson: (person: ChartPerson) => void;
   /** Per-house team readiness from the dashboard's own load (no second read). */
   team?: { bySite: ReadonlyMap<string, TeamHouseReadiness>; state: TeamLoad };
 }) {
@@ -131,24 +146,24 @@ export default function ComplianceScoresPanel({
 
   const focusSet = new Set(focusSiteIds);
   const focusSites = sites.filter((s) => focusSet.has(s.id));
-  const scopePeople: ScopeIndividual[] = (workspace?.individuals ?? [])
+  const scopePeople = (workspace?.individuals ?? [])
     .filter((p) => focusSet.has(p.siteId))
-    .map((p) => ({ id: p.id, name: p.name, siteId: p.siteId }));
-  const individual = individualForQuery(scopePeople, person);
+    .map((p, _, all) => ({ id: p.id, name: p.name, siteId: p.siteId, label: personLabel(p, all) }));
+  const individual = focusedIndividual(scopePeople, person);
   const oneHouse = individual ? sites.find((s) => s.id === individual.siteId) ?? null : focusSites.length === 1 ? focusSites[0] : null;
   const kinds: ScoreKind[] = canSeeQaScores(session) ? ["agency", "dmh", "qa"] : ["agency", "dmh"];
   const filter = scoresFilter({ focusSiteIds: focusSites.map((s) => s.id), individual });
   const narrowedFromAll = focusSites.length < sites.length;
   const houseNoun = (n: number) => `${n} house${n === 1 ? "" : "s"}`;
   const scopeText = individual
-    ? `${individual.name} at ${oneHouse?.name ?? "their house"}: only items that belong to this person.`
+    ? `${individual.label} at ${oneHouse?.name ?? "their house"}: only items that belong to this person.`
     : oneHouse
       ? `${oneHouse.name} only. Tap an Individual to see just their items.`
       : narrowedFromAll
         ? `${houseNoun(focusSites.length)} in this view, combined. Tap a house to narrow the dashboard to it.`
         : `All ${houseNoun(sites.length)} in your view, combined. Tap a house to narrow the dashboard to it.`;
   const housePeople = oneHouse && !individual ? scopePeople.filter((p) => p.siteId === oneHouse.id) : [];
-  const unmatchedPerson = person.trim() && !individual;
+  const unmatchedPerson = person.person.trim() && !individual;
 
   return (
     <section className="panel compliance-scores" aria-labelledby="dash-scores-title">
@@ -160,7 +175,9 @@ export default function ComplianceScoresPanel({
           <p>{scopeText}</p>
           {unmatchedPerson && (
             <p className="compliance-scores-note">
-              The person filter does not name exactly one Individual, so the scores stay at the house level.
+              {person.individualId
+                ? `${person.person} is not in the houses shown, so the scores stay at the house level.`
+                : "The person filter does not name exactly one Individual, so the scores stay at the house level."}
             </p>
           )}
         </div>
@@ -168,7 +185,7 @@ export default function ComplianceScoresPanel({
           <button
             type="button"
             className="text-button compliance-scores-back"
-            onClick={() => (individual ? onFocusPerson("") : onFocusHouse(null))}
+            onClick={() => (individual ? onFocusPerson(null) : onFocusHouse(null))}
           >
             <ArrowLeft size={16} aria-hidden="true" />
             {individual ? `Whole house` : "All houses"}
@@ -235,17 +252,18 @@ export default function ComplianceScoresPanel({
                         <button
                           type="button"
                           className="dash-house-pick"
-                          onClick={() => onFocusPerson(p.name)}
-                          aria-label={`Show only ${p.name}: ${line.label}`}
+                          onClick={() => onFocusPerson(p)}
+                          aria-label={`Show only ${p.label}: ${line.label}`}
                         >
-                          <span className="dash-house-name">{p.name}</span>
+                          <span className="dash-house-name" id={`score-person-${p.id}`}>{p.label}</span>
                           <small className="dash-house-counts">{line.text}</small>
                         </button>
                         <button
                           type="button"
                           className="dash-icon-button"
-                          onClick={() => onOpenPerson(p.name)}
+                          onClick={() => onOpenPerson({ individualId: p.id })}
                           aria-label={`Open ${p.name}'s chart`}
+                          aria-describedby={`score-person-${p.id}`}
                         >
                           <ArrowUpRight size={16} aria-hidden="true" />
                         </button>

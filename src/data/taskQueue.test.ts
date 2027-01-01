@@ -77,7 +77,7 @@ test("a row says when its task is due, unless the task already says so", () => {
 /* T837: every task opened the person's chart at its top. */
 
 test("a requirement opens its own details, whoever it is about", () => {
-  assert.deepEqual(taskTarget(task({ requirementId: "r1", personName: "Ellis Hart" })), {
+  assert.deepEqual(taskTarget(task({ requirementId: "r1", individualId: "ind-1" })), {
     to: "requirement",
     requirementId: "r1",
   });
@@ -89,27 +89,27 @@ test("a requirement opens its own details, whoever it is about", () => {
 
 test("a document to sign opens the chart at that document", () => {
   assert.deepEqual(
-    taskTarget(task({ kind: "acknowledgment", obligationId: "ob-9", personName: "Ellis Hart" })),
-    { to: "chart", personName: "Ellis Hart", section: taskSectionId("ob-9") },
+    taskTarget(task({ kind: "acknowledgment", obligationId: "ob-9", individualId: "ind-1" })),
+    { to: "chart", individualId: "ind-1", section: taskSectionId("ob-9") },
   );
 });
 
 test("an acknowledgment sheet opens that sheet", () => {
   assert.deepEqual(
-    taskTarget(task({ kind: "acknowledgment", packetId: "p1", personName: "Ellis Hart" })),
-    { to: "sheet", packetId: "p1", personName: "Ellis Hart" },
+    taskTarget(task({ kind: "acknowledgment", packetId: "p1", individualId: "ind-1" })),
+    { to: "sheet", packetId: "p1" },
   );
 });
 
 test("training opens the checklist; equipment opens the log on the month that is owed", () => {
-  assert.deepEqual(taskTarget(task({ kind: "training", personName: "Ellis Hart" })), {
+  assert.deepEqual(taskTarget(task({ kind: "training", individualId: "ind-1" })), {
     to: "chart",
-    personName: "Ellis Hart",
+    individualId: "ind-1",
     section: "chart-my-training",
   });
   assert.deepEqual(
-    taskTarget(task({ kind: "monthly", personName: "Ellis Hart", monthKey: "2026-08" })),
-    { to: "chart", personName: "Ellis Hart", section: "chart-equipment", monthKey: "2026-08" },
+    taskTarget(task({ kind: "monthly", individualId: "ind-1", monthKey: "2026-08" })),
+    { to: "chart", individualId: "ind-1", section: "chart-equipment", monthKey: "2026-08" },
   );
 });
 

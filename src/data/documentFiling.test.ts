@@ -36,7 +36,29 @@ describe("T785 a file that is not the plan it is titled as", () => {
     assert.equal(planContentWarning(plan, "Sample plan"), null);
     assert.equal(planContentWarning(plan, ""), null);
     assert.equal(planContentWarning({ kind: "other", name: "Photo consent" }, "Consent for Photographs"), null);
-    // The word deep inside a page is not its heading.
+  });
+  it("a real plan is not questioned because of how its title is typed or which plan name it uses", () => {
+    for (const opening of [
+      "Person\u2011Centered Plan. Authorization period 2026",
+      "Person\u2013Centered Plan. Consent is reviewed yearly.",
+      "Person\u00adCentered Plan. Agency policy applies.",
+      "ISP 2026. Authorization dates: 01/01/2026 to 12/31/2026",
+      "Plan of Care. Service authorization 12",
+      "Individual Plan of Service. Consent",
+      "Individualized Habilitation Plan. Waiver authorization",
+    ]) {
+      assert.equal(planContentWarning(plan, opening), null, opening);
+    }
+  });
+  it("a consent form is still named when it mentions one of those plans after its heading", () => {
+    const form = `Consent for Photographs. ${"I agree to photographs at home and in the community. ".repeat(8)}`;
+    for (const mention of ["Filed with the ISP.", "See the plan of care.", "See the habilitation plan."]) {
+      for (const text of [`${form}${mention}`, `Consent for Photographs. ${mention}`]) {
+        assert.match(planContentWarning(plan, text)!, /reads like a consent form/, text);
+      }
+    }
+  });
+  it("only a heading counts, not a word deep inside a page", () => {
     assert.equal(planContentWarning(plan, `${"Daily routine and goals. ".repeat(20)} consent`), null);
   });
 });

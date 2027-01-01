@@ -70,7 +70,7 @@ const INDIVIDUALS = [
 
 function req(id: string, person: string, site: string, category: string, status: Requirement["status"], due: string): Requirement {
   return {
-    id, title: `${category} ${id}`, person, site, category, owner: "Staff member",
+    id, title: `${category} ${id}`, person, individualId: INDIVIDUALS.find((p) => p.name === person)?.id ?? null, site, category, owner: "Staff member",
     role: "dsp", due, status, source: "Register", page: 1, frequency: "Annual", evidence: "",
   } as Requirement;
 }
@@ -195,7 +195,7 @@ async function renderDashboard(roleKey: string, siteId: string | null, opts: { l
       consentScore: opts.loading ? ({ kind: "unknown" } as never) : ({ kind: "ready", items: [] } as never),
       onNavigate: () => {},
       onOpenHouse: (id: string) => opened.houses.push(id),
-      onOpenPerson: (name: string) => opened.people.push(name),
+      onOpenPerson: (person: { individualId: string }) => opened.people.push(person.individualId),
       onOpenRequirement: () => {},
     }),
     { api: api(opts), session: viewer, workspace: ws },
