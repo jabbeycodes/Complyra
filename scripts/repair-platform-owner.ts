@@ -10,7 +10,7 @@
  * Steps, without leaving the password in shell history:
  * docs/demo-and-operator-logins.md
  *
- * Requires SUPABASE_SERVICE_ROLE_KEY. Does not rewrite Evergreen demo data.
+ * Requires SUPABASE_SERVICE_ROLE_KEY and SUPABASE_ANON_KEY. Does not rewrite Evergreen demo data.
  */
 import { createClient } from "@supabase/supabase-js";
 import { PLATFORM_AGENCY_ID, PLATFORM_USER_ID } from "../src/data/seed.ts";
@@ -31,6 +31,12 @@ const password = process.env.PLATFORM_OWNER_PASSWORD;
 const passwordProblem = operatorPasswordProblem(password);
 if (passwordProblem) {
   console.error(passwordProblem);
+  process.exit(1);
+}
+
+const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY;
+if (!anonKey) {
+  console.error("Set SUPABASE_ANON_KEY to verify the new password and end old operator sessions.");
   process.exit(1);
 }
 
@@ -103,24 +109,17 @@ async function main() {
 
   // Sign in once with the new password and end every other session, so
   // anyone still signed in with the old password is logged out.
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY;
-  if (anonKey) {
-    const client = createClient(url, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { error: signInError } = await client.auth.signInWithPassword({
-      email: EMAIL,
-      password: password as string,
-    });
-    if (signInError) throw new Error(`New operator password did not sign in: ${signInError.message}`);
-    const { error: signOutError } = await client.auth.signOut({ scope: "global" });
-    if (signOutError) throw new Error(`Could not end old operator sessions: ${signOutError.message}`);
-    console.log("Checked the new password and signed the operator out everywhere.");
-  } else {
-    console.log(
-      "Set SUPABASE_ANON_KEY too to check the new password and sign out old operator sessions.",
-    );
-  }
+  const client = createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { error: signInError } = await client.auth.signInWithPassword({
+    email: EMAIL,
+    password: password as string,
+  });
+  if (signInError) throw new Error(`New operator password did not sign in: ${signInError.message}`);
+  const { error: signOutError } = await client.auth.signOut({ scope: "global" });
+  if (signOutError) throw new Error(`Could not end old operator sessions: ${signOutError.message}`);
+  console.log("Checked the new password and signed the operator out everywhere.");
 
   console.log(`Repaired ${EMAIL}. Hosted login: COMPLYRER-MO / ${USERNAME} / (the password you set)`);
 }
