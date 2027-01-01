@@ -6,13 +6,15 @@ import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
 import { useData } from '../../data/DataProvider';
 import { canConfigureConsentTypes, canManageConsents, canSeeConsents, consentDisplayText, consentOutcomeLabel, consentGaps, consentRegisterPerson, consentStatus, consentStatusFor, scopeConsentRegister, type ConsentDraft, type ConsentRegister, type ConsentType } from '../../data/consents';
-import { consentDeclinedText, consentProblemsText, individualConsentStanding } from '../overview/consentCompliance';
+import { individualConsentStanding } from '../overview/consentCompliance';
 import { todayStamp } from '../../data/status';
 import { formatDateLong } from '../../components';
 import { startBrandedDoc, stampRecordMark, type ReportBrand } from '../../pdf/brandHeader';
 import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import StatusBadge from '../../components/StatusBadge';
-import { consentBadge } from './consentsView';
+import { consentBadge, consentStandingText, unsignedItems } from './consentsView';
+import type { ConsentPacket } from '../../data/consentPackets';
+import type { RightsPacket } from '../../data/rightsPackets';
 import { ConsentTypesForm } from './ConsentTypesForm';
 import { formatConsentTimestamp } from './consentFormat';
 import './consents.css';
@@ -93,6 +95,9 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
 }) {
     const { api, session, workspace, refresh } = useData();
     const [data, setData] = useState<ConsentRegister | null>(null);
+    // Read by the packet sections below, which hand over what they loaded.
+    const [rightsList, setRightsList] = useState<RightsPacket[] | null>(null);
+    const [packetList, setPacketList] = useState<ConsentPacket[] | null>(null);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [draft, setDraft] = useState<ConsentDraft | null>(null);
@@ -197,11 +202,8 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         // Compliant here — the same standing the compliance
         // scores are built from (consentCompliance.ts).
         const standing = individualConsentStanding(data!, personId);
-        if (standing.required === 0)
-            return { ok: true, text: 'No required consent types are configured for this agency.' };
-        return standing.compliant
-            ? { ok: true, text: `✓ Compliant — all ${standing.required} required consents are current.` + consentDeclinedText(standing) }
-            : { ok: false, text: `Not compliant — required consents not current: ${consentProblemsText(standing, role === 'dsp')}.` + consentDeclinedText(standing) };
+        const unsigned = unsignedItems({ register: data!, individualId: personId, rightsPackets: rightsList, consentPackets: packetList });
+        return { ok: standing.compliant, text: consentStandingText(standing, unsigned, role === 'dsp') };
     };
     const draftFor = (personId: string) => draft && draft.individualId === personId;
     const revokingFor = (personId: string) => revoking && data?.records.some(r => r.id === revoking && r.individualId === personId);
@@ -220,8 +222,8 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     const revokeForm = revoking && <form ref={formRef} className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.revokeConsent(revoking, revokedOn, reason)); }}><h4>Record revocation</h4><p>Recorded by {plainText(session?.fullName ?? "")}. The signed consent stays in history.</p><div className="cx-form-grid"><label>Revocation date<input type="date" required value={revokedOn} onChange={e => setRevokedOn(e.target.value)}/></label></div><label>Reason<textarea required value={reason} onChange={e => setReason(e.target.value)}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setRevoking(null)}>Cancel</button><button className="button danger" disabled={busy}>Record revocation</button></div></form>;
     return <section className="consents cx" id="chart-consents" aria-label="Consents register">
     {error && <p className="cx-alert" role="alert">{error}</p>}
-    <RightsPackets individualId={individualId} onChanged={changed}/>
-    <Packets individualId={individualId} onFiled={async () => { refreshAfterSave(refresh); await reread(); }} onChanged={onChanged}/>
+    <RightsPackets individualId={individualId} onChanged={changed} onList={setRightsList}/>
+    <Packets individualId={individualId} onFiled={async () => { refreshAfterSave(refresh); await reread(); }} onChanged={onChanged} onList={setPacketList}/>
     <section className="cx-block" aria-labelledby={`cx-consents-${individualId ?? 'all'}`}>
     <div className="cx-block-head">
       <h2 id={`cx-consents-${individualId ?? 'all'}`}>{individualId ? 'Consents and version history' : 'Consents register'}</h2>
