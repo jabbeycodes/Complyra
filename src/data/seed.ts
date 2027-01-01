@@ -22,6 +22,7 @@ import type {
   RequirementRecord,
   SiteRecord,
   StaffAssignment,
+  StaffAssignmentHistoryRecord,
   StaffCertificate,
   MedDoseException,
 } from "./types";
@@ -33,7 +34,7 @@ import type {
   ObligationSignature,
   PacketSubmission,
 } from "./planStack";
-import { defaultRenewals } from "./planStack";
+import { addMonths, defaultRenewals } from "./planStack";
 import {
   defaultEllisMedications,
   mergeTrainingLines,
@@ -68,7 +69,13 @@ import {
   type SiteDelegationActivation,
 } from "../delegation/delegation";
 import type { CorrectiveAction } from "./correctiveActions";
+import type { GerReport } from "./ger";
+import type { BehaviorPlan } from "./behavior";
+import type { HealthTrackEntry, HealthTrackEntryHistory } from "./healthTrack";
 import type { ScoreSnapshot } from "./complianceScore";
+import { applyAgencyDemo } from "./demoShowcase";
+import { dueItemClock } from "./operatingReminders";
+import type { HmWeeklyChecklist } from "./types";
 
 export const AGENCY_ID = "00000000-0000-4000-8000-000000000001";
 export const PLATFORM_AGENCY_ID = "00000000-0000-4000-8000-000000000090";
@@ -84,30 +91,93 @@ export function emailFor(name: string) {
   return `${name.toLowerCase().replaceAll(" ", ".")}@evergreen.example`;
 }
 
+/** T456: one discharge or re-admission (local mirror of public.individual_discharges). */
+export interface LocalDischargeRow {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  kind: "discharged" | "readmitted";
+  reasonKey: string | null;
+  reasonLabel: string;
+  note: string;
+  siteId: string | null;
+  siteName: string;
+  actedBy: string;
+  actedByName: string;
+  createdAt: string;
+}
+
 export interface LocalDatabase {
+  // T456: discharge / re-admission history (mirror of public.individual_discharges).
+  individualDischarges?: LocalDischargeRow[];
+  // QA AUDITOR GRANT (2026-12-07): per-person qa.audit grants an
+  // administrator gives (mirror of hr_staff_permission_grants 'qa.audit').
+  qaAuditorGrants?: import("./qaAuditorGrant").QaAuditorGrant[];
+  // PHASE 8 FAMILY ACCESS (demo store): relationship records with read-only
+  // access, pending activation links (token hashes only), and the signed-in
+  // viewer, kept apart from staff sessions.
+  familyAccess?: import("./familyAccess").LocalFamilyAccessRow[];
+  demoViewerInvitations?: Record<string, { grantId: string; expiresAt: number }>;
+  viewerSessionUserId?: string | null;
+  demoEmployeeInvitations?: Record<string, {
+    id: string;
+    inviterId: string;
+    expiresAt: number;
+    input: Omit<import("./types").InviteMemberInput, "tempPassword">;
+  }>;
+  consentPackets?: import('./consentPackets').ConsentPacket[];
+  consentPacketTokens?: Record<string, { hash:string; expiresAt:string }>;
+  consentPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
+  consentPacketAudit?: {packetId:string;event:string;at:string;signerName?:string;authority?:string}[];
+  consentTypes?: Record<string, import("./consents").ConsentType[]>;
+  consents?: import("./consents").ConsentRecord[];
+  consentRevocations?: import("./consents").ConsentRevocation[];
+  rightsPackets?: import('./rightsPackets').RightsPacket[];
+  rightsPacketEvidence?: Record<string, import('./consentPackets').PacketEvidence>;
+  careScreening?: import("./careScreening").CareScreeningData;
+  individualPhotos?: import("./individualPhotos").IndividualPhoto[];
+  /** D62: Intake drafts — a work queue, never live Individuals. */
+  intakeDrafts?: import("./intakeDrafts").LocalIntakeDraftRow[];
   agencies: Agency[];
   programs: Program[];
   sites: SiteRecord[];
   profiles: Profile[];
   memberships: Membership[];
   agencyRoles: AgencyRole[];
-  credentials: { userId: string; email: string; password: string }[];
+  credentials: {
+    userId: string;
+    email: string;
+    password: string;
+    reset?: { hash: string; expiresAt: number; requestedBy: string };
+    /** T495: failed sign-in times (ms), pruned to the lockout window. */
+    signInFailures?: number[];
+  }[];
   individuals: IndividualRecord[];
   assignments: StaffAssignment[];
+  /** D68: removed (turned-off) assignments; created on first removal. */
+  staffAssignmentHistory?: StaffAssignmentHistoryRecord[];
   documents: DocumentRecord[];
   versions: DocumentVersion[];
   requirements: RequirementRecord[];
   packets: AcknowledgmentPacket[];
   rows: AcknowledgmentRow[];
   audit: AuditEvent[];
+  /** Who opened which chart; created on the first view. */
+  chartViews?: import("./chartViews").ChartViewRecord[];
   obligations: ObligationItem[];
   obligationSignatures: ObligationSignature[];
   packetSubmissions: PacketSubmission[];
   clinicalRenewals: ClinicalRenewal[];
   appointments: Appointment[];
+  /** Fillable consultation packets, one per appointment; lazily initialized. */
+  consultationForms?: import("./consultationForms").ConsultationForm[];
   chartFiles: ChartFile[];
   medications: Medication[];
   medicationDeliveries: MedicationDelivery[];
+  /** Controlled counts at shift change, lines included; lazily initialized. */
+  controlledMedCounts?: import("./controlledCounts").StoredControlledCount[];
+  /** Per-dose PRN administration records (logPrnDose); lazily initialized. */
+  prnDoseLogs?: import("./types").PrnDoseLog[];
   medDoseExceptions: MedDoseException[];
   /** LIFEPATH-P6: per-medication inventory state (threshold, dose times). */
   medInventory?: import("./types").MedInventoryRecord[];
@@ -119,8 +189,21 @@ export interface LocalDatabase {
   siteReviews: SiteReview[];
   // LIFEPATH-P4 (certificates): per-staff certificate records for HR tracking.
   certificates: StaffCertificate[];
+  /** Certificates staff sent for HR to review; absent on older saved demos. */
+  certificateSubmissions?: import("./certificateSubmissions").CertificateSubmission[];
   // AUDIT-READINESS: corrective actions are created by managers after go-live.
   correctiveActions: CorrectiveAction[];
+  // THERAP-CORE-GAPS-1: event reports, behavior supports, health trackers —
+  // all created through use after go-live.
+  gerReports: GerReport[];
+  // T777: named ISP admission owners and event follow-up owners, append-only
+  // (mirror of public.ownership_assignments). Optional so older saves load.
+  ownershipAssignments?: import("./ownership").OwnershipAssignment[];
+  // T791: mirror of public.fall_report_prompts. Optional so older saves load.
+  fallPrompts?: import("./fallPrompts").FallPrompt[];
+  behaviorPlans: BehaviorPlan[];
+  healthTrackEntries: HealthTrackEntry[];
+  healthTrackEntryHistory: HealthTrackEntryHistory[];
   // AUDIT-READINESS: compliance score snapshots for the trend chart.
   complianceSnapshots: ScoreSnapshot[];
   // LIFEPATH-P7 (mileage): vehicle mileage trip rows, one per house trip.
@@ -147,6 +230,17 @@ export interface LocalDatabase {
   documentTrackableItems: import("./documents").TrackableItem[];
   documentAuditLog: LocalDocumentAuditEntry[];
   agencyAiSettings: LocalAgencyAiSettings[];
+  /** Operator AI setup (mirrors platform_ai_settings); absent = defaults. */
+  platformAiSettings?: LocalPlatformAiSettings;
+  /** Operator AI changes (mirrors ai_settings_changes). */
+  aiSettingsChanges?: LocalAiSettingsChange[];
+  /** AI Phase 2: shift-note drafts (mirrors ai_note_drafts). */
+  aiNoteDrafts?: LocalAiNoteDraft[];
+  // INTAKE PHASE 1: standing physician order lines activated from documents
+  // or added by a manager. Optional so older saved workspaces still load.
+  physicianOrders?: import("./documents").PhysicianOrderLine[];
+  // INTAKE PHASE 3: annual physician order letters (draft -> signed).
+  physicianOrderRequests?: import("./physicianOrderLetter").PhysicianOrderRequest[];
   // QA-AUDIT (2026-09-14): quarterly program-site QA reviews, their scored
   // items, and per-site audit schedules.
   qaAudits: import("./qaAudit").QaAudit[];
@@ -159,10 +253,55 @@ export interface LocalDatabase {
   ispProgramTasks: import("./shiftNotes").IspProgramTask[];
   shiftNotes: import("./shiftNotes").ShiftNote[];
   shiftNoteScores: import("./shiftNotes").ShiftNoteTaskScore[];
+  // ISP WORKFLOW P1: staff acknowledgements of a published ISP Data
+  // configuration, and per-person grants of the pipeline permissions
+  // (mirrors hr_staff_permission_grants). Optional so older saves load.
+  ispAcknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
+  /** T664: deactivation history (private.staff_deactivations on hosted). */
+  staffDeactivations?: (import("./staffDeactivation").StaffAccountEpisode & {
+    agencyId: string;
+    userId: string;
+    priorExpiresOn: string | null;
+    endedOn: string;
+  })[];
+  staffPermissionGrants?: import("./ispConfiguration").StaffPermissionGrant[];
+  // MENU RECORDS: per-Individual food entries. Optional so workspaces saved
+  // before menu records existed still load (the API defaults it to []).
+  menuEntries?: import("./menuRecords").MenuEntry[];
+  // MENU RECORDS: preserved prior versions, written on each correction or
+  // void (mirrors the hosted menu_entry_history table). Same optionality.
+  menuEntryHistory?: import("./menuRecords").MenuEntryVersion[];
   // ISSUE-75 (alone time) + #76 (MAR dose marks): HM-set unstaffed windows and
   // per-dose MAR check-off statuses that clear the unmarked-overdue due item.
   aloneTimeWindows: import("./types").AloneTimeWindow[];
   medDoseMarks: import("./types").MedDoseMark[];
+  // MEDICATION ORDERS: prescriber orders feeding the MAR + reconciliation
+  // history. Optional so demos persisted before this feature still load.
+  medicationOrders?: import("./types").MedicationOrder[];
+  medicationReconciliations?: import("./types").MedicationReconciliation[];
+  medicationReconciliationItems?: import("./types").MedicationReconciliationItem[];
+  /** Agency walkthrough checklists. Optional so older persisted demos still load. */
+  weeklyChecklists?: HmWeeklyChecklist[];
+  // LIFE EVENTS: per-Individual significant-events timeline. Optional so
+  // older persisted demos still load; the API lazily initializes it.
+  lifeEvents?: import("./lifeEvents").LifeEventRow[];
+  // MESSAGING: staff-to-staff internal messaging. Optional so older
+  // persisted demos still load; the API lazily initializes all three.
+  messageThreads?: import("./messaging").MessageThreadRow[];
+  messageParticipants?: import("./messaging").MessageParticipantRow[];
+  messages?: import("./messaging").MessageRow[];
+  // HOUSE CARD: per-home petty cash entries + signed month closes.
+  // Optional so older persisted demos still load; the API lazily
+  // initializes both.
+  houseCardEntries?: import("./houseCard").HouseCardEntryRow[];
+  houseCardCloses?: import("./houseCard").HouseCardMonthClose[];
+  // PERSONAL SPENDING: per-Individual personal-funds entries + signed
+  // month closes (dual sign-off). Optional so older persisted demos
+  // still load; the API lazily initializes both.
+  personalSpendingEntries?: import("./personalSpending").PersonalSpendingEntryRow[];
+  personalSpendingCloses?: import("./personalSpending").PersonalSpendingMonthClose[];
+  /** See SHOWCASE_REVISION. Missing on workspaces saved before the walkthrough seed. */
+  showcaseRevision?: number;
 }
 
 /** Local demo shape for one AI extraction (mirrors document_extractions). */
@@ -195,6 +334,44 @@ export interface LocalAgencyAiSettings {
   model: string;
   serviceAccountVerifiedAt: string | null;
   vertexProjectId: string | null;
+  /** The operator's model for this agency; null/absent = platform default. */
+  customModel?: string | null;
+  authorizationConfirmedAt?: string | null;
+  authorizationConfirmedBy?: string | null;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+  /** AI Phase 2: shift-note drafting switch (absent = demo default on). */
+  noteDraftingEnabled?: boolean;
+  monthlyAiCapCents?: number;
+}
+
+export interface LocalPlatformAiSettings {
+  defaultModel: string;
+  draftingModel?: string;
+}
+
+/** AI Phase 2: a local demo draft (mirrors ai_note_drafts). */
+export interface LocalAiNoteDraft {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  programId: string;
+  staffUserId: string;
+  status: "drafted";
+  inputMode: "voice" | "typed";
+  result: import("./aiShiftNoteDraft").VerifiedDraft;
+  createdAt: string;
+  noteId: string | null;
+  usedAt: string | null;
+  finalSummary: string | null;
+}
+
+export interface LocalAiSettingsChange {
+  id: string;
+  agencyId: string | null;
+  actor: string;
+  change: Record<string, unknown>;
+  at: string;
 }
 
 /** Append-only change record for one rating/review row (local store shape). */
@@ -300,6 +477,73 @@ export function createEvergreenSeed(): LocalDatabase {
       expiresOn: null,
     };
   });
+  // Role-coverage demo accounts (2026-10-30): the house staff list above only
+  // covers administrator / house_manager / dsp / nurse. These four accounts
+  // give the demo one sign-in per remaining role template — program_manager,
+  // hr, auditor — plus a second administrator, so every role can be walked
+  // and audited.
+  // All four are agency-scoped roles, so their memberships carry no home site
+  // (same as Sarah Mitchell's administrator membership). They hold no
+  // individual assignments; their reach comes from role permissions + scope.
+  const extraDemoUsers: {
+    name: string;
+    jobTitle: string;
+    role: Membership["role"];
+    roleKey: string;
+  }[] = [
+    {
+      name: "Melissa Grant",
+      jobTitle: "Program Manager",
+      role: "manager",
+      roleKey: "program_manager",
+    },
+    {
+      name: "Tanya Brooks",
+      jobTitle: "Human Resources",
+      role: "hr",
+      roleKey: "hr",
+    },
+    {
+      name: "Omar Haddad",
+      jobTitle: "Agency Administrator",
+      role: "administrator",
+      roleKey: "administrator",
+    },
+    {
+      name: "Mark Delaney",
+      jobTitle: "Auditor",
+      role: "auditor",
+      roleKey: "auditor",
+    },
+  ];
+  extraDemoUsers.forEach((extra, i) => {
+    profiles.push({
+      id: padId(208 + i),
+      fullName: extra.name,
+      email: emailFor(extra.name),
+      jobTitle: extra.jobTitle,
+      username: emailFor(extra.name).split("@")[0],
+      homeAgencyId: AGENCY_ID,
+      mustChangePassword: false,
+    });
+    memberships.push({
+      id: padId(308 + i),
+      agencyId: AGENCY_ID,
+      userId: padId(208 + i),
+      role: extra.role,
+      roleKey: extra.roleKey,
+      siteId: null,
+      expiresOn: null,
+    });
+  });
+  // Demo supervision: the program manager supervises the house managers,
+  // so the PM Dashboard shows "the house managers under them".
+  const programManagerId = padId(208);
+  for (const profile of profiles) {
+    if (demoStaff.some((m) => m.name === profile.fullName && m.role === "House Manager" && m.name !== "Sarah Mitchell")) {
+      profile.supervisorId = programManagerId;
+    }
+  }
   const agencyRoles: AgencyRole[] = ROLE_TEMPLATES.map((template) => ({
     ...template,
     agencyId: AGENCY_ID,
@@ -533,7 +777,7 @@ export function createEvergreenSeed(): LocalDatabase {
     },
   });
 
-  return {
+  const db: LocalDatabase = {
     agencies: [
       {
         id: AGENCY_ID,
@@ -614,7 +858,10 @@ export function createEvergreenSeed(): LocalDatabase {
     clinicalRenewals: individuals.flatMap((person) =>
       // Vary the reference date per person so annual physical, vision,
       // dental, and physician-order cards don't show identical dates.
-      defaultRenewals(AGENCY_ID, person.id, renewalSeedToday(person.fullName)),
+      defaultRenewals(AGENCY_ID, person.id, renewalSeedToday(person.fullName)).map((row) => {
+        const nextDueOn = row.kind === "vision" ? addMonths(row.nextDueOn, -12) : row.nextDueOn;
+        return { ...row, nextDueOn, lastUploadedOn: addMonths(nextDueOn, -12) };
+      }),
     ),
     appointments: [
       {
@@ -700,6 +947,11 @@ export function createEvergreenSeed(): LocalDatabase {
     // LIFEPATH-P4 (certificates): HR adds certificate records after go-live.
     // AUDIT-READINESS: managers create corrective actions after go-live.
     correctiveActions: [],
+    // THERAP-CORE-GAPS-1: filed and recorded through use after go-live.
+    gerReports: [],
+    behaviorPlans: [],
+    healthTrackEntries: [],
+    healthTrackEntryHistory: [],
     // AUDIT-READINESS: score snapshots accumulate as the command center runs.
     complianceSnapshots: [],
     // LIFEPATH-P7 (mileage): staff log vehicle trips per house after go-live.
@@ -859,6 +1111,8 @@ export function createEvergreenSeed(): LocalDatabase {
     aloneTimeWindows: dueDemo.aloneTimeWindows,
     medDoseMarks: dueDemo.medDoseMarks,
   };
+  applyAgencyDemo(db);
+  return db;
 }
 
 /**
@@ -885,8 +1139,9 @@ function buildDueItemsDemoSeed(args: {
 } {
   const { agencyId, profileByName, individualByName, programIdByIndividual, ellisMedIds } = args;
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const serviceDate = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
+  const clock = dueItemClock(now);
+  const today = clock.doseDate;
+  const serviceDate = clock.serviceDate;
   const serviceWeekday = new Date(`${serviceDate}T12:00:00`).getDay();
   const stamp = `${serviceDate}T18:00:00.000Z`;
 
@@ -1184,6 +1439,12 @@ function buildSiteReviewSeed(sites: SiteRecord[]): SiteReview[] {
         city: site.city ?? "",
         county: site.county ?? "",
         zip: site.zip ?? "",
+        dayShiftStart: "06:00",
+        dayShiftEnd: "14:00",
+        eveningShiftStart: "14:00",
+        eveningShiftEnd: "22:00",
+        overnightShiftStart: "22:00",
+        overnightShiftEnd: "06:00",
       },
     );
     return complete;

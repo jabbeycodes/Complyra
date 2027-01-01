@@ -12,6 +12,8 @@ import {
   delegationAckOverduePayload,
   delegationPublishedPayload,
   delegationReviewReadyPayload,
+  groupNotifications,
+  unreadBadgeText,
   isNotificationType,
   isUnread,
   isWellFormedDeepLink,
@@ -20,6 +22,9 @@ import {
   medLowStockPayload,
   metaForType,
   sortNotifications,
+  timeOffCancelledPayload,
+  timeOffDecidedPayload,
+  timeOffRequestedPayload,
   trainingAssignedPayload,
   trainingDueSoonPayload,
   trainingOverduePayload,
@@ -55,13 +60,86 @@ function row(partial: Partial<NotificationRow>): NotificationRow {
   };
 }
 
-test("all seventeen notification types are known contract types", () => {
-  assert.equal(NOTIFICATION_TYPES.length, 35);
+test("all notification types are known contract types", () => {
+  // 72: the time exception system adds hr.missed_punch_reported and
+  // hr.missed_punch_decided (written by the database, never by the browser).
+  // 77: D72 adds the five hr.shift_* notices (scheduled, changed,
+  // cancelled, reminder, unpublished-soon), written by the hr_shifts
+  // triggers and the shift-reminders sweep.
+  // 78: T652 adds appointment.reminder, written by the appointment sweep.
+  // 81: T688 adds appointment.scheduled, .changed and .cancelled, written by
+  // the appointments trigger.
+  // 84: T663 names the three document.* notices the document tables already
+  // write, which used to show as their raw code.
+  // 87: staff certificate uploads add certificate.submitted, .approved and
+  // .rejected, written by the submit and decide functions.
+  // 88: T777 adds admission.owner_assigned, written by the database when an
+  // Individual's ISP admission owner is named.
+  // 89: med.count_discrepancy, written by the controlled count function.
+  // 90: T779 adds document.requested, written by request_binder_document.
+  // 92: the two leave carryover notices (your hours carried; HR, a run is due).
+  assert.equal(NOTIFICATION_TYPES.length, 92);
   for (const t of NOTIFICATION_TYPES) {
     assert.ok(isNotificationType(t), t);
   }
+  assert.equal(metaForType("password_reset").label, "Password reset");
   assert.ok(!isNotificationType("invoice.paid"));
   assert.ok(!isNotificationType(""));
+});
+
+test("time-off payloads map to snake_case DB rows with per-request dedupe", () => {
+  const REQUEST = "00000000-0000-4000-8000-000000000060";
+  const requested = buildNotificationRow(
+    timeOffRequestedPayload({
+      agencyId: AGENCY,
+      roleKey: "house_manager",
+      requestId: REQUEST,
+      title: "Time off requested",
+      body: "Alex requested Earned Time Off.",
+    }),
+  );
+  assert.equal(requested.type, "hr.time_off_requested");
+  assert.equal(requested.user_id, null);
+  assert.equal(requested.role_key, "house_manager");
+  assert.equal(requested.deep_link, "/hub");
+  assert.equal(requested.entity_type, "hr_time_off_request");
+  assert.equal(requested.entity_id, REQUEST);
+  // The same request broadcast to the other approver role dedupes apart.
+  const pmCopy = timeOffRequestedPayload({
+    agencyId: AGENCY,
+    roleKey: "program_manager",
+    requestId: REQUEST,
+    title: "Time off requested",
+    body: "Alex requested Earned Time Off.",
+  });
+  assert.notEqual(pmCopy.dedupeKey, requested.dedupe_key);
+
+  const decided = buildNotificationRow(
+    timeOffDecidedPayload({
+      agencyId: AGENCY,
+      userId: USER,
+      requestId: REQUEST,
+      approved: true,
+      title: "Time off approved",
+      body: "Your request was approved.",
+    }),
+  );
+  assert.equal(decided.type, "hr.time_off_decided");
+  assert.equal(decided.user_id, USER);
+  assert.equal(decided.role_key, null);
+
+  const cancelled = buildNotificationRow(
+    timeOffCancelledPayload({
+      agencyId: AGENCY,
+      userId: USER,
+      requestId: REQUEST,
+      title: "Time off cancelled",
+      body: "Your time off was cancelled.",
+    }),
+  );
+  assert.equal(cancelled.type, "hr.time_off_cancelled");
+  assert.equal(cancelled.user_id, USER);
+  assert.ok(metaForType("hr.time_off_requested").label.length > 0);
 });
 
 test("training.assigned payload maps to a snake_case DB row", () => {
@@ -426,6 +504,38 @@ test("delegation payloads name template and individual and dedupe per (assignmen
   assert.notEqual(published.dedupe_key, overdue.dedupe_key, "different types differ");
 });
 
+test("a missing Shift note opens that person's notes", async () => {
+  const { notificationDestination, notificationPage, shiftNoteDeepLink } = await import("./notify");
+  const link = shiftNoteDeepLink("person-1");
+  assert.equal(link, "/plans/person-1#chart-shift-notes");
+  assert.equal(notificationPage(link), "Individuals");
+  assert.deepEqual(notificationDestination(link), {
+    page: "Individuals",
+    individualId: "person-1",
+    hash: "#chart-shift-notes",
+  });
+  assert.equal(notificationDestination("/plans")?.individualId, null);
+  assert.equal(notificationDestination("/plans/person-1#<bad>")?.hash, null);
+});
+
+test("expiring medication-order notifications open the orders worklist", async () => {
+  const { notificationPage } = await import("./notify");
+  assert.equal(notificationPage("/medication-orders"), "Medication orders");
+});
+
+test("candidate submissions reach HR's bell and open Employee Hub", async () => {
+  const { notificationPage } = await import("./notify");
+  assert.ok(NOTIFICATION_TYPES.includes("candidate.submitted"));
+  assert.ok(isNotificationType("candidate.submitted"));
+  assert.equal(metaForType("candidate.submitted").label, "Candidate application received");
+  assert.equal(metaForType("candidate.submitted").status, "pending");
+  // T263: the cover sheet's two events ride the same machinery.
+  assert.ok(isNotificationType("cover_sheet.manager_requested"));
+  assert.ok(isNotificationType("cover_sheet.completed"));
+  assert.equal(metaForType("cover_sheet.completed").label, "Applicant cover sheet complete");
+  assert.equal(notificationPage("/hub/candidates"), "Employee Hub");
+});
+
 test("open-shift notifications open the Employee Hub", async () => {
   const { notificationPage } = await import("./notify");
   for (const t of ["hr.open_shift_posted", "hr.open_shift_bid", "hr.open_shift_picked_up", "hr.open_shift_approved", "hr.open_shift_denied"]) {
@@ -450,4 +560,89 @@ test("approaching-overtime notices reach the staff member and managers separatel
   assert.ok(self.body.startsWith("You're at 37.5h"));
   assert.ok(hm.body.startsWith("Alex is at 37.5h"));
   assert.notEqual(self.dedupeKey, hm.dedupeKey);
+});
+
+test("groupNotifications collapses same-type/same-entity repeats into one counted group (batches 51/52/58)", () => {
+  const flood = Array.from({ length: 12 }, (_, i) =>
+    row({
+      id: `prn-${i}`,
+      type: "med.prn_repeat",
+      title: "PRN follow-up still open",
+      entity_type: "medication",
+      entity_id: MED,
+      read_at: i < 2 ? "2026-10-31T10:00:00.000Z" : null,
+    }),
+  );
+  const other = row({ id: "other", type: "training.assigned", entity_type: "training", entity_id: TRAINING });
+  const noEntity = row({ id: "plain", type: "message.received", entity_type: null, entity_id: null });
+  const noEntity2 = row({ id: "plain-2", type: "message.received", entity_type: null, entity_id: null });
+  const groups = groupNotifications([...flood, other, noEntity, noEntity2]);
+  assert.equal(groups.length, 4);
+  const prn = groups[0];
+  assert.equal(prn.rows.length, 12);
+  assert.equal(prn.head.id, "prn-0");
+  assert.equal(prn.unreadCount, 10);
+  // Every member survives grouping — read state stays per-notice.
+  assert.deepEqual(
+    groups.flatMap((g) => g.rows.map((r) => r.id)).sort(),
+    [...flood, other, noEntity, noEntity2].map((r) => r.id).sort(),
+  );
+  // Different entity or different type never merges.
+  const twoMeds = groupNotifications([
+    row({ id: "m1", type: "med.prn_repeat", entity_type: "medication", entity_id: MED }),
+    row({ id: "m2", type: "med.prn_repeat", entity_type: "medication", entity_id: "another-med" }),
+    row({ id: "m3", type: "med.unrecorded", entity_type: "medication", entity_id: MED }),
+  ]);
+  assert.equal(twoMeds.length, 3);
+  // Singletons keep their own row identity.
+  assert.equal(groupNotifications([other])[0].rows.length, 1);
+});
+
+test("unread badge text is capped at 99+ on every bell (mobile remainders: 177 vs 99+)", () => {
+  assert.equal(unreadBadgeText(0), "");
+  assert.equal(unreadBadgeText(-3), "");
+  assert.equal(unreadBadgeText(Number.NaN), "");
+  assert.equal(unreadBadgeText(1), "1");
+  assert.equal(unreadBadgeText(99), "99");
+  assert.equal(unreadBadgeText(100), "99+");
+  assert.equal(unreadBadgeText(177), "99+");
+  assert.equal(unreadBadgeText(12.7), "12");
+});
+
+test("T663: an event report notice names its report, whatever its stored link says", async () => {
+  const { eventReportNoticeId } = await import("./notify");
+  const notice = { type: "incident.followup", deep_link: "/plans/person-1", entity_type: "ger_report", entity_id: "ger-1" };
+  // Rows already stored (local, hosted, and the database sweep) link to the chart.
+  assert.equal(eventReportNoticeId(notice), "ger-1");
+  assert.equal(eventReportNoticeId({ ...notice, entity_type: "incident" }), null);
+  assert.equal(eventReportNoticeId({ ...notice, entity_id: null }), null);
+  assert.equal(eventReportNoticeId({ ...notice, type: "consent.missing", entity_type: "consent" }), null);
+});
+
+test("T663: no notice ever shows a raw code as its label", () => {
+  for (const type of ["document.extraction_ready", "document.extraction_approved", "document.item_activated"] as const) {
+    assert.ok(NOTIFICATION_TYPES.includes(type), `${type} is a known type`);
+    assert.doesNotMatch(metaForType(type).label, /[._]/);
+  }
+  // A type newer than this build still reads as words.
+  assert.equal(metaForType("something.brand_new" as never).label, "Update");
+});
+
+test("T663: consent notices about different people fold into one row per kind", () => {
+  const missing = Array.from({ length: 5 }, (_, i) =>
+    row({ id: `c-${i}`, type: "consent.missing", title: "Consent needs attention", body: `Person ${i}: Service consent — Missing.`, deep_link: "/consents", entity_type: "consent", entity_id: `consent-${i}`, read_at: i === 0 ? "2026-10-31T10:00:00.000Z" : null }),
+  );
+  const expiring = row({ id: "x-1", type: "consent.expiring", title: "Consent expiring soon", deep_link: "/consents", entity_type: "consent", entity_id: "consent-9" });
+  const event = row({ id: "ger", type: "incident.followup", entity_type: "ger_report", entity_id: "ger-1" });
+  const groups = groupNotifications([missing[0], expiring, ...missing.slice(1), event]);
+  assert.equal(groups.length, 3);
+  assert.equal(groups[0].rows.length, 5);
+  assert.equal(groups[0].unreadCount, 4);
+  assert.equal(groups[0].head.title, "Consents need attention");
+  assert.doesNotMatch(groups[0].head.body, /Person 0/, "the summary never names just one person");
+  assert.equal(groups[0].head.deep_link, "/consents");
+  assert.equal(groups[0].rows[0].body, missing[0].body, "each notice keeps its own words");
+  // One consent notice is not a summary.
+  assert.equal(groups[1].head.title, "Consent expiring soon");
+  assert.equal(groups[2].head.id, "ger");
 });

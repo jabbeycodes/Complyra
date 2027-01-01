@@ -17,7 +17,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  * Authorization: the platform verifies the JWT (verify_jwt = true in
  * supabase/config.toml). Inside, the caller must EITHER present the
  * service_role key (external cron / pg_cron) OR be an active admin member
- * (administrator / compliance_admin).
+ * (administrator).
  *
  * NOT DEPLOYED. Built on the lifepath/delegation-templates branch for
  * Joshua's later explicit production approval.
@@ -31,7 +31,19 @@ const cors = {
     "authorization, x-client-info, apikey, content-type",
 };
 
-const ADMIN_ROLE_KEYS = ["administrator", "compliance_admin"];
+/** Today's date in America/Chicago (the agency day), as YYYY-MM-DD. */
+function centralTodayIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${read("year")}-${read("month")}-${read("day")}`;
+}
+
+const ADMIN_ROLE_KEYS = ["administrator"];
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -77,7 +89,7 @@ Deno.serve(async (req) => {
       data: { user },
     } = await caller.auth.getUser();
     if (user) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = centralTodayIso();
       const { data: membership } = await admin
         .from("memberships")
         .select("id")

@@ -1,12 +1,23 @@
 import { useState } from "react";
 import { useData } from "../data/DataProvider";
+import "./addSite.css";
+import { personLabel } from "../components/personLabel";
 
 const DEFAULT_PROGRAMS = ["Residential services", "Supported living"];
 
+/**
+ * Adds a program site. `embedded` renders it as a group inside another form
+ * (the Add Individual form), so it has no <form> of its own: forms cannot
+ * nest, and Enter in its fields must not submit the outer form.
+ */
 export default function AddSiteForm({
   onCreated,
+  embedded = false,
+  onCancel,
 }: {
-  onCreated?: (name: string) => void;
+  onCreated?: (name: string, id: string) => void;
+  embedded?: boolean;
+  onCancel?: () => void;
 }) {
   const { api, workspace, refresh } = useData();
   const [name, setName] = useState("");
@@ -29,30 +40,31 @@ export default function AddSiteForm({
       ),
     ) ?? [];
 
-  return (
-    <form
-      className="setup-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setError("");
-        try {
-          await api.createSite({
-            name,
-            address,
-            programName,
-            managerUserId: managerUserId || null,
-          });
-          await refresh();
-          onCreated?.(name.trim());
-        } catch (err) {
-          setError((err as Error).message);
-          setBusy(false);
-        }
-      }}
-    >
+  async function create() {
+    setBusy(true);
+    setError("");
+    try {
+      const created = await api.createSite({
+        name,
+        address,
+        programName,
+        managerUserId: managerUserId || null,
+      });
+      await refresh();
+      onCreated?.(name.trim(), created.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const fields = (
+    <>
       <p className="form-help">
-        Add a home or program site first. Individuals and PCSPs attach to a site.
+        {embedded
+          ? "The new site is added to your agency and chosen for this Individual."
+          : "Add a home or program site first. Individuals and PCSPs attach to a site."}
       </p>
       <label className="form-label">
         Site name
@@ -60,7 +72,7 @@ export default function AddSiteForm({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. Willow House"
-          required
+          required={!embedded}
         />
       </label>
       <label className="form-label">
@@ -69,7 +81,7 @@ export default function AddSiteForm({
           value={address}
           onChange={(e) => setAddress(e.target.value)}
           placeholder="Street, city, state"
-          required
+          required={!embedded}
         />
       </label>
       {/* Two short selects belong side-by-side (#110 Cut A density). */}
@@ -94,7 +106,7 @@ export default function AddSiteForm({
             <option value="">Assign later</option>
             {managers.map((member) => (
               <option key={member.id} value={member.id}>
-                {member.name}
+                {personLabel(member, managers)}
               </option>
             ))}
           </select>
@@ -105,6 +117,44 @@ export default function AddSiteForm({
           {error}
         </p>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <fieldset
+        className="inline-new-site"
+        aria-label="New program site"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") {
+            e.preventDefault();
+            void create();
+          }
+        }}
+      >
+        <legend className="form-label">New program site</legend>
+        {fields}
+        <div className="inline-new-site-actions">
+          <button className="button" type="button" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          <button className="button primary" type="button" onClick={() => void create()} disabled={busy}>
+            Create site
+          </button>
+        </div>
+      </fieldset>
+    );
+  }
+
+  return (
+    <form
+      className="setup-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void create();
+      }}
+    >
+      {fields}
       <button className="button primary full" type="submit" disabled={busy}>
         Create site
       </button>

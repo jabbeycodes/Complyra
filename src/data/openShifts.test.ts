@@ -1,13 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  canStillOffer,
   describeDays,
   evaluatePickup,
+  isOpenForResponses,
+  nothingAvailableText,
   permanentWeeklyHours,
+  unfilledRowLabel,
   validateOpenShiftInput,
   type HrOpenShift,
 } from "./openShifts";
-import { LocalOpenShiftStore } from "./openShiftStore";
+import { LocalOpenShiftStore, offerHoursToStaff } from "./openShiftStore";
+import { createHrStore } from "./hrStore";
+import { readLocalCoverage } from "./localSchedule";
 import { rankBids, temporaryWindow } from "../features/employeeHub/OpenShiftsTab";
 
 const NOW = new Date("2026-09-25T12:00:00");
@@ -118,7 +124,9 @@ test("bids rank within-40-hours, trained, fewest hours, then earliest", () => {
   assert.deepEqual(ranked.map((r) => r.staffName), ["Light", "Busy", "New", "Over"]);
 });
 
-test("local store: post, pick up, the slot fills, and a second pickup is refused", async () => {
+test("local store: post, pick up, the slot fills, and a second pickup is refused", async (t) => {
+  // The schedule store reads the real clock; these shifts are upcoming only as of NOW.
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const clock = () => NOW;
   const hm = new LocalOpenShiftStore({ agencyId: "demo-a", userId: "hm", fullName: "Dana HM", canManageSchedule: true, canPostAgencyWide: false }, clock);
   const id = await hm.postOpenShift({
@@ -127,8 +135,50 @@ test("local store: post, pick up, the slot fills, and a second pickup is refused
   });
   const dsp = new LocalOpenShiftStore({ agencyId: "demo-a", userId: "dsp1", fullName: "Alex DSP", canManageSchedule: false, canPostAgencyWide: false }, clock);
   assert.equal(await dsp.respond(id, "pick_up"), "picked_up");
+  const onTheSchedule = await createHrStore({ agencyId: "demo-a", userId: "hm" }).listShifts(
+    temp().startsAt!,
+    temp().endsAt!,
+    "lawton",
+  );
+  assert.equal(onTheSchedule.some((shift) => shift.staffId === "dsp1"), true);
   const second = new LocalOpenShiftStore({ agencyId: "demo-a", userId: "dsp2", fullName: "Sam DSP", canManageSchedule: false, canPostAgencyWide: false }, clock);
   await assert.rejects(second.respond(id, "pick_up"), /no longer open/);
+});
+
+test("taking a claimed overnight shift off removes it from both days of local coverage", async (t) => {
+  // The schedule store reads the real clock; these shifts are upcoming only as of NOW.
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const agencyId = "overnight-claim";
+  const manager = new LocalOpenShiftStore({
+    agencyId, userId: "manager", fullName: "Test manager", canManageSchedule: true, canPostAgencyWide: false,
+  }, () => NOW);
+  const times = temporaryWindow("2026-10-02", "22:00", "06:00")!;
+  const siteId = "house";
+  const posting = await manager.postOpenShift({
+    siteId, kind: "temporary", audience: "site", title: "Overnight coverage",
+    ...times, pickupMode: "first_come", slots: 1,
+  });
+  const staff = new LocalOpenShiftStore({
+    agencyId, userId: "staff", fullName: "Test staff member", canManageSchedule: false, canPostAgencyWide: false,
+  }, () => NOW);
+  assert.equal(await staff.respond(posting, "pick_up"), "picked_up");
+
+  const store = createHrStore({ agencyId, userId: "manager" });
+  const [shift] = await store.listShifts(times.startsAt, times.endsAt, siteId);
+  assert.ok(shift);
+  for (const date of ["2026-10-02", "2026-10-03"]) {
+    assert.ok(readLocalCoverage(agencyId, siteId, date).some((row) => row.id === shift.id));
+  }
+
+  await store.updateShift(shift.id, { status: "cancelled" });
+  const [cancelled] = await store.listShifts(times.startsAt, times.endsAt, siteId);
+  assert.equal(cancelled?.status, "cancelled");
+  for (const date of ["2026-10-02", "2026-10-03"]) {
+    assert.deepEqual(readLocalCoverage(agencyId, siteId, date), []);
+  }
+
+  await store.deleteShift(shift.id);
+  assert.deepEqual(await store.listShifts(times.startsAt, times.endsAt, siteId), []);
 });
 
 test("local store: permanent postings are bids the manager approves", async () => {
@@ -168,6 +218,28 @@ test("the work week runs Sunday to Saturday: a Sunday shift starts a new week", 
   assert.equal(r.direct, true);
 });
 
+test("a Monday work week keeps Sunday in the previous week", () => {
+  const existing = [0, 1, 2, 3].map((d) => ({
+    startsAt: new Date(`2026-09-${28 + d}T06:00:00`).toISOString(),
+    endsAt: new Date(`2026-09-${28 + d}T15:00:00`).toISOString(),
+    status: "published" as const,
+  }));
+  const sunday = temp({ startsAt: new Date("2026-10-04T06:30:00").toISOString(), endsAt: new Date("2026-10-04T14:30:00").toISOString() });
+  const lines = { weeklyLimitHours: 40, toleranceHours: 1, approachingHours: 36, weekStartsOn: "monday" as const };
+  assert.equal(evaluatePickup({ shift: sunday, trainedAtSite: true, existingShifts: existing, lines }).weekHours > 0, true);
+});
+
+test("a higher weekly limit lets a pickup stay direct", () => {
+  const worked = (hours: number) => [{
+    startsAt: new Date("2026-09-28T00:00:00").toISOString(),
+    endsAt: new Date(new Date("2026-09-28T00:00:00").getTime() + hours * 3_600_000).toISOString(),
+    status: "published" as const,
+  }];
+  const lines = { weeklyLimitHours: 45, toleranceHours: 1, approachingHours: 40, weekStartsOn: "sunday" as const };
+  // 33.5 + 8 = 41.5, under a 46-hour flag line.
+  assert.equal(evaluatePickup({ shift: temp(), trainedAtSite: true, existingShifts: worked(33.5), lines }).direct, true);
+});
+
 test("30 minutes over 40 is ignored; past 41 hours becomes a bid", () => {
   const worked = (hours: number) => [{
     startsAt: new Date("2026-09-28T00:00:00").toISOString(),
@@ -178,4 +250,99 @@ test("30 minutes over 40 is ignored; past 41 hours becomes a bid", () => {
   assert.equal(evaluatePickup({ shift: temp(), trainedAtSite: true, existingShifts: worked(32.5) }).direct, true);
   // 33.5h + 8h = 41.5h: past 41, a bid.
   assert.equal(evaluatePickup({ shift: temp(), trainedAtSite: true, existingShifts: worked(33.5) }).direct, false);
+});
+
+test("uncovered hours are in Open Shifts only once offered, and then staff can claim them", async () => {
+  const actor = { agencyId: "offer-a", canPostAgencyWide: false };
+  const hm = new LocalOpenShiftStore({ ...actor, userId: "hm", fullName: "House manager", canManageSchedule: true }, () => new Date());
+  const dsp = new LocalOpenShiftStore({ ...actor, userId: "dsp", fullName: "Staff one", canManageSchedule: false }, () => new Date());
+  assert.deepEqual(await dsp.listOpenShifts(), []);
+  assert.deepEqual(await dsp.listEligibility(), []);
+
+  const cancelled: string[] = [];
+  // Picking up writes a real shift row, which refuses hours already over.
+  const from = Date.now() + 86_400_000;
+  const hours = { startsAt: new Date(from).toISOString(), endsAt: new Date(from + 8 * 3_600_000).toISOString() };
+  const said = await offerHoursToStaff({
+    store: hm,
+    hrStore: { updateShift: async (id, patch) => (cancelled.push(`${id} ${patch.status}`), {} as never) },
+    siteId: "lawton",
+    ...hours,
+    emptyRowId: "row-1",
+  });
+  assert.match(said, /^Posted\./);
+  assert.deepEqual(cancelled, ["row-1 cancelled"]);
+
+  const [offer] = await dsp.listEligibility();
+  assert.equal(offer.blocker, null);
+  assert.equal(isOpenForResponses(offer.shift), true);
+  assert.equal(await dsp.respond(offer.shift.id, "pick_up"), "picked_up");
+  assert.deepEqual(await dsp.listEligibility(), []);
+});
+
+test("a row that cannot be cleared after offering is said, not hidden", async () => {
+  const hm = new LocalOpenShiftStore(
+    { agencyId: "offer-b", userId: "hm", fullName: "House manager", canManageSchedule: true, canPostAgencyWide: false },
+    () => NOW,
+  );
+  const said = await offerHoursToStaff({
+    store: hm,
+    hrStore: { updateShift: async () => { throw new Error("refused"); } },
+    siteId: "lawton",
+    startsAt: temp().startsAt!,
+    endsAt: temp().endsAt!,
+    emptyRowId: "row-1",
+    now: NOW,
+  });
+  assert.match(said, /The empty row could not be removed/);
+  assert.equal((await hm.listOpenShifts()).length, 1);
+});
+
+test("the empty list says why Scheduling can show hours that are not here", () => {
+  const manager = nothingAvailableText({ blocked: 0, ownOpen: 0, canPost: true });
+  assert.equal(manager.title, "No open shifts right now");
+  assert.match(manager.text, /Not covered.*only after someone offers them/);
+  assert.match(nothingAvailableText({ blocked: 0, ownOpen: 0, canPost: false }).text, /When a manager posts coverage/);
+  const own = nothingAvailableText({ blocked: 0, ownOpen: 1, canPost: true });
+  assert.equal(own.title, "Nothing you can take right now");
+  assert.match(own.text, /You posted 1 shift that is still open/);
+  assert.match(nothingAvailableText({ blocked: 2, ownOpen: 0, canPost: false }).text, /with the reason/);
+});
+
+test("hours can be offered until they start, the same moment staff can no longer claim them", () => {
+  const start = Date.parse(temp().startsAt!);
+  for (const [now, open] of [[start - 1, true], [start, false], [start + 1, false]] as const) {
+    assert.equal(canStillOffer(temp().startsAt!, new Date(now)), open);
+    assert.equal(isOpenForResponses(temp(), new Date(now)), open);
+  }
+  assert.equal(canStillOffer("not a time", NOW), false);
+});
+
+test("offering a past or started stretch directly is refused before anything is posted or cancelled", async () => {
+  const hour = 3_600_000;
+  const at = (hours: number) => new Date(NOW.getTime() + hours * hour).toISOString();
+  for (const [startsAt, endsAt] of [[at(-10), at(-2)], [at(-2), at(6)], [at(0), at(8)]]) {
+    const touched: string[] = [];
+    await assert.rejects(
+      offerHoursToStaff({
+        // A store that would accept anything: the refusal is the offer's own.
+        store: { postOpenShift: async () => (touched.push("posted"), "os-1") } as never,
+        hrStore: { updateShift: async () => (touched.push("cancelled"), {} as never) },
+        siteId: "lawton",
+        startsAt,
+        endsAt,
+        emptyRowId: "row-1",
+        now: NOW,
+      }),
+      /already started, so (it|they) can no longer be offered to staff/,
+    );
+    assert.deepEqual(touched, []);
+  }
+});
+
+test("a row nobody is on says whether it can still be offered", () => {
+  const { startsAt, endsAt } = temp() as { startsAt: string; endsAt: string };
+  assert.equal(unfilledRowLabel({ startsAt, endsAt }, NOW), "Open, not offered to staff");
+  assert.equal(unfilledRowLabel({ startsAt, endsAt }, new Date(startsAt)), "Open, already started");
+  assert.equal(unfilledRowLabel({ startsAt, endsAt }, new Date(endsAt)), "Ended with nobody assigned");
 });

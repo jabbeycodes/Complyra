@@ -1,4 +1,5 @@
 import { pageVisible } from "../../data/status";
+import { canViewGerReports } from "../../data/ger";
 import type { SessionUser } from "../../data/types";
 
 export type SiteDetailTabId =
@@ -9,7 +10,9 @@ export type SiteDetailTabId =
   | "training"
   | "medications"
   | "mileage"
+  | "housecard"
   | "shiftnotes"
+  | "reporting"
   | "staff";
 
 export interface SiteDetailTab {
@@ -77,7 +80,7 @@ const SITE_DETAIL_TABS: readonly SiteDetailTab[] = [
   },
   {
     id: "training",
-    label: "Training",
+    label: "Training & Readiness",
     visible: (s) =>
       !!s && (pageVisible(s, "Training") || pageVisible(s, "Delegations")),
   },
@@ -92,12 +95,28 @@ const SITE_DETAIL_TABS: readonly SiteDetailTab[] = [
     visible: (s) => !!s && pageVisible(s, "Mileage"),
   },
   {
+    // HOUSE CARD: the home's petty cash ledger, directly after Mileage
+    // (founder tab order). Role-list gate — nurses never see this tab;
+    // DSPs and house managers record for their own home, PMs and
+    // administrators reach every home, auditors read only.
+    id: "housecard",
+    label: "House Card",
+    visible: (s) => !!s && pageVisible(s, "House Card"),
+  },
+  {
     // Issue #80: the Documents tab becomes Shift notes. Standalone document
     // uploads stay reachable via the Documents page (linked from the tab's
     // empty state). Tab order unchanged — Staff stays last (founder rule).
     id: "shiftnotes",
     label: "Shift notes",
     visible: (s) => !!s && pageVisible(s, "ShiftNotes"),
+  },
+  {
+    // THERAP-CORE-GAPS-1: event reports (GER) with follow-up/resolution.
+    // Auditors see everything (read-only); HR is excluded. Staff stays last.
+    id: "reporting",
+    label: "Event reports (GER)",
+    visible: (s) => canViewGerReports(s),
   },
   { id: "staff", label: "Staff", visible: (s) => !!s && pageVisible(s, "Staff") },
 ];

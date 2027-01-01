@@ -4,8 +4,9 @@
  *
  * Consumes Worker 1's `detectPunchExceptions` (kiosk-focused flags),
  * merges the legacy `detectExceptions` late/early/missed/overlap signals
- * (deduped — kiosk rows win), and shows Worker 1's `scoreTimecard` per
- * staff member plus `findAutoClockoutCandidates` for still-open clock-ins.
+ * (deduped — kiosk rows win), plus `findAutoClockoutCandidates` for
+ * still-open clock-ins. (The timecard score moved to the time exception
+ * queue, where it always carries its formula.)
  *
  * Each row carries a flag chip and one-tap actions that reuse the existing
  * punch-correction flow:
@@ -13,10 +14,8 @@
  *    an audit trail in Timecard Review.
  *  - "Flag" opens an inline correction request; the staff member is
  *    notified via the hr.punch_exception event.
- * Weekly hours (Sunday–Saturday) drive overtime notifications: from 36h an
- * "approaching overtime" heads-up goes to the staff member and the scheduling
- * managers; past 41h (40 plus an hour's tolerance, so 30 minutes over is
- * ignored) hr.overtime_alert goes to the managers. The day-level "Over
+ * Weekly hours drive overtime notifications from the agency's rule settings
+ * (36h approaching and a 41h flag line by default). The day-level "Over
  * schedule" flag (worked longer than scheduled that day) never notifies.
  *
  * A "Remote" filter lists punches made from a personal device under a
@@ -27,9 +26,15 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Flag } from "lucide-react";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../../components";
+import { AppSelect } from "../../components/AppSelect";
 import { createSupabaseBrowserClient } from "../../data/index";
-import { detectExceptions, OVERTIME_FLAG_HOURS, weeklyHoursStatus, workWeekStart } from "../../data/hr";
+import { centralTodayIso } from "../../data/menuRecords";
+import { detectExceptions, weeklyHoursStatus } from "../../data/hr";
+import { workWeekStart } from "../coverage/scheduleChecks";
+import { formatHours, overtimeFlagHours, workWeekRangeLabel } from "../../data/rules";
+import { useOperatingRules, useOvertimeLines } from "./useOvertimeLines";
 import type { HrPunch, HrPunchRules, HrShift } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
@@ -43,11 +48,18 @@ import {
   detectPunchExceptions,
   findAutoClockoutCandidates,
   remotePunchRows,
-  scoreTimecard,
   type PunchException,
   type PunchExceptionKind,
 } from "./punchInsights";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
+import { addDaysIso } from "../../data/menuRecords";
+import {
+  agencyDaysRange,
+  agencyInputToIso,
+  formatAgencyDate,
+  formatAgencyTime,
+  isoToAgencyInput,
+} from "../../data/agencyTime";
 
 /** Display kinds: Worker 1's flags plus legacy overlap (kiosk detection
  *  doesn't flag overlaps; the legacy signal still does). */
@@ -58,7 +70,7 @@ const KIND_LABELS: Record<DisplayKind, string> = {
   early: "Early",
   missed_punch: "Missed punch",
   offline: "Offline",
-  auto_clockout: "Auto clock-out",
+  auto_clockout: "Still clocked in",
   overtime_trending: "Over schedule",
   overlap: "Overlap",
   remote: "Remote",
@@ -84,32 +96,17 @@ const LEGACY_KIND_MAP: Record<string, DisplayKind | null> = {
   timecard_unapproved_at_lock: null,
 };
 
-function dayStamp(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 function fmtDateTime(iso: string): string {
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${fmtTime(iso)}`;
+  return `${formatAgencyDate(iso, { year: false })} · ${fmtTime(iso)}`;
 }
 
+/** datetime-local value on the agency clock (pairs with agencyInputToIso). */
 function toLocalInputValue(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isoToAgencyInput(iso);
 }
 
 function errMessage(err: unknown, fallback: string): string {
@@ -123,6 +120,7 @@ export function PunchExceptions({
   sites,
   initialExceptions,
   onChanged,
+  onApproachingOvertimeCount,
 }: {
   session: SessionUser;
   store: HrStore;
@@ -130,16 +128,25 @@ export function PunchExceptions({
   sites: HubSite[];
   initialExceptions?: PunchException[];
   onChanged?: () => void;
+  /**
+   * Time exception system: the "approaching overtime" tile rides the same
+   * strip because this card already computes the week's hours — told the
+   * count of staff at or past the agency's approaching line.
+   */
+  onApproachingOvertimeCount?: (count: number) => void;
 }) {
   const notifyClient = useMemo(() => createSupabaseBrowserClient(), []);
+  const overtimeLines = useOvertimeLines(session);
+  const operating = useOperatingRules(session);
+  const flagHours = overtimeFlagHours(overtimeLines);
+  const weekRange = workWeekRangeLabel(overtimeLines.weekStartsOn);
   const kiosk = useMemo(() => adaptKioskStore(store), [store]);
   const kioskAvailable = isKioskStoreAvailable(store);
-  const [date, setDate] = useState(dayStamp(new Date()));
+  const [date, setDate] = useState(centralTodayIso());
   const [siteFilter, setSiteFilter] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | DisplayKind>("all");
   const [exceptions, setExceptions] = useState<PunchException[]>(initialExceptions ?? []);
   const [punchesByStaff, setPunchesByStaff] = useState<Record<string, HrPunch[]>>({});
-  const [punchById, setPunchById] = useState<Map<string, HrPunch>>(new Map());
   const [shifts, setShifts] = useState<HrShift[]>([]);
   const [rules, setRules] = useState<HrPunchRules | null>(null);
   const [candidates, setCandidates] = useState<
@@ -168,10 +175,17 @@ export function PunchExceptions({
     let cancelled = false;
     setLoading(true);
     setError("");
-    const windowStart = new Date(`${date}T00:00:00`);
-    windowStart.setDate(windowStart.getDate() - 6);
-    const fromIso = `${dayStamp(windowStart)}T00:00:00`;
-    const toIso = `${date}T23:59:59`;
+    // Seven agency days ending on the selected one, as real instants.
+    const { from: fromIso, to: toIso } = agencyDaysRange(addDaysIso(date, -6), date);
+    // The last night's clock-out is on the morning after: read on for it, and
+    // keep only what closes a clock-in from these days.
+    const readTo = agencyDaysRange(addDaysIso(date, 1)).to;
+    const closing = (rows: HrPunch[]) => {
+      const inOrder = [...rows].sort((a, b) => Date.parse(a.punchedAt) - Date.parse(b.punchedAt));
+      const after = inOrder.findIndex((p) => Date.parse(p.punchedAt) > Date.parse(toIso));
+      if (after < 0) return inOrder;
+      return inOrder.slice(0, inOrder[after].kind === "out" ? after + 1 : after);
+    };
     const nowIso = new Date().toISOString();
 
     (async () => {
@@ -179,7 +193,7 @@ export function PunchExceptions({
         const [punchLists, dayShifts, punchRules] = await Promise.all([
           Promise.all(
             visibleStaff.map((s) =>
-              store.listPunches(s.userId, fromIso, toIso).catch(() => [] as HrPunch[]),
+              store.listPunches(s.userId, fromIso, readTo).then(closing).catch(() => [] as HrPunch[]),
             ),
           ),
           store.listShifts(fromIso, toIso).catch(() => [] as HrShift[]),
@@ -187,13 +201,10 @@ export function PunchExceptions({
         ]);
         if (cancelled) return;
         const punches = punchLists.flat();
-        const byId = new Map<string, HrPunch>();
         const byStaff: Record<string, HrPunch[]> = {};
         visibleStaff.forEach((s, i) => {
           byStaff[s.userId] = punchLists[i];
         });
-        for (const p of punches) byId.set(p.id, p);
-        setPunchById(byId);
         setPunchesByStaff(byStaff);
         setShifts(dayShifts);
         setRules(punchRules);
@@ -213,6 +224,7 @@ export function PunchExceptions({
           timecardApprovals: [],
           payPeriods: [],
           nowIso,
+          lateClockInMinutes: operating.lateClockInMinutes,
         });
         const seen = new Set(kioskExceptions.map((e) => `${e.staffId}:${e.kind}:${e.at}`));
         const merged: PunchException[] = [...kioskExceptions];
@@ -257,8 +269,8 @@ export function PunchExceptions({
           }),
         );
 
-        // Minutes this work week (Sunday–Saturday) per staff member.
-        const weekStartMs = workWeekStart(new Date(`${date}T12:00:00`)).getTime();
+        // Minutes this work week per staff member (Sunday or Monday, from settings).
+        const weekStartMs = Date.parse(agencyDaysRange(workWeekStart(date, overtimeLines.weekStartsOn)).from);
         const weekMin: Record<string, number> = {};
         for (const [staffId, list] of Object.entries(byStaff)) {
           let mins = 0;
@@ -288,17 +300,16 @@ export function PunchExceptions({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store, date, siteFilter, visibleStaff, kioskAvailable]);
+  }, [store, date, siteFilter, visibleStaff, kioskAvailable, overtimeLines, operating.lateClockInMinutes]);
 
-  // Weekly overtime notifications: approaching (36h+) to the staff member and
-  // managers, overtime (past 41h) to managers. Once per staff member, week and
-  // status while the dashboard is open; the server dedupes on the key too.
+  // Weekly overtime notifications from the agency's lines. Once per staff
+  // member, week and status while the dashboard is open; the server dedupes too.
   useEffect(() => {
     if (!notifyClient) return;
-    const weekLabel = dayStamp(workWeekStart(new Date(`${date}T12:00:00`)));
+    const weekLabel = workWeekStart(date, overtimeLines.weekStartsOn);
     for (const [staffId, minutes] of Object.entries(weekMinutesByStaff)) {
       const hours = minutes / 60;
-      const status = weeklyHoursStatus(hours);
+      const status = weeklyHoursStatus(hours, overtimeLines);
       if (status === "ok") continue;
       const key = `${staffId}:${weekLabel}:${status}`;
       if (emittedAlerts.current.has(key)) continue;
@@ -314,6 +325,8 @@ export function PunchExceptions({
             hoursWorked: hours,
             weekLabel,
             forStaffMember: true,
+            flagHours,
+            weekRange,
           }),
         );
       }
@@ -327,7 +340,7 @@ export function PunchExceptions({
                 staffId,
                 staffName: staffName(staffId),
                 hoursWorked: hours,
-                thresholdHours: OVERTIME_FLAG_HOURS,
+                thresholdHours: flagHours,
                 weekLabel,
               })
             : overtimeApproachingPayload({
@@ -338,21 +351,23 @@ export function PunchExceptions({
                 hoursWorked: hours,
                 weekLabel,
                 forStaffMember: false,
+                flagHours,
+                weekRange,
               }),
         );
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [weekMinutesByStaff, notifyClient, date]);
+  }, [weekMinutesByStaff, notifyClient, date, overtimeLines, flagHours, weekRange]);
 
-  // Timecard scores per staff (Worker 1), for the row subtitles.
-  const scores = useMemo(() => {
-    const out = new Map<string, number>();
-    for (const [staffId, list] of Object.entries(punchesByStaff)) {
-      out.set(staffId, scoreTimecard({ punches: list, shifts, rules }).score);
-    }
-    return out;
-  }, [punchesByStaff, shifts, rules]);
+  useEffect(() => {
+    if (!onApproachingOvertimeCount) return;
+    onApproachingOvertimeCount(
+      Object.values(weekMinutesByStaff).filter((m) => weeklyHoursStatus(m / 60, overtimeLines) !== "ok").length,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [weekMinutesByStaff, overtimeLines]);
+
 
   const filtered = kindFilter === "all" ? exceptions : exceptions.filter((e) => e.kind === kindFilter);
   const kindsPresent = useMemo(
@@ -364,22 +379,10 @@ export function PunchExceptions({
    *  leaving the audit trail in Timecard Review. */
   const approveAsIs = async (ex: PunchException) => {
     if (!ex.punchId) return;
-    const punch = punchById.get(ex.punchId);
-    if (!punch) {
-      setError("That punch is no longer available.");
-      return;
-    }
     setBusy(true);
     setError("");
     try {
-      const correction = await store.requestPunchCorrection(ex.punchId, {
-        // Corrections re-target in/out punches only; break/transfer kinds
-        // pass null (kind unchanged).
-        requestedKind: punch.kind === "in" || punch.kind === "out" ? punch.kind : null,
-        requestedAt: punch.punchedAt,
-        reason: `Manager approved as-is: ${ex.detail}`,
-      });
-      await store.decidePunchCorrection(correction.id, true, "Approved as-is from the exceptions dashboard.");
+      await store.approvePunchAsIs(ex.punchId, `Manager approved as-is: ${ex.detail}`);
       setExceptions((prev) => prev.filter((e) => e !== ex));
       onChanged?.();
     } catch (err) {
@@ -407,7 +410,7 @@ export function PunchExceptions({
     try {
       const correction = await store.requestPunchCorrection(ex.punchId, {
         requestedKind: flagKind,
-        requestedAt: new Date(flagAt).toISOString(),
+        requestedAt: agencyInputToIso(flagAt) ?? new Date(flagAt).toISOString(),
         reason: flagReason.trim(),
       });
       if (notifyClient) {
@@ -455,33 +458,43 @@ export function PunchExceptions({
         </label>
         <label>
           Site
-          <select value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)}>
-            <option value="">All sites</option>
-            {sites.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
+          <AppSelect
+            value={siteFilter}
+            onChange={setSiteFilter}
+            options={[
+              { value: "", label: "All sites" },
+              ...sites.map((s) => ({ value: s.id, label: s.name })),
+            ]}
+          />
         </label>
       </div>
-      <div className="hub-chip-row" role="group" aria-label="Filter by exception kind" style={{ marginBottom: 12 }}>
-        <button
-          className={`hub-chip${kindFilter === "all" ? " selected" : ""}`}
-          onClick={() => setKindFilter("all")}
-          aria-pressed={kindFilter === "all"}
+      <ToggleGroup
+        className="hub-chip-row"
+        aria-label="Filter by exception kind"
+        style={{ marginBottom: 12 }}
+        deselectable={false}
+        value={[kindFilter]}
+        onValueChange={(next) => {
+          const v = next[0];
+          if (v) setKindFilter(v as "all" | DisplayKind);
+        }}
+      >
+        <Toggle
+          value="all"
+          className={({ pressed }) => (pressed ? "hub-chip selected" : "hub-chip")}
         >
           All ({exceptions.length})
-        </button>
+        </Toggle>
         {kindsPresent.map((kind) => (
-          <button
+          <Toggle
             key={kind}
-            className={`hub-chip${kindFilter === kind ? " selected" : ""}`}
-            onClick={() => setKindFilter(kind)}
-            aria-pressed={kindFilter === kind}
+            value={kind}
+            className={({ pressed }) => (pressed ? "hub-chip selected" : "hub-chip")}
           >
             {KIND_LABELS[kind]} ({exceptions.filter((e) => e.kind === kind).length})
-          </button>
+          </Toggle>
         ))}
-      </div>
+      </ToggleGroup>
       {loading ? (
         <p>Loading exceptions…</p>
       ) : filtered.length === 0 ? (
@@ -493,16 +506,15 @@ export function PunchExceptions({
       ) : (
         <ul className="hub-list">
           {filtered.map((ex, i) => {
-            const score = scores.get(ex.staffId);
             const actionable = ex.punchId !== null;
             return (
               <li className="hub-list-item" key={`${ex.staffId}:${ex.kind}:${ex.at}:${i}`}>
                 <div className="hub-item-main">
                   <span className="hub-item-title">
+                    {/* Time exception system: the timecard score lives with its
+                        plain-words formula on the Exceptions and Timecards tabs;
+                        this card no longer shows a second, unexplained score. */}
                     {staffName(ex.staffId)}
-                    {score != null && !initialExceptions && (
-                      <span className="hub-item-sub"> · timecard score {score}</span>
-                    )}
                   </span>
                   <span className="hub-item-sub">
                     {ex.detail} · {fmtDateTime(ex.at)}
@@ -512,10 +524,14 @@ export function PunchExceptions({
                       <div className="hub-form">
                         <label>
                           Correct punch type
-                          <select value={flagKind} onChange={(e) => setFlagKind(e.target.value as "in" | "out")}>
-                            <option value="in">Clock in</option>
-                            <option value="out">Clock out</option>
-                          </select>
+                          <AppSelect
+                            value={flagKind}
+                            onChange={(next) => setFlagKind(next as "in" | "out")}
+                            options={[
+                              { value: "in", label: "Clock in" },
+                              { value: "out", label: "Clock out" },
+                            ]}
+                          />
                         </label>
                         <label>
                           Correct time
@@ -560,7 +576,7 @@ export function PunchExceptions({
                       {ex.kind === "missed_punch"
                         ? "Use the missed-punch review below to add the missing punch."
                         : ex.kind === "overtime_trending"
-                          ? "Worked longer than scheduled today. Weekly overtime is tracked separately (past 41 hours)."
+                          ? `Worked longer than scheduled today. Weekly overtime is tracked separately (past ${formatHours(flagHours)} hours).`
                           : ex.kind === "remote"
                             ? "Punched from a personal device — reviewable, not a scoring demerit."
                             : "Resolve in Timecard Review."}
@@ -574,14 +590,18 @@ export function PunchExceptions({
       )}
       {(() => {
         const flagged = Object.entries(weekMinutesByStaff)
-          .map(([staffId, minutes]) => ({ staffId, hours: minutes / 60, status: weeklyHoursStatus(minutes / 60) }))
+          .map(([staffId, minutes]) => ({ staffId, hours: minutes / 60, status: weeklyHoursStatus(minutes / 60, overtimeLines) }))
           .filter((row) => row.status !== "ok")
           .sort((a, b) => b.hours - a.hours);
         if (flagged.length === 0) return null;
         return (
-          <section aria-label="Weekly hours" style={{ marginTop: 20 }}>
-            <h3>Weekly hours (Sunday–Saturday)</h3>
-            <p className="hub-sub">Overtime is flagged past {OVERTIME_FLAG_HOURS} hours; up to an hour over 40 is ignored.</p>
+          <section aria-label="Weekly hours" id="weekly-hours" style={{ marginTop: 20 }}>
+            <h3>Weekly hours ({weekRange})</h3>
+            <p className="hub-sub">
+              {overtimeLines.toleranceHours > 0
+                ? `A heads-up goes out at ${formatHours(overtimeLines.approachingHours)} hours. Overtime is flagged past ${formatHours(flagHours)} hours; up to ${formatHours(overtimeLines.toleranceHours)} hour${overtimeLines.toleranceHours === 1 ? "" : "s"} over ${formatHours(overtimeLines.weeklyLimitHours)} is ignored.`
+                : `A heads-up goes out at ${formatHours(overtimeLines.approachingHours)} hours. Overtime is flagged past ${formatHours(flagHours)} hours.`}
+            </p>
             <ul className="hub-list">
               {flagged.map((row) => (
                 <li className="hub-list-item" key={row.staffId}>
@@ -600,11 +620,13 @@ export function PunchExceptions({
       })()}
       {candidates.length > 0 && (
         <div style={{ marginTop: 16 }}>
-          <h3>Auto clock-out candidates ({candidates.length})</h3>
+          <h3>Still clocked in after their shift ({candidates.length})</h3>
           <p className="hub-sub">
-            Still clocked in past their shift end plus the auto-clock-out
-            buffer. The system closes these automatically; no action needed
-            unless the time is wrong.
+            {/* T640: nothing closes these automatically yet. Saying it did let a
+                missed clock-out pair with the next clock-out days later. */}
+            Still clocked in well past their shift end. Complyrer does not clock anyone out on its own: add the
+            clock-out on their timecard now, or the next clock-out will be
+            paired with this one and count every hour in between.
           </p>
           <ul className="hub-list">
             {candidates.map((c) => (
@@ -613,10 +635,10 @@ export function PunchExceptions({
                   <span className="hub-item-title">{staffName(c.punch.staffId)}</span>
                   <span className="hub-item-sub">
                     Clocked in {fmtTime(c.punch.punchedAt)} · {c.shift.title}{" "}
-                    (shift ended {fmtTime(c.shift.endsAt)}) · closes at {fmtTime(c.clockOutAt)}
+                    (shift ended {fmtTime(c.shift.endsAt)}) · no clock-out yet
                   </span>
                 </div>
-                <span className="hub-status locked">Auto clock-out</span>
+                <span className="hub-status overdue">Needs a clock-out</span>
               </li>
             ))}
           </ul>

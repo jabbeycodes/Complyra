@@ -1,3 +1,5 @@
+import { agencyDay } from "../data/agencyDay";
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * individualProfilePdf.ts — issue #81 "Print profile": an agency-branded
  * Individual face sheet containing the chart Overview content.
@@ -9,14 +11,16 @@
  */
 import { jsPDF } from "jspdf";
 import type { GuardianContact, ProviderContact } from "../data/planStack";
-import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { PDF_IMAGE_COMPRESSION, stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
+import { imageFormatFromDataUrl } from "../data/branding";
 
 const NOT_ON_FILE = "Not on file";
 const PAGE_BOTTOM = 740;
 
 function present(value: string | null | undefined) {
   const trimmed = (value ?? "").trim();
-  return trimmed || NOT_ON_FILE;
+  return plainDates(trimmed) || NOT_ON_FILE;
 }
 
 function slug(value: string) {
@@ -27,7 +31,7 @@ function slug(value: string) {
 }
 
 export function individualProfileFileName(individualName: string, generatedAt: string) {
-  const date = generatedAt.slice(0, 10);
+  const date = agencyDay(generatedAt);
   return `complyrer-profile-${slug(individualName) || "individual"}-${date}.pdf`;
 }
 
@@ -52,19 +56,31 @@ export function buildIndividualProfilePdf(input: {
   pcspTasks: { title: string; frequency: string; completed: boolean }[];
   diagnosis: string;
   medications: { name: string; strength: string; kind: string }[];
+  /** LIFE EVENTS timeline (non-voided, newest first). Optional: older callers omit it. */
+  lifeEvents?: {
+    eventDate: string;
+    categoryLabel: string;
+    title: string;
+    note: string;
+  }[];
   agencyContacts: { name: string; role: string }[];
   guardians: GuardianContact[];
   providers: ProviderContact[];
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  /** T546: the Individual's photo (PNG/JPEG data URL), printed in color. */
+  photoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Individual profile", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   const contentWidth = 504;
   let y = startY;
+  // Text width for label/value pairs; narrowed beside the photo.
+  let pairWidth = contentWidth;
 
   const ensureSpace = (needed: number) => {
     if (y + needed > PAGE_BOTTOM) {
@@ -73,8 +89,8 @@ export function buildIndividualProfilePdf(input: {
     }
   };
 
-  const sectionTitle = (title: string) => {
-    ensureSpace(48);
+  const sectionTitle = (title: string, needed = 48) => {
+    ensureSpace(needed);
     y += 8;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
@@ -92,13 +108,17 @@ export function buildIndividualProfilePdf(input: {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(11);
     doc.setTextColor(36, 30, 24);
-    const lines = doc.splitTextToSize(value, contentWidth);
+    const lines = doc.splitTextToSize(value, pairWidth);
     doc.text(lines, margin, y + 12);
     y += 12 + lines.length * 14 + 6;
   };
 
+  const contactHeight = (contact: ProfilePdfContact) =>
+    24 + 14 * [contact.role, contact.phone, contact.email, contact.address, contact.notes].filter((part) => part.trim()).length;
+
   const writeContact = (contact: ProfilePdfContact) => {
-    ensureSpace(60);
+    // The whole contact moves together; one stray line used to take a page of its own.
+    ensureSpace(contactHeight(contact));
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
     doc.setTextColor(36, 30, 24);
@@ -135,17 +155,47 @@ export function buildIndividualProfilePdf(input: {
     y += 8;
   };
 
-  // Identity strip
+  // Identity strip. T546: the photo sits at the right in full color on the
+  // white page (the page itself is never tinted), so staff can check who
+  // the sheet is for; a photo that cannot be read is simply left out.
+  const identityTop = y;
+  let photoBottom = y;
+  if (input.photoDataUrl) {
+    try {
+      const props = doc.getImageProperties(input.photoDataUrl);
+      const box = 96;
+      const scale = Math.min(box / props.width, box / props.height);
+      const width = props.width * scale;
+      const height = props.height * scale;
+      const left = margin + contentWidth - width;
+      doc.addImage(
+        input.photoDataUrl,
+        imageFormatFromDataUrl(input.photoDataUrl),
+        left,
+        identityTop - 12,
+        width,
+        height,
+        undefined,
+        PDF_IMAGE_COMPRESSION,
+      );
+      pairWidth = contentWidth - box - 16;
+      photoBottom = identityTop - 12 + height + 12;
+    } catch {
+      pairWidth = contentWidth;
+    }
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(14);
   doc.setTextColor(36, 30, 24);
-  const nameLines = doc.splitTextToSize(input.legalName, contentWidth);
+  const nameLines = doc.splitTextToSize(input.legalName, pairWidth);
   doc.text(nameLines, margin, y);
   y += nameLines.length * 17 + 6;
   writePair("Goes by", present(input.goesBy));
   if (input.dmhId.trim()) writePair("DMH ID", input.dmhId.trim());
   writePair("Site", present(input.siteName));
   writePair("Date of birth", present(input.dateOfBirth));
+  pairWidth = contentWidth;
+  y = Math.max(y, photoBottom);
 
   // PCSP summary
   sectionTitle("PCSP summary");
@@ -156,9 +206,7 @@ export function buildIndividualProfilePdf(input: {
   doc.text(`${input.pcspActive} active · ${input.pcspCompleted} completed`, margin, y);
   y += 18;
   for (const task of input.pcspTasks) {
-    const label = `${task.completed ? "✓ " : "• "}${task.title}${
-      task.frequency ? ` — ${task.frequency}` : ""
-    }`;
+    const label = `• ${task.title}${task.frequency ? ` — ${task.frequency}` : ""}${task.completed ? " (completed)" : ""}`;
     const lines = doc.splitTextToSize(label, contentWidth);
     ensureSpace(lines.length * 14 + 4);
     doc.text(lines, margin, y);
@@ -202,12 +250,43 @@ export function buildIndividualProfilePdf(input: {
     }
   }
 
+  // Life events (context timeline; voided entries never reach this list)
+  if (input.lifeEvents && input.lifeEvents.length > 0) {
+    sectionTitle("Life events");
+    for (const event of input.lifeEvents) {
+      const headline = `${plainDates(event.eventDate)} · ${event.categoryLabel} — ${event.title}`;
+      const headlineLines = doc.splitTextToSize(headline, contentWidth);
+      ensureSpace(headlineLines.length * 14 + 4);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.setTextColor(36, 30, 24);
+      doc.text(headlineLines, margin, y);
+      y += headlineLines.length * 14 + 2;
+      if (event.note.trim()) {
+        const noteLines = doc.splitTextToSize(event.note.trim(), contentWidth);
+        ensureSpace(noteLines.length * 14 + 4);
+        doc.setFontSize(10);
+        doc.setTextColor(95, 81, 69);
+        doc.text(noteLines, margin, y);
+        y += noteLines.length * 14 + 4;
+      }
+    }
+  }
+
   // Contacts
-  sectionTitle("Contacts");
+  const personal: ProfilePdfContact[] = input.guardians.map((guardian) => ({
+    name: guardian.name,
+    role: guardian.relationship,
+    phone: guardian.phone,
+    email: guardian.email,
+    address: guardian.address ?? "",
+    notes: guardian.notes ?? "",
+  }));
+  sectionTitle("Contacts", 78);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(95, 81, 69);
-  ensureSpace(24);
+  ensureSpace(44);
   doc.text("Agency contacts", margin, y);
   y += 16;
   if (input.agencyContacts.length === 0) {
@@ -235,32 +314,23 @@ export function buildIndividualProfilePdf(input: {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(95, 81, 69);
-  ensureSpace(24);
+  ensureSpace(16 + (personal.length ? contactHeight(personal[0]) : 28));
   doc.text("Personal contacts", margin, y);
   y += 16;
-  if (input.guardians.length === 0) {
+  if (personal.length === 0) {
     doc.setFont("helvetica", "italic");
     doc.setFontSize(10);
     doc.setTextColor(36, 30, 24);
     doc.text("No personal contacts on file.", margin, y);
     y += 18;
   } else {
-    for (const guardian of input.guardians) {
-      writeContact({
-        name: guardian.name,
-        role: guardian.relationship,
-        phone: guardian.phone,
-        email: guardian.email,
-        address: guardian.address ?? "",
-        notes: guardian.notes ?? "",
-      });
-    }
+    for (const contact of personal) writeContact(contact);
   }
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(95, 81, 69);
-  ensureSpace(24);
+  ensureSpace(16 + (input.providers.length ? contactHeight(input.providers[0]) : 28));
   doc.text("Providers", margin, y);
   y += 16;
   if (input.providers.length === 0) {

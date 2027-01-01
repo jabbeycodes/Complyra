@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   DRILL_DUE_DAY,
   DRILL_QUARTER_RESPONSIBILITIES,
@@ -6,8 +7,10 @@ import {
   type ScheduleMonthSummary,
 } from "../data/drillSchedule";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { drawSiteLocationFields } from "./siteLocation";
 import type { SiteAddressParts } from "../data/siteAddress";
+import { reserve } from "./layout";
 
 function slug(value: string) {
   return value.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/(^-|-$)/g, "");
@@ -27,7 +30,7 @@ function line(doc: import("jspdf").jsPDF, label: string, value: string, x: numbe
   doc.setFontSize(10);
   doc.text(`${label}:`, x, y);
   doc.setFont("helvetica", "normal");
-  doc.text(value || "—", x + 110, y, { maxWidth: 430 });
+  doc.text(plainDates(value) || "—", x + 110, y, { maxWidth: 394 });
 }
 
 function statusLabel(status: "complete" | "late" | "not_logged"): string {
@@ -50,11 +53,12 @@ export function buildDrillSchedulePdf(input: {
   /** "Full year 2026" or "September 2026" — printed on the cover line. */
   scopeLabel?: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Emergency Drills Schedule", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -82,11 +86,10 @@ export function buildDrillSchedulePdf(input: {
   doc.text(`* ${MEDICAL_EMERGENCY_RULE}`, margin, y, { maxWidth: 514 });
   y += 28;
 
+  // Keep-with-next: reserve the block before drawing so a month or drill
+  // header never orphans and nothing bleeds into the footer band.
   const pageBreak = (needed: number) => {
-    if (y + needed > 700) {
-      doc.addPage();
-      y = 64;
-    }
+    y = reserve(doc, y, needed);
   };
 
   for (const summary of input.months) {

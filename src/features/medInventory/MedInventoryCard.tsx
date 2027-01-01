@@ -1,13 +1,47 @@
-import { useEffect, useState } from "react";
-import { BellRing, History, Pill, Settings2, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { BellRing, History, PackagePlus, Pill, Settings2, TriangleAlert } from "lucide-react";
 import { Empty, formatDate } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
-import { medSupplyStatus } from "../../data/complianceStatus";
+import {
+  medSupplyBadgeLabel,
+  medSupplyStatusFromInventory,
+} from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
-import { canLogDoseException, canRecordDelivery } from "../../data/chart";
-import { doseExceptionKindLabel, inventoryCountdownLabel } from "../../data/medInventory";
+import { useDosesSavedElsewhere } from "../../data/savedElsewhere";
+import {
+  CORRECT_UNKNOWN_COUNT_MESSAGE,
+  canLogDoseException,
+  canRecordDelivery,
+  todayIso,
+} from "../../data/chart";
+import { DeliveryForm } from "./DeliveryForm";
+import { MedAllergyFlag } from "../medAllergy";
+import {
+  MED_ON_HAND_EXPLANATION,
+  countEntryExpected,
+  countEntryPrefill,
+  countUnknownNote,
+  deliveryHistoryLabel,
+  doseExceptionKindLabel,
+  lastRecordedCount,
+  medHasCountOnFile,
+  medOnHand,
+  medSupplyClaim,
+  onHandDaysLeftLabel,
+  onHandHeadline,
+  recordedCountLabel,
+  reorderThresholdFieldLabel,
+  reorderThresholdText,
+  scheduledRateOutlook,
+  staleCountNote,
+  unchartedDosesNote,
+  unchartedDosesSinceCount,
+} from "../../data/medInventory";
+import { MED_ADMIN_CLEARANCE_MESSAGE } from "../../data/medClearance";
+import { useMedAdminLockState } from "../medAdminLock";
 import type {
   DoseExceptionKind,
+  MedDoseMark,
   MedInventoryStatus,
   MedInventoryView,
 } from "../../data/types";
@@ -17,19 +51,34 @@ const STATUS_LABEL: Record<MedInventoryStatus, string> = {
   low: "Reorder soon",
   critical: "Reorder now",
   out: "Out of stock",
+  unknown: "Needs a count",
 };
 
 const EXCEPTION_KINDS: DoseExceptionKind[] = ["refused", "held", "wasted"];
 
 function statusTone(status: MedInventoryStatus) {
   if (status === "out" || status === "critical") return "#b3261e";
-  if (status === "low") return "#9a6b00";
+  if (status === "low" || status === "unknown") return "#9a6b00";
   return "#2f6b3a";
 }
 
-export default function MedInventoryCard({ individualId }: { individualId: string }) {
+export default function MedInventoryCard({
+  individualId,
+  personName,
+}: {
+  individualId: string;
+  /**
+   * Set on the Supply forecast page, which already states what the figures
+   * are once at the top and names each person above their card: the card
+   * then drops its repeated heading and "not a MAR" paragraph and names the
+   * person in its empty state instead.
+   */
+  personName?: string;
+}) {
   const { api, session, workspace, refresh } = useData();
   const [views, setViews] = useState<MedInventoryView[] | null>(null);
+  /** Dose records behind the on-hand counts; null once `views` are in means they could not be read. */
+  const [marksRange, setMarksRange] = useState<MedDoseMark[] | null>(null);
   const [error, setError] = useState("");
   const [openMed, setOpenMed] = useState<string | null>(null);
   const [thresholdDrafts, setThresholdDrafts] = useState<Record<string, string>>({});
@@ -42,15 +91,50 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
     pills: string;
     reason: string;
     occurredOn: string;
-  }>({ kind: "refused", pills: "", reason: "", occurredOn: new Date().toISOString().slice(0, 10) });
+  }>({ kind: "refused", pills: "", reason: "", occurredOn: todayIso() });
+
+  // A new Individual starts from "Loading forecast…"; a workspace reload
+  // (T527) keeps the forecast on screen until the fresh read lands.
+  useEffect(() => {
+    setViews(null);
+  }, [api, individualId]);
+
+  // T799: the forecast appears whole. The medications and the dose records
+  // their on-hand counts need are read together and shown together, so no row
+  // stands beside "Loading on-hand count…" waiting for its own figure.
+  //
+  // The on-hand headline: the countdown (newest count baseline minus
+  // the doses actually recorded Given since) is the figure the MAR and
+  // the chart board headline, so the forecast leads with it too — and it
+  // is the card's ONLY current figure (Wave 4C, batch 311: a second
+  // "Projection" count beside it disagreed by the scheduled burn since
+  // the last count; sim batches 82–86: the projection charged a day's
+  // doses at the day boundary and read as if a dose had been recorded). The
+  // range read mirrors MobileMar: from the earliest baseline through
+  // today. A failed read names the on-hand count unavailable — never
+  // substitute an empty range and invent a count.
+  const dosesElsewhere = useDosesSavedElsewhere();
+  const readForecast = useCallback(async () => {
+    const rows = await api.getMedInventory(individualId);
+    const today = todayIso();
+    const earliest = rows
+      .map((view) => (view.lastCountedOn ?? view.deliveredOn ?? today).slice(0, 10))
+      .sort()[0];
+    const marks = earliest
+      ? await api.getMedDoseMarksInRange(individualId, earliest, today).catch(() => null)
+      : [];
+    return { rows, marks };
+  }, [api, individualId]);
+  const showForecast = ({ rows, marks }: Awaited<ReturnType<typeof readForecast>>) => {
+    setViews(rows);
+    setMarksRange(marks);
+  };
 
   useEffect(() => {
     let live = true;
-    setViews(null);
-    api
-      .getMedInventory(individualId)
-      .then((rows) => {
-        if (live) setViews(rows);
+    readForecast()
+      .then((forecast) => {
+        if (live) showForecast(forecast);
       })
       .catch((err) => {
         if (live) setError((err as Error).message);
@@ -58,18 +142,24 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
     return () => {
       live = false;
     };
-  }, [api, individualId, workspace]);
+  }, [readForecast, workspace, dosesElsewhere]);
 
+  // Clearance gate: an uncleared DSP keeps the forecast but loses the
+  // dose-exception action (the API refuses it too).
+  // The lock reason names what still gates (D55: never training hours).
+  const medLock = useMedAdminLockState(api, session);
+  const medLocked = medLock.locked;
   if (!session) return null;
   const canManage = canRecordDelivery(session.roleKey);
-  const canLogException = canLogDoseException(session.roleKey);
+  const roleCanLogException = canLogDoseException(session.roleKey);
+  const canLogException = roleCanLogException && !medLocked;
 
   async function run(action: () => Promise<void>) {
     setError("");
     try {
       await action();
       await refresh();
-      setViews(await api.getMedInventory(individualId));
+      showForecast(await readForecast());
       return true;
     } catch (err) {
       setError((err as Error).message);
@@ -78,38 +168,108 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
   }
 
   return (
-    <section className="chart-widget" aria-labelledby="med-inventory-heading">
-      <h2 id="med-inventory-heading">Medication supply forecast</h2>
-      <p className="stack-help">
-        A projection of pills on hand — <strong>not a medication administration record</strong>.
-        Scheduled meds drop by pills-per-day each calendar day from the delivery-day count; logged
-        PRN doses and refused / held / wasted dose exceptions decrement too. No manual recounts
-        needed.
-      </p>
+    <section
+      className="chart-widget"
+      aria-labelledby={personName ? undefined : "med-inventory-heading"}
+      aria-label={personName ? `${personName} supply forecast` : undefined}
+    >
+      {!personName && (
+        <>
+          <h2 id="med-inventory-heading">Medication supply forecast</h2>
+          <p className="stack-help">
+            Pills on hand — <strong>not a medication administration record</strong>.{" "}
+            {MED_ON_HAND_EXPLANATION}
+          </p>
+        </>
+      )}
       {error && <p className="form-error">{error}</p>}
-      {views === null && <p>Loading forecast…</p>}
+      {views === null && !error && <p role="status">Loading forecast…</p>}
       {views !== null && views.length === 0 && (
-        <Empty title="No medications" text="No medications are on this chart yet." />
+        <Empty
+          title="No medications"
+          text={
+            personName
+              ? `${personName} has no medications on their chart, so there is no supply to forecast.`
+              : "No medications are on this chart yet."
+          }
+        />
       )}
       {views?.map((view) => {
+        // Wave 4C: ONE figure — the on-hand countdown (medOnHand), the
+        // same one the board, the count-entry prefill and both MARs
+        // render. The time-based projection is no longer shown as a
+        // current count; the scheduled rate survives only as the
+        // future-framed run-out line derived from this figure.
+        const today = todayIso();
+        const onHand = medOnHand(
+          view,
+          marksRange,
+          today,
+          marksRange ? "ready" : "failed",
+        );
+        const daysLeftText = onHandDaysLeftLabel(onHand);
+        const outlook =
+          view.kind === "scheduled"
+            ? scheduledRateOutlook(onHand, view.dosesPerDay, today)
+            : null;
         const depletion =
-          view.quantityOnDelivery > 0
-            ? Math.max(0, Math.min(100, (view.currentCount / view.quantityOnDelivery) * 100))
+          onHand.kind === "counted" && view.quantityOnDelivery > 0
+            ? Math.max(0, Math.min(100, (onHand.pillsLeft / view.quantityOnDelivery) * 100))
             : 0;
         const expanded = openMed === view.medicationId;
+        // A medication with no count on file has no supply figure to
+        // project: it must not read "0 pills", "Expired", or "Due soon".
+        // The predicate is the shared one (medHasCountOnFile) — the same
+        // computed source the chart board and the tallies use.
+        const neverCounted = !medHasCountOnFile(view);
+        // The last manual count, shown labeled under the on-hand
+        // headline (retest batches 286/289/291) — display only.
+        const recorded = lastRecordedCount(view);
+        // The badge, the status line and the reorder button all read
+        // THIS claim: the band implied by the on-hand countdown, never
+        // the view's time-based projection status. The projection burns
+        // the scheduled rate by calendar time alone, so 16 days after
+        // an Oct 31 count it read "out" — an "Out of stock" badge and
+        // an acknowledge button — for meds holding 10 and 28 pills
+        // (wave-4 retest batch 318). Null while the figure loads or
+        // after it fails: no supply claim renders at all.
+        const claim = medSupplyClaim(view, onHand, today);
+        // T549: a figure that has not moved because doses were never
+        // charted says so, right under the figure.
+        const uncharted =
+          onHand.kind === "counted" ? unchartedDosesSinceCount(view, marksRange, today) : 0;
+        const unchartedNote =
+          onHand.kind === "counted" && onHand.stale
+            ? staleCountNote(uncharted)
+            : unchartedDosesNote(uncharted);
+        const recordOpen = openMed === `record-${view.medicationId}`;
         return (
           <article key={view.medicationId} className="obligation-card med-card">
             <header>
               <span className={`kind-pill ${view.kind}`}>{view.kind}</span>
               <h3>{view.medicationName}</h3>
               {/* WS3 (accessible status system): shared badge — the band is
-                  computed with the same thresholds as the app's reorder logic
-                  (medSupplyStatus mirrors computeInventory). */}
-              <StatusBadge status={medSupplyStatus(view.daysRemaining)} />
+                  the on-hand claim's status (days-based medSupplyStatus
+                  calls an uncounted PRN med "expired", which is wrong). */}
+              {claim && (
+                <StatusBadge
+                  status={medSupplyStatusFromInventory(claim.status)}
+                  label={medSupplyBadgeLabel(claim.status, view.lastCountedOn)}
+                />
+              )}
             </header>
+            <MedAllergyFlag med={view} />
+            {neverCounted ? (
+              <p>
+                {view.strength} · No count recorded yet — a house manager,
+                RN, or PM records the first count.
+              </p>
+            ) : (
+              <>
             <p>
-              {view.strength} · {inventoryCountdownLabel(view)}
-              {view.deliveredOn ? ` · Counted ${formatDate(view.deliveredOn)}` : ""}
+              {view.strength} · {onHandHeadline(onHand)}
+              {daysLeftText ? ` · ${daysLeftText}` : ""}
+              {!recorded && view.deliveredOn ? ` · Counted ${formatDate(view.deliveredOn)}` : ""}
               {view.kind === "prn" && view.prnDosesSinceDelivery > 0
                 ? ` · ${view.prnDosesSinceDelivery} PRN dose${view.prnDosesSinceDelivery === 1 ? "" : "s"} since`
                 : ""}
@@ -117,9 +277,38 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                 ? ` · ${view.doseExceptions.length} dose exception${view.doseExceptions.length === 1 ? "" : "s"} logged`
                 : ""}
             </p>
+            {view.countUnknown && (
+              <p className="supply-uncharted-note" role="note">
+                {countUnknownNote(view.countUnknown)}
+              </p>
+            )}
+            {recorded && (
+              <p className="stack-help" style={{ marginTop: 2 }}>
+                {recordedCountLabel(recorded)}
+              </p>
+            )}
+            {unchartedNote && (
+              <p className="supply-uncharted-note" role="note">
+                {unchartedNote}
+              </p>
+            )}
+            {outlook && (
+              <p className="stack-help" style={{ marginTop: 2 }}>
+                {outlook}
+              </p>
+            )}
+            {onHand.kind === "unavailable" && (
+              <p className="stack-help" style={{ marginTop: 2 }}>
+                The dose records could not load, so no on-hand figure is shown.
+                Reload the chart to try again.
+              </p>
+            )}
+            {/* The bar draws the on-hand figure; with no figure (loading,
+                unavailable) it is omitted — an empty bar reads "out". */}
+            {onHand.kind === "counted" && claim && claim.status !== "unknown" && (
             <div
               role="progressbar"
-              aria-label={`${view.medicationName} supply: ${STATUS_LABEL[view.status]}`}
+              aria-label={`${view.medicationName} supply: ${STATUS_LABEL[claim.status]}`}
               aria-valuenow={Math.round(depletion)}
               aria-valuemin={0}
               aria-valuemax={100}
@@ -136,23 +325,24 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                   width: `${depletion}%`,
                   height: "100%",
                   borderRadius: 999,
-                  background: statusTone(view.status),
+                  background: statusTone(claim.status),
                   transition: "width 300ms ease",
                 }}
               />
             </div>
+            )}
+            {claim && claim.status !== "unknown" && (
             <p className="stack-help" style={{ marginTop: 2 }}>
-              {STATUS_LABEL[view.status]}
-              {view.status !== "ok" && view.status !== "out"
-                ? ` — reorder at ${view.reorderPointPills} pills (${view.lowThresholdDays}-day threshold)`
-                : view.status === "out"
-                  ? " — reorder immediately"
-                  : ` — reorder at ${view.reorderPointPills} pills`}
-              {view.alertActive && view.reorderAcknowledgedOn
+              {STATUS_LABEL[claim.status]}
+              {claim.status === "out"
+                ? " — reorder immediately"
+                : ` — ${reorderThresholdText(view)}`}
+              {claim.alertActive && view.reorderAcknowledgedOn
                 ? ` · acknowledged ${formatDate(view.reorderAcknowledgedOn)}, still low`
                 : ""}
             </p>
-            {view.alertActive && canManage && (
+            )}
+            {claim?.alertActive && canManage && (
               <p>
                 <button
                   className="button primary"
@@ -162,14 +352,38 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                 </button>
               </p>
             )}
+              </>
+            )}
             <p style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button
-                className="button"
-                onClick={() => setOpenMed(expanded ? null : view.medicationId)}
-                aria-expanded={expanded}
-              >
-                <Settings2 size={15} /> Threshold & correction
-              </button>
+              {canManage && (
+                <button
+                  className="button"
+                  id={`record-count-${view.medicationId}`}
+                  onClick={() => setOpenMed(recordOpen ? null : `record-${view.medicationId}`)}
+                  aria-expanded={recordOpen}
+                >
+                  <PackagePlus size={15} /> Record count or delivery
+                </button>
+              )}
+              {canManage ? (
+                <button
+                  className="button"
+                  onClick={() => setOpenMed(expanded ? null : view.medicationId)}
+                  aria-expanded={expanded}
+                >
+                  <Settings2 size={15} /> Threshold & correction
+                </button>
+              ) : (
+                <span className="stack-help">
+                  Thresholds and corrections are set by the house manager,
+                  RN, or PM.
+                </span>
+              )}
+              {medLocked && roleCanLogException && (
+                <span className="stack-help">
+                  {medLock.message ?? `${MED_ADMIN_CLEARANCE_MESSAGE}.`}
+                </span>
+              )}
               {canLogException && (
                 <button
                   className="button"
@@ -181,7 +395,7 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                       kind: "refused",
                       pills: "",
                       reason: "",
-                      occurredOn: new Date().toISOString().slice(0, 10),
+                      occurredOn: todayIso(),
                     });
                   }}
                 >
@@ -197,6 +411,46 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                 <History size={15} /> Supply history
               </button>
             </p>
+            {recordOpen && canManage && (
+              <div style={{ marginTop: 8 }}>
+                <p className="stack-help" style={{ margin: 0 }}>
+                  Count the bottle after a delivery (or any time) and enter the pills in it now.
+                  The count becomes the new starting point for on hand.
+                </p>
+                <DeliveryForm
+                  defaultRemaining={countEntryPrefill(onHand)}
+                  defaultPerDay={view.dosesPerDay}
+                  scheduled={view.kind === "scheduled"}
+                  expectedPills={countEntryExpected(onHand)}
+                  onCancel={() => {
+                    setOpenMed(null);
+                    document.getElementById(`record-count-${view.medicationId}`)?.focus();
+                  }}
+                  onMarkUnknown={
+                    view.countUnknown
+                      ? undefined
+                      : (reason) =>
+                          run(() =>
+                            api.markMedCountUnknown({ medicationId: view.medicationId, reason }),
+                          ).then((ok) => {
+                            if (ok) setOpenMed(null);
+                          })
+                  }
+                  onSave={(remainingPills, pillsPerDay, varianceReason) =>
+                    run(() =>
+                      api.recordMedDelivery({
+                        medicationId: view.medicationId,
+                        remainingPills,
+                        pillsPerDay,
+                        varianceReason: varianceReason || undefined,
+                      }),
+                    ).then((ok) => {
+                      if (ok) setOpenMed(null);
+                    })
+                  }
+                />
+              </div>
+            )}
             {exceptionMed === view.medicationId && canLogException && (
               <form
                 className="renewal-upload"
@@ -217,8 +471,9 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                 }}
               >
                 <p className="stack-help" style={{ margin: 0 }}>
-                  Refused, held, or wasted doses subtract pills from the forecast. This is
-                  recorded permanently — corrections are logged as new rows, never edits.
+                  Only wasted pills come off the forecast — a refused or held dose
+                  stays in the bottle. This is recorded permanently — corrections are
+                  logged as new rows, never edits.
                 </p>
                 <label>
                   What happened
@@ -256,7 +511,7 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                   <input
                     type="date"
                     required
-                    max={new Date().toISOString().slice(0, 10)}
+                    max={todayIso()}
                     value={exceptionDraft.occurredOn}
                     onChange={(e) =>
                       setExceptionDraft((prev) => ({ ...prev, occurredOn: e.target.value }))
@@ -296,7 +551,7 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                   }}
                 >
                   <label>
-                    Reorder when days left reach
+                    {reorderThresholdFieldLabel(view)}
                     <input
                       type="number"
                       min={1}
@@ -314,6 +569,9 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                     Save threshold
                   </button>
                 </form>
+                {view.countUnknown ? (
+                  <p className="stack-help">{CORRECT_UNKNOWN_COUNT_MESSAGE}</p>
+                ) : (
                 <form
                   className="renewal-upload"
                   onSubmit={(e) => {
@@ -374,6 +632,7 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                     <Pill size={15} /> Apply correction
                   </button>
                 </form>
+                )}
               </div>
             )}
             {openMed === `history-${view.medicationId}` && (
@@ -395,9 +654,13 @@ export default function MedInventoryCard({ individualId }: { individualId: strin
                 {view.deliveries.map((delivery) => (
                   <li key={delivery.id}>
                     <span>
-                      <strong>{formatDate(delivery.countedOn)}</strong> — {delivery.remainingPills}{" "}
-                      pills counted
-                      {view.kind === "scheduled" ? ` · ${delivery.pillsPerDay}/day` : ""}
+                      {deliveryHistoryLabel(delivery, {
+                        medicationName: view.medicationName,
+                        individualName:
+                          workspace?.individuals.find(
+                            (person) => person.id === individualId,
+                          )?.name ?? "Individual",
+                      })}
                     </span>
                   </li>
                 ))}

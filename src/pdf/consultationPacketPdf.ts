@@ -1,11 +1,16 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   formatGeneratedBy,
+  formatHealthDateTime,
   medicaidStatusLabel,
   type Appointment,
 } from "../data/appointments";
 import type { Medication } from "../data/chart";
+import type { ConsultationForm, ConsultationFormFields } from "../data/consultationForms";
 import { formatAllergiesLabel, type IndividualProfile } from "../data/planStack";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
+import { RULE } from "./layout";
 
 const NOT_ON_FILE = "Not on file";
 
@@ -21,7 +26,7 @@ const COLUMN_GUTTER = 16;
 
 function present(value: string | null | undefined) {
   const trimmed = (value ?? "").trim();
-  return trimmed || NOT_ON_FILE;
+  return plainDates(trimmed) || NOT_ON_FILE;
 }
 
 function slug(value: string) {
@@ -33,6 +38,10 @@ function slug(value: string) {
 
 export function consultationPacketFileName(individualName: string, startsOn: string) {
   return `complyrer-consultation-${slug(individualName) || "individual"}-${startsOn}.pdf`;
+}
+
+export function filledConsultationFileName(individualName: string, startsOn: string) {
+  return `complyrer-consultation-filled-${slug(individualName) || "individual"}-${startsOn}.pdf`;
 }
 
 /**
@@ -69,10 +78,17 @@ export function buildConsultationPacketPdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
+  /**
+   * A form filled in the app. When present the write-in sections print the
+   * recorded answers and the provider's signature instead of blank lines.
+   */
+  visit?: (ConsultationFormFields &
+    Partial<Pick<ConsultationForm, "status" | "signedByName" | "signedAt" | "filledByName">>) | null;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Consultation", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, 54);
   let y = startY;
 
@@ -220,32 +236,24 @@ export function buildConsultationPacketPdf(input: {
   }
 
   // Writable clinical sections — the consultant completes these on paper or on
-  // screen after the visit. 24px between major sections.
+  // screen after the visit. 24px between major sections. A form filled in
+  // the app prints its answers in the same sections.
   y += 24;
-  y = drawWriteInSection(
-    doc,
-    margin,
-    keepTogether,
-    "Findings / Recommendations",
-    5,
-    "consultation.findings",
-  );
+  const visit = input.visit ?? null;
+  if (visit) {
+    y = drawFilledVisit(doc, margin, y, visit);
+  } else {
+    y = drawWriteInSection(doc, margin, keepTogether, "Findings / Recommendations", 5);
 
-  y += 20;
-  y = drawWriteInSection(
-    doc,
-    margin,
-    keepTogether,
-    "Comments / Notes",
-    4,
-    "consultation.comments",
-  );
+    y += 20;
+    y = drawWriteInSection(doc, margin, keepTogether, "Comments / Notes", 4);
 
-  y += 20;
-  y = drawFollowUpSection(doc, margin, keepTogether);
+    y += 20;
+    y = drawFollowUpSection(doc, margin, keepTogether);
 
-  y += 20;
-  y = drawSignatureSection(doc, margin, keepTogether);
+    y += 20;
+    y = drawSignatureSection(doc, margin, keepTogether);
+  }
 
   y += 16;
   y = ensureSpace(doc, y, 28);
@@ -297,14 +305,10 @@ function drawWriteInSection(
   keepTogether: KeepTogether,
   label: string,
   lineCount: number,
-  fieldName: string,
 ) {
   const blockHeight = 18 + lineCount * WRITE_IN_LINE_GAP + 6;
   let y = keepTogether(blockHeight);
   y = sectionHeader(doc, margin, y, label);
-  addTextField(doc, fieldName, margin, y + 2, CONTENT_WIDTH, lineCount * WRITE_IN_LINE_GAP - 4, {
-    multiline: true,
-  });
   y = drawRuledLines(doc, margin, y, lineCount);
   return y;
 }
@@ -332,8 +336,9 @@ function drawFollowUpSection(
   let y = keepTogether(blockHeight);
   y = sectionHeader(doc, margin, y, "Follow-Up Required?");
 
-  addFollowUpRadioButtons(doc, margin, y);
+  drawCheckbox(doc, margin, y);
   labelText(doc, margin + 18, y, "Yes");
+  drawCheckbox(doc, margin + 92, y);
   labelText(doc, margin + 110, y, "No");
   y += 22;
 
@@ -344,23 +349,11 @@ function drawFollowUpSection(
   doc.text("If yes, complete the follow-up details below:", margin + indent, y);
   y += 14;
 
-  y = drawInlineLabeledLine(doc, margin, y, "Follow-Up Date", {
-    indent,
-    fieldName: "consultation.follow_up_date",
-  });
+  y = drawInlineLabeledLine(doc, margin, y, "Follow-Up Date", { indent });
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(95, 81, 69);
   doc.text("Appointment Details", margin + indent, y);
-  addTextField(
-    doc,
-    "consultation.follow_up_details",
-    margin + indent,
-    y + 2,
-    CONTENT_WIDTH - indent,
-    WRITE_IN_LINE_GAP * 2 - 4,
-    { multiline: true },
-  );
   y = drawRuledLines(doc, margin, y, 2, {
     indent,
     width: CONTENT_WIDTH - indent,
@@ -387,8 +380,6 @@ function drawSignatureSection(
   doc.setLineWidth(0.5);
   doc.line(margin, lineY, margin + signatureWidth, lineY);
   doc.line(dateX, lineY, dateX + dateWidth, lineY);
-  addTextField(doc, "consultation.consultant_signature", margin, y + 2, signatureWidth, WRITE_IN_LINE_GAP - 4);
-  addTextField(doc, "consultation.signature_date", dateX, y + 2, dateWidth, WRITE_IN_LINE_GAP - 4);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(95, 81, 69);
@@ -403,7 +394,7 @@ function drawInlineLabeledLine(
   margin: number,
   y: number,
   label: string,
-  { indent = 0, fieldName }: { indent?: number; fieldName?: string } = {},
+  { indent = 0 }: { indent?: number } = {},
 ) {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
@@ -415,63 +406,13 @@ function drawInlineLabeledLine(
   doc.setDrawColor(206, 196, 182);
   doc.setLineWidth(0.5);
   doc.line(lineStart, lineY, margin + CONTENT_WIDTH, lineY);
-  if (fieldName) {
-    addTextField(doc, fieldName, lineStart, y - 12, margin + CONTENT_WIDTH - lineStart, WRITE_IN_LINE_GAP - 4);
-  }
   return y + WRITE_IN_LINE_GAP;
 }
 
-/** Add a named AcroForm field so this packet can be completed in a normal PDF viewer. */
-function addTextField(
-  doc: import("jspdf").jsPDF,
-  fieldName: string,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  { multiline = false }: { multiline?: boolean } = {},
-) {
-  // jsPDF's runtime exposes these as constructors, while its TypeScript
-  // declaration models them as factories.
-  const TextField = doc.AcroForm.TextField as unknown as new () => any;
-  const field = new TextField();
-  field.fieldName = fieldName;
-  field.x = x;
-  field.y = y;
-  field.width = width;
-  field.height = height;
-  field.fontName = "helvetica";
-  field.fontSize = 10;
-  field.multiline = multiline;
-  field.showWhenPrinted = true;
-  doc.addField(field);
-}
-
-/** Yes/No is one radio group, preventing both answers from being selected. */
-function addFollowUpRadioButtons(doc: import("jspdf").jsPDF, x: number, y: number) {
-  const RadioButton = doc.AcroForm.RadioButton as unknown as new () => any;
-  const group = new RadioButton();
-  group.fieldName = "consultation.follow_up_required";
-  group.noToggleToOff = false;
-  // Register the group first so createOption has the document scope it needs.
-  doc.addField(group);
-  const yes = group.createOption("yes");
-  yes.x = x;
-  yes.y = y - 12 + 2;
-  yes.width = 12;
-  yes.height = 12;
-  const no = group.createOption("no");
-  no.x = x + 92;
-  no.y = y - 12 + 2;
-  no.width = 12;
-  no.height = 12;
-  // createOption initializes its appearance before assigning optionName in
-  // jsPDF. Rebuild the appearances so viewers receive distinct yes/no export
-  // values instead of two `/undefined` choices.
-  const Appearance = doc.AcroForm.Appearance as unknown as {
-    RadioButton: { Circle: any };
-  };
-  group.setAppearance(Appearance.RadioButton.Circle);
+function drawCheckbox(doc: import("jspdf").jsPDF, x: number, y: number, size = 12) {
+  doc.setDrawColor(95, 81, 69);
+  doc.setLineWidth(0.9);
+  doc.rect(x, y - size + 2, size, size);
 }
 
 function labelText(doc: import("jspdf").jsPDF, x: number, y: number, text: string) {
@@ -512,8 +453,9 @@ function drawMedHeader(
   columns: { label: string; width: number }[],
 ) {
   y = ensureSpace(doc, y, 22);
-  doc.setFillColor(232, 224, 212);
-  doc.rect(margin, y, 504, 18, "F");
+  doc.setDrawColor(...RULE);
+  doc.setLineWidth(0.5);
+  doc.rect(margin, y, 504, 18);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8);
   doc.setTextColor(47, 70, 48);
@@ -548,4 +490,128 @@ function drawMedRow(
     x += columns[index].width;
   });
   return y + rowHeight;
+}
+
+/** One filled section: header, then the recorded text (wrapped, paginated). */
+function drawFilledSection(
+  doc: import("jspdf").jsPDF,
+  margin: number,
+  y: number,
+  label: string,
+  value: string,
+) {
+  const lines = doc.splitTextToSize(value.trim() || "None recorded", CONTENT_WIDTH) as string[];
+  // Keep the header with at least its first two lines.
+  y = ensureSpace(doc, y, 18 + Math.min(lines.length, 2) * 14 + 6);
+  y = sectionHeader(doc, margin, y, label);
+  doc.setFont("helvetica", value.trim() ? "normal" : "italic");
+  doc.setFontSize(10.5);
+  doc.setTextColor(36, 30, 24);
+  for (const line of lines) {
+    y = ensureSpace(doc, y, 14);
+    doc.text(line, margin, y);
+    y += 14;
+  }
+  return y + 6;
+}
+
+/** The visit as recorded in the app: answers, follow-up, and the sign-off. */
+function drawFilledVisit(
+  doc: import("jspdf").jsPDF,
+  margin: number,
+  y: number,
+  visit: ConsultationFormFields &
+    Partial<Pick<ConsultationForm, "status" | "signedByName" | "signedAt" | "filledByName">>,
+) {
+  if (visit.status !== "signed") {
+    y = ensureSpace(doc, y, 20);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(139, 48, 43);
+    doc.text("DRAFT — not yet signed by the provider", margin, y);
+    y += 20;
+  }
+  y = drawFilledSection(doc, margin, y, "Reason for visit", visit.reasonForVisit);
+  y = drawFilledSection(doc, margin, y + 8, "Findings / Recommendations", visit.findings);
+  y = drawFilledSection(doc, margin, y + 8, "Orders and changes", visit.ordersAndChanges);
+  y = drawFilledSection(doc, margin, y + 8, "Medication changes", visit.medicationChanges);
+  y = drawFilledSection(doc, margin, y + 8, "Comments / Notes", visit.comments);
+
+  // Follow-up: the same Yes / No boxes as the blank packet, ticked.
+  y = ensureSpace(doc, y + 8, 18 + 22 + 36);
+  y = sectionHeader(doc, margin, y, "Follow-Up Required?");
+  drawCheckbox(doc, margin, y);
+  labelText(doc, margin + 18, y, "Yes");
+  drawCheckbox(doc, margin + 92, y);
+  labelText(doc, margin + 110, y, "No");
+  if (visit.followUpRequired !== null) {
+    const boxX = visit.followUpRequired ? margin : margin + 92;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text("X", boxX + 3, y);
+  }
+  y += 22;
+  if (visit.followUpRequired) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10.5);
+    doc.text(
+      `Follow-up date: ${visit.followUpDate ? formatPacketDate(visit.followUpDate) : "Not set"}`,
+      margin + 18,
+      y,
+    );
+    y += 16;
+    if (visit.followUpDetails.trim()) {
+      const lines = doc.splitTextToSize(visit.followUpDetails.trim(), CONTENT_WIDTH - 18) as string[];
+      for (const line of lines) {
+        y = ensureSpace(doc, y, 14);
+        doc.text(line, margin + 18, y);
+        y += 14;
+      }
+    }
+  }
+
+  // Sign-off: drawn signature image (when captured), printed name, date.
+  y = ensureSpace(doc, y + 12, 18 + 54 + 30);
+  y = sectionHeader(doc, margin, y, "Consultant signature");
+  const signatureWidth = 300;
+  const dateX = margin + signatureWidth + COLUMN_GUTTER;
+  const lineY = y + 46;
+  if (visit.providerSignature) {
+    try {
+      doc.addImage(visit.providerSignature, "PNG", margin, y, 180, 42);
+    } catch {
+      // An unreadable image still leaves the printed name below.
+    }
+  }
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(11);
+  doc.setTextColor(36, 30, 24);
+  if (visit.signedOn) doc.text(formatPacketDate(visit.signedOn), dateX, lineY - 6);
+  doc.setDrawColor(206, 196, 182);
+  doc.setLineWidth(0.5);
+  doc.line(margin, lineY, margin + signatureWidth, lineY);
+  doc.line(dateX, lineY, margin + CONTENT_WIDTH, lineY);
+  doc.setFontSize(8);
+  doc.setTextColor(95, 81, 69);
+  doc.text(
+    `Signature${visit.providerName.trim() ? ` · ${visit.providerName.trim()}` : ""}`,
+    margin,
+    lineY + 12,
+  );
+  doc.text("Date", dateX, lineY + 12);
+  y = lineY + 26;
+  if (visit.status === "signed" && visit.signedByName) {
+    doc.setFont("helvetica", "italic");
+    doc.setFontSize(9);
+    doc.text(
+      `Sign-off recorded in Complyrer by ${visit.signedByName}${
+        visit.signedAt ? ` · ${formatHealthDateTime(visit.signedAt)}` : ""
+      }`,
+      margin,
+      y,
+    );
+    y += 14;
+  }
+  doc.setTextColor(36, 30, 24);
+  return y;
 }

@@ -2,7 +2,6 @@ import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import handler from "../marketing/api/demo-request.js";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..", "marketing");
 const port = Number(process.env.PORT || 4175);
@@ -28,6 +27,11 @@ const types = {
   ".txt": "text/plain; charset=utf-8",
   ".xml": "application/xml; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".mp4": "video/mp4",
+  ".vtt": "text/vtt; charset=utf-8",
 };
 
 function send(res, status, body, headers = {}) {
@@ -37,11 +41,6 @@ function send(res, status, body, headers = {}) {
 
 createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://127.0.0.1:${port}`);
-  if (url.pathname === "/api/demo-request") {
-    await handler(req, res);
-    return;
-  }
-
   const relative = pretty[url.pathname] ?? decodeURIComponent(url.pathname).replace(/^\//, "");
   const file = normalize(join(root, relative));
   if (!file.startsWith(root)) {

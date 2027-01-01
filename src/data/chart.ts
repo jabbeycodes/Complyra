@@ -1,6 +1,9 @@
+import { ISP_FREQUENCY_LABELS } from "./ispConfiguration";
+import { centralTodayIso } from "./menuRecords";
 import type { ObligationItem, ObligationView } from "./planStack";
+import type { IspProgramView } from "./shiftNotes";
 
-export type ChartFileKind = "renewal" | "discontinue" | "training" | "other";
+export type ChartFileKind = "renewal" | "discontinue" | "training" | "other" | "prescription";
 
 export interface ChartFile {
   id: string;
@@ -10,6 +13,25 @@ export interface ChartFile {
   name: string;
   mime: string;
   storagePath: string;
+  /** User id of the uploader (local backend); absent on legacy rows. */
+  uploadedBy?: string | null;
+  /**
+   * The clinical renewal this file is attached to (Wave 4E), when it
+   * was uploaded as renewal evidence. Null for other kinds and for
+   * legacy renewal files saved before the link existed — those stay
+   * reachable through the renewal's file pointer.
+   */
+  renewalId?: string | null;
+  /** Evidence kind chosen at upload, for renewal files. */
+  evidenceKind?: string | null;
+  /**
+   * The document title typed at upload, resolved by the uploader's
+   * backend (typed title, else the filename). Null on rows saved before
+   * per-file titles existed — displays fall back to `name`.
+   */
+  title?: string | null;
+  /** Date the file was uploaded (YYYY-MM-DD); absent on legacy rows. */
+  uploadedOn?: string | null;
 }
 
 export type MedicationKind = "scheduled" | "prn";
@@ -22,19 +44,75 @@ export interface Medication {
   strength: string;
   kind: MedicationKind;
   controlled: boolean;
+  /** When it was marked controlled; shift counts are owed from this moment. */
+  controlledSince?: string | null;
   pillsPerDay: number;
   remainingPills: number;
   lastDeliveryOn: string | null;
   lastCountdownOn: string | null;
+  /**
+   * Set when staff mark the count unknown (markMedCountUnknown); the next
+   * recorded count clears all three. On hosted the database does both.
+   */
+  countUnknownAt?: string | null;
+  countUnknownBy?: string | null;
+  countUnknownByName?: string | null;
+  countUnknownReason?: string | null;
+  /**
+   * The prescriber order this MAR medication derives from, when it was created
+   * by activating a medication order. Null for legacy / seed medications that
+   * predate the orders layer.
+   */
+  sourceOrderId?: string | null;
+  /**
+   * D61: the prescription (script) of the order this medication derives
+   * from, kept in step by the database. Caseload staff open it from the
+   * med board and MAR. Null for medications with no script on file.
+   */
+  prescriptionFileId?: string | null;
+  /**
+   * T746: route and directions (the order's schedule as written), copied from
+   * the source order by the database so every seat that passes medications can
+   * read them; DSPs cannot read orders. Null when no order supplied them.
+   */
+  route?: string | null;
+  directions?: string | null;
 }
+
+/** A ± correction needs a figure to correct. */
+export const CORRECT_UNKNOWN_COUNT_MESSAGE =
+  "This count is marked unknown. Count the bottle and record the count instead.";
 
 export interface MedicationDelivery {
   id: string;
   medicationId: string;
   countedOn: string;
+  /**
+   * ISO timestamp of the moment the count was recorded — the countdown
+   * baseline's effective moment (doses after it burn; see medcount.ts).
+   * Hosted rows carry the table's created_at; local rows are stamped at
+   * write time. Absent/null on rows written before count timestamps
+   * existed (legacy rows — the countdown treats them as end-of-day).
+   */
+  countedAt?: string | null;
   remainingPills: number;
   pillsPerDay: number;
   recordedBy: string;
+  /**
+   * Display name of the recorder, resolved at read time from the agency's
+   * profiles (the stored row carries only the user id). Null when the
+   * profile cannot be resolved — history labels must fall back to a
+   * generic "Staff member", never print the raw user id.
+   */
+  recordedByName?: string | null;
+  /**
+   * The on-hand figure the countdown expected at count time (baseline −
+   * recorded administrations). Null when the med had never been counted —
+   * a first count cannot disagree with an expectation that does not exist.
+   */
+  expectedPills?: number | null;
+  /** Note explaining a count that differs from expectedPills; required then. */
+  varianceReason?: string | null;
 }
 
 export interface TrainingLine {
@@ -73,10 +151,30 @@ export interface CarePlanView {
   documentVersionId: string | null;
   signedCount: number;
   assignedCount: number;
+  /** T665: when the plan ends (its document's end date), when it has one. */
+  expiresOn?: string | null;
 }
 
+/**
+ * Today's calendar date on the AGENCY day (America/Chicago), as YYYY-MM-DD.
+ *
+ * This used to be the UTC date (`toISOString().slice(0, 10)`), which is
+ * already tomorrow from 6 PM CST / 7 PM CDT — so every evening the MAR day,
+ * med-count dates, the supply forecast, order expiry, membership expiry and
+ * month keys all jumped a day early (PR #252 review; the class wave 7Q /
+ * PR #233 closed for files it could touch). The product judges every
+ * day-keyed rule on the agency's Central day, so the shared default does
+ * too; this matches centralTodayIso() in menuRecords.
+ */
 export function todayIso(now = new Date()) {
-  return now.toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${read("year")}-${read("month")}-${read("day")}`;
 }
 
 export function daysBetween(from: string, to: string) {
@@ -99,7 +197,6 @@ export function countdownLabel(nextDueOn: string, today = todayIso()) {
 export function canSeeChartWidgets(roleKey: string) {
   return [
     "administrator",
-    "compliance_admin",
     "house_manager",
     "program_manager",
     "nurse",
@@ -116,7 +213,6 @@ export function canSeeChartWidgets(roleKey: string) {
 export function canSeeChartOverview(roleKey: string) {
   return [
     "administrator",
-    "compliance_admin",
     "house_manager",
     "program_manager",
     "nurse",
@@ -153,14 +249,30 @@ export interface PcspTaskSummary {
  * Only states what the data holds: tasks are "completed" when their obligation
  * row is checked off; anything else stays active.
  */
-export function pcspTaskSummary(views: ObligationView[]): PcspTaskSummary {
+export function pcspTaskSummary(
+  views: ObligationView[],
+  /** T697: published plan tasks count too; the plan's data tasks live here, not in obligations. */
+  programs: readonly IspProgramView[] = [],
+  today = centralTodayIso(),
+): PcspTaskSummary {
   const pcsp = views.filter((view) => view.item.kind === "pcsp");
-  const tasks = pcsp.map((view) => ({
-    id: view.item.id,
-    title: view.item.title,
-    frequency: view.item.frequency,
-    completed: view.item.mode === "checked",
-  }));
+  const planTasks = programs
+    .filter((program) => program.status === "approved" && (!program.expiresOn || program.expiresOn >= today))
+    .flatMap((program) => program.tasks);
+  const tasks = [
+    ...pcsp.map((view) => ({
+      id: view.item.id,
+      title: view.item.title,
+      frequency: view.item.frequency,
+      completed: view.item.mode === "checked",
+    })),
+    ...planTasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      frequency: task.frequency ? ISP_FREQUENCY_LABELS[task.frequency] : "",
+      completed: false,
+    })),
+  ];
   return {
     active: tasks.filter((task) => !task.completed).length,
     completed: tasks.filter((task) => task.completed).length,
@@ -191,13 +303,12 @@ export function canLogPrnDose(roleKey: string) {
 /**
  * Who may log a refused / held / wasted dose exception. Matches the
  * med_dose_exceptions RLS insert policy: DSPs record exceptions during the
- * med pass, alongside administrators, compliance admins, house managers,
+ * med pass, alongside administrators, house managers,
  * PMs, and nurses.
  */
 export function canLogDoseException(roleKey: string) {
   return [
     "administrator",
-    "compliance_admin",
     "house_manager",
     "program_manager",
     "nurse",
@@ -228,7 +339,6 @@ export function canCorrectDoseMark(
 export function canEditTrainingLine(roleKey: string) {
   return [
     "administrator",
-    "compliance_admin",
     "house_manager",
     "program_manager",
   ].includes(roleKey);
@@ -238,11 +348,11 @@ export function canEditTrainingLine(roleKey: string) {
  * Who may void a locked training sheet via the correction flow (delete the
  * HM countersignature with a written reason). Matches the
  * training_countersignatures_delete RLS policy — house managers are
- * deliberately excluded; they ask an administrator, compliance admin, or
+ * deliberately excluded; they ask an administrator or
  * PM instead.
  */
 export function canRequestTrainingCorrection(roleKey: string) {
-  return ["administrator", "compliance_admin", "program_manager"].includes(
+  return ["administrator", "program_manager"].includes(
     roleKey,
   );
 }
@@ -253,6 +363,27 @@ export function canSignTrainingAsHm(roleKey: string) {
     "house_manager",
     "program_manager",
   ].includes(roleKey);
+}
+
+/**
+ * Roles that oversee OTHER staff's training: the same trio that can
+ * countersign. Oversight implies readable training records — the
+ * Training surface opens on the staff roster for these roles and the
+ * training read gates accept them alongside hr.view_staff (batch 25:
+ * a program manager, whose stored role template carries no
+ * hr.view_staff, landed on her own uncleared record instead).
+ */
+export function canOverseeTraining(roleKey: string) {
+  return canSignTrainingAsHm(roleKey);
+}
+
+/**
+ * Who reviews a submitted in-home sheet: countersign it, or return it for
+ * correction. Same roles as the countersignature (a reviewer never reviews
+ * their own sheet — enforced where the action happens).
+ */
+export function canReviewTrainingSheet(roleKey: string) {
+  return canSignTrainingAsHm(roleKey);
 }
 
 export function applyDailyMedDrop(med: Medication, today = todayIso()): Medication {

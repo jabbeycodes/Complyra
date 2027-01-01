@@ -1,14 +1,23 @@
+import { OPERATOR_PAGES } from "../features/operator/operatorNav";
 import type { Status } from "../domain";
 import type { SessionUser } from "./types";
 import {
   ROLE_TEMPLATE_BY_KEY,
-  canCreateIndividual,
+  canReadAsAuditor,
   canSeeShiftNotes,
+  canViewStaffAsProgramManager,
+  canViewHouseCard,
+  canViewMedicationOrders,
+  canUseMessaging,
   hasPermission,
   isRoleKey,
   type PermissionKey,
 } from "./permissions";
 import { canSeeAppointments } from "./appointments";
+import { canViewGerReports } from "./ger";
+import { canSeeControlledCounts } from "./controlledCounts";
+import { centralTodayIso } from "./menuRecords";
+import { roleDashboardKind } from "./dashboard";
 
 const MS_PER_DAY = 86400000;
 
@@ -17,10 +26,9 @@ export function startOfDay(isoDate: string) {
 }
 
 export function todayStamp(now = new Date()) {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  // The agency day (America/Chicago), never the device-local day — every
+  // status judgment that defaults to "today" reads the Central calendar.
+  return centralTodayIso(now);
 }
 
 export function computeRequirementStatus(
@@ -39,13 +47,12 @@ export function computeRequirementStatus(
 export function isPrivileged(role: string) {
   return (
     role === "administrator" ||
-    role === "compliance_admin" ||
     role === "manager"
   );
 }
 
 export function isAgencyAdmin(role: string) {
-  return role === "administrator" || role === "compliance_admin";
+  return role === "administrator";
 }
 
 export function can(session: SessionUser, key: PermissionKey) {
@@ -54,9 +61,16 @@ export function can(session: SessionUser, key: PermissionKey) {
 
 /** Nav and page gates. Care records stay hidden from HR even if they guess a URL. */
 export function pageVisible(session: SessionUser, page: string) {
+  // The platform owner runs Complyrer, not a home: operator pages only.
+  if (session.platformAdmin && !OPERATOR_PAGES.includes(page)) return false;
   // QA-AUDIT (2026-09-14): DSPs get no Overview dashboard.
+  if (page === "Consents") return can(session, "individuals.view") && ["house_manager", "program_manager", "nurse", "auditor", "dsp", "administrator"].includes(session.roleKey);
   if (page === "Overview") return session.roleKey !== "dsp";
-  if (page === "Settings" || page === "Sites & programs" || page === "Help") {
+  // Role dashboards (2026-12-07): a separate page beside the Overview, for
+  // the roles that have one (roleDashboardKind).
+  if (page === "Dashboard") return roleDashboardKind(session) !== null;
+  // The scores guide explains every score to every role (2026-12-10).
+  if (page === "Settings" || page === "Sites & programs" || page === "Help" || page === "Scores guide") {
     return true;
   }
   // Site detail is a drill-down, not a nav destination: always "visible" as a
@@ -65,7 +79,14 @@ export function pageVisible(session: SessionUser, page: string) {
   if (page === "Site detail") {
     return true;
   }
-  if (page === "Intake") return canCreateIndividual(session.roleKey);
+  // T663: one event report (GER), opened from a notice or its link. Which
+  // reports a person may read is the event report API's call.
+  if (page === "Event report") return canViewGerReports(session);
+  // D62: Intake is the intake.save_draft / intake.activate capabilities
+  // (role default or per-person grant) — not a role list.
+  if (page === "Intake") {
+    return hasPermission(session, "intake.save_draft") || hasPermission(session, "intake.activate");
+  }
   if (page === "Individuals" || page === "Requirements" || page === "Individual chart") {
     return can(session, "individuals.view");
   }
@@ -76,13 +97,22 @@ export function pageVisible(session: SessionUser, page: string) {
     return (
       can(session, "hr.view_staff") ||
       can(session, "members.invite") ||
-      can(session, "members.assign_roles")
+      can(session, "members.assign_roles") ||
+      // PM-STAFF-NAV (wave 7U-2): the program manager's path — keyed on the
+      // team/reset keys its template actually holds. AUDITOR-NAV (wave 7U):
+      // read-only roster view for the auditor. Every member-admin control
+      // on the page stays keyed on the members.* keys above.
+      canViewStaffAsProgramManager(session) ||
+      canReadAsAuditor(session)
     );
   }
   if (page === "Documents") return can(session, "documents.view");
   // Issue #80: the site-detail "Shift notes" tab mirrors chart visibility.
   if (page === "ShiftNotes") return canSeeShiftNotes(session.roleKey);
-  if (page === "Review queue") return can(session, "requirements.approve");
+  // AUDITOR-NAV (wave 7U): the approve/write path stays requirements.approve;
+  // the auditor reads the queue read-only (drawer actions stay canManage-gated).
+  if (page === "Review queue")
+    return can(session, "requirements.approve") || canReadAsAuditor(session);
   if (page === "Audit center" || page === "Audit Me") return can(session, "audit.read");
   if (page === "Acknowledgments") {
     return (
@@ -91,21 +121,50 @@ export function pageVisible(session: SessionUser, page: string) {
       can(session, "audit.read")
     );
   }
-  if (page === "Platform") return Boolean(session.platformAdmin);
+  if (page === "Platform" || page === "Agencies") return Boolean(session.platformAdmin);
   if (page === "Activity log") {
-    return can(session, "audit.read") || can(session, "individuals.view");
+    // DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31): workspace
+    // activity rows carry no actor, so the log cannot be narrowed to a
+    // DSP's own activity honestly — DSPs do not get the surface at
+    // all (nav hidden and direct navigation refused, like every other
+    // pageVisible gate).
+    if (session.roleKey === "dsp") return false;
+    // PAYROLL-INTEGRITY (T110): activity.read opens the workforce slice of
+    // the log (HR by default; grantable per person). The rows themselves
+    // are filtered by the audit_events select policies, not by this gate.
+    return (
+      can(session, "audit.read") ||
+      can(session, "individuals.view") ||
+      can(session, "activity.read")
+    );
   }
   // HR-ROLES (2026-09-13): editing role templates is roles.manage, separate
   // from assigning roles to people (members.assign_roles).
   if (page === "Roles & access") return can(session, "roles.manage");
   // LIFEPATH-P2-PAGEVIS (training engine)
+  // AUDITOR-NAV (wave 7U): + the auditor's read path (roster renders
+  // read-only; assign/waive/edit stay keyed on hr.view_staff and role lists).
   if (page === "Training")
-    return can(session, "hr.view_staff") || can(session, "acknowledgments.sign_own");
+    return (
+      can(session, "hr.view_staff") ||
+      can(session, "acknowledgments.sign_own") ||
+      canReadAsAuditor(session)
+    );
   // LIFEPATH-P3-PAGEVIS (delegation forms)
-  if (page === "Delegations") return can(session, "clinical.view");
+  // AUDITOR-NAV (wave 7U): the stored auditor template carries isp.view, not
+  // clinical.view — the auditor read path keeps Delegations reachable either
+  // way; create/sign/activate stay keyed on their own gates.
+  if (page === "Delegations")
+    return can(session, "clinical.view") || canReadAsAuditor(session);
   // LIFEPATH-P4-PAGEVIS (certificates)
+  // AUDITOR-NAV (wave 7U): + the auditor's read path (add/edit/delete stay
+  // keyed on certificates.manage in the page and both APIs).
   if (page === "Certificates") {
-    return can(session, "certificates.manage") || can(session, "hr.view_staff");
+    return (
+      can(session, "certificates.manage") ||
+      can(session, "hr.view_staff") ||
+      canReadAsAuditor(session)
+    );
   }
   // LIFEPATH-P5-PAGEVIS (HM weekly checklist)
   if (page === "Weekly checklist") {
@@ -124,12 +183,30 @@ export function pageVisible(session: SessionUser, page: string) {
   }
   // LIFEPATH-P6-PAGEVIS (med supply forecast)
   if (page === "Supply forecast") return can(session, "individuals.view");
+  if (page === "Controlled counts") return canSeeControlledCounts(session.roleKey);
+  // Medication orders worklist + expiring report (orders / reconciliation).
+  if (page === "Medication orders") return canViewMedicationOrders(session.roleKey);
   // LIFEPATH-P8-PAGEVIS (recognition): every role sees the winners surface.
   if (page === "Recognition") return can(session, "recognition.view_winners");
   if (page === "Mileage") return can(session, "mileage.manage");
+  // HOUSE CARD: the per-home petty cash ledger. Role-list gate (nurses
+  // never see the tab); site scope is enforced by the API layer.
+  if (page === "House Card") return canViewHouseCard(session.roleKey);
+  // SCHEDULING-TAB (2026-10-28): the Scheduling tab carries the Right Now
+  // strip and the house coverage board — the strip's own audience: house
+  // managers, program managers, agency administrators. No one else gains it.
+  if (page === "Scheduling") {
+    return ["house_manager", "program_manager", "administrator"].includes(
+      session.roleKey,
+    );
+  }
   // HR-EMPLOYEE-HUB-PAGEVIS (2026-09-16): the Employee Hub is reachable by
   // everyone with hub.access; each tab is permission-gated in-app.
   if (page === "Employee Hub") return can(session, "hub.access");
+  // MESSAGING: staff-to-staff communication, not a compliance surface —
+  // auditors are excluded by design even if a role map is misconfigured
+  // (canUseMessaging enforces both the permission and the role).
+  if (page === "Messages") return canUseMessaging(session);
   // PCSP-DOCUMENTS-PAGEVIS (AI document ingestion). `documents.review` is
   // owned by the backend workstream — referenced by string until merged.
   if (page === "Document upload") return can(session, "documents.upload");
@@ -146,6 +223,17 @@ export function pageVisible(session: SessionUser, page: string) {
       can(session, "qa.schedule") ||
       can(session, "audit.read")
     );
+  // Report Library: the catalog is a management/audit surface. Keep this
+  // list in sync with REPORT_LIBRARY_ROLES in features/reports/reportLibrary
+  // (reportLibrary.test.ts asserts they agree for every role).
+  if (page === "Report Library")
+    return [
+      "administrator",
+      "program_manager",
+      "house_manager",
+      "nurse",
+      "auditor",
+    ].includes(session.roleKey);
   return ["PCSP acknowledgments", "Nursing delegations", "Equipment checks", "Behavior plan training", "Emergency drills", "Required forms"].includes(page) && can(session, "individuals.view");
 }
 
@@ -157,7 +245,10 @@ export function pageVisible(session: SessionUser, page: string) {
  */
 export const CANONICAL_PAGE_ORDER = [
   "Overview",
+  "Dashboard",
+  "Scheduling",
   "Platform",
+  "Agencies",
   "Individuals",
   "Appointments",
   "Sites & programs",
@@ -178,11 +269,15 @@ export const CANONICAL_PAGE_ORDER = [
   "Weekly checklist",
   "Checklist assignments",
   "Supply forecast",
+  "Controlled counts",
+  "Medication orders",
   "Mileage",
   "QA Review",
+  "Report Library",
   "Recognition",
   "Settings",
   "Employee Hub",
+  "Messages",
 ] as const;
 
 export function defaultLandingPage(session: SessionUser): string {
@@ -196,7 +291,6 @@ export function roleLabel(role: string, jobTitle?: string) {
   if (isRoleKey(role)) return ROLE_TEMPLATE_BY_KEY[role].name;
   if (role === "manager") return ROLE_TEMPLATE_BY_KEY.house_manager.name;
   if (role === "administrator") return ROLE_TEMPLATE_BY_KEY.administrator.name;
-  if (role === "compliance_admin") return ROLE_TEMPLATE_BY_KEY.compliance_admin.name;
   return jobTitle || ROLE_TEMPLATE_BY_KEY.dsp.name;
 }
 
