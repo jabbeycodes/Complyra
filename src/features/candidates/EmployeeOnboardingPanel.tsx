@@ -5,6 +5,7 @@ import { TRAINING_TOPICS } from "../training/topics";
 import type { HrDocument } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import { notifyReadinessChanged } from "../../data/readinessSignal";
+import { confirmRevokeException } from "./confirmCandidateDecision";
 
 export const onboardingLabels = {
   // T676: "Approved / Hired" is the application's status; this is the next step.
@@ -88,6 +89,10 @@ export default function EmployeeOnboardingPanel({
     }
   }
 
+  async function revokeException(item: OnboardingItem) {
+    if (await confirmRevokeException(item)) await change("revoke_exception", item.key);
+  }
+
   return <section>
     <h4>Employee onboarding</h4>
     {error && <p role="alert">{error}</p>}
@@ -146,7 +151,7 @@ export default function EmployeeOnboardingPanel({
           {item.reason ? <>
             <p>Authorized exception · {item.reason}</p>
             {item.exceptionAt && <time dateTime={item.exceptionAt}>{new Date(item.exceptionAt).toLocaleDateString()}</time>}
-            <button type="button" disabled={busy} onClick={() => void change("revoke_exception", item.key)}>Revoke exception</button>
+            <button type="button" disabled={busy} onClick={() => void revokeException(item)}>Revoke exception</button>
           </> : item.key !== "binder:setup" && <>
             {exceptionKey === item.key
               ? <form onSubmit={(event) => {
