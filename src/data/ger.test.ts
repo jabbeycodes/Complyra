@@ -12,6 +12,7 @@ import {
   canEditGerReportBody,
   canReadAllGerReports,
   canReadGerReport,
+  canReadWholeGerListAt,
   canReviewGerReport,
   canViewGerReports,
   deriveGerResolutionDisplay,
@@ -155,6 +156,21 @@ test("ger: read scope — managers read the house list, a DSP is reporter-only",
   assert.equal(canReadAllGerReports(sessionFor("hr")), false);
   assert.equal(canReadGerReport(houseMates, sessionFor("hr")), false);
   assert.equal(canReadAllGerReports(null), false);
+});
+
+test("ger: the whole list at a home needs the role, the view permission and the home", () => {
+  for (const role of ["administrator", "program_manager", "house_manager", "nurse", "auditor"]) {
+    const reader = { ...sessionFor(role), siteId: "site-1" };
+    assert.equal(canReadWholeGerListAt(reader, "site-1"), true, role);
+    // The read answers a house manager with an empty list for any home but their own.
+    assert.equal(canReadWholeGerListAt(reader, "site-2"), role !== "house_manager", role);
+    const blind = { ...reader, permissions: { ...reader.permissions, "individuals.view": false } };
+    assert.equal(canReadWholeGerListAt(blind, "site-1"), false, `${role} without individuals.view`);
+  }
+  // A DSP's list holds only the reports they filed.
+  assert.equal(canReadWholeGerListAt({ ...sessionFor("dsp"), siteId: "site-1" }, "site-1"), false);
+  assert.equal(canReadWholeGerListAt(sessionFor("hr"), "site-1"), false);
+  assert.equal(canReadWholeGerListAt(null, "site-1"), false);
 });
 
 test("ger: edit and decide rules follow the workflow", () => {
