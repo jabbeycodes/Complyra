@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(15);
+select plan(16);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -14,11 +14,13 @@ insert into sites(id,agency_id,program_id,name) values
  ('c1030000-0000-0000-0000-000000000001','a1030000-0000-0000-0000-000000000001','b1030000-0000-0000-0000-000000000001','Home A');
 insert into auth.users(id,email) values
  ('d1030000-0000-0000-0000-000000000001','stamp-pm@example.invalid'),
- ('d1030000-0000-0000-0000-000000000002','stamp-dsp@example.invalid');
+ ('d1030000-0000-0000-0000-000000000002','stamp-dsp@example.invalid'),
+ ('d1030000-0000-0000-0000-000000000003','stamp-other-pm@example.invalid');
 update profiles set home_agency_id='a1030000-0000-0000-0000-000000000001', active=true, must_change_password=false where id::text like 'd1030000-%';
 insert into memberships(agency_id,user_id,role,role_key,site_id) values
  ('a1030000-0000-0000-0000-000000000001','d1030000-0000-0000-0000-000000000001','manager','program_manager',null),
- ('a1030000-0000-0000-0000-000000000001','d1030000-0000-0000-0000-000000000002','dsp','dsp','c1030000-0000-0000-0000-000000000001');
+ ('a1030000-0000-0000-0000-000000000001','d1030000-0000-0000-0000-000000000002','dsp','dsp','c1030000-0000-0000-0000-000000000001'),
+ ('a1030000-0000-0000-0000-000000000001','d1030000-0000-0000-0000-000000000003','manager','program_manager',null);
 select provision_agency_roles('a1030000-0000-0000-0000-000000000001');
 insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
  ('e1030000-0000-0000-0000-000000000001','a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','Person One','1980-01-01');
@@ -61,6 +63,9 @@ select is((select resolved_at from ger_reports where id='f1030000-0000-0000-0000
 select is((select resolved_by_user_id::text from ger_reports where id='f1030000-0000-0000-0000-000000000001'), 'd1030000-0000-0000-0000-000000000001', 'and the person who closed it');
 select lives_ok($$update ger_reports set resolved_at='2019-01-01', resolved_by_user_id='d1030000-0000-0000-0000-000000000002' where id='f1030000-0000-0000-0000-000000000001'$$, 'the closing is edited again');
 select is((select resolved_by_user_id::text || ' ' || (resolved_at = now())::text from ger_reports where id='f1030000-0000-0000-0000-000000000001'), 'd1030000-0000-0000-0000-000000000001 true', 'it cannot be backdated or reassigned afterwards');
+select pg_temp.act_as('d1030000-0000-0000-0000-000000000003');
+update ger_reports set resolved_at='2018-01-01', resolved_by_user_id='d1030000-0000-0000-0000-000000000003', closure_note='Checked again.' where id='f1030000-0000-0000-0000-000000000001';
+select is((select resolved_by_user_id::text || ' ' || (resolved_at = now())::text from ger_reports where id='f1030000-0000-0000-0000-000000000001'), 'd1030000-0000-0000-0000-000000000001 true', 'a second manager cannot take over the original sign-off');
 update ger_reports set resolution_status='in_progress' where id='f1030000-0000-0000-0000-000000000001';
 select is((select resolution_status from ger_reports where id='f1030000-0000-0000-0000-000000000001'), 'in_progress', 'it can still be reopened');
 reset role;
