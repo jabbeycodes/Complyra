@@ -193,7 +193,7 @@ export function houseChecks(input: {
       const urgent = supply.criticalCount + supply.outCount > 0;
       return {
         value: rows.length ? `${rows.length} to check` : !supply.allClear ? "Needs review" : supply.totalMeds ? "Stocked" : "No medications",
-        sub: supply.needsCount.length ? `${supply.needsCount.length} need a count` : !supply.allClear ? "Counts unavailable" : `Checked ${formatDate(supply.checkedOn)}`,
+        sub: supply.needsCount.length ? `${supply.needsCount.length} need a count` : !rows.length && !supply.allClear ? "Counts unavailable" : `Checked ${formatDate(supply.checkedOn)}`,
         status: urgent ? "Overdue" : rows.length || !supply.allClear ? "Needs attention" : "On track",
         note: !supply.allClear ? supply.summary : undefined,
         rows: rows.map((row) => ({
