@@ -3402,6 +3402,7 @@ td > svg {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
+  min-height: 48px;
   text-align: left;
   padding: 12px 0;
   border-top: 1px solid var(--color-h-efece7);
