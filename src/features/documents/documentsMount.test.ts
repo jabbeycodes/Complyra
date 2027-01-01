@@ -12,6 +12,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { NAV_GROUPS } from "../../data/navGroups";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canReviewDocuments, canUploadDocuments } from "./documents";
@@ -89,9 +90,10 @@ test("documents selectors agree with pageVisible for every role", () => {
 
 test("App.tsx mounts the upload card and the extraction review page", () => {
   const app = readFileSync(join(root, "src", "App.tsx"), "utf8");
-  // Nav entries (pageVisible hides them from roles without the keys).
-  assert.match(app, /\["Document upload",/);
-  assert.match(app, /\["Extraction review",/);
+  // Menu entries (pageVisible hides them from roles without the keys).
+  const menu: string[] = NAV_GROUPS.flatMap((group) => [...group.pages]);
+  assert.ok(menu.includes("Document upload"));
+  assert.ok(menu.includes("Extraction review"));
   // Render blocks wired to the flow state.
   assert.match(app, /page === "Document upload" && \(\s*<DocumentUploadCard onUploaded=/);
   assert.match(app, /page === "Extraction review" && \(\s*<ExtractionReviewPage/);
