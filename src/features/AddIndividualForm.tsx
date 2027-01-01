@@ -34,11 +34,13 @@ import {
 } from "../data/admission";
 import { siteAtCapacityMessage, siteIndividualCap } from "../data/siteCapacity";
 import { confirmDialog } from "../components/ConfirmDialog";
+import { withoutAsking } from "../navigation/leaveGuard";
 import { routeHash } from "../navigation/routes";
 import { canUploadDocuments, getDocumentsApi } from "./documents/documents";
 import { runAiDocumentUpload, type AiUploadPhase } from "./documents/aiUpload";
 import { personLabel } from "../components/personLabel";
 import { isNoReadableTextError } from "./documents/extractText";
+import { useLeaveCheck, type LeaveCheck } from "./healthTrack/leaveCheck";
 import { addIndividualNeeds } from "./intake/addIndividualNeeds";
 import type { ChartPerson } from "../navigation/routes";
 
@@ -77,7 +79,7 @@ export default function AddIndividualForm({
   onCreated,
   draft,
   onDraftSaved,
-  onUnsaved,
+  leaveRef,
   onClose,
 }: {
   initialSiteId?: string | null;
@@ -89,8 +91,8 @@ export default function AddIndividualForm({
   draft?: IntakeDraft | null;
   /** D62: a draft was saved (first save or saved changes). */
   onDraftSaved?: (draft: IntakeDraft) => void;
-  /** Whether leaving now would lose something entered since the last save. Keep it stable. */
-  onUnsaved?: (unsaved: boolean) => void;
+  /** The page the form stands on borrows its leave check. Left out by a dialog. */
+  leaveRef?: { current: LeaveCheck | null };
   /** Shows "Close draft" under the form; the owner asks first when something is unsaved. */
   onClose?: () => void;
 }) {
@@ -280,7 +282,24 @@ export default function AddIndividualForm({
     pageCount !== "" ||
     planEffectiveOn !== "" ||
     (duplicateReason.trim() !== "" && duplicateReason.trim() !== draftConfirmation?.reason);
-  useEffect(() => onUnsaved?.(unsaved), [unsaved, onUnsaved]);
+  const { onFocus } = useLeaveCheck({
+    question: !unsaved
+      ? null
+      : draftId
+        ? {
+            title: "Discard your changes?",
+            body: "The saved draft stays as it was. What you entered since the last save will not be kept.",
+            confirmLabel: "Discard changes",
+          }
+        : {
+            title: "Discard this intake?",
+            body: "It is not saved. What you entered here will not be kept.",
+            confirmLabel: "Discard intake",
+          },
+    busy,
+    leaveRef,
+    onPage: leaveRef !== undefined,
+  });
   const missingForActivation = intakeDraftMissing(draftFields);
   const draftConfirmationApplies = Boolean(
     draftConfirmation && draftConfirmation.key === intakeDuplicateKey({ fullName, dateOfBirth, dmhId }),
@@ -361,6 +380,7 @@ export default function AddIndividualForm({
   return (
     <form
       className="setup-form"
+      onFocus={onFocus}
       onSubmit={async (e) => {
         e.preventDefault();
         if (busy) return;
@@ -501,11 +521,13 @@ export default function AddIndividualForm({
                   };
             }
           }
-          onCreated?.(
-            { individualId: created.id },
-            mode !== "manual",
-            (existing ? selectedPerson?.site : selectedSite?.name) ?? "this site",
-            followUp,
+          withoutAsking(() =>
+            onCreated?.(
+              { individualId: created.id },
+              mode !== "manual",
+              (existing ? selectedPerson?.site : selectedSite?.name) ?? "this site",
+              followUp,
+            ),
           );
         } catch (err) {
           if (err instanceof PossibleDuplicateError) {

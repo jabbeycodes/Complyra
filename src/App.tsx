@@ -80,6 +80,7 @@ import { APPOINTMENTS_TAB_ID } from "./features/sectionLinks";
 import { rememberShiftFocus, shiftIdFromLink } from "./data/shiftSafeguards";
 import { landOnSection, movedByHistory, openAtSection, startAtTop } from "./navigation/scrollPlace";
 import { leftBehind, markLeftBehind } from "./navigation/leftBehind";
+import { askFirst, leavePage } from "./navigation/leaveGuard";
 import { DrawerMenuButton, NavDrawer, setDrawerOpen, WhileDrawerClosed } from "./navigation/NavDrawer";
 import ShellReturnButton from "./features/mobile/ShellReturnButton";
 import { plainText } from "./data/plainText";
@@ -619,7 +620,19 @@ function WorkspaceApp() {
     shellRestorePending.current = false;
     setShellStart((current) => ({ ...current, view: "home" }));
   }, [shellRendered]);
+  // Unsaved typing on the page is asked about before anything changes. The
+  // menu and the open dialog step aside, so Keep editing shows the form.
+  function asksFirst(again: () => void): boolean {
+    if (!askFirst(again)) return false;
+    setDrawerOpen(false);
+    setModal(null);
+    return true;
+  }
+  function leaveAndSignOut() {
+    if (!asksFirst(() => void signOut())) void signOut();
+  }
   const goShellDestination = (id: Exclude<BottomNavId, "more">) => {
+    if (asksFirst(() => goShellDestination(id))) return;
     // The Dashboard tab opens the Dashboard page itself (PR #430) — it is
     // a platform page, so the pill stays on the page layout.
     if (id === "dashboard") {
@@ -643,6 +656,7 @@ function WorkspaceApp() {
   // A screen picked in the More sheet over a full page. The page keeps its
   // own history entry, so Back returns to it.
   const openShellFromPage = (view: ShellView) => {
+    if (asksFirst(() => openShellFromPage(view))) return;
     setShellStart({ view });
     setMessageThreadId(null);
     window.history.pushState(null, "", window.location.hash);
@@ -650,6 +664,7 @@ function WorkspaceApp() {
     setForceDesktop(false);
   };
   const openTileFromPage = (id: MobileTileId) => {
+    if (asksFirst(() => openTileFromPage(id))) return;
     const target = tileTarget(id, (next) => pageVisible(session!, next));
     if ("view" in target) {
       openShellFromPage(target.view as ShellView);
@@ -833,6 +848,18 @@ function WorkspaceApp() {
       // Storage unavailable — reloads fall back to the shell.
     }
   }, [returnToShell]);
+  const returnToPhoneHome = () => {
+    if (asksFirst(returnToPhoneHome)) return;
+    setShellStart({ view: "home" });
+    giveAddressToShell();
+    setForceDesktop(false);
+  };
+  const openMobileView = () => {
+    const stays = staysOpenInMobileView(page);
+    if (!stays && asksFirst(openMobileView)) return;
+    pickViewMode("mobile");
+    if (stays) setForceDesktop(true);
+  };
   // An explicit return to the shell (the top bar's Home, the bottom nav)
   // gives the address back to the shell: the shell stands in for the
   // landing page (opensPageFromPhone keeps the landing page in the shell),
@@ -1403,6 +1430,7 @@ function WorkspaceApp() {
   }
   function navigate(next: string, nextStatus = "All statuses") {
     if (!pageVisible(session!, next)) return;
+    if (next !== page && asksFirst(() => navigate(next, nextStatus))) return;
     if (next !== "Individual chart") setChartPersonId(null);
     if (next !== "Individual chart") setChartSection(null);
     if (next !== "Site detail") setDetailSiteId(null);
@@ -1456,6 +1484,7 @@ function WorkspaceApp() {
   // closing one after Hide or a failed open replaces the entry.
   function openMessageThread(threadId: string | null, options: { replace?: boolean } = {}) {
     if (!pageVisible(session!, "Messages")) return;
+    if (page !== "Messages" && asksFirst(() => openMessageThread(threadId, options))) return;
     const hash = routeHash({ page: "Messages", threadId: threadId ?? undefined });
     if (page !== "Messages") {
       // One history entry for "went to this conversation": navigate()
@@ -1474,6 +1503,7 @@ function WorkspaceApp() {
   // history entry; picking another home on the page replaces it.
   function openControlledCounts(siteId: string) {
     if (!pageVisible(session!, "Controlled counts")) return;
+    if (page !== "Controlled counts" && asksFirst(() => openControlledCounts(siteId))) return;
     if (page !== "Controlled counts") navigate("Controlled counts");
     setCountSiteId(siteId);
     window.history.replaceState(window.history.state, "", routeHash({ page: "Controlled counts", siteId }));
@@ -1556,7 +1586,11 @@ function WorkspaceApp() {
       notify("Extraction is ready for review.");
     }
   }
+  function chartIsOpen(individualId: string): boolean {
+    return page === "Individual chart" && chartPersonId === individualId;
+  }
   function openPersonChart({ individualId }: ChartPerson, sectionId?: string, standsAlone = false) {
+    if (!chartIsOpen(individualId) && asksFirst(() => openPersonChart({ individualId }, sectionId, standsAlone))) return;
     // NAV-AUDIT: remember where the chart was opened from (a site's
     // Individuals tab, Appointments, the Overview…) so its Back button
     // returns there with the same site, not always to the Individuals list.
@@ -1600,6 +1634,7 @@ function WorkspaceApp() {
   // T663: open one event report, from a notice or an Overview row.
   function openEventReport(reportId: string) {
     if (!pageVisible(session!, "Event report")) return;
+    if (asksFirst(() => openEventReport(reportId))) return;
     setChartPersonId(null);
     setChartSection(null);
     setDetailSiteId(null);
@@ -1611,6 +1646,7 @@ function WorkspaceApp() {
     startAtTop();
   }
   function openSiteDetail(siteId: string, from: string | null = null, tab?: SiteDetailTabId) {
+    if (asksFirst(() => openSiteDetail(siteId, from, tab))) return;
     setSiteStartTab(tab);
     setSiteReturnPage(from);
     setChartPersonId(null);
@@ -2120,10 +2156,7 @@ function WorkspaceApp() {
           )}
           <button
             className="nav-item"
-            onClick={() => {
-              pickViewMode("mobile");
-              if (staysOpenInMobileView(page)) setForceDesktop(true);
-            }}
+            onClick={openMobileView}
           >
             <Smartphone size={18} />
             <span>Mobile view</span>
@@ -2164,19 +2197,13 @@ function WorkspaceApp() {
         {demoMode && !returnToShell && (
           <DemoBanner
             onRestartTour={() => setTourOpen(true)}
-            onSignOut={signOut}
+            onSignOut={leaveAndSignOut}
           />
         )}
         <header className="topbar">
           <div className="breadcrumb">
             {returnToShell && (
-              <ShellReturnButton
-                onReturn={() => {
-                  setShellStart({ view: "home" });
-                  giveAddressToShell();
-                  setForceDesktop(false);
-                }}
-              />
+              <ShellReturnButton onReturn={returnToPhoneHome} />
             )}
             <DrawerMenuButton />
             {/* NAV-AUDIT: the trail names the page's real sidebar section and
@@ -2233,8 +2260,10 @@ function WorkspaceApp() {
               onSelectStaff={(h) => {
                 setSearchOpen(false);
                 setGlobalQuery("");
-                navigate("Staff");
-                setQuery(h.name);
+                leavePage(() => {
+                  navigate("Staff");
+                  setQuery(h.name);
+                });
               }}
               onSelectSite={(h) => {
                 setSearchOpen(false);
@@ -4441,9 +4470,13 @@ function WorkspaceApp() {
                 return;
               }
               if (person) {
-                openPersonChart({ individualId: person.id }, undefined, true);
                 const hash = target.hash ?? (row.entity_type === "shift_note" ? "#chart-shift-notes" : null);
-                if (hash) landOnSection(hash.slice(1));
+                const open = () => {
+                  openPersonChart({ individualId: person.id }, undefined, true);
+                  if (hash) landOnSection(hash.slice(1));
+                };
+                if (chartIsOpen(person.id)) open();
+                else leavePage(open);
                 return;
               }
               if (target.page === "Controlled counts" && target.siteId) {
@@ -4454,8 +4487,12 @@ function WorkspaceApp() {
                 // D72: shift notices open My Schedule on that shift
                 // (/hub/schedule#shift-<id>); schedulers land on Team Schedule.
                 const hubSection = /^\/hub\/(candidates|binder|compliance|documents|cover-sheets|schedule|team-schedule|open-shifts)(?:#[\w-]+)?$/.exec(link)?.[1];
-                if (hubSection) setHubFocusTab(hubSection);
-                rememberShiftFocus(shiftIdFromLink(link));
+                leavePage(() => {
+                  if (hubSection) setHubFocusTab(hubSection);
+                  rememberShiftFocus(shiftIdFromLink(link));
+                  navigate(target.page);
+                });
+                return;
               }
               navigate(target.page);
             }} />
@@ -4516,8 +4553,10 @@ function WorkspaceApp() {
             className="button full"
             onClick={() => {
               setModal(null);
-              setSite("All sites");
-              navigate("Overview");
+              leavePage(() => {
+                setSite("All sites");
+                navigate("Overview");
+              });
             }}
           >
             View full agency overview <ArrowRight size={16} />
@@ -4553,9 +4592,7 @@ function WorkspaceApp() {
             </button>
             <button
               className="button full"
-              onClick={async () => {
-                await signOut();
-              }}
+              onClick={leaveAndSignOut}
             >
               <LogOut size={16} /> Sign out
             </button>
@@ -4652,7 +4689,7 @@ function WorkspaceApp() {
             onSwitchHome={shellSites(session, workspace).length > 1 ? () => openShellFromPage("sites") : undefined}
             onSettings={() => navigate("Settings")}
             onDesktopView={() => pickViewMode("desktop")}
-            onSignOut={() => void signOut()}
+            onSignOut={leaveAndSignOut}
           />
           </WhileDrawerClosed>
         )}
