@@ -22,12 +22,16 @@ import {
   monthKeyOf,
   monthStartOf,
   notesInMonth,
+  otherCell,
+  plansForMonth,
+  reportLevels,
   reportProgramForMonth,
   scoreBucketForLevelCaption,
   weekDayRangeLabel,
   weekOfMonthIndex,
+  yesShare,
 } from "./monthlyReport";
-import type { IspProgramView, ShiftNoteView } from "../../data/shiftNotes";
+import type { IspProgramView, IspScoringMethod, ShiftNoteView } from "../../data/shiftNotes";
 
 function note(overrides: Partial<ShiftNoteView> = {}): ShiftNoteView {
   return {
@@ -423,4 +427,86 @@ test("issue #96 follow-up: CSV carries the monthly score summary", () => {
   const rows = buildMonthlyScoreSummaryCsvRows([]);
   assert.ok(rows.length > 0);
   assert.equal(rows[1][0], "Monthly score summary");
+});
+
+const method = (id: string, name: string, captions: string[]): IspScoringMethod => ({
+  id, agencyId: "a1", name, createdBy: "", createdByName: "", createdAt: "",
+  levels: captions.map((caption, index) => ({
+    id: `${id}-${index}`, caption, shortLabel: caption.slice(0, 2).toUpperCase(), reportable: true, sortOrder: index,
+  })),
+});
+const yesNo = method("m1", "Yes/No", ["Yes", "No"]);
+const help = method("m2", "Level of help", ["Independent", "Partial assist"]);
+const task = (id: string, title: string, scoringMethodId?: string) => ({
+  id, programId: "p1", title, instructions: "", sortOrder: 0, ...(scoringMethodId ? { scoringMethodId } : {}),
+});
+const score = (taskId: string, levelId: string) => ({
+  id: `${taskId}-${levelId}`, noteId: "n1", taskId, taskTitle: "", levelId, comment: "",
+});
+
+test("each objective is read on its own scale, and a scale with no Yes shows no Yes share", () => {
+  const plan = program({ scoringMethod: yesNo, tasks: [task("t1", "Community"), task("t2", "Dressing", "m2")] });
+  const notes = [note({ scores: [score("t1", "m1-0"), score("t2", "m2-1")] })];
+  const { plans, objectives } = plansForMonth([plan], [yesNo, help], "i1", "2026-09", notes, "2026-10-05");
+  const levels = reportLevels(plans, [yesNo, help]);
+  const shortById = new Map(levels.map((level) => [level.id, level.shortLabel]));
+  assert.deepEqual(dayCellEntries("t2", notes, shortById), ["PA · JM"]);
+  const [community, dressing] = buildObjectiveScoreSummary(
+    notes, objectives, new Map(levels.map((level) => [level.id, level.caption])), "2026-09",
+  );
+  assert.equal(yesShare(community), "100%");
+  assert.equal(yesShare(dressing), "—");
+  assert.equal(otherCell(dressing), "1 (Partial assist 1)");
+});
+
+test("a plan replaced part-way through the month keeps its scores in the report", () => {
+  const before = program({
+    id: "old", name: "First plan", status: "superseded", approvedAt: "2026-01-02T15:00:00Z", scoringMethod: yesNo,
+    tasks: [task("t1", "Community")],
+  });
+  const after = program({
+    id: "new", name: "Second plan", effectiveOn: "2026-09-16", approvedAt: "2026-09-16T15:00:00Z", scoringMethod: yesNo,
+    tasks: [task("t2", "Community")],
+  });
+  const notes = [
+    note({ programId: "old", noteDate: "2026-09-05", scores: [score("t1", "m1-0")] }),
+    note({ id: "n2", programId: "new", noteDate: "2026-09-20", scores: [score("t2", "m1-1")] }),
+  ];
+  const month = plansForMonth([after, before], [yesNo], "i1", "2026-09", notes, "2026-10-05");
+  assert.equal(month.main?.id, "new");
+  assert.deepEqual(month.objectives.map((row) => row.planName), ["First plan", "Second plan"]);
+  const captions = new Map(yesNo.levels.map((level) => [level.id, level.caption]));
+  const [first, second] = buildObjectiveScoreSummary(notes, month.objectives, captions, "2026-09");
+  assert.equal(first.yes, 1);
+  // Each plan is asked only for its own days: 15 before the change, 15 from it.
+  assert.equal(first.daysUnscored, 14);
+  assert.equal(second.daysUnscored, 14);
+});
+
+test("a past month whose only plan was later replaced can still be reported", () => {
+  const old = program({ id: "old", status: "superseded" });
+  const current = program({ id: "new", effectiveOn: "2026-10-01" });
+  assert.equal(plansForMonth([old, current], [], "i1", "2026-08", [], "2026-10-05").main?.id, "old");
+});
+
+test("notes on a plan the reader cannot open are counted, not dropped in silence", () => {
+  const month = plansForMonth([program()], [], "i1", "2026-09", [note(), note({ id: "n2", programId: "hidden" })], "2026-10-05");
+  assert.equal(month.hiddenNotes, 1);
+});
+
+test("days still to come are not counted as unscored", () => {
+  const plan = program({ scoringMethod: yesNo, tasks: [task("t1", "Community")] });
+  const { objectives } = plansForMonth([plan], [], "i1", "2026-09", [], "2026-09-10");
+  assert.equal(buildObjectiveScoreSummary([], objectives, new Map(), "2026-09")[0].daysUnscored, 10);
+});
+
+test("two staff with the same initials can be told apart in the grid", () => {
+  const notes = [note({ staffName: "Jo Moss" }), note({ id: "n2", staffUserId: "u2", staffName: "Jan Mills" })];
+  const log = collectSignatureLog(notes);
+  assert.deepEqual(log.map((row) => row.initials), ["JM1", "JM2"]);
+  assert.deepEqual(dayCellEntries("t1", notes, new Map([["yes", "Y"]]), log), ["Y · JM2", "Y · JM1"]);
+});
+
+test("a cell in the CSV cannot run as a spreadsheet formula", () => {
+  assert.ok(buildNotesCsv([note({ summary: "=1+1" })], "", []).includes('"\'=1+1"'));
 });

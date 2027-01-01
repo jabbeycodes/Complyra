@@ -1,137 +1,120 @@
 /**
  * Issue #96 — Monthly shift notes report.
  *
- * A manager-facing report for one calendar month against the ISP program that
- * was active that month: header block, ISP program block with numbered
- * objectives, a "Monthly score summary" (Yes/No count clarity for the whole
- * month plus a per-week breakdown — the clearer view Therap's version lacks),
- * a day grid (days 1..N as columns, score short label + staff initials per
- * cell), staff signature log, and the data collection monthly summary note
- * (draft -> signed -> optionally re-opened). Print stylesheet renders it
- * cleanly; PDF and CSV downloads share the same data.
+ * One calendar month against the ISP plan(s) its notes were written on: score
+ * totals by month and week, a day grid with staff initials, the staff behind
+ * the initials, and the manager's summary (draft, signed, re-opened). Print
+ * and Download make the same PDF.
  *
  * Complyrer's own wording and layout — not a replica of any third-party form.
  * Wording: "Individual/Individuals" only — never client/patient, never T-Log.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CircleCheck, Download, FileSpreadsheet, PencilLine, Printer } from "lucide-react";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import type { ComplyraApi } from "../../data/localApi";
-import {
-  ispScheduleLabel,
-  type IspProgramView,
-  type ShiftNoteMonthlyReport,
-  type ShiftNoteView,
-} from "../../data/shiftNotes";
+import { centralTodayIso } from "../../data/menuRecords";
+import { planScaleNames } from "../../data/ispConfiguration";
+import { downloadBlob, runPrintable } from "../../data/openFile";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
+import { ispScheduleLabel, MONTHLY_SUMMARY_CHANGED, type ShiftNoteMonthlyReport } from "../../data/shiftNotes";
+import type { ReportBrand } from "../../pdf/brandHeader";
+import { printedStamp } from "../../pdf/printText";
+import { useLeaveCheck } from "../healthTrack/leaveCheck";
 import {
   bucketNotesByDay,
   buildNotesCsv,
   buildObjectiveScoreSummary,
   canReopenMonthlySummary,
-  canSignMonthlySummary,
   collectSignatureLog,
   dayCellEntries,
   daysInMonth,
   isValidMonthKey,
   monthDisplayLabel,
+  monthEndOf,
+  monthStartOf,
   notesInMonth,
-  reportProgramForMonth,
+  otherCell,
+  plansForMonth,
+  reportLevels,
+  yesShare,
   type ObjectiveScoreSummary,
 } from "./monthlyReport";
 import type { IspChartData } from "./useIspData";
-import {
-  buildShiftNoteMonthlyReportPdf,
-  shiftNoteMonthlyReportFileName,
-} from "../../pdf/shiftNoteMonthlyReportPdf";
 
-function downloadFile(name: string, body: string, type: string) {
-  const url = URL.createObjectURL(new Blob([body], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function currentMonthKey(): string {
-  return new Date().toISOString().slice(0, 7);
-}
-
-/** Figures-first summary: month totals first, then the per-week breakdown. */
-function MonthlyScoreSummaryTables({ summary }: { summary: ObjectiveScoreSummary[] }) {
-  if (summary.length === 0) return null;
+function ScoreTables({ summary }: { summary: ObjectiveScoreSummary[] }) {
   return (
-    <div className="isp-report-score">
-      <table className="isp-report-table isp-report-score-month">
-        <caption className="isp-report-score-caption">
-          Whole-month totals per objective. Refused and N/A scores are counted
-          separately — never folded into Yes/No. Days with no score appear as
-          unscored, never dropped.
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col">Objective</th>
-            <th scope="col">Yes</th>
-            <th scope="col">No</th>
-            <th scope="col">Refused</th>
-            <th scope="col">N/A</th>
-            <th scope="col">Days scored</th>
-            <th scope="col">Days unscored</th>
-            <th scope="col">Yes %</th>
-          </tr>
-        </thead>
-        <tbody>
-          {summary.map((objective) => (
-            <tr key={objective.taskId}>
-              <th scope="row">
-                {objective.taskNumber}. {objective.taskTitle}
-              </th>
-              <td>{objective.yes}</td>
-              <td>{objective.no}</td>
-              <td>{objective.refused}</td>
-              <td>{objective.other}</td>
-              <td>{objective.daysScored}</td>
-              <td>{objective.daysUnscored}</td>
-              <td>{objective.yesPercent}%</td>
+    <>
+      <div className="table-scroll" role="region" aria-label="Whole month scores" tabIndex={0}>
+        <table className="isp-report-table">
+          <thead>
+            <tr>
+              <th scope="col">Objective</th>
+              <th scope="col">Yes</th>
+              <th scope="col">No</th>
+              <th scope="col">Refused</th>
+              <th scope="col">Other</th>
+              <th scope="col">Days scored</th>
+              <th scope="col">Days unscored</th>
+              <th scope="col">Yes %</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {summary.map((objective) => (
-        <div className="isp-report-score-weekly" key={objective.taskId}>
-          <h6>
-            {objective.taskNumber}. {objective.taskTitle} — weekly breakdown
-          </h6>
-          <table className="isp-report-table">
-            <thead>
-              <tr>
-                <th scope="col">Week</th>
-                <th scope="col">Days</th>
-                <th scope="col">Yes</th>
-                <th scope="col">No</th>
-                <th scope="col">Refused</th>
-                <th scope="col">N/A</th>
+          </thead>
+          <tbody>
+            {summary.map((row) => (
+              <tr key={row.taskId}>
+                <th scope="row">{row.taskNumber}. {row.taskTitle}</th>
+                <td>{row.yes}</td>
+                <td>{row.no}</td>
+                <td>{row.refused}</td>
+                <td>{otherCell(row)}</td>
+                <td>{row.daysScored}</td>
+                <td>{row.daysUnscored}</td>
+                <td>{yesShare(row)}</td>
               </tr>
-            </thead>
-            <tbody>
-              {objective.weeks.map((week) => {
-                if (!week.dayRange) return null;
-                return (
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {summary.map((row) => (
+        <div key={row.taskId}>
+          <h6>{row.taskNumber}. {row.taskTitle} — weekly breakdown</h6>
+          <div className="table-scroll" role="region" aria-label={`Weekly scores for ${row.taskTitle}`} tabIndex={0}>
+            <table className="isp-report-table">
+              <thead>
+                <tr>
+                  <th scope="col">Week</th>
+                  <th scope="col">Days</th>
+                  <th scope="col">Yes</th>
+                  <th scope="col">No</th>
+                  <th scope="col">Refused</th>
+                  <th scope="col">Other</th>
+                </tr>
+              </thead>
+              <tbody>
+                {row.weeks.filter((week) => week.dayRange).map((week) => (
                   <tr key={week.week}>
                     <th scope="row">Week {week.week}</th>
                     <td>{week.dayRange}</td>
                     <td>{week.yes}</td>
                     <td>{week.no}</td>
                     <td>{week.refused}</td>
-                    <td>{week.other}</td>
+                    <td>{otherCell(week)}</td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ))}
-    </div>
+    </>
   );
+}
+
+interface Loaded {
+  monthKey: string;
+  data: IspChartData;
+  readAt: string;
 }
 
 export default function MonthlyShiftReport({
@@ -139,390 +122,323 @@ export default function MonthlyShiftReport({
   individualName,
   individualIdLabel,
   siteName,
-  agencyName,
-  data,
+  loadBrand,
   api,
   runIsp,
   sessionName,
   roleKey,
   canWriteSummary,
-  staffTitleByUserId,
+  staffTitles,
+  refreshKey,
+  onClose,
 }: {
   individualId: string;
   individualName: string;
   individualIdLabel: string;
   siteName: string;
-  agencyName: string;
-  data: IspChartData;
+  /** The agency's name, details and logo for the printed page. */
+  loadBrand: () => Promise<ReportBrand>;
   api: ComplyraApi;
-  runIsp: (action: () => Promise<unknown>) => Promise<void>;
+  /** The chart's save runner: false when the save failed. */
+  runIsp: (action: () => Promise<unknown>) => Promise<boolean>;
   sessionName: string;
   roleKey: string;
   canWriteSummary: boolean;
-  staffTitleByUserId: Map<string, string>;
+  staffTitles: Record<string, string>;
+  /** Changes when the chart reads its notes again, so a new or edited note shows here. */
+  refreshKey?: unknown;
+  onClose: () => void;
 }) {
-  const [monthKey, setMonthKey] = useState(currentMonthKey());
-  const [loading, setLoading] = useState(false);
-  const [monthNotes, setMonthNotes] = useState<ShiftNoteView[]>([]);
+  const [monthKey, setMonthKey] = useState(() => centralTodayIso().slice(0, 7));
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  /** The saved summary the words on screen started from. */
   const [report, setReport] = useState<ShiftNoteMonthlyReport | null>(null);
+  /** A newer copy saved by someone else while words here were unsaved. */
+  const [newer, setNewer] = useState<ShiftNoteMonthlyReport | null>(null);
   const [narrative, setNarrative] = useState("");
-  const [generatedAt, setGeneratedAt] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // Issue #96 fix: native window.confirm() dialogs are auto-dismissed in
-  // headless browsers (and block the main thread on mobile), so signing used
-  // to silently no-op. Confirmation is now an inline two-step state.
-  const [confirmingSign, setConfirmingSign] = useState(false);
-  const [confirmingReopen, setConfirmingReopen] = useState(false);
-  const reportRef = useRef<HTMLDivElement>(null);
 
-  /** Push a loaded report row into all editable state (manager fields). */
-  const applyReportToState = (monthlyReport: ShiftNoteMonthlyReport | null) => {
-    setReport(monthlyReport);
-    setNarrative(monthlyReport?.narrative ?? "");
-  };
+  const typed = narrative.trim() !== (report?.narrative ?? "");
+  const now = useRef({ monthKey, typed, report });
+  now.current = { monthKey, typed, report };
+  const reads = useRef(0);
+
+  const show = useCallback((saved: ShiftNoteMonthlyReport | null) => {
+    setReport(saved);
+    setNarrative(saved?.narrative ?? "");
+    setNewer(null);
+  }, []);
+
+  /** Reads the month again. Words being typed are never replaced. */
+  const read = useCallback(async (month: string) => {
+    const turn = ++reads.current;
+    try {
+      const [data, saved] = await Promise.all([
+        api.getIspData(individualId, { from: monthStartOf(month), to: monthEndOf(month) }),
+        api.getShiftNoteMonthlyReport(individualId, month),
+      ]);
+      if (turn !== reads.current) return;
+      setError("");
+      setLoaded({ monthKey: month, data, readAt: new Date().toISOString() });
+      if (!now.current.typed) show(saved);
+      else if ((saved?.updatedAt ?? null) !== (now.current.report?.updatedAt ?? null)) setNewer(saved);
+    } catch (err) {
+      if (turn === reads.current) setError((err as Error).message);
+    }
+  }, [api, individualId, show]);
 
   useEffect(() => {
-    if (!isValidMonthKey(monthKey)) return;
-    let cancelled = false;
-    setLoading(true);
-    setError("");
-    setConfirmingSign(false);
-    setConfirmingReopen(false);
-    Promise.all([
-      api.getShiftNotesForMonth(individualId, monthKey),
-      api.getShiftNoteMonthlyReport(individualId, monthKey),
-    ])
-      .then(([notes, monthlyReport]) => {
-        if (cancelled) return;
-        setMonthNotes(notes);
-        applyReportToState(monthlyReport);
-        setGeneratedAt(new Date().toISOString());
-      })
-      .catch((err) => {
-        if (!cancelled) setError((err as Error).message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, individualId, monthKey]);
+    void read(monthKey);
+    return () => { reads.current += 1; };
+  }, [read, monthKey, refreshKey]);
+  useOnSavedElsewhere((kind) => { if (kind === "workspace") void read(monthKey); });
 
-  const program: IspProgramView | null = reportProgramForMonth(
-    data.programs,
-    individualId,
-    monthKey,
+  const { leave, onFocus } = useLeaveCheck({
+    question: typed && canWriteSummary
+      ? {
+          title: "Leave without saving the summary?",
+          body: `What you wrote for ${monthDisplayLabel(monthKey)} will be lost.`,
+          confirmLabel: "Leave without saving",
+        }
+      : null,
+    busy,
+  });
+
+  const ready = loaded?.monthKey === monthKey ? loaded : null;
+  const notes = ready ? notesInMonth(ready.data.notes, monthKey) : [];
+  const { main, plans, objectives, hiddenNotes } = plansForMonth(
+    ready?.data.programs ?? [], ready?.data.scoringMethods ?? [], individualId, monthKey, notes,
   );
-  const levels = [...(program?.scoringMethod?.levels ?? [])].sort(
-    (a, b) => a.sortOrder - b.sortOrder,
-  );
+  const levels = reportLevels(plans, ready?.data.scoringMethods ?? []);
+  const named = objectives.map((objective) => ({
+    ...objective,
+    title: plans.length > 1 ? `${objective.title} (${objective.planName})` : objective.title,
+  }));
+  const signatures = collectSignatureLog(notes, new Map(Object.entries(staffTitles)));
   const shortById = new Map(levels.map((level) => [level.id, level.shortLabel]));
-  const tasks = program?.tasks ?? [];
-  const notes = notesInMonth(monthNotes, monthKey);
+  const scoreSummary = buildObjectiveScoreSummary(
+    notes, named, new Map(levels.map((level) => [level.id, level.caption])), monthKey,
+  );
   const buckets = bucketNotesByDay(notes);
-  const dayCount = daysInMonth(monthKey);
-  const signatures = collectSignatureLog(notes, staffTitleByUserId);
-  const signed = (report?.signedAt ?? "") !== "";
-  const captionById = new Map(levels.map((level) => [level.id, level.caption]));
-  const scoreSummary = buildObjectiveScoreSummary(notes, tasks, captionById, monthKey);
+  const grid = named.map((objective) =>
+    Array.from({ length: daysInMonth(monthKey) }, (_, index) =>
+      dayCellEntries(objective.id, buckets.get(index + 1) ?? [], shortById, signatures)),
+  );
+  const missing = hiddenNotes
+    ? `${hiddenNotes} ${hiddenNotes === 1 ? "note is" : "notes are"} on an earlier plan you cannot open. Those scores are not in this report. A program manager can open the full report.`
+    : "";
 
-  const persist = (action: () => Promise<unknown>) =>
-    runIsp(async () => {
-      setError("");
+  const planFacts = plans.map((plan) => ({
+    name: plan.name,
+    schedule: ispScheduleLabel(plan.schedule),
+    scales: planScaleNames(plan, ready?.data.scoringMethods ?? []) || plan.scoringMethod?.name || "—",
+  }));
+
+  async function save(action: () => Promise<ShiftNoteMonthlyReport>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    let refused = "";
+    const ok = await runIsp(async () => {
       try {
-        await action();
-        const [freshNotes, freshReport] = await Promise.all([
-          api.getShiftNotesForMonth(individualId, monthKey),
-          api.getShiftNoteMonthlyReport(individualId, monthKey),
-        ]);
-        setMonthNotes(freshNotes);
-        applyReportToState(freshReport);
+        show(await action());
       } catch (err) {
-        setError((err as Error).message);
+        refused = (err as Error).message;
         throw err;
       }
     });
+    if (!ok) {
+      // Someone saved first: read theirs so both can be seen, keeping the words here.
+      await read(monthKey);
+      setError(refused === MONTHLY_SUMMARY_CHANGED ? "" : refused);
+    }
+    setBusy(false);
+  }
 
-  const handleSaveDraft = () => {
-    if (!program) return;
-    void persist(() =>
-      api.saveShiftNoteMonthlyReport({
-        individualId,
-        programId: program.id,
-        monthKey,
-        narrative,
-      }),
-    );
-  };
-
-  const handleSignClick = () => {
-    if (!report) return;
-    setConfirmingSign(true);
-  };
-
-  const handleSignConfirm = () => {
-    if (!program || !report) return;
-    setConfirmingSign(false);
-    // Persist the live textarea first, then lock it. Otherwise edits made after
-    // the last Save are dropped and the signature stamps stale narrative.
-    void persist(async () => {
-      const saved = await api.saveShiftNoteMonthlyReport({
-        individualId,
-        programId: program.id,
-        monthKey,
-        narrative,
-      });
-      await api.signShiftNoteMonthlyReport(saved.id);
+  const draft = () =>
+    api.saveShiftNoteMonthlyReport({
+      individualId, programId: main!.id, monthKey, narrative, basedOn: report?.updatedAt ?? null,
     });
-  };
 
-  const handleReopenClick = () => {
-    if (!report) return;
-    setConfirmingReopen(true);
-  };
-
-  const handleReopenConfirm = () => {
-    if (!report) return;
-    setConfirmingReopen(false);
-    void persist(() => api.reopenShiftNoteMonthlyReport(report.id));
-  };
-
-  const handlePrint = () => {
-    document.body.classList.add("isp-report-printing");
-    const done = () => {
-      document.body.classList.remove("isp-report-printing");
-      window.removeEventListener("afterprint", done);
-    };
-    window.addEventListener("afterprint", done);
-    window.print();
-    // Fallback in case afterprint never fires.
-    setTimeout(() => document.body.classList.remove("isp-report-printing"), 2000);
-  };
-
-  const handleDownloadPdf = () => {
-    if (!program) return;
-    const grid = tasks.map((task) =>
-      Array.from({ length: dayCount }, (_, i) =>
-        dayCellEntries(task.id, buckets.get(i + 1) ?? [], shortById),
-      ),
-    );
-    const doc = buildShiftNoteMonthlyReportPdf({
-      agencyName,
-      individualName,
-      individualIdLabel,
-      siteName,
-      monthLabel: monthDisplayLabel(monthKey),
-      monthKey,
-      generatedBy: sessionName,
-      generatedAt,
-      programName: program.name,
-      scheduleLabel: ispScheduleLabel(program.schedule),
-      scoringMethodName: program.scoringMethod?.name ?? "",
-      tasks: tasks.map((task) => ({ title: task.title, instructions: task.instructions })),
-      scoreSummary: scoreSummary.map((objective) => ({
-        taskNumber: objective.taskNumber,
-        title: objective.taskTitle,
-        yes: objective.yes,
-        no: objective.no,
-        refused: objective.refused,
-        other: objective.other,
-        daysScored: objective.daysScored,
-        daysUnscored: objective.daysUnscored,
-        yesPercent: objective.yesPercent,
-        weeks: objective.weeks.map((week) => ({
-          week: week.week,
-          dayRange: week.dayRange,
-          yes: week.yes,
-          no: week.no,
-          refused: week.refused,
-          other: week.other,
-        })),
-      })),
-      grid,
-      signatures,
-      // Serialize the live narrative so the PDF matches Print and the on-screen
-      // textarea; fall back to the saved row for signature metadata.
-      summary:
-        report || narrative.trim()
-          ? {
-              narrative,
-              signedByName: report?.signedByName ?? "",
-              signedByTitle: report?.signedByTitle ?? "",
-              signedAt: report?.signedAt ?? "",
-            }
-          : null,
+  async function sign() {
+    const ok = await confirmDialog({
+      title: `Sign the ${monthDisplayLabel(monthKey)} summary?`,
+      body: "It will be locked with your name, title and the time. A program manager or administrator can re-open it later.",
+      confirmLabel: "Sign summary",
     });
-    doc.save(shiftNoteMonthlyReportFileName(individualName, monthKey));
-  };
+    if (!ok) return;
+    await save(async () => {
+      // Sign the words on screen, not an older saved copy of them.
+      const saved = typed || !report ? await draft() : report;
+      return api.signShiftNoteMonthlyReport(saved.id, saved.updatedAt);
+    });
+  }
 
-  const handleDownloadCsv = () => {
-    if (!program) return;
-    downloadFile(
-      `complyrer-shift-notes-raw-${monthKey}.csv`,
-      buildNotesCsv(
-        notes,
-        program.name,
-        levels.map((level) => ({
-          id: level.id,
-          caption: level.caption,
-          shortLabel: level.shortLabel,
-        })),
-        scoreSummary,
-      ),
-      "text/csv;charset=utf-8",
-    );
-  };
+  async function reopen(signed: ShiftNoteMonthlyReport) {
+    const ok = await confirmDialog({
+      title: "Re-open this signed summary?",
+      body: "It can then be changed, and must be signed again. The signed version is kept.",
+      confirmLabel: "Re-open summary",
+    });
+    if (ok) await save(() => api.reopenShiftNoteMonthlyReport(signed.id));
+  }
 
+  async function open(mode: "print" | "download") {
+    setError("");
+    try {
+      await runPrintable(mode, async () => {
+        const [brand, { buildShiftNoteMonthlyReportPdf, shiftNoteMonthlyReportFileName }] = await Promise.all([
+          loadBrand(),
+          import("../../pdf/shiftNoteMonthlyReportPdf"),
+        ]);
+        const doc = buildShiftNoteMonthlyReportPdf({
+          brand, individualName, individualIdLabel, siteName,
+          monthLabel: monthDisplayLabel(monthKey),
+          monthKey,
+          generatedBy: sessionName,
+          generatedAt: new Date().toISOString(),
+          plans: planFacts,
+          objectives: named,
+          missing,
+          scoreSummary,
+          grid,
+          signatures,
+          summary: report || narrative.trim()
+            ? {
+                narrative,
+                signedByName: report?.signedByName ?? "",
+                signedByTitle: report?.signedByTitle ?? "",
+                signedAt: report?.signedAt ?? "",
+              }
+            : null,
+        });
+        return { name: shiftNoteMonthlyReportFileName(individualName, monthKey), blob: doc.output("blob") as Blob };
+      }, { toast: true });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  const signed = report?.signedAt ? report : null;
   return (
-    <div className="isp-monthly-report-block">
-      <h3>Monthly report</h3>
-      <p className="stack-help">
-        Generate the month's shift notes against the ISP program that was active that month,
-        add the manager's summary, then print or download it for the case manager.
-      </p>
-      <div className="isp-report-actions chart-actions">
-        <label className="isp-filter-label">
-          Month
+    <div className="isp-monthly-report" role="region" aria-labelledby="monthly-report-heading">
+      <div className="isp-report-bar">
+        <h3 id="monthly-report-heading">Monthly report</h3>
+        <button type="button" className="button" onClick={() => leave(onClose)}>Close report</button>
+      </div>
+      <div className="isp-report-bar">
+        <label>
+          Report month
           <input
             type="month"
             value={monthKey}
-            max={currentMonthKey()}
-            onChange={(e) => setMonthKey(e.target.value)}
-            aria-label="Report month"
+            max={centralTodayIso().slice(0, 7)}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (isValidMonthKey(next)) leave(() => { show(null); setError(""); setMonthKey(next); });
+            }}
           />
         </label>
-        <button type="button" className="button" onClick={handlePrint} disabled={!program}>
-          Print
-        </button>
-        <button type="button" className="button" onClick={handleDownloadPdf} disabled={!program}>
-          Download PDF
-        </button>
-        <button type="button" className="button" onClick={handleDownloadCsv} disabled={!program}>
-          Download CSV
-        </button>
+        {ready && plans.length > 0 && (
+          <div className="chart-actions">
+            <button type="button" className="button" onClick={() => void open("print")}>
+              <Printer size={16} aria-hidden="true" /> Print report
+            </button>
+            <button type="button" className="button" onClick={() => void open("download")}>
+              <Download size={16} aria-hidden="true" /> Download PDF
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={() =>
+                downloadBlob(
+                  `complyrer-shift-notes-raw-${monthKey}.csv`,
+                  new Blob(["\ufeff", buildNotesCsv(notes, main?.name ?? "", levels, scoreSummary)], { type: "text/csv;charset=utf-8" }),
+                )}
+            >
+              <FileSpreadsheet size={16} aria-hidden="true" /> Download CSV
+            </button>
+          </div>
+        )}
       </div>
-      {error && <p className="form-error">{error}</p>}
-      {loading && <p className="muted">Loading report…</p>}
-      {!loading && !program && (
-        <p className="muted">
-          No approved ISP program covered {monthDisplayLabel(monthKey)}. Notes for that month
-          cannot be reported until a program is approved.
+      {error && (
+        <p className="form-error" role="alert">
+          {error}{" "}
+          {!ready && <button type="button" className="button" onClick={() => void read(monthKey)}>Try again</button>}
         </p>
       )}
-      {!loading && program && (
-        <div className="isp-monthly-report" ref={reportRef}>
-          {/* Header block */}
-          <header className="isp-report-header">
-            <div className="isp-report-brand">COMPLYRER · {agencyName}</div>
-            <h4>Shift Notes Monthly Report</h4>
-            <dl className="isp-report-fields">
-              <div>
-                <dt>Individual</dt>
-                <dd>{individualName}</dd>
-              </div>
-              <div>
-                <dt>Individual ID</dt>
-                <dd>{individualIdLabel}</dd>
-              </div>
-              <div>
-                <dt>Site</dt>
-                <dd>{siteName}</dd>
-              </div>
-              <div>
-                <dt>Month</dt>
-                <dd>{monthDisplayLabel(monthKey)}</dd>
-              </div>
-              <div>
-                <dt>Generated</dt>
-                <dd>
-                  {generatedAt ? generatedAt.slice(0, 16).replace("T", " ") : "—"} by {sessionName}
-                </dd>
-              </div>
-            </dl>
-          </header>
+      {!ready && !error && <p className="muted" role="status">Loading {monthDisplayLabel(monthKey)}…</p>}
+      {ready && plans.length === 0 && (
+        <p className="muted">
+          {missing || `No approved ISP program covered ${monthDisplayLabel(monthKey)}, so there is nothing to report.`}
+        </p>
+      )}
+      {ready && plans.length > 0 && (
+        <>
+          <dl className="isp-report-fields">
+            <div><dt>Individual</dt><dd>{individualName}</dd></div>
+            <div><dt>Individual ID</dt><dd>{individualIdLabel}</dd></div>
+            <div><dt>Site</dt><dd>{siteName}</dd></div>
+            <div><dt>Notes read</dt><dd>{printedStamp(ready.readAt)}</dd></div>
+          </dl>
+          {missing && <p className="form-error" role="status">{missing}</p>}
 
-          {/* Program block */}
-          <section className="isp-report-program">
-            <h5>ISP program</h5>
-            <dl className="isp-report-fields">
-              <div>
-                <dt>Program</dt>
-                <dd>{program.name}</dd>
-              </div>
-              <div>
-                <dt>Schedule</dt>
-                <dd>{ispScheduleLabel(program.schedule)}</dd>
-              </div>
-              <div>
-                <dt>Scoring method</dt>
-                <dd>{program.scoringMethod?.name ?? "—"}</dd>
-              </div>
-            </dl>
+          <section>
+            <h4>{plans.length > 1 ? "ISP programs" : "ISP program"}</h4>
+            {planFacts.map((plan, index) => (
+              <dl className="isp-report-fields" key={plans[index].id}>
+                <div><dt>Program</dt><dd>{plan.name}</dd></div>
+                <div><dt>Schedule</dt><dd>{plan.schedule}</dd></div>
+                <div><dt>Scoring</dt><dd>{plan.scales}</dd></div>
+              </dl>
+            ))}
             <ol className="isp-report-objectives">
-              {tasks.map((task) => (
-                <li key={task.id}>
-                  <strong>{task.title}</strong>
-                  {task.instructions && <span className="muted"> — {task.instructions}</span>}
+              {named.map((objective) => (
+                <li key={objective.id}>
+                  <strong>{objective.title}</strong>
+                  {objective.instructions && <span className="muted"> — {objective.instructions}</span>}
                 </li>
               ))}
             </ol>
           </section>
 
-          {/* Monthly score summary — the figures-first view: Yes/No count
-              clarity for the whole month plus a per-week breakdown. No color
-              or pattern carries meaning; the numbers stand on their own in
-              plain black-and-white print. */}
-          <section className="isp-report-score">
-            <h5>Monthly score summary</h5>
-            <p className="muted isp-report-grid-note">
-              Yes/No counts for each objective — the whole month first, then
-              broken down week by week. Refused and N/A scores are counted
-              separately, never folded into Yes/No. Days with no score appear
-              as unscored.
+          <section>
+            <h4>Monthly score summary</h4>
+            <p className="muted">
+              The whole month first, then week by week. Refused and other scores are counted separately, never folded
+              into Yes or No. Days with no score are shown, never dropped.
             </p>
-            <MonthlyScoreSummaryTables summary={scoreSummary} />
+            <ScoreTables summary={scoreSummary} />
           </section>
 
-          {/* Day grid */}
-          <section className="isp-report-grid-wrap">
-            <h5>Daily scores</h5>
-            <p className="muted isp-report-grid-note">
-              Each cell shows the score short label and the staff initials for that day. Multiple
-              notes stack in the cell.
+          <section>
+            <h4>Daily scores</h4>
+            <p className="muted">
+              Each cell shows the score and the staff initials for that day. Several notes stack in the cell.
             </p>
             <p className="isp-report-attestation">
-              STAFF PROVIDING SERVICE/ACTION MUST INITIAL THE DATE THE SERVICE/ACTION WAS
-              PROVIDED.
+              STAFF PROVIDING SERVICE/ACTION MUST INITIAL THE DATE THE SERVICE/ACTION WAS PROVIDED.
             </p>
-            <div className="isp-report-grid-scroll">
-              <table className="isp-report-grid">
+            <div className="table-scroll" role="region" aria-label="Daily scores" tabIndex={0}>
+              <table className="isp-report-table isp-report-grid">
                 <thead>
                   <tr>
                     <th scope="col">Objective</th>
-                    {Array.from({ length: dayCount }, (_, i) => (
-                      <th key={i + 1} scope="col">
-                        {i + 1}
-                      </th>
+                    {Array.from({ length: daysInMonth(monthKey) }, (_, index) => (
+                      <th key={index} scope="col">{index + 1}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {tasks.map((task, taskIndex) => (
-                    <tr key={task.id}>
-                      <th scope="row">
-                        {taskIndex + 1}. {task.title}
-                      </th>
-                      {Array.from({ length: dayCount }, (_, i) => {
-                        const entries = dayCellEntries(task.id, buckets.get(i + 1) ?? [], shortById);
-                        return (
-                          <td key={i + 1}>
-                            {entries.map((entry, j) => (
-                              <div key={j}>{entry}</div>
-                            ))}
-                          </td>
-                        );
-                      })}
+                  {named.map((objective, row) => (
+                    <tr key={objective.id}>
+                      <th scope="row">{row + 1}. {objective.title}</th>
+                      {grid[row].map((entries, day) => (
+                        <td key={day}>
+                          {entries.map((entry, index) => <div key={index}>{entry}</div>)}
+                        </td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>
@@ -530,147 +446,129 @@ export default function MonthlyShiftReport({
             </div>
           </section>
 
-          {/* Staff signature log */}
-          <section className="isp-report-signatures">
-            <h5>Staff signature log</h5>
-            <p className="muted">
-              Staff who recorded shift notes this month. Initials in the grid above map to this
-              log.
-            </p>
+          <section>
+            <h4>Staff signature log</h4>
             {signatures.length === 0 ? (
               <p className="muted">No notes recorded this month.</p>
             ) : (
-              <table className="isp-report-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Print name</th>
-                    <th scope="col">Initials</th>
-                    <th scope="col">Title</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {signatures.map((sig) => (
-                    <tr key={sig.staffUserId}>
-                      <td>{sig.name}</td>
-                      <td>{sig.initials}</td>
-                      <td>{sig.title || "—"}</td>
+              <div className="table-scroll" role="region" aria-label="Staff signature log" tabIndex={0}>
+                <table className="isp-report-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Print name</th>
+                      <th scope="col">Initials</th>
+                      <th scope="col">Title</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {signatures.map((row) => (
+                      <tr key={row.staffUserId}>
+                        <td>{row.name}</td>
+                        <td>{row.initials}</td>
+                        <td>{row.title || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
 
-          {/* Data collection monthly summary note */}
-          <section className="isp-report-summary">
-            <h5>Data collection monthly summary note</h5>
-            {signed && report ? (
-              <>
-                <p className="isp-report-narrative">{report.narrative}</p>
-                <p className="muted">
-                  Signed by {report.signedByName}
-                  {report.signedByTitle && `, ${report.signedByTitle}`} on{" "}
-                  {report.signedAt.slice(0, 10)}.
+          <section>
+            <h4>Data collection monthly summary note</h4>
+            {newer && (
+              <div className="isp-report-newer" role="alert">
+                <p>
+                  <strong>{MONTHLY_SUMMARY_CHANGED}</strong> Their version:
                 </p>
-                {canReopenMonthlySummary(roleKey, report.signedAt) && (
-                  <div className="chart-actions isp-report-actions">
-                    {confirmingReopen ? (
-                      <>
-                        <span className="isp-report-confirm-text">
-                          Re-open for editing? The signature will be cleared.
-                        </span>
-                        <button
-                          type="button"
-                          className="button primary"
-                          onClick={handleReopenConfirm}
-                        >
-                          Confirm re-open
-                        </button>
-                        <button
-                          type="button"
-                          className="button"
-                          onClick={() => setConfirmingReopen(false)}
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" className="button" onClick={handleReopenClick}>
-                        Re-open summary
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : canWriteSummary ? (
-              <>
-                <label>
-                  <span className="isp-report-summary-label">
-                    Describe the Individual's response to services this month, plus any issues or
-                    concerns.
-                  </span>
-                  <textarea
-                    value={narrative}
-                    onChange={(e) => setNarrative(e.target.value)}
-                    rows={6}
-                    placeholder="Monthly narrative for the case manager…"
-                  />
-                </label>
-                <div className="chart-actions isp-report-actions">
-                  <button type="button" className="button primary" onClick={handleSaveDraft}>
-                    Save summary
-                  </button>
-                  {confirmingSign ? (
-                    <>
-                      <span className="isp-report-confirm-text">
-                        Sign this summary? It will be locked. A PM or administrator can re-open it
-                        later.
-                      </span>
-                      <button
-                        type="button"
-                        className="button primary"
-                        onClick={handleSignConfirm}
-                      >
-                        Confirm sign
-                      </button>
-                      <button
-                        type="button"
-                        className="button"
-                        onClick={() => setConfirmingSign(false)}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="button"
-                      onClick={handleSignClick}
-                      disabled={!canSignMonthlySummary(roleKey, report?.signedAt ?? "") || !report}
-                      title={!report ? "Save the summary first, then sign it." : undefined}
-                    >
-                      Sign summary
+                <p className="isp-report-narrative">{newer.narrative || "(empty)"}</p>
+                <div className="chart-actions">
+                  <button type="button" className="button" onClick={() => show(newer)}>Use their version</button>
+                  {!newer.signedAt && (
+                    <button type="button" className="button" onClick={() => { setReport(newer); setNewer(null); }}>
+                      Keep my words instead
                     </button>
                   )}
                 </div>
-                {!report && (
-                  <p className="muted">Save the summary first, then sign it to lock the report.</p>
+              </div>
+            )}
+            {signed ? (
+              <>
+                <p className="isp-report-narrative">{signed.narrative}</p>
+                <p className="isp-report-status">
+                  <CircleCheck size={18} aria-hidden="true" /> Signed by {signed.signedByName}
+                  {signed.signedByTitle && `, ${signed.signedByTitle}`} on {printedStamp(signed.signedAt)}
+                </p>
+                {canReopenMonthlySummary(roleKey, signed.signedAt) && (
+                  <button type="button" className="button" disabled={busy} onClick={() => void reopen(signed)}>
+                    Re-open summary
+                  </button>
                 )}
               </>
+            ) : canWriteSummary && main ? (
+              <form
+                onFocus={onFocus}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!newer) void save(draft);
+                }}
+              >
+                <label>
+                  Describe the Individual&apos;s response to services this month, plus any issues or concerns.
+                  <textarea
+                    value={narrative}
+                    onChange={(event) => setNarrative(event.target.value)}
+                    rows={6}
+                    maxLength={20000}
+                    readOnly={busy}
+                  />
+                </label>
+                {report && (
+                  <p className="isp-report-status">
+                    <PencilLine size={18} aria-hidden="true" /> {typed ? "Draft with changes not saved yet" : "Draft saved, not signed"}
+                  </p>
+                )}
+                <div className="chart-actions">
+                  <button type="submit" className="button" disabled={busy || !typed || newer !== null}>
+                    {busy ? "Saving…" : "Save draft"}
+                  </button>
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={busy || !narrative.trim() || newer !== null}
+                    onClick={() => void sign()}
+                  >
+                    Sign summary
+                  </button>
+                </div>
+              </form>
+            ) : report?.narrative ? (
+              <>
+                <p className="isp-report-narrative">{report.narrative}</p>
+                <p className="isp-report-status">
+                  <PencilLine size={18} aria-hidden="true" /> Draft, not signed
+                </p>
+              </>
             ) : (
-              <p className="muted">
-                {report?.narrative
-                  ? report.narrative
-                  : "No summary written yet. A program manager or administrator writes the monthly summary."}
-              </p>
+              <p className="muted">No summary written yet.</p>
+            )}
+            {(report?.signedVersions.length ?? 0) > 0 && (
+              <details className="isp-report-earlier">
+                <summary>Earlier signed versions ({report!.signedVersions.length})</summary>
+                {report!.signedVersions.map((version) => (
+                  <div key={version.reopenedAt}>
+                    <p className="isp-report-narrative">{version.narrative}</p>
+                    <p className="muted">
+                      Signed by {version.signedByName}{version.signedByTitle && `, ${version.signedByTitle}`} on{" "}
+                      {printedStamp(version.signedAt)}. Re-opened by {version.reopenedByName} on {printedStamp(version.reopenedAt)}.
+                    </p>
+                  </div>
+                ))}
+              </details>
             )}
           </section>
-
-          <ComplyrerRecordMark
-            documentId={`shift-notes-monthly-${monthKey}`}
-            generatedAt={generatedAt || null}
-          />
-        </div>
+          <ComplyrerRecordMark documentId={`shift-notes-monthly-${monthKey}`} generatedAt={ready.readAt} />
+        </>
       )}
     </div>
   );

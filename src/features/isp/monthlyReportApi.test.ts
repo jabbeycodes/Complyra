@@ -12,6 +12,7 @@ import {
   DEMO_AGENCY_CODE,
   DEMO_DSP_USERNAME,
 } from "../../data/seed";
+import { MONTHLY_SUMMARY_CHANGED } from "../../data/shiftNotes";
 import { DEMO_PASSWORD } from "../../data/types";
 import type { SessionUser } from "../../data/types";
 
@@ -67,6 +68,7 @@ test("issue #96: monthly report draft save / sign / re-open lifecycle", async ()
     programId,
     monthKey: "2026-09",
     narrative: "First draft.",
+    basedOn: null,
   });
   assert.equal(draft.narrative, "First draft.");
   assert.equal(draft.signedAt, "");
@@ -77,6 +79,7 @@ test("issue #96: monthly report draft save / sign / re-open lifecycle", async ()
     programId,
     monthKey: "2026-09",
     narrative: "Revised draft.",
+    basedOn: draft.updatedAt,
   });
   assert.equal(updated.id, draft.id);
   assert.equal(updated.narrative, "Revised draft.");
@@ -87,13 +90,15 @@ test("issue #96: monthly report draft save / sign / re-open lifecycle", async ()
     programId,
     monthKey: "2026-10",
     narrative: "   ",
+    basedOn: null,
   });
   const emptyReport = await impl.getShiftNoteMonthlyReport(morganId, "2026-10");
   assert.ok(emptyReport);
-  await assert.rejects(() => impl.signShiftNoteMonthlyReport(emptyReport.id), /before signing/);
+  await assert.rejects(() => impl.signShiftNoteMonthlyReport(emptyReport.id, emptyReport.updatedAt), /before signing/);
 
   // Sign locks the report.
-  const signed = await impl.signShiftNoteMonthlyReport(draft.id);
+  await assert.rejects(() => impl.signShiftNoteMonthlyReport(draft.id, draft.updatedAt), new RegExp(MONTHLY_SUMMARY_CHANGED));
+  const signed = await impl.signShiftNoteMonthlyReport(draft.id, updated.updatedAt);
   assert.ok(signed.signedAt);
   assert.ok(signed.signedByName);
   assert.ok(signed.signedByTitle);
@@ -104,6 +109,7 @@ test("issue #96: monthly report draft save / sign / re-open lifecycle", async ()
         programId,
         monthKey: "2026-09",
         narrative: "Sneaky edit.",
+        basedOn: signed.updatedAt,
       }),
     /signed/,
   );
@@ -111,11 +117,13 @@ test("issue #96: monthly report draft save / sign / re-open lifecycle", async ()
   // Re-open clears the lock and allows edits again.
   const reopened = await impl.reopenShiftNoteMonthlyReport(draft.id);
   assert.equal(reopened.signedAt, "");
+  assert.deepEqual(reopened.signedVersions.map((row) => row.narrative), ["Revised draft."]);
   const afterReopen = await impl.saveShiftNoteMonthlyReport({
     individualId: morganId,
     programId,
     monthKey: "2026-09",
     narrative: "Edited after re-open.",
+    basedOn: reopened.updatedAt,
   });
   assert.equal(afterReopen.narrative, "Edited after re-open.");
 
@@ -127,6 +135,7 @@ test("issue #96: monthly report draft save / sign / re-open lifecycle", async ()
         programId,
         monthKey: "2026-13",
         narrative: "x",
+        basedOn: null,
       }),
     /valid month/,
   );
@@ -146,6 +155,7 @@ test("issue #96: DSPs cannot write or sign the monthly summary", async () => {
         programId,
         monthKey: "2026-09",
         narrative: "DSP draft.",
+        basedOn: null,
       }),
     /PM or administrator/,
   );
@@ -157,81 +167,29 @@ test("issue #96: DSPs cannot write or sign the monthly summary", async () => {
     programId,
     monthKey: "2026-09",
     narrative: "Manager draft.",
+    basedOn: null,
   });
   await signInAs(impl, DEMO_DSP_USERNAME);
   const seen = await impl.getShiftNoteMonthlyReport(morganId, "2026-09");
   assert.equal(seen?.id, draft.id);
-  await assert.rejects(() => impl.signShiftNoteMonthlyReport(draft.id), /PM or administrator/);
+  await assert.rejects(() => impl.signShiftNoteMonthlyReport(draft.id, draft.updatedAt), /PM or administrator/);
   await assert.rejects(() => impl.reopenShiftNoteMonthlyReport(draft.id), /PM or administrator/);
 });
 
-test("issue #96 follow-up: support-coordinator fields are gone from the report row", async () => {
+test("a save over someone else's newer summary is refused and theirs is kept", async () => {
   const impl = api();
   const morganId = await individualId(impl, "Morgan Pruitt");
-  await signInAs(impl, DEMO_ADMIN_USERNAME);
   const programId = await approvedProgramId(impl, morganId);
-
-  // The SC section was removed: the save input and the report row carry no
-  // support-coordinator fields at all.
-  const draft = await impl.saveShiftNoteMonthlyReport({
-    individualId: morganId,
-    programId,
-    monthKey: "2026-09",
-    narrative: "Manager draft.",
-  });
-  const loaded = await impl.getShiftNoteMonthlyReport(morganId, "2026-09");
-  assert.equal(loaded?.id, draft.id);
-  assert.equal(loaded?.narrative, "Manager draft.");
-  assert.ok(
-    !("scObjectiveNarratives" in (loaded ?? {})) &&
-      !("scOverallNarrative" in (loaded ?? {})) &&
-      !("scSignatures" in (loaded ?? {})),
-    "no support-coordinator fields on the report row",
+  const input = { individualId: morganId, programId, monthKey: "2026-09" };
+  const first = await impl.saveShiftNoteMonthlyReport({ ...input, narrative: "First.", basedOn: null });
+  await assert.rejects(
+    () => impl.saveShiftNoteMonthlyReport({ ...input, narrative: "Also new.", basedOn: null }),
+    new RegExp(MONTHLY_SUMMARY_CHANGED),
   );
-
-  // Sign locks the report; re-opening clears nothing unexpected.
-  await impl.signShiftNoteMonthlyReport(draft.id);
-  await impl.reopenShiftNoteMonthlyReport(draft.id);
-  const cleared = await impl.saveShiftNoteMonthlyReport({
-    individualId: morganId,
-    programId,
-    monthKey: "2026-09",
-    narrative: "Manager draft.",
-  });
-  assert.equal(cleared.narrative, "Manager draft.");
-});
-
-test("issue #96: getShiftNotesForMonth returns the full month without the 30-note cap", async () => {
-  const impl = api();
-  const morganId = await individualId(impl, "Morgan Pruitt");
-  await signInAs(impl, DEMO_ADMIN_USERNAME);
-  const programId = await approvedProgramId(impl, morganId);
-  const data = await impl.getIspData(morganId);
-  const approved = data.programs.find((p) => p.id === programId)!;
-  const yesLevel = approved.scoringMethod!.levels.find((l) => l.caption === "Yes")!;
-
-  await impl.saveShiftNote({
-    individualId: morganId,
-    programId,
-    noteDate: "2026-09-02",
-    shift: "7a–3p",
-    summary: "",
-    timeSpentMinutes: null,
-    scores: [{ taskId: approved.tasks[0].id, levelId: yesLevel.id, comment: "" }],
-  });
-  await impl.saveShiftNote({
-    individualId: morganId,
-    programId,
-    noteDate: "2026-08-30",
-    shift: "7a–3p",
-    summary: "",
-    timeSpentMinutes: null,
-    scores: [],
-  });
-
-  const september = await impl.getShiftNotesForMonth(morganId, "2026-09");
-  assert.equal(september.length, 1);
-  assert.equal(september[0].noteDate, "2026-09-02");
-  assert.equal(september[0].scores.length, 1);
-  assert.equal(september[0].scores[0].taskTitle, "Community outing");
+  await impl.saveShiftNoteMonthlyReport({ ...input, narrative: "Second.", basedOn: first.updatedAt });
+  await assert.rejects(
+    () => impl.saveShiftNoteMonthlyReport({ ...input, narrative: "Late.", basedOn: first.updatedAt }),
+    new RegExp(MONTHLY_SUMMARY_CHANGED),
+  );
+  assert.equal((await impl.getShiftNoteMonthlyReport(morganId, "2026-09"))?.narrative, "Second.");
 });

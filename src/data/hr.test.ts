@@ -19,6 +19,15 @@ import {
   applyCarryover,
   buildPayrollCsvExport,
   currentLeaveBalance,
+  buildLedgerReversal,
+  ledgerDuplicateError,
+  ledgerHistory,
+  validateLedgerReversal,
+  LEDGER_ALREADY_REVERSED_ERROR,
+  LEDGER_DUPLICATE_ERROR,
+  LEDGER_ENTRY_NOT_FOUND_ERROR,
+  LEDGER_REVERSAL_OF_REVERSAL_ERROR,
+  LEDGER_REVERSAL_REASON_ERROR,
   dailyTotals,
   detectExceptions,
   pairPunches,
@@ -233,10 +242,21 @@ test("dailyTotals with a timeZone converts UTC instants to the agency zone", () 
   assert.deepEqual(totals, { "2026-09-15": 480 });
 });
 
-test("dailyTotals without a timeZone uses the date parts in the string", () => {
+test("dailyTotals without a timeZone buckets zoned instants on the agency day (T1)", () => {
+  // 01:30Z on Sep 16 is 8:30 PM CDT on Sep 15 — the old default sliced the
+  // UTC date and put this evening shift on the 16th (T1: Hours by day
+  // disagreed with the timecard).
   const totals = dailyTotals([
     punch({ kind: "in", punchedAt: "2026-09-16T01:30:00Z" }),
     punch({ kind: "out", punchedAt: "2026-09-16T09:30:00Z" }),
+  ]);
+  assert.deepEqual(totals, { "2026-09-15": 480 });
+});
+
+test("dailyTotals without a timeZone reads zone-less wall-clock text as written", () => {
+  const totals = dailyTotals([
+    punch({ kind: "in", punchedAt: "2026-09-16T01:30:00" }),
+    punch({ kind: "out", punchedAt: "2026-09-16T09:30:00" }),
   ]);
   assert.deepEqual(totals, { "2026-09-16": 480 });
 });
@@ -742,6 +762,7 @@ test("rollupCompliance picks the latest evidence when several rows match", () =>
 function payrollRow(overrides: Partial<PayrollRow> = {}): PayrollRow {
   return {
     employeeId: "emp-test-1",
+    employeeNumber: 101,
     employeeEmail: "test.staff@example.com",
     employeeName: "Test Staff",
     periodStart: "2026-09-01",
@@ -750,7 +771,9 @@ function payrollRow(overrides: Partial<PayrollRow> = {}): PayrollRow {
     overtimeHours: 5,
     ptoHours: 8,
     sickHours: 0,
-    totalHours: 53,
+    vacationHours: 6,
+    bereavementHours: 2,
+    totalHours: 61,
     ...overrides,
   };
 }
@@ -759,7 +782,9 @@ test("buildPayrollCsvExport writes the exact header row", () => {
   const csv = buildPayrollCsvExport([]);
   assert.equal(
     csv,
-    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,total_hours",
+    // D53: site_id / site_name / pay_rate are APPENDED after the original
+    // twelve columns, so positional import templates keep working.
+    "employee_id,employee_email,employee_name,period_start,period_end,regular_hours,overtime_hours,pto_hours,sick_hours,vacation_hours,bereavement_hours,total_hours,site_id,site_name,pay_rate",
   );
 });
 
@@ -769,7 +794,7 @@ test("buildPayrollCsvExport serializes hour buckets with totals math intact", ()
   assert.equal(lines.length, 2);
   assert.equal(
     lines[1],
-    "emp-test-1,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,53",
+    "101,test.staff@example.com,Test Staff,2026-09-01,2026-09-15,40,5,8,0,6,2,61,,,",
   );
 });
 
@@ -783,10 +808,10 @@ test("buildPayrollCsvExport escapes commas and quotes in text fields", () => {
 
 test("buildPayrollCsvExport trims hour decimals instead of forcing .00", () => {
   const csv = buildPayrollCsvExport([
-    payrollRow({ regularHours: 37.5, overtimeHours: 0, ptoHours: 0, totalHours: 37.5 }),
+    payrollRow({ regularHours: 37.5, overtimeHours: 0, ptoHours: 0, vacationHours: 0, bereavementHours: 0, totalHours: 37.5 }),
   ]);
   const line = csv.split("\n")[1];
-  assert.ok(line.includes(",37.5,0,0,0,37.5"), line);
+  assert.ok(line.includes(",37.5,0,0,0,0,0,37.5"), line);
 });
 
 test("buildPayrollCsvExport carries summarizeTimecard hours end to end", () => {
@@ -799,11 +824,13 @@ test("buildPayrollCsvExport carries summarizeTimecard hours end to end", () => {
       overtimeHours,
       ptoHours: 0,
       sickHours: 0,
+      vacationHours: 0,
+      bereavementHours: 0,
       totalHours: regularHours + overtimeHours,
     }),
   ]);
   const line = csv.split("\n")[1];
-  assert.ok(line.endsWith(",40,5,0,0,45"), line);
+  assert.ok(line.endsWith(",40,5,0,0,0,0,45,,,"), line);
 });
 
 // ---------------------------------------------------------------------------
@@ -841,7 +868,8 @@ test("HR-HUB: all hub keys are declared with labels", () => {
   assert.equal(PERMISSION_LABELS["hub.view_team"], "View team schedules and attendance");
   assert.equal(
     PERMISSION_LABELS["hub.approve_payroll"],
-    "Lock pay periods and prepare payroll",
+    // D64: locking / exporting moved to the payroll.* keys.
+    "Open the Payroll tab (pay periods and who approved each timecard)",
   );
   assert.equal(PERMISSION_LABELS["hub.manage_documents"], "Manage HR documents");
 });
@@ -849,7 +877,6 @@ test("HR-HUB: all hub keys are declared with labels", () => {
 test("HR-HUB: hub.access defaults on for all 8 roles", () => {
   for (const role of [
     "administrator",
-    "compliance_admin",
     "house_manager",
     "program_manager",
     "dsp",
@@ -861,36 +888,49 @@ test("HR-HUB: hub.access defaults on for all 8 roles", () => {
   }
 });
 
-test("HR-HUB: scheduling/timecard/time-off/team grants for managers only", () => {
-  for (const key of [
-    "hub.manage_schedule",
-    "hub.review_timecards",
-    "hub.approve_time_off",
-    "hub.view_team",
-  ] as const) {
-    for (const role of ["administrator", "program_manager", "house_manager"]) {
+test("HR-HUB: scheduling, time-off, timecard and team-view grants for managers and HR", () => {
+  // Founder decision 2026-12-02: HR schedules and decides time off too.
+  for (const key of ["hub.manage_schedule", "hub.approve_time_off"] as const) {
+    for (const role of ["administrator", "program_manager", "house_manager", "hr"]) {
       assert.equal(defaultPermissions(role)[key], true, `${role}.${key}`);
     }
-    for (const role of ["compliance_admin", "dsp", "nurse", "hr", "auditor"]) {
+    for (const role of ["dsp", "nurse", "auditor"]) {
+      assert.equal(defaultPermissions(role)[key], false, `${role}.${key}`);
+    }
+  }
+  // HR HUB OWNERSHIP (founder decision, Joshua 2026-10-31; sim wave 6
+  // item 9): HR owns Timecards and Attendance, so hub.review_timecards
+  // and hub.view_team are HR's too — the Paycor model.
+  for (const key of ["hub.review_timecards", "hub.view_team"] as const) {
+    for (const role of ["administrator", "program_manager", "house_manager", "hr"]) {
+      assert.equal(defaultPermissions(role)[key], true, `${role}.${key}`);
+    }
+    for (const role of ["dsp", "nurse", "auditor"]) {
       assert.equal(defaultPermissions(role)[key], false, `${role}.${key}`);
     }
   }
 });
 
-test("HR-HUB: payroll lock and HR documents for administrator/PM only", () => {
-  for (const key of ["hub.approve_payroll", "hub.manage_documents"] as const) {
-    assert.equal(defaultPermissions("administrator")[key], true);
-    assert.equal(defaultPermissions("program_manager")[key], true);
-    for (const role of [
-      "compliance_admin",
-      "house_manager",
-      "dsp",
-      "nurse",
-      "hr",
-      "auditor",
-    ]) {
-      assert.equal(defaultPermissions(role)[key], false, `${role}.${key}`);
-    }
+test("HR-HUB: payroll for administrator/PM/HR; HR documents for administrator/PM/HR", () => {
+  // HR owns Payroll (founder decision 2026-10-31) — hub.approve_payroll
+  // is HR's as well as administrator/PM.
+  assert.equal(defaultPermissions("administrator")["hub.approve_payroll"], true);
+  assert.equal(defaultPermissions("program_manager")["hub.approve_payroll"], true);
+  assert.equal(defaultPermissions("hr")["hub.approve_payroll"], true);
+  for (const role of ["house_manager", "dsp", "nurse", "auditor"]) {
+    assert.equal(defaultPermissions(role)["hub.approve_payroll"], false, `${role}.hub.approve_payroll`);
+  }
+  // HR keeps the HR documents (founder decision 2026-12-02).
+  assert.equal(defaultPermissions("administrator")["hub.manage_documents"], true);
+  assert.equal(defaultPermissions("program_manager")["hub.manage_documents"], true);
+  assert.equal(defaultPermissions("hr")["hub.manage_documents"], true);
+  for (const role of [
+    "house_manager",
+    "dsp",
+    "nurse",
+    "auditor",
+  ]) {
+    assert.equal(defaultPermissions(role)["hub.manage_documents"], false, `${role}.hub.manage_documents`);
   }
 });
 
@@ -1062,7 +1102,7 @@ test("staffing: hub.manage_staffing permission gating per role", () => {
       `${role} can configure staffing`,
     );
   }
-  for (const role of ["compliance_admin", "dsp", "nurse", "auditor"]) {
+  for (const role of ["dsp", "nurse", "auditor"]) {
     assert.equal(
       hasPermission({ role }, "hub.manage_staffing"),
       false,
@@ -1232,20 +1272,153 @@ test("PHASE2: applyCarryover caps and reports the forfeit", () => {
 // Ledger balance
 // ---------------------------------------------------------------------------
 
-test("PHASE2: currentLeaveBalance takes the latest entry by period then createdAt", () => {
+test("H-04: currentLeaveBalance sums the full entry chain, in any order", () => {
   const entries = [
-    ledgerEntry({ periodStart: "2026-09-01", balance: 40, createdAt: "2026-09-02T00:00:00" }),
-    ledgerEntry({ periodStart: "2026-08-01", balance: 99, createdAt: "2026-08-02T00:00:00" }),
+    ledgerEntry({ periodStart: "2026-09-01", accrued: 40, balance: 40, createdAt: "2026-09-02T00:00:00" }),
+    // An entry booked to an EARLIER period but posted later still counts.
+    ledgerEntry({ periodStart: "2026-08-01", adjustment: 2, balance: 99, createdAt: "2026-09-05T00:00:00" }),
     ledgerEntry({
       periodStart: "2026-09-01",
+      used: 4,
       balance: 36,
       createdAt: "2026-09-03T00:00:00",
       note: "time-off t1",
     }),
   ];
-  assert.equal(currentLeaveBalance(entries, "pto"), 36);
+  // 40 − 4 + 2: the stored running balance is informational only.
+  assert.equal(currentLeaveBalance(entries, "pto"), 38);
   assert.equal(currentLeaveBalance(entries, "sick"), 0);
   assert.equal(currentLeaveBalance([], "pto"), 0);
+  // Fractional hours do not leak binary noise.
+  assert.equal(
+    currentLeaveBalance(
+      [ledgerEntry({ accrued: 0.1 }), ledgerEntry({ accrued: 0.2 })],
+      "pto",
+    ),
+    0.3,
+  );
+});
+
+test("H-04: post an entry, reverse it — the balance returns to the pre-entry value", () => {
+  const opening = ledgerEntry({ id: "le-open", accrued: 80, createdAt: "2026-09-01T08:00:00" });
+  const before = currentLeaveBalance([opening], "pto");
+  const mistake = ledgerEntry({
+    id: "le-mistake",
+    adjustment: 1,
+    note: "test adjustment",
+    createdAt: "2026-09-02T08:00:00",
+  });
+  assert.equal(currentLeaveBalance([opening, mistake], "pto"), 81);
+
+  assert.deepEqual(validateLedgerReversal([opening, mistake], mistake, "Posted by mistake"), []);
+  const input = buildLedgerReversal(mistake, "  Posted by mistake ");
+  assert.equal(input.reversesEntryId, "le-mistake");
+  assert.equal(input.adjustment, -1);
+  assert.equal(input.accrued, 0);
+  assert.equal(input.used, 0);
+  assert.equal(input.note, "Posted by mistake");
+  assert.equal(input.periodStart, mistake.periodStart);
+  assert.equal(input.submissionKey, "reversal:le-mistake");
+
+  const reversal = ledgerEntry({
+    id: "le-rev",
+    ...input,
+    createdBy: "hr-user",
+    createdAt: "2026-09-03T08:00:00",
+  });
+  const chain = [opening, mistake, reversal];
+  assert.equal(currentLeaveBalance(chain, "pto"), before);
+
+  // A used-hours original reverses to the opposite sign too.
+  const debit = ledgerEntry({ id: "le-debit", used: 8 });
+  assert.equal(buildLedgerReversal(debit, "wrong request").adjustment, 8);
+});
+
+test("H-04: the original stays in history, linked both ways to its reversal", () => {
+  const opening = ledgerEntry({ id: "le-open", accrued: 80, createdAt: "2026-09-01T08:00:00" });
+  const mistake = ledgerEntry({ id: "le-mistake", adjustment: 1, createdAt: "2026-09-02T08:00:00" });
+  const reversal = ledgerEntry({
+    id: "le-rev",
+    ...buildLedgerReversal(mistake, "Posted by mistake"),
+    createdAt: "2026-09-03T08:00:00",
+  });
+  const rows = ledgerHistory([reversal, opening, mistake], "pto");
+  assert.deepEqual(
+    rows.map((r) => r.entry.id),
+    ["le-open", "le-mistake", "le-rev"],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.runningBalance),
+    [80, 81, 80],
+  );
+  assert.equal(rows[1].reversedBy?.id, "le-rev");
+  assert.equal(rows[1].reverses, null);
+  assert.equal(rows[2].reverses?.id, "le-mistake");
+  assert.equal(rows[2].reversedBy, null);
+  assert.equal(rows[0].reversedBy, null);
+});
+
+test("H-04: a second reversal of the same entry is rejected; so is reversing a reversal", () => {
+  const mistake = ledgerEntry({ id: "le-mistake", adjustment: 1 });
+  const reversal = ledgerEntry({
+    id: "le-rev",
+    ...buildLedgerReversal(mistake, "Posted by mistake"),
+  });
+  const chain = [mistake, reversal];
+  assert.deepEqual(validateLedgerReversal(chain, mistake, "again"), [
+    LEDGER_ALREADY_REVERSED_ERROR,
+  ]);
+  assert.equal(
+    ledgerDuplicateError(chain, buildLedgerReversal(mistake, "again")),
+    LEDGER_ALREADY_REVERSED_ERROR,
+  );
+  assert.deepEqual(validateLedgerReversal(chain, reversal, "undo the undo"), [
+    LEDGER_REVERSAL_OF_REVERSAL_ERROR,
+  ]);
+  assert.deepEqual(validateLedgerReversal([mistake], mistake, "   "), [
+    LEDGER_REVERSAL_REASON_ERROR,
+  ]);
+  assert.deepEqual(validateLedgerReversal([mistake], undefined, "why"), [
+    LEDGER_ENTRY_NOT_FOUND_ERROR,
+  ]);
+});
+
+test("H-04: a correction is not a duplicate; a repeated submission still is", () => {
+  const first = ledgerEntry({
+    id: "le-1",
+    adjustment: 1,
+    periodStart: "2026-09-01",
+    submissionKey: "adjustment:form-1",
+  });
+  // The old one-entry-per-period rule is gone: a second entry in the same
+  // period with its own submission is fine…
+  assert.equal(
+    ledgerDuplicateError([first], {
+      staffId: first.staffId,
+      leaveType: "pto",
+      periodStart: "2026-09-01",
+      adjustment: -1,
+      submissionKey: "adjustment:form-2",
+    }),
+    null,
+  );
+  // …and so is the reversal of the entry, which references its original.
+  assert.equal(ledgerDuplicateError([first], buildLedgerReversal(first, "fix")), null);
+  // The same submission posted twice is refused.
+  assert.equal(
+    ledgerDuplicateError([first], {
+      staffId: first.staffId,
+      leaveType: "pto",
+      adjustment: 1,
+      submissionKey: "adjustment:form-1",
+    }),
+    LEDGER_DUPLICATE_ERROR,
+  );
+  // Entries without a key (legacy callers) are never treated as duplicates.
+  assert.equal(
+    ledgerDuplicateError([first], { staffId: first.staffId, leaveType: "pto", adjustment: 1 }),
+    null,
+  );
 });
 
 // Time-off hours + balance validation
@@ -1484,12 +1657,14 @@ test("PHASE2: validateShiftSwap ignores the offered shift itself in the requeste
 // hub.manage_pay_settings permission
 // ---------------------------------------------------------------------------
 
-test("PHASE2: hub.manage_pay_settings defaults for admin/PM/HR only", () => {
-  for (const role of ["administrator", "program_manager", "hr"]) {
+test("PHASE2 + D64: hub.manage_pay_settings defaults for admin/HR only", () => {
+  for (const role of ["administrator", "hr"]) {
     assert.equal(defaultPermissions(role)["hub.manage_pay_settings"], true, role);
   }
   for (const role of [
-    "compliance_admin",
+    // D64 (2026-12-17): pay settings are HR / administrator by default; a PM
+    // gets them only by a per-person grant or a role change.
+    "program_manager",
     "house_manager",
     "dsp",
     "nurse",
@@ -1503,7 +1678,7 @@ test("PHASE2: hub.manage_pay_settings defaults for admin/PM/HR only", () => {
   }
   assert.equal(
     PERMISSION_LABELS["hub.manage_pay_settings"],
-    "Configure accrual policies and overtime rules",
+    "Edit pay settings and pay rates (overtime rules, leave accrual, per-site pay rates, employee numbers)",
   );
 });
 
@@ -1540,25 +1715,27 @@ const KIOSK_NOW = "2026-09-16T12:00:00.000Z";
 
 test("KIOSK: rounding 0 minutes leaves the punch untouched", () => {
   assert.equal(
-    applyPunchRounding("2026-09-16T08:07:00", punchRules({ roundingMinutes: 0 })),
-    "2026-09-16T08:07:00",
+    applyPunchRounding("2026-09-16T08:07:00Z", punchRules({ roundingMinutes: 0 })),
+    "2026-09-16T08:07:00Z",
   );
 });
 
 test("KIOSK: 15-minute rounding snaps to the nearest bucket", () => {
+  // Punch stamps are UTC ISO strings; a zone-less literal would be read in
+  // the machine's local zone and only pass on a UTC host.
   const rules = punchRules({ roundingMinutes: 15 });
-  assert.equal(applyPunchRounding("2026-09-16T08:07:00", rules), "2026-09-16T08:00:00.000Z");
-  assert.equal(applyPunchRounding("2026-09-16T08:08:00", rules), "2026-09-16T08:15:00.000Z");
-  assert.equal(applyPunchRounding("2026-09-16T08:00:00", rules), "2026-09-16T08:00:00.000Z");
+  assert.equal(applyPunchRounding("2026-09-16T08:07:00Z", rules), "2026-09-16T08:00:00.000Z");
+  assert.equal(applyPunchRounding("2026-09-16T08:08:00Z", rules), "2026-09-16T08:15:00.000Z");
+  assert.equal(applyPunchRounding("2026-09-16T08:00:00Z", rules), "2026-09-16T08:00:00.000Z");
 });
 
 test("KIOSK: rounding supports 5 and 10 minute buckets, ties round up", () => {
   assert.equal(
-    applyPunchRounding("2026-09-16T08:02:30", punchRules({ roundingMinutes: 5 })),
+    applyPunchRounding("2026-09-16T08:02:30Z", punchRules({ roundingMinutes: 5 })),
     "2026-09-16T08:05:00.000Z",
   );
   assert.equal(
-    applyPunchRounding("2026-09-16T08:06:00", punchRules({ roundingMinutes: 10 })),
+    applyPunchRounding("2026-09-16T08:06:00Z", punchRules({ roundingMinutes: 10 })),
     "2026-09-16T08:10:00.000Z",
   );
 });
@@ -2002,4 +2179,97 @@ test("KIOSK: DEFAULT_PUNCH_RULES carries the documented defaults", () => {
     autoClockoutBufferMinutes: 30,
     autoApprovalScoreThreshold: 90,
   });
+});
+
+test("rollupCompliance does not accept look-alike evidence and says what to review", () => {
+  const results = rollupCompliance(
+    "staff-test-1",
+    "dsp",
+    [requirement({ key: "cpr & first aid", label: "CPR & First Aid" })],
+    { ...EMPTY_EVIDENCE, certs: [{ key: "cpr", name: "CPR", expiresOn: "2027-06-01" }] },
+    NOW,
+  );
+  assert.equal(results[0].status, "missing_or_expired");
+  assert.match(results[0].evidenceNote ?? "", /Review "CPR"/);
+});
+
+// ---------------------------------------------------------------------------
+// Early clock-ins match the person's nearest published shift
+// (the hr_punches_lateness rule: own shift, up to 4 hours before its start)
+// ---------------------------------------------------------------------------
+
+const earlyIn = (at: string, extra: Partial<HrPunch> = {}) => punch({ kind: "in", punchedAt: `2026-09-14T${at}`, ...extra });
+const stillInAt = (punches: HrPunch[], shifts: HrShift[], nowIso: string) =>
+  findAutoClockoutCandidates(punches, shifts, { autoClockoutBufferMinutes: 30 }, nowIso).map((c) => c.shift.id);
+
+test("EARLY: a clock-in 2 minutes before the shift is listed as still clocked in after it", () => {
+  const s = shift({ id: "day" });
+  assert.deepEqual(stillInAt([earlyIn("07:58:00")], [s], "2026-09-14T18:00:00"), ["day"]);
+  assert.deepEqual(stillInAt([earlyIn("07:58:00")], [s], "2026-09-14T16:20:00"), [], "inside the 30-minute limit");
+});
+
+test("EARLY: both missed-punch scans see an early clock-in that was never closed", () => {
+  const punches = [earlyIn("07:58:00")];
+  assert.deepEqual(
+    detectExceptions(emptyInput({ shifts: [shift()], punches })).map((e) => [e.kind, e.at]),
+    [["missed_punch", "2026-09-14T16:00:00"]],
+  );
+  assert.deepEqual(kioskFlags(punches, [shift()]).flatMap((f) => f.flags).sort(), ["auto_clockout", "missed_punch"]);
+});
+
+test("EARLY: the match reaches 4 hours before the start and no further", () => {
+  assert.equal(stillInAt([earlyIn("04:00:00")], [shift()], "2026-09-14T18:00:00").length, 1);
+  assert.equal(stillInAt([earlyIn("03:59:59")], [shift()], "2026-09-14T18:00:00").length, 0);
+});
+
+test("EARLY: arriving early for the second of two back-to-back shifts is not a missed punch on the first", () => {
+  const first = shift({ id: "first" });
+  const second = shift({ id: "second", startsAt: "2026-09-14T16:00:00", endsAt: "2026-09-14T23:00:00" });
+  const punches = [earlyIn("15:58:00")];
+  assert.deepEqual(stillInAt(punches, [first, second], "2026-09-14T18:00:00"), [], "working the second shift");
+  assert.deepEqual(detectExceptions(emptyInput({ shifts: [first, second], punches })), [], "nor late for the first");
+  assert.deepEqual(stillInAt(punches, [first, second], "2026-09-14T23:45:00"), ["second"]);
+});
+
+test("EARLY: an unassigned shift is never matched before it starts, so it cannot hide a late clock-in", () => {
+  const own = shift({ id: "own" });
+  const open = shift({ id: "open", staffId: null, startsAt: "2026-09-14T12:00:00", endsAt: "2026-09-14T20:00:00" });
+  assert.deepEqual(stillInAt([earlyIn("11:00:00")], [open], "2026-09-14T22:00:00"), []);
+  assert.deepEqual(
+    detectExceptions(emptyInput({ shifts: [own, open], punches: [earlyIn("11:00:00")], nowIso: "2026-09-14T11:05:00" })).map((e) => e.kind),
+    ["late_clock_in"],
+  );
+});
+
+test("EARLY: time clocked and closed before the shift starts is not an early clock-out from it", () => {
+  const punches = [earlyIn("06:00:00"), punch({ kind: "out", punchedAt: "2026-09-14T07:00:00" })];
+  assert.deepEqual(detectExceptions(emptyInput({ shifts: [shift()], punches })), []);
+  assert.ok(!kioskFlags(punches, [shift()]).flatMap((f) => f.flags).includes("early"));
+});
+
+test("EARLY: halfway between two starts, the shift already started keeps the clock-in", () => {
+  const a = shift({ id: "a", startsAt: "2026-09-14T08:00:00", endsAt: "2026-09-14T09:00:00" });
+  const b = shift({ id: "b", startsAt: "2026-09-14T09:00:00", endsAt: "2026-09-14T12:00:00" });
+  for (const shifts of [[a, b], [b, a]]) assert.deepEqual(stillInAt([earlyIn("08:30:00")], shifts, "2026-09-14T13:00:00"), ["a"]);
+});
+
+test("EARLY: a full shift clocked 2 minutes early scores the schedule it worked", () => {
+  const punches = [earlyIn("07:58:00"), punch({ kind: "out", punchedAt: "2026-09-14T16:00:00" })];
+  assert.deepEqual(detectExceptions(emptyInput({ shifts: [shift()], punches })), []);
+  // 482 worked against 480 scheduled: over schedule (-8), no 8-hour variance (-15).
+  assert.equal(scoreTimecard(punches, [shift()], punchRules(), KIOSK_NOW), 92);
+});
+
+test("EARLY: crossing the agency work-date boundary keeps matched schedule and actual together", () => {
+  // Chicago is on daylight time: 04:58Z is 23:58 the previous work day.
+  const night = shift({
+    startsAt: "2026-09-15T05:02:00Z",
+    endsAt: "2026-09-15T13:02:00Z",
+  });
+  const punches = [
+    punch({ kind: "in", punchedAt: "2026-09-15T04:58:00Z" }),
+    punch({ kind: "out", punchedAt: "2026-09-15T12:58:00Z" }),
+  ];
+  assert.deepEqual(kioskFlags(punches, [night]).flatMap((f) => f.flags), []);
+  assert.equal(scoreTimecard(punches, [night], punchRules(), KIOSK_NOW), 100);
 });

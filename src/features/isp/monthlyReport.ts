@@ -8,11 +8,15 @@
  * Wording: "Individual/Individuals" only — never client/patient, never T-Log.
  */
 
+import { centralTodayIso } from "../../data/menuRecords";
 import { canConfigureIspTasks } from "../../data/permissions";
+import { levelsForTask } from "../../data/ispConfiguration";
 import {
   type IspProgramView,
+  type IspScoringMethod,
   type ShiftNoteView,
 } from "../../data/shiftNotes";
+import { csvCell } from "../../domain";
 
 const MONTH_NAMES = [
   "January",
@@ -82,6 +86,95 @@ export function reportProgramForMonth(
   return candidates[0] ?? null;
 }
 
+export interface ReportObjective {
+  id: string;
+  title: string;
+  instructions: string;
+  /** The plan this objective is in. */
+  planName: string;
+  scaleName: string;
+  /** False for a scale with no Yes, such as levels of help: a share of Yes means nothing there. */
+  hasYes: boolean;
+  /** The days of the month this objective could be scored on, both included; from > to when none. */
+  from: string;
+  to: string;
+}
+
+export interface MonthPlans {
+  /** The plan the summary is filed under. Null when no plan covered the month. */
+  main: IspProgramView | null;
+  /** Every plan the month's notes were written on, and the main one, oldest first. */
+  plans: IspProgramView[];
+  objectives: ReportObjective[];
+  /** Notes on a plan this reader cannot open (staff see only the approved one). */
+  hiddenNotes: number;
+}
+
+const centralDay = (iso: string) => (iso ? centralTodayIso(new Date(iso)) : "");
+const dayBefore = (day: string) =>
+  new Date(Date.parse(`${day}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The plans and objectives a month's report covers. A plan replaced part-way
+ * through the month still has that month's earlier scores, so its objectives
+ * are listed too instead of the scores dropping out.
+ */
+export function plansForMonth(
+  programs: IspProgramView[],
+  scoringMethods: IspScoringMethod[],
+  individualId: string,
+  monthKey: string,
+  notes: ShiftNoteView[],
+  today: string = centralTodayIso(),
+): MonthPlans {
+  const mine = programs.filter(
+    (program) => program.individualId === individualId && (program.status === "approved" || program.status === "superseded"),
+  );
+  const noted = new Set(notes.map((note) => note.programId));
+  const covering = mine
+    .filter((program) => program.effectiveOn.slice(0, 10) <= monthEndOf(monthKey) && program.expiresOn.slice(0, 10) >= monthStartOf(monthKey))
+    .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt));
+  const main =
+    reportProgramForMonth(mine, individualId, monthKey) ??
+    covering.find((program) => noted.has(program.id)) ??
+    covering[0] ??
+    mine.find((program) => noted.has(program.id)) ??
+    null;
+  const plans = mine
+    .filter((program) => program === main || noted.has(program.id))
+    .sort((a, b) => a.approvedAt.localeCompare(b.approvedAt));
+  const objectives = plans.flatMap((program, index) => {
+    const replacedOn = program.status === "superseded" && plans[index + 1] ? centralDay(plans[index + 1].approvedAt) : "";
+    const ends = [monthEndOf(monthKey), program.expiresOn.slice(0, 10), today];
+    if (replacedOn) ends.push(dayBefore(replacedOn));
+    const from = [monthStartOf(monthKey), program.effectiveOn.slice(0, 10)].sort()[1];
+    const to = ends.sort()[0];
+    const methods = program.scoringMethod ? [program.scoringMethod, ...scoringMethods] : scoringMethods;
+    return program.tasks.map((task) => {
+      const levels = levelsForTask(task, program, methods);
+      return {
+        id: task.id,
+        title: task.title,
+        instructions: task.instructions,
+        planName: program.name,
+        scaleName:
+          methods.find((method) => method.levels.some((level) => level.id === levels[0]?.id))?.name ?? "",
+        hasYes: levels.some((level) => scoreBucketForLevelCaption(level.caption) === "yes"),
+        from,
+        to,
+      };
+    });
+  });
+  const known = new Set(plans.map((program) => program.id));
+  return { main, plans, objectives, hiddenNotes: notes.filter((note) => !known.has(note.programId)).length };
+}
+
+/** Every level a score in these plans could have used, across all scales. */
+export function reportLevels(plans: IspProgramView[], scoringMethods: IspScoringMethod[]): ReportLevel[] {
+  const methods = [...plans.flatMap((plan) => (plan.scoringMethod ? [plan.scoringMethod] : [])), ...scoringMethods];
+  return [...new Map(methods.flatMap((method) => method.levels).map((level) => [level.id, level])).values()];
+}
+
 /** Shift notes (non-deleted) whose note date falls in the given month. */
 export function notesInMonth(notes: ShiftNoteView[], monthKey: string): ShiftNoteView[] {
   return notes.filter(
@@ -144,7 +237,14 @@ export function collectSignatureLog(
       });
     }
   }
-  return [...byUser.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const log = [...byUser.values()].sort((a, b) => a.name.localeCompare(b.name));
+  // Two people with the same initials are numbered, so a cell still says who.
+  const sharing = new Map<string, SignatureEntry[]>();
+  for (const entry of log) sharing.set(entry.initials, [...(sharing.get(entry.initials) ?? []), entry]);
+  for (const entries of sharing.values()) {
+    if (entries.length > 1) entries.forEach((entry, index) => { entry.initials += index + 1; });
+  }
+  return log;
 }
 
 /** Cell text for one task on one day: "Y · JM" entries stacked per note. */
@@ -152,13 +252,16 @@ export function dayCellEntries(
   taskId: string,
   dayNotes: ShiftNoteView[],
   shortLabelByLevelId: Map<string, string>,
+  signatures: SignatureEntry[] = [],
 ): string[] {
   const entries: string[] = [];
   for (const note of dayNotes) {
     for (const score of note.scores) {
       if (score.taskId !== taskId) continue;
       const label = shortLabelByLevelId.get(score.levelId) ?? "?";
-      entries.push(`${label} · ${initialsForName(note.staffName)}`);
+      const initials =
+        signatures.find((entry) => entry.staffUserId === note.staffUserId)?.initials ?? initialsForName(note.staffName);
+      entries.push(`${label} · ${initials}`);
     }
   }
   return entries;
@@ -213,6 +316,9 @@ export function weekDayRangeLabel(monthKey: string, week: number): string {
 export interface TaskScoreRef {
   id: string;
   title: string;
+  hasYes?: boolean;
+  from?: string;
+  to?: string;
 }
 
 export interface ScoreBucketCounts {
@@ -220,6 +326,8 @@ export interface ScoreBucketCounts {
   no: number;
   refused: number;
   other: number;
+  /** What "other" is made of, e.g. "Full assist 3, Partial assist 2". */
+  otherDetail?: string;
 }
 
 export interface ObjectiveWeekBreakdown extends ScoreBucketCounts {
@@ -244,8 +352,30 @@ export interface ObjectiveScoreSummary {
   daysUnscored: number;
   /** Rounded 0–100 Yes share of all scored attempts; 0 when nothing scored. */
   yesPercent: number;
+  /** False when the scale has no Yes level. */
+  hasYes?: boolean;
   /** Weeks 1–5. */
   weeks: ObjectiveWeekBreakdown[];
+}
+
+/** The Yes share as shown: a dash when nothing was scored or the scale has no Yes. */
+export function yesShare(
+  objective: ScoreBucketCounts & { yesPercent: number; hasYes?: boolean },
+): string {
+  const scored = objective.yes + objective.no + objective.refused + objective.other;
+  return scored === 0 || objective.hasYes === false ? "—" : `${objective.yesPercent}%`;
+}
+
+/** The "Other" cell: how many, and of what. */
+export function otherCell(counts: ScoreBucketCounts): string {
+  return counts.otherDetail ? `${counts.other} (${counts.otherDetail})` : String(counts.other);
+}
+
+function detailOf(captions: string[]): { otherDetail?: string } {
+  if (captions.length === 0) return {};
+  const counts = new Map<string, number>();
+  for (const caption of captions) counts.set(caption, (counts.get(caption) ?? 0) + 1);
+  return { otherDetail: [...counts].map(([caption, count]) => `${caption} ${count}`).join(", ") };
 }
 
 /**
@@ -263,9 +393,11 @@ export function buildObjectiveScoreSummary(
   const indexByTaskId = new Map(tasks.map((task, index) => [task.id, index]));
   const perTask: Array<{
     weeks: ScoreBucketCounts[];
+    others: string[][];
     days: Set<number>;
   }> = tasks.map(() => ({
     weeks: Array.from({ length: 5 }, () => ({ yes: 0, no: 0, refused: 0, other: 0 })),
+    others: Array.from({ length: 5 }, () => []),
     days: new Set<number>(),
   }));
   for (const note of notes) {
@@ -276,17 +408,17 @@ export function buildObjectiveScoreSummary(
     for (const score of note.scores) {
       const taskIndex = indexByTaskId.get(score.taskId);
       if (taskIndex === undefined) continue;
-      const bucket = scoreBucketForLevelCaption(
-        levelCaptionById.get(score.levelId) ?? "",
-      );
+      const caption = levelCaptionById.get(score.levelId) ?? "";
+      const bucket = scoreBucketForLevelCaption(caption);
+      if (bucket === "other") perTask[taskIndex].others[week].push(caption || "Scored");
       perTask[taskIndex].weeks[week][bucket] += 1;
       perTask[taskIndex].days.add(day);
     }
   }
-  const totalDays = daysInMonth(monthKey);
   return tasks.map((task, index) => {
     const weeks = perTask[index].weeks.map((counts, weekIndex) => ({
       ...counts,
+      ...detailOf(perTask[index].others[weekIndex]),
       week: weekIndex + 1,
       dayRange: weekDayRangeLabel(monthKey, weekIndex + 1),
     }));
@@ -295,7 +427,16 @@ export function buildObjectiveScoreSummary(
     const refused = weeks.reduce((sum, w) => sum + w.refused, 0);
     const other = weeks.reduce((sum, w) => sum + w.other, 0);
     const scored = yes + no + refused + other;
-    const daysScored = perTask[index].days.size;
+    const days = perTask[index].days;
+    const daysScored = days.size;
+    // Only days that could have been scored: not those still to come, nor those outside the plan.
+    const from = task.from ?? monthStartOf(monthKey);
+    const to = task.to ?? monthEndOf(monthKey);
+    let daysUnscored = 0;
+    for (let day = 1; day <= daysInMonth(monthKey); day += 1) {
+      const iso = `${monthKey}-${String(day).padStart(2, "0")}`;
+      if (iso >= from && iso <= to && !days.has(day)) daysUnscored += 1;
+    }
     return {
       taskId: task.id,
       taskTitle: task.title,
@@ -304,17 +445,14 @@ export function buildObjectiveScoreSummary(
       no,
       refused,
       other,
+      ...detailOf(perTask[index].others.flat()),
+      ...(task.hasYes === undefined ? {} : { hasYes: task.hasYes }),
       daysScored,
-      daysUnscored: Math.max(0, totalDays - daysScored),
+      daysUnscored,
       yesPercent: scored === 0 ? 0 : Math.round((yes / scored) * 100),
       weeks,
     };
   });
-}
-
-function csvCell(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? "" : String(value);
-  return `"${text.replaceAll('"', '""')}"`;
 }
 
 export interface ReportLevel {
@@ -357,7 +495,7 @@ export function buildNotesCsv(
   for (const note of sorted) {
     if (note.scores.length === 0) {
       rows.push([
-        programName,
+        note.programName || programName,
         note.noteDate,
         note.shift,
         note.staffName,
@@ -372,7 +510,7 @@ export function buildNotesCsv(
     }
     for (const score of note.scores) {
       rows.push([
-        programName,
+        note.programName || programName,
         note.noteDate,
         note.shift,
         note.staffName,
@@ -386,11 +524,11 @@ export function buildNotesCsv(
     }
   }
   return (
-    rows.map((row) => row.map(csvCell).join(",")).join("\r\n") +
+    rows.map((row) => row.map((cell) => csvCell(cell)).join(",")).join("\r\n") +
     "\r\n" +
     (scoreSummary
       ? buildMonthlyScoreSummaryCsvRows(scoreSummary)
-          .map((row) => row.map(csvCell).join(","))
+          .map((row) => row.map((cell) => csvCell(cell)).join(","))
           .join("\r\n") + "\r\n"
       : "")
   );
@@ -424,10 +562,10 @@ export function buildMonthlyScoreSummaryCsvRows(
       String(objective.yes),
       String(objective.no),
       String(objective.refused),
-      String(objective.other),
+      otherCell(objective),
       String(objective.daysScored),
       String(objective.daysUnscored),
-      `${objective.yesPercent}%`,
+      yesShare(objective),
     ]);
   }
   rows.push([]);
@@ -443,7 +581,7 @@ export function buildMonthlyScoreSummaryCsvRows(
         String(week.yes),
         String(week.no),
         String(week.refused),
-        String(week.other),
+        otherCell(week),
       ]);
     }
   }

@@ -12,7 +12,13 @@ import {
 import { DEMO_PASSWORD } from "./types";
 
 function store() {
-  return new MemoryStore(structuredClone(createEvergreenSeed()));
+  const db = structuredClone(createEvergreenSeed());
+  // The walkthrough seed includes a finalized audit. These tests cover the
+  // create → score → finalize path, so they start from an empty audit list.
+  db.qaAudits = [];
+  db.qaAuditItems = [];
+  db.qaSchedules = [];
+  return new MemoryStore(db);
 }
 
 const login = (username: string) => ({
@@ -63,6 +69,40 @@ test("QA audit: DSP cannot create or score audits", async () => {
   const dsp = await api.signIn(login(DEMO_DSP_USERNAME));
   const maple = await siteId(api, dsp, "Cedar House");
   await assert.rejects(() => api.createQaAudit(maple, 2026, 3), /permission/);
+});
+
+test("QA audit: starting a review belongs to qa.schedule roles — PM yes, auditor / HM no", async () => {
+  const api = new LocalApi(store());
+  const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const maple = await siteId(api, admin, "Cedar House");
+  const oakwood = await siteId(api, admin, "Willow House");
+
+  // The Program Manager runs the QA program (qa.schedule) and can start
+  // a review — before this fix the create gate read qa.audit and the PM
+  // was refused.
+  await api.signIn({
+    agencyCode: DEMO_AGENCY_CODE,
+    username: "melissa.grant",
+    password: DEMO_PASSWORD,
+  });
+  const audit = await api.createQaAudit(maple, 2026, 3);
+  assert.equal(audit.status, "in_progress");
+
+  // The read-only auditor holds qa.audit (scoring) but must not start a
+  // review — before this fix the auditor was the ONLY non-admin role
+  // that could.
+  await api.signIn({
+    agencyCode: DEMO_AGENCY_CODE,
+    username: "mark.delaney",
+    password: DEMO_PASSWORD,
+  });
+  await assert.rejects(() => api.createQaAudit(oakwood, 2026, 3), /permission/);
+
+  // House managers hold qa.dispute only — no start control either.
+  await api.signIn(login(DEMO_HM_USERNAME));
+  await assert.rejects(() => api.createQaAudit(oakwood, 2026, 3), /permission/);
+  // (The compliance_admin case this test once covered was retired with the
+  // role on 2026-11-02; its holders are administrators and may start.)
 });
 
 test("QA audit: scoring, locked enforcement, and finalize gate", async () => {
@@ -131,7 +171,7 @@ test("QA audit: HM disputes with photo, auditor resolves and flips the score", a
   // Dispute without a photo is rejected.
   await assert.rejects(
     () => api.raiseQaDispute(audit.id, target.key, "Fixed", []),
-    /photo/i,
+    /picture or file/i,
   );
   // Dispute without a note is rejected.
   await assert.rejects(
@@ -199,9 +239,12 @@ test("QA audit: schedules, reminders, ranking, and history", async () => {
   }
   await api.finalizeQaAudit(audit.id, { name: "Auditor Ann", mark: "AA" });
 
+  const openAudit = await api.createQaAudit(maple, 2026, 4);
   const history = await api.getQaSiteHistory(maple);
   assert.equal(history.length, 1);
   assert.equal(history[0].score?.pct, 100);
+  const allReviews = await api.getQaSiteHistory(maple, true);
+  assert.deepEqual(allReviews.map((review) => review.id), [openAudit.id, audit.id]);
 
   const ranked = await api.getQaSiteRanking();
   assert.equal(ranked[0].siteId, maple);

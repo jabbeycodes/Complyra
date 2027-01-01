@@ -1,6 +1,8 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { Requirement } from "../domain";
 import { categories, metrics, statusMix } from "../domain";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 
 export interface ComplianceReportData {
   agencyName: string;
@@ -16,6 +18,7 @@ export interface ComplianceReportData {
   requirements: Requirement[];
   demoMode?: boolean;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }
 
 const MARGIN = 48;
@@ -39,7 +42,8 @@ function sectionTitle(
   y: number,
   text: string,
 ): number {
-  y = ensureRoom(doc, y, 30);
+  // Keep the title with the first line of its section (no orphaned headers).
+  y = ensureRoom(doc, y, 30 + 24);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(12);
   doc.setTextColor(47, 70, 48);
@@ -74,10 +78,14 @@ function stampDemoWatermark(doc: ReturnType<typeof startBrandedDoc>["doc"]) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(42);
     doc.setTextColor(214, 204, 190);
+    // See-through, so the report under it can still be read.
+    doc.saveGraphicsState();
+    doc.setGState(doc.GState({ opacity: 0.45 }));
     doc.text("ILLUSTRATIVE DEMO", 306, 430, {
       align: "center",
       angle: 32,
     });
+    doc.restoreGraphicsState();
     doc.setTextColor(36, 30, 24);
   }
 }
@@ -85,7 +93,7 @@ function stampDemoWatermark(doc: ReturnType<typeof startBrandedDoc>["doc"]) {
 export function buildComplianceReportPdf(data: ComplianceReportData) {
   const { doc, y: startY } = startBrandedDoc("Compliance Report", {
     agencyName: data.agencyName,
-    logoDataUrl: data.logoDataUrl,
+    agencyIdentity: data.agencyIdentity, logoDataUrl: data.logoDataUrl,
   });
   let y = startY;
   const mix = statusMix(data.requirements);
@@ -97,7 +105,7 @@ export function buildComplianceReportPdf(data: ComplianceReportData) {
   doc.text(`Report date: ${data.reportDate}`, MARGIN, y);
   y += 14;
   doc.text(
-    `Scope: ${data.siteFilter || "All sites"} · As of ${data.asOfDate}`,
+    `Scope: ${data.siteFilter || "All sites"} · As of ${plainDates(data.asOfDate)}`,
     MARGIN,
     y,
   );
@@ -184,7 +192,7 @@ export function buildComplianceReportPdf(data: ComplianceReportData) {
     `Compliant summary (${compliant.length} of ${scopedMetrics.total} current)`,
   );
   if (compliant.length) {
-    y = renderRequirementTable(doc, y, compliant);
+    y = renderRequirementTable(doc, y, compliant) + 10;
   } else {
     y = kvLine(doc, y, "Compliant items", "None in this filter");
   }
@@ -220,32 +228,43 @@ function renderRequirementTable(
         { label: "Due", w: 80 },
       ];
 
-  y = ensureRoom(doc, y, 24);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  let x = MARGIN;
-  for (const col of cols) {
-    doc.text(col.label, x, y);
-    x += col.w;
-  }
-  y += 4;
-  doc.setDrawColor(160, 150, 140);
-  doc.line(MARGIN, y, MARGIN + CONTENT_WIDTH, y);
-  y += 12;
+  // Header band is redrawn at the top of every continuation page so a table
+  // that wraps is never a headerless list of rows.
+  const drawHeader = (yy: number): number => {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    let x = MARGIN;
+    for (const col of cols) {
+      doc.text(col.label, x, yy);
+      x += col.w;
+    }
+    yy += 4;
+    doc.setDrawColor(160, 150, 140);
+    doc.line(MARGIN, yy, MARGIN + CONTENT_WIDTH, yy);
+    doc.setFont("helvetica", "normal");
+    return yy + 12;
+  };
 
-  doc.setFont("helvetica", "normal");
+  // Keep the header with its first row so it never orphans at a page foot.
+  y = ensureRoom(doc, y, 24 + 26);
+  y = drawHeader(y);
+
   for (const r of requirements) {
-    y = ensureRoom(doc, y, 26);
-    x = MARGIN;
     const cells = withStatus
       ? [r.title, r.person, r.site, r.owner, r.status, r.due]
       : [r.title, r.person, r.site, r.owner, r.due];
-    cells.forEach((cell, i) => {
-      const lines = doc.splitTextToSize(cell || "—", cols[i]!.w - 6);
-      doc.text(lines.slice(0, 2), x, y);
+    const wrapped = cells.map((cell, i) => doc.splitTextToSize(plainDates(cell) || "—", cols[i]!.w - 8) as string[]);
+    const height = Math.max(...wrapped.map((lines) => lines.length)) * 9.2 + 8;
+    if (y + height > PAGE_BOTTOM) {
+      doc.addPage();
+      y = drawHeader(64);
+    }
+    let x = MARGIN;
+    wrapped.forEach((lines, i) => {
+      doc.text(lines, x, y);
       x += cols[i]!.w;
     });
-    y += 22;
+    y += height;
   }
   return y;
 }

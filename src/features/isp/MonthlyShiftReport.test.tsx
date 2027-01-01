@@ -1,378 +1,169 @@
-/**
- * Issue #96 — UI regression test for the monthly summary sign/re-open flow.
- *
- * The "Sign summary" button used to call native window.confirm(), which is
- * auto-dismissed in headless browsers, so clicking it silently did nothing:
- * no locked state, no "Signed by" indicator, no Re-open button. Signing now
- * uses an inline two-step confirmation instead of any native dialog.
- *
- * These tests render MonthlyShiftReport with a stubbed API and assert the
- * full lifecycle: sign -> locked -> re-open -> editable, plus the PM/admin
- * role gate. runIsp is passed through directly (no error swallowing).
- */
-import { describe, it, beforeEach, afterEach } from "node:test";
+/** Issue #96 — the monthly report on screen: the summary's draft, sign and re-open, and what main does around it. */
+import { test, before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-// @ts-expect-error jsdom ships without bundled types
-import { JSDOM } from "jsdom";
-import { createRequire } from "node:module";
-
-// DOM globals must exist before @testing-library/react is required.
-const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-  url: "http://localhost/",
-});
-const g = globalThis as Record<string, unknown>;
-g.window = dom.window;
-g.document = dom.window.document;
-Object.defineProperty(g, "navigator", {
-  value: dom.window.navigator,
-  configurable: true,
-});
-g.HTMLElement = dom.window.HTMLElement;
-g.Element = dom.window.Element;
-g.Node = dom.window.Node;
-g.IS_REACT_ACT_ENVIRONMENT = true;
-// Fail loudly if any native dialog sneaks back in.
-(dom.window as unknown as Record<string, unknown>).confirm = () => {
-  throw new Error("native window.confirm() must not be used");
-};
-
-const require = createRequire(import.meta.url);
-const {
-  render,
-  screen,
-  fireEvent,
-  cleanup,
-  waitFor,
-} = require("@testing-library/react") as typeof import("@testing-library/react");
-
+import { installDom } from "../dashboards/dashboardTestHarness";
 import type { ComplyraApi } from "../../data/localApi";
-import type {
-  IspProgramView,
-  ShiftNoteMonthlyReport,
-} from "../../data/shiftNotes";
-import type { IspChartData } from "./useIspData";
-import MonthlyShiftReport from "./MonthlyShiftReport";
+import { centralTodayIso } from "../../data/menuRecords";
+import { MONTHLY_SUMMARY_CHANGED, type IspProgramView, type IspScoringMethod, type ShiftNoteMonthlyReport, type ShiftNoteView } from "../../data/shiftNotes";
 
-const INDIVIDUAL_ID = "ind-1";
+let rtl: typeof import("@testing-library/react");
+let Report: typeof import("./MonthlyShiftReport").default;
+let Host: typeof import("../../components/ConfirmDialog").ConfirmDialogHost;
 
-function monthKeyNow(): string {
-  return new Date().toISOString().slice(0, 7);
+const month = centralTodayIso().slice(0, 7);
+const year = month.slice(0, 4);
+const scale: IspScoringMethod = {
+  id: "m1", agencyId: "a1", name: "Yes/No", createdBy: "", createdByName: "", createdAt: "",
+  levels: [
+    { id: "yes", caption: "Yes", shortLabel: "Y", reportable: true, sortOrder: 0 },
+    { id: "no", caption: "No", shortLabel: "N", reportable: true, sortOrder: 1 },
+  ],
+};
+const plan = {
+  id: "p1", agencyId: "a1", individualId: "i1", planYear: year, name: `${year} ISP`,
+  effectiveOn: `${year}-01-01`, expiresOn: `${year}-12-31`, schedule: "per_shift", maxEntriesPerDay: 3,
+  scoringMethodId: "m1", status: "approved", approvedBy: "u1", approvedByName: "", approvedAt: `${year}-01-01T12:00:00Z`,
+  createdBy: "u1", createdByName: "", createdAt: "", updatedAt: "",
+  tasks: [{ id: "t1", programId: "p1", title: "Morning routine", instructions: "", sortOrder: 0 }],
+  scoringMethod: scale,
+} as unknown as IspProgramView;
+const note = {
+  id: "n1", agencyId: "a1", individualId: "i1", programId: "p1", noteDate: `${month}-01`, shift: "Day", summary: "Calm.",
+  timeSpentMinutes: 60, staffUserId: "u2", staffName: "Staff One", createdAt: "", updatedAt: "", deletedAt: null,
+  programName: plan.name, scoringMethodName: "Yes/No",
+  scores: [{ id: "s1", noteId: "n1", taskId: "t1", taskTitle: "Morning routine", levelId: "yes", comment: "" }],
+} as unknown as ShiftNoteView;
+
+let saved: ShiftNoteMonthlyReport | null;
+let calls: string[];
+let clock: number;
+const stamp = () => new Date(Date.UTC(2026, 0, 1) + ++clock).toISOString();
+const row = (over: Partial<ShiftNoteMonthlyReport> = {}): ShiftNoteMonthlyReport => ({
+  id: "r1", agencyId: "a1", individualId: "i1", programId: "p1", month, narrative: "A calm month.",
+  signedBy: "", signedByName: "", signedByTitle: "", signedAt: "", createdBy: "u1", createdByName: "",
+  createdAt: "", updatedAt: stamp(), signedVersions: [], ...over,
+});
+const api = {
+  getIspData: async (_id: string, range?: { from: string; to: string }) => {
+    calls.push(`read ${range?.from}`);
+    return { programs: [plan], scoringMethods: [scale], notes: [note] };
+  },
+  getShiftNoteMonthlyReport: async () => saved,
+  saveShiftNoteMonthlyReport: async (input: { narrative: string; basedOn: string | null }) => {
+    if ((saved?.updatedAt ?? null) !== input.basedOn) throw new Error(MONTHLY_SUMMARY_CHANGED);
+    calls.push(`save ${input.narrative}`);
+    return (saved = row({ narrative: input.narrative }));
+  },
+  signShiftNoteMonthlyReport: async () => {
+    calls.push(`sign ${saved!.narrative}`);
+    return (saved = { ...saved!, signedByName: "Pat Manager", signedByTitle: "Program Manager", signedAt: "2026-11-01T03:30:00Z", updatedAt: stamp() });
+  },
+  reopenShiftNoteMonthlyReport: async () => {
+    calls.push("reopen");
+    return (saved = { ...saved!, signedAt: "", signedByName: "", updatedAt: stamp(), signedVersions: [{
+      narrative: saved!.narrative, signedByName: "Pat Manager", signedByTitle: "", signedAt: saved!.signedAt, reopenedByName: "Pat Manager", reopenedAt: saved!.signedAt,
+    }] });
+  },
+} as unknown as ComplyraApi;
+
+before(async () => {
+  installDom();
+  rtl = await import("@testing-library/react");
+  Report = (await import("./MonthlyShiftReport")).default;
+  Host = (await import("../../components/ConfirmDialog")).ConfirmDialogHost;
+});
+beforeEach(() => { clock = 0; calls = []; saved = row(); });
+afterEach(() => rtl.cleanup());
+
+const button = (name: string | RegExp) => rtl.screen.findByRole("button", { name }) as Promise<HTMLButtonElement>;
+const press = async (name: string | RegExp) => rtl.fireEvent.click(await button(name));
+/** The question's own button, not the one under it with the same name. */
+const answer = async (name: string) =>
+  rtl.fireEvent.click(rtl.within(await rtl.screen.findByRole("alertdialog")).getByRole("button", { name }));
+const box = () => rtl.screen.findByRole("textbox") as Promise<HTMLTextAreaElement>;
+const type = async (text: string) => rtl.fireEvent.change(await box(), { target: { value: text } });
+
+function open({ write = true, onClose = () => {} } = {}) {
+  const view = (refreshKey: number) => (
+    <>
+      <Report
+        individualId="i1" individualName="Individual One" individualIdLabel="ID-1" siteName="Cedar House"
+        loadBrand={async () => ({ agencyName: "Evergreen Care" })} api={api} sessionName="Pat Manager"
+        runIsp={(action) => action().then(() => true, () => false)}
+        roleKey={write ? "program_manager" : "dsp"} canWriteSummary={write} staffTitles={{ u2: "DSP" }}
+        refreshKey={refreshKey} onClose={onClose}
+      />
+      <Host />
+    </>
+  );
+  const shown = rtl.render(view(0));
+  return { readAgain: () => shown.rerender(view(1)) };
 }
 
-function programFixture(monthKey: string): IspProgramView {
-  const year = monthKey.slice(0, 4);
-  return {
-    id: "prog-1",
-    agencyId: "agency-1",
-    individualId: INDIVIDUAL_ID,
-    planYear: year,
-    name: `${year} ISP — Daily living supports`,
-    effectiveOn: `${year}-01-01`,
-    expiresOn: `${year}-12-31`,
-    schedule: "per_shift",
-    maxEntriesPerDay: 3,
-    scoringMethodId: "method-1",
-    status: "approved",
-    approvedBy: "u-admin",
-    approvedByName: "Sarah Mitchell",
-    approvedAt: `${year}-01-06T10:00:00.000Z`,
-    createdBy: "u-admin",
-    createdByName: "Sarah Mitchell",
-    createdAt: `${year}-01-05T15:30:00.000Z`,
-    updatedAt: `${year}-01-06T10:00:00.000Z`,
-    tasks: [
-      {
-        id: "task-1",
-        programId: "prog-1",
-        title: "Complete morning hygiene routine",
-        instructions: "Prompt only as needed.",
-        sortOrder: 0,
-      },
-    ],
-    scoringMethod: {
-      id: "method-1",
-      agencyId: "agency-1",
-      name: "Yes/No",
-      levels: [
-        { id: "lvl-yes", caption: "Yes", shortLabel: "Y", reportable: true, sortOrder: 0 },
-        { id: "lvl-no", caption: "No", shortLabel: "N", reportable: true, sortOrder: 1 },
-      ],
-      createdBy: "u-admin",
-      createdByName: "Sarah Mitchell",
-      createdAt: `${year}-01-05T14:00:00.000Z`,
-    },
-  };
-}
-
-function draftReport(monthKey: string): ShiftNoteMonthlyReport {
-  return {
-    id: "report-1",
-    agencyId: "agency-1",
-    individualId: INDIVIDUAL_ID,
-    programId: "prog-1",
-    month: monthKey,
-    narrative: "Manager draft narrative.",
-    signedBy: "",
-    signedByName: "",
-    signedByTitle: "",
-    signedAt: "",
-    createdBy: "u-admin",
-    createdByName: "Sarah Mitchell",
-    createdAt: `${monthKey}-02T09:00:00.000Z`,
-    updatedAt: `${monthKey}-02T09:00:00.000Z`,
-    deletedAt: null,
-  };
-}
-
-describe("MonthlyShiftReport sign / re-open", () => {
-  const monthKey = monthKeyNow();
-  let currentReport: ShiftNoteMonthlyReport | null;
-  let calls: string[];
-  let api: ComplyraApi;
-
-  beforeEach(() => {
-    currentReport = draftReport(monthKey);
-    calls = [];
-    api = {
-      getShiftNotesForMonth: async () => [],
-      getShiftNoteMonthlyReport: async () => currentReport,
-      saveShiftNoteMonthlyReport: async (input: {
-        narrative: string;
-      }) => {
-        assert.ok(currentReport);
-        currentReport = { ...currentReport, narrative: input.narrative };
-        return currentReport;
-      },
-      signShiftNoteMonthlyReport: async (id: string) => {
-        calls.push(`sign:${id}`);
-        assert.ok(currentReport);
-        currentReport = {
-          ...currentReport,
-          signedBy: "u-admin",
-          signedByName: "Sarah Mitchell",
-          signedByTitle: "Agency administrator",
-          signedAt: "2026-09-17T20:00:00.000Z",
-        };
-        return currentReport;
-      },
-      reopenShiftNoteMonthlyReport: async (id: string) => {
-        calls.push(`reopen:${id}`);
-        assert.ok(currentReport);
-        currentReport = {
-          ...currentReport,
-          signedBy: "",
-          signedByName: "",
-          signedByTitle: "",
-          signedAt: "",
-        };
-        return currentReport;
-      },
-    } as unknown as ComplyraApi;
-  });
-
-  afterEach(() => {
-    cleanup();
-  });
-
-  function renderReport(roleKey = "administrator", canWriteSummary = true) {
-    const data: IspChartData = {
-      programs: [programFixture(monthKey)],
-      scoringMethods: [],
-      notes: [],
-    };
-    render(
-      <MonthlyShiftReport
-        individualId={INDIVIDUAL_ID}
-        individualName="Ellis Harper"
-        individualIdLabel="ID-123"
-        siteName="Cedar House"
-        agencyName="Evergreen Care"
-        data={data}
-        api={api}
-        runIsp={(action) => action().then(() => undefined)}
-        sessionName="Sarah Mitchell"
-        roleKey={roleKey}
-        canWriteSummary={canWriteSummary}
-        staffTitleByUserId={new Map()}
-      />,
-    );
-  }
-
-  it("signs through the inline two-step confirmation without any native dialog", async () => {
-    renderReport();
-    const signButton = await screen.findByRole("button", { name: "Sign summary" });
-    assert.equal((signButton as HTMLButtonElement).disabled, false);
-
-    // First click arms the confirmation; nothing is signed yet.
-    fireEvent.click(signButton);
-    const confirmButton = await screen.findByRole("button", { name: "Confirm sign" });
-    assert.ok(
-      document.body.textContent?.includes("It will be locked"),
-      "lock warning shown",
-    );
-    assert.deepEqual(calls, [], "sign API not called before confirmation");
-
-    // Confirming locks the report and shows the signed state.
-    fireEvent.click(confirmButton);
-    await waitFor(() => {
-      assert.deepEqual(calls, ["sign:report-1"]);
-    });
-    await screen.findByRole("button", { name: "Re-open summary" });
-    assert.ok(
-      document.body.textContent?.includes("Signed by Sarah Mitchell"),
-      "signed-by indicator",
-    );
-    assert.ok(
-      document.body.textContent?.includes("Agency administrator"),
-      "signer title",
-    );
-    assert.equal(
-      screen.queryByRole("button", { name: "Sign summary" }),
-      null,
-      "sign button gone once locked",
-    );
-  });
-
-  it("cancel backs out of signing without touching the report", async () => {
-    renderReport();
-    fireEvent.click(await screen.findByRole("button", { name: "Sign summary" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-    assert.deepEqual(calls, [], "no API call after cancel");
-    assert.ok(
-      await screen.findByRole("button", { name: "Sign summary" }),
-      "back to the plain sign button",
-    );
-  });
-
-  it("re-opens a signed summary for editing", async () => {
-    assert.ok(currentReport);
-    currentReport = {
-      ...currentReport,
-      signedBy: "u-admin",
-      signedByName: "Sarah Mitchell",
-      signedByTitle: "Agency administrator",
-      signedAt: "2026-09-17T20:00:00.000Z",
-    };
-    renderReport();
-
-    await screen.findByRole("button", { name: "Re-open summary" });
-    fireEvent.click(screen.getByRole("button", { name: "Re-open summary" }));
-    const confirmButton = await screen.findByRole("button", { name: "Confirm re-open" });
-    assert.deepEqual(calls, [], "re-open API not called before confirmation");
-
-    fireEvent.click(confirmButton);
-    await waitFor(() => {
-      assert.deepEqual(calls, ["reopen:report-1"]);
-    });
-    // Editable again: the narrative textarea and sign button return.
-    const textarea = (await screen.findByPlaceholderText(
-      "Monthly narrative for the case manager…",
-    )) as HTMLTextAreaElement;
-    assert.equal(textarea.value, "Manager draft narrative.");
-    assert.ok(await screen.findByRole("button", { name: "Sign summary" }));
-  });
-
-  it("hides sign controls from roles outside the PM/administrator gate", async () => {
-    renderReport("dsp", false);
-    await screen.findByText("Data collection monthly summary note");
-    assert.equal(screen.queryByRole("button", { name: "Sign summary" }), null);
-    assert.equal(screen.queryByRole("button", { name: "Save summary" }), null);
-    assert.ok(
-      document.body.textContent?.includes("Manager draft narrative."),
-      "DSPs can still read the summary",
-    );
-  });
-
-  it("keeps the sign button disabled until the summary is saved", async () => {
-    currentReport = null;
-    renderReport();
-    const signButton = (await screen.findByRole("button", {
-      name: "Sign summary",
-    })) as HTMLButtonElement;
-    assert.equal(signButton.disabled, true, "disabled with no saved report");
-  });
+test("it reads the whole month, and shows scores, staff and the day grid", async () => {
+  open();
+  await rtl.screen.findByRole("heading", { name: "Monthly score summary" });
+  assert.deepEqual(calls, [`read ${month}-01`]);
+  const text = document.body.textContent!;
+  for (const words of ["Morning routine", "100%", "Y · SO", "Staff One", "STAFF PROVIDING SERVICE/ACTION"]) assert.ok(text.includes(words), words);
 });
 
-describe("MonthlyShiftReport monthly score summary", () => {
-  const monthKey = monthKeyNow();
-  const year = monthKey.slice(0, 4);
-  const weekOne = `${monthKey}-03`; // day 3 -> week 1
+test("signing asks first, then locks the words on screen", async () => {
+  open();
+  await type("A better month.");
+  await press("Sign summary");
+  assert.ok(!calls.some((call) => call.startsWith("sign")));
+  await answer("Sign summary");
+  await button("Re-open summary");
+  assert.deepEqual(calls.filter((call) => !call.startsWith("read")), ["save A better month.", "sign A better month."]);
+  // The signature is in Central time: still October 31 there.
+  assert.match(document.body.textContent!, /Signed by Pat Manager, Program Manager on Oct 31, 2026, 10:30 PM Central/);
+});
 
-  function renderWithNotes() {
-    const apiWithNotes = {
-      getShiftNotesForMonth: async () => [
-        {
-          id: "note-1",
-          agencyId: "agency-1",
-          individualId: INDIVIDUAL_ID,
-          programId: "prog-1",
-          noteDate: weekOne,
-          shift: "7a–3p",
-          summary: "Calm shift.",
-          timeSpentMinutes: 120,
-          staffUserId: "u1",
-          staffName: "Jean Masumbuko",
-          createdAt: `${weekOne}T15:00:00.000Z`,
-          updatedAt: `${weekOne}T15:00:00.000Z`,
-          deletedAt: null,
-          programName: `${year} ISP — Daily living supports`,
-          scoringMethodName: "Yes/No",
-          scores: [
-            { id: "s1", noteId: "note-1", taskId: "task-1", taskTitle: "Complete morning hygiene routine", levelId: "lvl-yes", comment: "" },
-            { id: "s2", noteId: "note-1", taskId: "task-1", taskTitle: "Complete morning hygiene routine", levelId: "lvl-no", comment: "" },
-          ],
-        },
-      ],
-      getShiftNoteMonthlyReport: async () => null,
-    } as unknown as ComplyraApi;
-    const data: IspChartData = {
-      programs: [programFixture(monthKey)],
-      scoringMethods: [],
-      notes: [],
-    };
-    render(
-      <MonthlyShiftReport
-        individualId={INDIVIDUAL_ID}
-        individualName="Ellis Harper"
-        individualIdLabel="ID-123"
-        siteName="Cedar House"
-        agencyName="Evergreen Care"
-        data={data}
-        api={apiWithNotes}
-        runIsp={(action) => action().then(() => undefined)}
-        sessionName="Sarah Mitchell"
-        roleKey="administrator"
-        canWriteSummary={true}
-        staffTitleByUserId={new Map()}
-      />,
-    );
-  }
+test("re-opening asks first and keeps the signed version", async () => {
+  saved = row({ signedAt: "2026-11-01T03:30:00Z", signedByName: "Pat Manager" });
+  open();
+  await press("Re-open summary");
+  await answer("Re-open summary");
+  assert.equal((await box()).value, "A calm month.");
+  assert.match(document.body.textContent!, /Earlier signed versions \(1\)/);
+});
 
-  afterEach(() => {
-    cleanup();
-  });
+test("staff who cannot write it still read it, marked as a draft", async () => {
+  open({ write: false });
+  await rtl.screen.findByText("A calm month.");
+  assert.match(document.body.textContent!, /Draft, not signed/);
+  assert.equal(rtl.screen.queryByRole("button", { name: /Sign|Save/ }), null);
+});
 
-  it("renders the score summary between the program block and the day grid", async () => {
-    renderWithNotes();
-    const heading = await screen.findByRole("heading", { name: "Monthly score summary" });
-    assert.ok(heading, "score summary heading renders");
-    // Month totals table: objective row plus plain-figure counts.
-    const body = document.body.textContent ?? "";
-    assert.ok(body.includes("Yes %"));
-    assert.ok(body.includes("Days unscored"));
-    assert.ok(body.includes("Week 1"));
-    assert.ok(body.includes("Complete morning hygiene routine — weekly breakdown"));
-    // Summary sits above the day grid in DOM order.
-    const summaryIdx = document.body.innerHTML.indexOf("Monthly score summary");
-    const gridIdx = document.body.innerHTML.indexOf("Daily scores");
-    assert.ok(summaryIdx > -1 && gridIdx > -1 && summaryIdx < gridIdx, "summary precedes day grid");
-  });
+test("closing with words not saved asks first", async () => {
+  let closed = 0;
+  open({ onClose: () => { closed += 1; } });
+  await type("Unsaved words.");
+  await press("Close report");
+  await answer("Keep editing");
+  assert.equal(closed, 0);
+  assert.equal((await box()).value, "Unsaved words.");
+});
 
-  it("keeps the attestation line on the daily grid", async () => {
-    renderWithNotes();
-    const attestation = await screen.findByText(
-      "STAFF PROVIDING SERVICE/ACTION MUST INITIAL THE DATE THE SERVICE/ACTION WAS PROVIDED.",
-    );
-    assert.ok(attestation, "attestation line renders");
-  });
+test("someone else's newer version is shown beside the words being typed, and neither is lost", async () => {
+  const { readAgain } = open();
+  await type("My words.");
+  saved = row({ narrative: "Their words." });
+  readAgain();
+  await rtl.screen.findByText("Their words.");
+  assert.equal((await box()).value, "My words.");
+  assert.equal((await button("Save draft")).disabled, true);
+  await press("Keep my words instead");
+  await press("Save draft");
+  await rtl.waitFor(() => assert.ok(calls.includes("save My words.")));
+});
+
+test("a save that loses the race keeps the words and shows the other version", async () => {
+  open();
+  await type("My words.");
+  saved = row({ narrative: "Their words." });
+  await press("Save draft");
+  await rtl.screen.findByText("Their words.");
+  assert.equal((await box()).value, "My words.");
 });

@@ -118,13 +118,22 @@ export default function DemoTour({
       16,
       Math.min(box.left, vw - cardWidth - 16),
     );
+    const aboveTop = box.top - PAD - 16 - CARD_EST_HEIGHT;
+    const fitsAbove = aboveTop >= 16;
+    // A tall target leaves no room above or below: sit beside it (right,
+    // then left) so the card never covers what it is pointing at.
+    const sideTop = Math.max(16, Math.min(box.top, vh - CARD_EST_HEIGHT - 16));
+    const rightLeft = box.left + box.width + PAD + 16;
+    const leftLeft = box.left - PAD - 16 - cardWidth;
     cardStyle = fitsBelow
       ? { top: belowTop, left, width: cardWidth }
-      : {
-          top: Math.max(16, box.top - PAD - 16 - CARD_EST_HEIGHT),
-          left,
-          width: cardWidth,
-        };
+      : fitsAbove
+        ? { top: aboveTop, left, width: cardWidth }
+        : rightLeft + cardWidth <= vw - 16
+          ? { top: sideTop, left: rightLeft, width: cardWidth }
+          : leftLeft >= 16
+            ? { top: sideTop, left: leftLeft, width: cardWidth }
+            : { top: 16, left, width: cardWidth };
   } else {
     cardStyle = {
       top: "50%",

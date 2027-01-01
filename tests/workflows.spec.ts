@@ -1,4 +1,6 @@
+import { evergreenDemoLogoBytes } from "../src/data/branding";
 import { test, expect, type Page } from "./fixtures";
+import { activateEmployee, shownActivationLink } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -79,9 +81,9 @@ test("plan approval keeps earlier versions in the document history", async ({
     .getByRole("button", { name: "Approve & activate requirement" })
     .click();
   await page.getByRole("dialog", { name: "Approve this requirement?" }).getByRole("button", { name: "Approve & activate", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(
-    "Earlier plan versions are retained",
-  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Earlier plan versions are retained" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await page.getByLabel("Search documents").fill("Ellis");
   const rows = page.locator("tbody tr");
@@ -133,7 +135,8 @@ test("new requirement is reviewed, assigned, approved, and exportable", async ({
   await page.getByRole("button", { name: "Export audit register" }).click();
   const download = await dl;
   expect(download.suggestedFilename()).toBe(
-    "complyrer-sample-audit-register.csv",
+    // Agency-branded filename (founder rule, PR #245).
+    "Evergreen-Care-sample-audit-register.csv",
   );
   await page
     .getByRole("button", {
@@ -158,6 +161,7 @@ test("sample plan upload retains its PDF separately and creates an indexed draft
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Program site").selectOption({ label: "Cedar House" });
   await dialog.getByLabel("Individual", { exact: true }).selectOption({ label: "Ellis Hart" });
+  await dialog.getByLabel("What is this document?").selectOption("pcsp");
   await dialog
     .getByLabel("Choose sample PDF")
     .setInputFiles({
@@ -188,10 +192,12 @@ test("search and copilot answers lead to the correct sample records", async ({
   page,
 }) => {
   await signIn(page);
-  await page.getByLabel("Search all requirements").fill("medication");
+  await page.getByLabel("Search people, homes, and requirements").fill("medication");
+  // Since UI SDK slice 10b the search rows carry role="option"
+  // (real <button> elements inside the Command listbox).
   await page
     .locator(".search-results")
-    .getByRole("button", { name: /Renew medication delegation Morgan Pruitt/ })
+    .getByRole("option", { name: /Renew medication delegation Morgan Pruitt/ })
     .click();
   await expect(page.getByRole("dialog")).toContainText("Taylor Reed");
   await page.getByRole("button", { name: "Close dialog" }).click();
@@ -214,19 +220,34 @@ test("site scope updates readiness and mobile navigation remains usable", async 
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
-  await page.getByLabel("Filter by site").selectOption("Willow House");
+  // Phone width: sign-in lands in the mobile shell (PR #134) and the
+  // home picker IS the site scope. Picking Willow re-scopes the home:
+  // the heading and the compliance band report Willow's readiness.
+  // (The desktop "Filter by site" select and the old "No overdue
+  // items" Overview heading this spec used before no longer exist.)
+  await page.getByRole("button", { name: /Willow House/ }).click();
   await expect(
-    page.getByRole("heading", { name: "No overdue items" }),
+    page.getByRole("heading", { name: "Today at Willow House" }),
   ).toBeVisible();
+  const band = page.locator(".msh-band");
+  await expect(band).toContainText("Willow House");
+  // Consent currency counts in the house scores (founder decision
+  // 2026-11-02, PR #248), so Willow's total includes its consent items.
+  // T44 (Phase 7 denominator call): its 1 pending-review item counts in
+  // the denominator as not yet complete — 19 of 30, and the band says so.
+  await expect(band).toContainText("19 of 30 requirements and consents complete · 1 awaiting review");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-  await page.getByRole("button", { name: "Open navigation" }).click();
-  await page.getByRole("button", { name: "Individuals", exact: true }).click();
-  await expect(page.locator(".person-card")).toHaveCount(2);
-  await page.locator(".person-card").first().click();
+  // Mobile navigation: People lists exactly Willow's two Individuals,
+  // and tapping one bridges into the chart.
+  await page.getByRole("button", { name: "People", exact: true }).click();
+  await expect(
+    page.locator(".msh-row", { hasText: /Harper Soto|Reese Lang/ }),
+  ).toHaveCount(2);
+  await page.getByRole("button", { name: /Harper Soto/ }).click();
   await expect(page.locator(".individual-chart")).toBeVisible();
   await expect(page.getByRole("button", { name: "Back to individuals" })).toBeVisible();
   expect(
@@ -267,7 +288,7 @@ test("a DSP cannot add or approve requirements", async ({ page }) => {
   ).toContainText("Your signature");
 });
 
-test("an administrator adds a member who must change the temporary password", async ({
+test("an administrator invites an employee who chooses a password at activation", async ({
   page,
 }) => {
   await signIn(page);
@@ -276,24 +297,19 @@ test("an administrator adds a member who must change the temporary password", as
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("Jordan Blake");
   await dialog.getByLabel("Username").fill("jordan.blake");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
+  await dialog.getByLabel("Contact email").fill("employee@example.invalid");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
   await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("jordan.blake");
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoAccount!102");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("jordan.blake");
-  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("DemoAccount!102");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByLabel("New password", { exact: true }).fill("Jordan!own2");
-  await page.getByLabel("Confirm new password").fill("Jordan!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
@@ -314,24 +330,20 @@ test("an administrator can open role templates and invite HR without care record
   const dialog = page.getByRole("dialog", { name: "Add a member" });
   await dialog.getByLabel("Full name").fill("Riley Hart");
   await dialog.getByLabel("Username").fill("riley.hart");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByLabel("Role").selectOption("hr");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
+  await dialog.getByLabel("Contact email").fill("employee@example.invalid");
+  await dialog.getByLabel("Role", { exact: true }).selectOption("hr");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
+  await expect(dialog).toContainText("EVERGREEN-MO");
   await expect(dialog).toContainText("riley.hart");
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoAccount!103");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("riley.hart");
-  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("DemoAccount!103");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByLabel("New password", { exact: true }).fill("Riley!own2");
-  await page.getByLabel("Confirm new password").fill("Riley!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
@@ -347,14 +359,14 @@ test("an administrator can open role templates and invite HR without care record
 test("an agency can set itself up with a state agency code", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Set up an agency" }).click();
+  // T14a: setup is not offered on the sign-in screen; it has its own address.
+  await page.goto("/#/setup");
   await page.getByLabel("Agency name").fill("Maplewood Homes");
   await page.getByLabel("Home state").selectOption("MO");
   await page.getByLabel("Short name for the provider code").fill("maplewood");
   await page.getByLabel("First administrator name").fill("Pat Okonkwo");
   await page.getByLabel("Username").fill("pat.okonkwo");
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
   await page.getByRole("button", { name: "Submit agency" }).click();
   await expect(page.getByRole("heading", { name: "Submitted for review" })).toBeVisible();
   await expect(page.getByText("MAPLEWOOD-MO", { exact: true })).toBeVisible();
@@ -365,7 +377,7 @@ test("an agency can set itself up with a state agency code", async ({
   await expect(
     page.getByRole("heading", { name: "Choose your own password" }),
   ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
   await page.getByLabel("New password", { exact: true }).fill("Pat!own2");
   await page.getByLabel("Confirm new password").fill("Pat!own2");
   await page.getByRole("button", { name: "Save new password" }).click();
@@ -386,9 +398,58 @@ test("an agency can set itself up with a state agency code", async ({
   await page.getByLabel("Username").fill("pat.okonkwo");
   await page.getByLabel("Password", { exact: true }).fill("Pat!own2");
   await page.getByRole("button", { name: "Sign in" }).click();
+  // First sign-in after approval: the logo step, once.
+  await expect(page.getByRole("heading", { name: "Add your agency logo" })).toBeVisible({ timeout: 10_000 });
+  const file = page.getByLabel("Choose agency logo");
+  await file.setInputFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
+  await expect(page.locator(".inline-error")).toContainText("Upload a PNG or JPEG logo.");
+  await file.setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(evergreenDemoLogoBytes()) });
+  await expect(page.getByRole("img", { name: "Logo preview" })).toBeVisible();
+  await page.getByRole("button", { name: "Save logo and continue" }).click();
   await expect(page.getByRole("banner").or(page.locator(".topbar"))).toBeVisible({
     timeout: 10_000,
   });
+  await expect(page.locator(".agency-mark img")).toBeVisible();
+});
+
+test("a new administrator can skip the logo step, and it stays skipped", async ({ page }) => {
+  // T14a: setup is not offered on the sign-in screen; it has its own address.
+  await page.goto("/#/setup");
+  await page.getByLabel("Agency name").fill("Birch Homes");
+  await page.getByLabel("Home state").selectOption("MO");
+  await page.getByLabel("Short name for the provider code").fill("birch");
+  await page.getByLabel("First administrator name").fill("Lee Moss");
+  await page.getByLabel("Username").fill("lee.moss");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByRole("button", { name: "Submit agency" }).click();
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await page.getByLabel("Provider code").fill("COMPLYRER-MO");
+  await page.getByLabel("Username").fill("platform.owner");
+  await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Platform", exact: true }).click();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Your profile" }).click();
+  await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Provider code").fill("BIRCH-MO");
+  await page.getByLabel("Username").fill("lee.moss");
+  await page.getByLabel("Password", { exact: true }).fill("TempPass!1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Current password", { exact: true }).fill("TempPass!1");
+  await page.getByLabel("New password", { exact: true }).fill("Lee!own22");
+  await page.getByLabel("Confirm new password").fill("Lee!own22");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByRole("heading", { name: "Add your agency logo" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: test.info().outputPath(`logo-step-${width}.png`) });
+    if (process.env.LOGO_DIR) await page.screenshot({ path: `${process.env.LOGO_DIR}/step-${width}.png` });
+  }
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  await page.reload();
+  await expect(page.locator(".topbar")).toBeVisible({ timeout: 20_000 });
 });
 
 test("overview shows agency scores, assigned site cards, and personal work", async ({
@@ -400,12 +461,12 @@ test("overview shows agency scores, assigned site cards, and personal work", asy
     page.getByRole("heading", { name: "Agency compliance" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Cedar House compliance/ }),
+    page.getByRole("button", { name: /Cedar House requirements and consents/ }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Willow House compliance/ }),
+    page.getByRole("button", { name: /Willow House requirements and consents/ }),
   ).toBeVisible();
-  await page.getByRole("button", { name: /Willow House compliance/ }).click();
+  await page.getByRole("button", { name: /Willow House requirements and consents/ }).click();
   await expect(
     page.getByRole("heading", { name: "No overdue items" }),
   ).toBeVisible();
@@ -424,6 +485,8 @@ test("overview shows agency scores, assigned site cards, and personal work", asy
   await expect(page.getByRole("heading", { name: "Individuals", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sites & programs", exact: true }).click();
   await expect(page.locator(".location-card")).toHaveCount(1);
-  await expect(page.getByRole("heading", { name: "Cedar House" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Willow House" })).toHaveCount(0);
+  // Exact: the site page also carries "Site review pack · Cedar House" and
+  // "Monthly home checks · Cedar House" headings.
+  await expect(page.getByRole("heading", { name: "Cedar House", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Willow House", exact: true })).toHaveCount(0);
 });
