@@ -94,6 +94,8 @@ describe("useWorkspaceNotifications (jsdom)", () => {
     const { useWorkspaceNotifications } = await import("./useWorkspaceNotifications");
     const calls: Call[] = [];
     const marks: string[][] = [];
+    /** With failMarks, each save stays open until the test fails it here. */
+    const openMarks: ((err: Error) => void)[] = [];
     const api = {
       listNotifications: (options?: { sweep?: boolean }) =>
         new Promise<NotificationRow[]>((resolve, reject) => {
@@ -102,9 +104,7 @@ describe("useWorkspaceNotifications (jsdom)", () => {
       markNotificationsRead: async (ids: string[]) => {
         marks.push(ids);
         if (!failMarks) return;
-        // After a beat, like a real save: the list has already redrawn as read.
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        throw new Error("offline");
+        await new Promise<void>((_resolve, reject) => openMarks.push(reject));
       },
     };
     const valueFor = (agencyId: string) =>
@@ -136,7 +136,7 @@ describe("useWorkspaceNotifications (jsdom)", () => {
         root.unmount();
         for (const call of calls) call.resolve([]);
       });
-    return { calls, marks, state, show, unmount };
+    return { calls, marks, openMarks, state, show, unmount };
   }
 
   it("reads fast first (badge on load), then runs the swept read", async () => {
@@ -277,12 +277,15 @@ describe("useWorkspaceNotifications (jsdom)", () => {
 
   it("T818: a mark-read that fails puts the count back even when the re-read fails too", async () => {
     window.localStorage.clear();
-    const { calls, state, unmount } = await mount({ failMarks: true });
+    const { calls, openMarks, state, unmount } = await mount({ failMarks: true });
     await act(async () => calls[0].resolve([row("a"), row("b"), row("c", "2026-12-20T13:00:00.000Z")]));
     await act(async () => void state.current!.markAllAsRead());
     assert.equal(state.current!.unread, 0, "optimistic");
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    await act(async () => calls.at(-1)!.reject(new Error("offline")));
+    const before = calls.length;
+    assert.equal(openMarks.length, 1, "one save, still unanswered");
+    await act(async () => openMarks[0](new Error("offline")));
+    assert.equal(calls.length, before + 1, "the failed save reads the list again");
+    await act(async () => calls[before].reject(new Error("offline")));
     assert.equal(state.current!.unread, 2, "nothing was saved, so nothing is read");
     assert.equal(window.localStorage.getItem("complyrer.bellUnread:a:u"), "2");
     await unmount();
