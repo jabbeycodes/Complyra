@@ -26,6 +26,8 @@ async function recordConflict(page: Page) {
   await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/allergy-conflict-ask.png` });
   // Going back saves nothing and keeps what was typed.
   await ask.getByRole("button", { name: "Go back" }).click();
+  // Until the question has finished fading out, it swallows the next press.
+  await expect(ask).toHaveCount(0);
   await expect(editor.getByLabel("Allergen").last()).toHaveValue("  LEVETIRACETAM ");
   await expect(editor.getByRole("button", { name: "Save allergies" })).toBeEnabled();
   await editor.getByRole("button", { name: "Save allergies" }).click();
@@ -56,6 +58,7 @@ for (const [name, viewport] of [
     const ask = page.getByRole("alertdialog");
     await expect(ask).toContainText("Do not give this medication");
     await ask.getByRole("button", { name: "Go back" }).click();
+    await expect(ask).toHaveCount(0);
     await expect(flagged[2]).toContainText("Not marked");
 
     // Taking the allergy off clears the warning everywhere too, with no reload.
