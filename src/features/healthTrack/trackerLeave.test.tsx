@@ -168,7 +168,6 @@ describe("leaving a tracker with an unsaved entry", () => {
     });
     patchApi(api);
     const { ConfirmDialogHost } = await import("../../components/ConfirmDialog");
-    const leaveRef: { current: ((go: () => void) => boolean) | null } = { current: null };
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -194,7 +193,6 @@ describe("leaving a tracker with an unsaved entry", () => {
           React.createElement(Section, {
             individualId: person.id,
             individualName: "Individual A",
-            leaveRef,
           }),
           React.createElement(ConfirmDialogHost),
         ),
@@ -205,7 +203,7 @@ describe("leaving a tracker with an unsaved entry", () => {
       await React.act(async () => root.unmount());
       container.remove();
     };
-    return { api, person, container, leaveRef, cleanup };
+    return { api, person, container, cleanup };
   }
 
   const buttonNamed = (scope: ParentNode, name: string) =>
@@ -386,12 +384,12 @@ describe("leaving a tracker with an unsaved entry", () => {
   });
 
   it("the chart's own ways out ask through the same check", async () => {
+    const { leavePage } = await import("../../navigation/leaveGuard");
     const view = await setup();
     let left = 0;
     const leave = async () => {
-      await React.act(async () => { view.leaveRef.current!(() => { left += 1; }); await settle(); });
+      await React.act(async () => { leavePage(() => { left += 1; }); await settle(); });
     };
-    assert.ok(view.leaveRef.current, "the chart can ask the trackers");
     await leave();
     assert.equal(left, 1, "nothing typed: out at once");
     await type(addForm(view.container), "Note", "half typed");
@@ -403,6 +401,5 @@ describe("leaving a tracker with an unsaved entry", () => {
     await click(buttonNamed(question()!, "Discard entry"));
     assert.equal(left, 2);
     await view.cleanup();
-    assert.equal(view.leaveRef.current, null, "gone with the section");
   });
 });

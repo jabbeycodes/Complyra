@@ -41,7 +41,7 @@ import {
   healthTrackDetailLines,
   shownHealthDetails,
 } from "./kindFields";
-import { sameValues, useLeaveCheck, type LeaveCheck } from "./leaveCheck";
+import { sameValues, useLeaveCheck } from "./leaveCheck";
 
 /**
  * Health trackers on the Individual chart: immunizations, lab results,
@@ -179,12 +179,9 @@ function VersionLine({ version }: { version: HealthTrackVersionView }) {
 export default function HealthTrackSection({
   individualId,
   individualName,
-  leaveRef,
 }: {
   individualId: string;
   individualName: string;
-  /** Lets the chart ask before its own buttons take an unsaved entry away. */
-  leaveRef?: { current: LeaveCheck | null };
 }) {
   const { api, session, workspace } = useData();
   const [kind, setKind] = useState<HealthTrackKind>("immunization");
@@ -310,7 +307,6 @@ export default function HealthTrackSection({
         }
       : openFormQuestion,
     busy,
-    leaveRef,
   });
 
   if (!visible) return null;

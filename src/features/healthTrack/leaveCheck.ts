@@ -19,7 +19,8 @@ export function sameValues(a: Record<string, string>, b: Record<string, string>)
  * Back ask it too, and closing or reloading gives the browser's own prompt.
  * `leaveRef` lends the same check to the page around the form, for its own
  * ways out. `onPage` is false for a form in a dialog, which stays open over a
- * page change.
+ * page change. A form that closes once saved closes through `closeSaved`, so a move
+ * that was waiting for the save still goes.
  */
 export function useLeaveCheck({
   question,
@@ -106,5 +107,13 @@ export function useLeaveCheck({
     if (event.target.matches("form input, form select, form textarea")) lastField.current = event.target;
   };
 
-  return { leave, leaveWith, onFocus };
+  const closeSaved = (close: () => void) => {
+    const go = afterSave.current;
+    afterSave.current = null;
+    close();
+    // The form still holds what it just saved until it is gone.
+    if (go) withoutAsking(go);
+  };
+
+  return { leave, leaveWith, closeSaved, onFocus };
 }

@@ -45,6 +45,8 @@ import FallPromptList from "./FallPromptList";
 import GerTypeQuestions, { GerBlankCount } from "./GerTypeQuestions";
 import ReportChartLink from "./ReportChartLink";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
+import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
+import { followUpQuestion, reportQuestion, reportValues } from "./reportLeave";
 import "../ownership/ownership.css";
 import { personLabel } from "../../components/personLabel";
 
@@ -99,6 +101,24 @@ function reportToDraft(report: GerReport): GerReportDraft {
     reporterDate: report.reporterDate,
   };
 }
+
+/** The follow-up as the report holds it, which the form starts from. */
+function followUpOf(report: GerReport) {
+  return {
+    resolutionStatus:
+      report.resolutionStatus === "resolved" || report.resolutionStatus === "in_progress"
+        ? report.resolutionStatus
+        : ("unaddressed" as const),
+    assignedManagerUserId: report.assignedManagerUserId ?? "",
+    resolutionDueOn: report.resolutionDueOn ?? "",
+    investigationRequired: report.investigationRequired,
+    investigationNotes: report.investigationNotes,
+    closureNote: report.closureNote,
+  };
+}
+
+const asText = (values: Record<string, string | boolean>) =>
+  Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value).trim()]));
 
 function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtmlBrand, appNotices: string[]): string {
   const esc = (value: string) =>
@@ -161,6 +181,13 @@ export default function GerTab({
   const [selectedId, setSelectedId] = useState<string | null>(reportId);
   const [draft, setDraft] = useState<GerReportDraft | null>(startWith);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // What is kept if the person leaves now: the draft as it opened, or as last saved.
+  const [kept, setKept] = useState<{ draft: GerReportDraft | null; onFile: boolean }>({ draft: startWith, onFile: false });
+  const openDraft = (next: GerReportDraft, id: string | null) => {
+    setDraft(next);
+    setKept({ draft: next, onFile: id !== null });
+    setEditingId(id);
+  };
   // T836: times submitting was tried while the type's questions had blanks.
   const [blankTries, setBlankTries] = useState(0);
   const [reviewNote, setReviewNote] = useState("");
@@ -172,6 +199,8 @@ export default function GerTab({
     investigationNotes: "",
     closureNote: "",
   });
+  // Someone has worked on the follow-up since it was filled in or saved.
+  const [followUpEdited, setFollowUpEdited] = useState(false);
 
   const canCreate = session?.permissions["ger.create"] === true;
   const canReview = session?.permissions["ger.review"] === true;
@@ -209,15 +238,8 @@ export default function GerTab({
 
   useEffect(() => {
     if (selected) {
-      setResolution({
-        resolutionStatus:
-          selected.resolutionStatus === "resolved" ? "resolved" : selected.resolutionStatus === "in_progress" ? "in_progress" : "unaddressed",
-        assignedManagerUserId: selected.assignedManagerUserId ?? "",
-        resolutionDueOn: selected.resolutionDueOn ?? "",
-        investigationRequired: selected.investigationRequired,
-        investigationNotes: selected.investigationNotes,
-        closureNote: selected.closureNote,
-      });
+      setResolution(followUpOf(selected));
+      setFollowUpEdited(false);
     }
   }, [selected]);
 
@@ -299,6 +321,7 @@ export default function GerTab({
         ? await api.updateGerReport(existing, draft)
         : await api.createGerReport(draft);
       savedId.current = saved.id;
+      setKept({ draft, onFile: true });
       if (submitAfter) await api.submitGerReport(saved.id);
       savedId.current = null;
       setDraft(null);
@@ -307,6 +330,20 @@ export default function GerTab({
       setSelectedId(saved.id);
     });
   };
+
+  const { leave, onFocus } = useLeaveCheck({
+    question: draft
+      ? kept.draft && sameValues(reportValues(kept.draft, kept.onFile), reportValues(draft, kept.onFile))
+        ? null
+        : reportQuestion(kept.onFile, "event report")
+      : selected
+        ? followUpQuestion(
+            reviewNote.trim() !== "",
+            followUpEdited && !sameValues(asText(followUpOf(selected)), asText(resolution)),
+          )
+        : null,
+    busy,
+  });
 
   if (!session) return null;
 
@@ -321,7 +358,7 @@ export default function GerTab({
     : undefined;
 
   return (
-    <div className="ger-tab">
+    <div className="ger-tab" onFocus={onFocus}>
       {reportId && !draft && (
         <>
           {error && (
@@ -340,10 +377,12 @@ export default function GerTab({
             <button
               type="button"
               className="button primary"
-              onClick={() => {
-                setDraft(emptyDraft(siteId, individuals[0]?.id ?? ""));
-                setEditingId(null);
-              }}
+              onClick={() =>
+                leave(() => {
+                  setReviewNote("");
+                  openDraft(emptyDraft(siteId, individuals[0]?.id ?? ""), null);
+                })
+              }
             >
               <Plus size={15} aria-hidden /> New report
             </button>
@@ -420,7 +459,13 @@ export default function GerTab({
                         type="button"
                         className="record-row-main"
                         aria-current={report.id === selectedId ? "true" : undefined}
-                        onClick={() => setSelectedId(report.id)}
+                        onClick={() => {
+                          if (report.id === selectedId) return;
+                          leave(() => {
+                            setReviewNote("");
+                            setSelectedId(report.id);
+                          });
+                        }}
                       >
                         <strong>
                           {report.eventType} — {nameOf(report.individualId)}
@@ -657,13 +702,15 @@ export default function GerTab({
               <button
                 type="button"
                 className="button ghost"
-                onClick={() => {
-                  savedId.current = null;
-                  setDraft(null);
-                  setBlankTries(0);
-                  setEditingId(null);
-                  if (startWith && !editingId) onReportGone?.();
-                }}
+                onClick={() =>
+                  leave(() => {
+                    savedId.current = null;
+                    setDraft(null);
+                    setBlankTries(0);
+                    setEditingId(null);
+                    if (startWith && !editingId) onReportGone?.();
+                  })
+                }
               >
                 Cancel
               </button>
@@ -802,10 +849,12 @@ export default function GerTab({
                 type="button"
                 className="button"
                 disabled={busy}
-                onClick={() => {
-                  setDraft(reportToDraft(selected));
-                  setEditingId(selected.id);
-                }}
+                onClick={() =>
+                  leave(() => {
+                    setReviewNote("");
+                    openDraft(reportToDraft(selected), selected.id);
+                  })
+                }
               >
                 Edit report
               </button>
@@ -847,7 +896,7 @@ export default function GerTab({
           )}
 
           {selected.status === "submitted" && canReview && (
-            <div className="ger-review">
+            <form className="ger-review" onSubmit={(e) => e.preventDefault()}>
               <h4>Review</h4>
               {isReporter && (
                 <p>{handoffView ? gerSomeoneElseText(handoffView.approvers, "approve") : GER_OWN_REPORT.approve}</p>
@@ -893,7 +942,7 @@ export default function GerTab({
                   {isReporter ? "Take back to correct" : "Return for corrections"}
                 </button>
               </div>
-            </div>
+            </form>
           )}
 
           {(selected.status === "submitted" || selected.status === "approved") && (
@@ -903,6 +952,7 @@ export default function GerTab({
               </h4>
               {canResolve ? (
                 <form
+                  onChange={() => setFollowUpEdited(true)}
                   onSubmit={(e) => {
                     e.preventDefault();
                     void run(async () => {
@@ -914,6 +964,7 @@ export default function GerTab({
                         investigationNotes: resolution.investigationNotes,
                         closureNote: resolution.closureNote,
                       });
+                      setFollowUpEdited(false);
                     });
                   }}
                 >

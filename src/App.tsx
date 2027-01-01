@@ -628,6 +628,12 @@ function WorkspaceApp() {
     setModal(null);
     return true;
   }
+  // The phone's own screens give way to a full page before navigate() runs, so
+  // those moves ask as a whole.
+  const leaving =
+    <Args extends unknown[]>(move: (...args: Args) => void) =>
+    (...args: Args) =>
+      leavePage(() => move(...args));
   function leaveAndSignOut() {
     if (!asksFirst(() => void signOut())) void signOut();
   }
@@ -1960,8 +1966,8 @@ function WorkspaceApp() {
           priorities={alertItems}
           notifications={notifications}
           messageUnread={messageUnread}
-          onSignOut={() => void signOut()}
-          onDesktopView={({ view, siteId }) => {
+          onSignOut={leaveAndSignOut}
+          onDesktopView={leaving(({ view, siteId }) => {
             // Batch 28: preserve the current screen + house scope —
             // land on the desktop page for the same work in the same
             // house, not whatever page the desktop hash last held.
@@ -1987,7 +1993,7 @@ function WorkspaceApp() {
                   : defaultLandingPage(session),
               );
             }
-          }}
+          })}
           startView={shellStart.view}
           // T592/T618: the phone inbox reads and writes the same route state
           // as the desktop Messages page (#/messages/<id>).
@@ -2008,49 +2014,49 @@ function WorkspaceApp() {
           scheduleRouted={page === "Scheduling"}
           onScheduleRoute={(open) => setPage(open ? "Scheduling" : defaultLandingPage(session))}
           nav={{
-            openPage: (next) => {
+            openPage: leaving((next) => {
               setForceDesktop(true);
               navigate(next);
-            },
-            openTask: (item, fromTasks) => {
+            }),
+            openTask: leaving((item, fromTasks) => {
               setForceDesktop(true);
               const opened = openTask(item, true);
               if (fromTasks) setTaskPage(opened);
-            },
-            openMyCompliance: () => {
+            }),
+            openMyCompliance: leaving(() => {
               setForceDesktop(true);
               openMyCompliance();
-            },
-            openHubTab: (tab) => {
+            }),
+            openHubTab: leaving((tab) => {
               setForceDesktop(true);
               setHubFocusTab(tab);
               navigate("Employee Hub");
-            },
-            openPersonChart: (person, sectionId) => {
+            }),
+            openPersonChart: leaving((person, sectionId) => {
               setForceDesktop(true);
               openPersonChart(person, sectionId, true);
-            },
-            openSite: (siteId) => {
+            }),
+            openSite: leaving((siteId) => {
               setForceDesktop(true);
               openSiteDetail(siteId);
-            },
-            openControlledCounts: (siteId) => {
+            }),
+            openControlledCounts: leaving((siteId) => {
               setForceDesktop(true);
               openControlledCounts(siteId);
-            },
-            openEventReport: (reportId) => {
+            }),
+            openEventReport: leaving((reportId) => {
               setForceDesktop(true);
               openEventReport(reportId);
-            },
+            }),
             // Open priorities on the phone Home: the row opens the same
             // requirement drawer the desktop bell dialog's row opens.
-            openRequirement: (requirementId) => {
+            openRequirement: leaving((requirementId) => {
               const row = data.requirements.find((r) => r.id === requirementId);
               if (!row) return;
               setForceDesktop(true);
               selectRequirement(row);
               if (pageVisible(session, "Requirements")) navigate("Requirements");
-            },
+            }),
           }}
         />
       </>
