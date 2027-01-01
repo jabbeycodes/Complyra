@@ -36,3 +36,36 @@ export function confirmLinkAction(action: LinkAction, row: {
     confirmLabel: "Send link",
   });
 }
+
+export type InvitationAction = "renew" | "revoke";
+
+/**
+ * The same question for a new hire's account invitation in Employee
+ * onboarding. A fresh invitation asks too: it replaces the link already out.
+ */
+export function confirmInvitationAction(action: InvitationAction, employee: {
+  name: string;
+  expiresAt: string;
+  revoked: boolean;
+}): Promise<boolean> {
+  const who = employee.name.trim() || "this employee";
+  if (action === "revoke") {
+    return confirmDialog({
+      title: `Revoke the account invitation for ${who}?`,
+      body: Date.parse(employee.expiresAt) <= Date.now()
+        ? "This invitation has already expired. Revoking it cannot be undone."
+        : "The link stops working right away. This cannot be undone.",
+      points: ["You can generate a fresh invitation later."],
+      confirmLabel: "Revoke invitation",
+    });
+  }
+  return confirmDialog({
+    title: `Make ${who} a fresh account invitation?`,
+    body: "Nothing changes until you choose Generate invitation.",
+    points: [
+      "The new link shows once, for you to copy and give to them.",
+      ...(employee.revoked ? [] : ["Their old link will not work."]),
+    ],
+    confirmLabel: "Generate invitation",
+  });
+}
