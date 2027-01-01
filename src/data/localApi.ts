@@ -539,6 +539,7 @@ import {
   renewalStatus,
   sortObligations,
   staffCanSignDelegation,
+  type AllergiesOnFile,
   type Allergy,
   type ClinicalEvidenceKind,
   type GuardianContact,
@@ -1872,11 +1873,12 @@ export interface ComplyraApi {
    * Refused with AllergyConflictError when a newly active allergy matches a
    * medication on the MAR, unless `confirmedMedicationIds` names each one.
    */
+  /** Resolves to what is now on file, so the screen can show it without a reload. */
   updateIndividualAllergies(
     individualId: string,
     allergies: Allergy[],
     options?: { confirmedMedicationIds?: string[] },
-  ): Promise<void>;
+  ): Promise<AllergiesOnFile>;
   recordConsultationPacketGenerated(appointmentId: string): Promise<void>;
   /** The filled consultation packet for an appointment; null when not started. */
   getConsultationForm(appointmentId: string): Promise<ConsultationForm | null>;
@@ -13460,7 +13462,7 @@ export class LocalApi implements ComplyraApi {
     individualId: string,
     allergies: Allergy[],
     options?: { confirmedMedicationIds?: string[] },
-  ) {
+  ): Promise<AllergiesOnFile> {
     const session = assertSession(this.store);
     if (!canEditAllergies(session.roleKey)) {
       throw new Error("You cannot edit allergies.");
@@ -13469,16 +13471,18 @@ export class LocalApi implements ComplyraApi {
     const current = normalizeProfile(person, person.profile);
     const nextAllergies = normalizeAllergies(allergies);
     // T167: an untouched save records nothing — no stamp bump, no audit row.
-    if (allergiesUnchanged(current.allergies, nextAllergies)) return;
+    if (allergiesUnchanged(current.allergies, nextAllergies)) {
+      return { allergies: current.allergies, allergiesStamp: current.allergiesStamp };
+    }
     const conflicts = this.assertAllergySave(
       person, session.agencyId, current.allergies, nextAllergies, options?.confirmedMedicationIds,
     );
     const now = new Date().toISOString();
-    person.profile = {
-      ...current,
+    const onFile: AllergiesOnFile = {
       allergies: nextAllergies,
       allergiesStamp: nextAllergiesStamp(current.allergiesStamp, session, now),
     };
+    person.profile = { ...current, ...onFile };
     log(
       this.store,
       session,
@@ -13499,6 +13503,7 @@ export class LocalApi implements ComplyraApi {
       );
     }
     await persistMeta(this.store);
+    return structuredClone(onFile);
   }
   async getConsultationForm(appointmentId: string): Promise<ConsultationForm | null> {
     const session = assertSession(this.store);

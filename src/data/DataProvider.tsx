@@ -15,6 +15,7 @@ import { readLastActivity } from "../mobile/nativeShell";
 import { inactivityPhase } from "../security/inactivity";
 import type { LoginInput, SessionUser } from "./types";
 import { LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
+import type { AllergiesOnFile } from "./planStack";
 import type { ViewerHome } from "./familyAccess";
 import { clearSessionEnded, markSessionEnded } from "../auth/sessionEndedNotice";
 
@@ -39,6 +40,12 @@ export interface DataContextValue {
   /** Delete the signed-in person's account, then show the sign-in screen. */
   deleteAccount: () => Promise<void>;
   refresh: () => Promise<void>;
+  /**
+   * Put an allergy list that was just saved on every screen now, then reload
+   * the workspace behind it. The reload is dozens of queries: until it landed,
+   * the chart kept showing the old list, and a failed one kept it for good.
+   */
+  showSavedAllergies?: (individualId: string, onFile: AllergiesOnFile) => void;
 }
 
 /** Exported so component tests can stub the data layer (jsdom harnesses). */
@@ -63,6 +70,23 @@ export function stableSession(
 ): SessionUser | null {
   if (!previous || !next) return next;
   return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+}
+
+/** The workspace with one Individual's allergy list replaced, everywhere it is carried. */
+function withAllergies(view: WorkspaceView, individualId: string, onFile: AllergiesOnFile): WorkspaceView {
+  // A first allergy can be the first thing saved on a profile: the list row
+  // then has none yet, and the plan stack carries the blank one.
+  const stacked = view.planStacks.find((row) => row.individualId === individualId)?.profile;
+  return {
+    ...view,
+    individuals: view.individuals.map((row) => {
+      const profile = row.id === individualId ? (row.profile ?? stacked) : null;
+      return profile ? { ...row, profile: { ...profile, ...onFile } } : row;
+    }),
+    planStacks: view.planStacks.map((row) =>
+      row.individualId === individualId ? { ...row, profile: { ...row.profile, ...onFile } } : row,
+    ),
+  };
 }
 
 function asErrorMessage(err: unknown, fallback: string) {
@@ -193,6 +217,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       });
     waitingRead.current = { request, done };
     return done;
+  }
+
+  function showSavedAllergies(individualId: string, onFile: AllergiesOnFile) {
+    if (ended.current) return;
+    setWorkspace((view) => view && withAllergies(view, individualId, onFile));
+    // Asking now also drops the answer of any read that started before the save.
+    void refresh().catch(() => {});
   }
 
   function startRead(request: number, nextSession?: SessionUser): Promise<void> {
@@ -337,6 +368,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             clearSession();
           }),
         refresh,
+        showSavedAllergies,
       }}
     >
       {children}
