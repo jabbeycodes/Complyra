@@ -182,6 +182,7 @@ import {
   validateSessionInput,
 } from "../features/training/inHomeSheet";
 import { createRulesStore } from "./rulesStore";
+import { readAgencyRules, referenceCacheFor, type ReferenceCache, type ReferenceKind } from "./referenceCache";
 import {
   LOGIN_FAILED_MESSAGE,
   LOGIN_RETRY_MESSAGE,
@@ -1228,6 +1229,9 @@ export class HostedApi implements ComplyraApi {
     const {error} = await this.client.rpc('sweep_care_screening', {p_agency_id: session.agencyId});
     throwIf(error, 'Could not refresh care reminders.');
   }
+  /** Roles, requirements, agency rules and settings already read by this tab. */
+  private readonly reference: ReferenceCache;
+
   /**
    * The signed-in person, looked up once and shared (full test,
    * 2026-12-05). Each lookup is four server calls, and nearly every method
@@ -1242,7 +1246,10 @@ export class HostedApi implements ComplyraApi {
   private static readonly SESSION_CHECK_MS = 10_000;
 
   constructor(private readonly client: SupabaseClient) {
-    client.auth?.onAuthStateChange?.((event) => {
+    this.reference = referenceCacheFor(client);
+    client.auth?.onAuthStateChange?.((event, session) => {
+      // SIGNED_IN also comes each time the same person returns to the tab.
+      this.reference.signedInAs(event === "SIGNED_OUT" ? undefined : session?.user?.id);
       if (event !== "TOKEN_REFRESHED" && event !== "INITIAL_SESSION") {
         this.forgetSession();
       }
@@ -1251,6 +1258,31 @@ export class HostedApi implements ComplyraApi {
 
   private forgetSession() {
     this.sessionLookup = null;
+  }
+
+  /**
+   * Every write that changes reference data goes through here, so the next
+   * read asks the server. Also when the write fails: it may have got through.
+   */
+  private async changing<T>(kinds: ReferenceKind[], write: PromiseLike<T>): Promise<T> {
+    try {
+      return await write;
+    } finally {
+      this.reference.forget(...kinds);
+    }
+  }
+
+  /** Another tab saved something. */
+  forgetReferenceData() {
+    this.reference.forgetAll();
+  }
+
+  /** Runs when reference data on screen turns out to have been changed elsewhere. */
+  watchReferenceData(onChange: () => void) {
+    return this.reference.onChange(() => {
+      this.forgetSession();
+      onChange();
+    });
   }
 
   // ── LIFE EVENTS — per-Individual timeline (hosted) ────────────────────
@@ -3453,6 +3485,7 @@ export class HostedApi implements ComplyraApi {
     // Other flows that must end every session keep their own server calls.
     const { error } = await this.client.auth.signOut({ scope: "local" });
     this.forgetSession();
+    this.reference.clear();
     // Offline with an expired token, the library leaves the saved sign-in on
     // the device. On a shared device the person has to be told.
     throwIf(error, "Could not complete sign-out.");
@@ -3539,6 +3572,7 @@ export class HostedApi implements ComplyraApi {
     // The server already ended every session; clear this device's copy.
     await this.client.auth.signOut({ scope: "local" });
     this.forgetSession();
+    this.reference.clear();
   }
 
   async changePassword(currentPassword: string, nextPassword: string) {
@@ -3655,11 +3689,11 @@ export class HostedApi implements ComplyraApi {
     if (roleKey === "administrator" && !permissions["roles.manage"]) {
       throw new Error("The administrator role must keep role-management access.");
     }
-    const { error } = await this.client
+    const { error } = await this.changing(["roles"], this.client
       .from("agency_roles")
       .update({ permissions })
       .eq("agency_id", session.agencyId)
-      .eq("template_key", roleKey);
+      .eq("template_key", roleKey));
     throwIf(error, "Could not update that role.");
     this.forgetSession();
     await this.audit(
@@ -3832,10 +3866,10 @@ export class HostedApi implements ComplyraApi {
 
   async updateAgencyIdentity(identity: AgencyIdentity) {
     const session = await this.requireSession();
-    const { error } = await this.client.rpc("update_agency_identity", {
+    const { error } = await this.changing(["identity"], this.client.rpc("update_agency_identity", {
       p_agency_id: session.agencyId,
       p_identity: normalizeAgencyIdentity(identity),
-    });
+    }));
     throwIf(error, "Could not save organization details.");
     this.forgetSession();
   }
@@ -4006,8 +4040,20 @@ export class HostedApi implements ComplyraApi {
     ).map((event) => hostedActivity(event, nameOf));
   }
 
+  /** The people and houses each kept answer of requirements was read with. */
+  private readonly requirementsReadWith = new WeakMap<object, string>();
+
+  /** The role list, for screens. Checks made before a save read it themselves. */
+  private agencyRoles(agencyId: string) {
+    return this.reference.read(agencyId, "roles", () =>
+      this.client.from("agency_roles").select("*").eq("agency_id", agencyId));
+  }
+
   async loadWorkspace(session: SessionUser): Promise<WorkspaceView> {
     const agencyId = session.agencyId;
+    const readRequirements = () =>
+      this.reference.read(agencyId, "requirements", () =>
+        this.client.from("requirement_definitions").select("*").eq("agency_id", agencyId));
     const [
       sitesRes,
       programsRes,
@@ -4016,7 +4062,7 @@ export class HostedApi implements ComplyraApi {
       membershipsRes,
       documentsRes,
       versionsRes,
-      requirementsRes,
+      requirementsKept,
       packetsRes,
       rowsRes,
       auditRes,
@@ -4042,17 +4088,17 @@ export class HostedApi implements ComplyraApi {
       appointmentsRes,
     ] = await Promise.all([
       this.client.from("sites").select("*").eq("agency_id", agencyId),
-      this.client.from("programs").select("*").eq("agency_id", agencyId),
+      this.reference.read(agencyId, "programs", () => this.client.from("programs").select("*").eq("agency_id", agencyId)),
       this.client.from("individuals").select("*").eq("agency_id", agencyId),
       this.client.from("profiles").select("*"),
       this.client.from("memberships").select("*").eq("agency_id", agencyId),
       this.client.from("documents").select("*").eq("agency_id", agencyId),
       this.client.from("document_versions").select("*").eq("agency_id", agencyId),
-      this.client.from("requirement_definitions").select("*").eq("agency_id", agencyId),
+      readRequirements(),
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_rows").select("*").eq("agency_id", agencyId),
       this.activityRows(agencyId, {}, []),
-      this.client.from("agency_roles").select("*").eq("agency_id", agencyId),
+      this.agencyRoles(agencyId),
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
       this.client.from("individual_profiles").select("*").eq("agency_id", agencyId),
       this.client.from("obligations").select("*").eq("agency_id", agencyId),
@@ -4067,14 +4113,16 @@ export class HostedApi implements ComplyraApi {
         .order("created_at", { ascending: true }),
       this.client.from("medications").select("*").eq("agency_id", agencyId),
       this.client.from("training_checklists").select("*").eq("agency_id", agencyId),
-      this.client.from("agency_monthly_due").select("*").eq("agency_id", agencyId).maybeSingle(),
+      this.reference.read(agencyId, "monthlyDue", () =>
+        this.client.from("agency_monthly_due").select("*").eq("agency_id", agencyId).maybeSingle()),
       this.client.from("adaptive_equipment").select("*").eq("agency_id", agencyId),
       this.client.from("equipment_month_logs").select("*").eq("agency_id", agencyId),
       this.client.from("emergency_drills").select("*").eq("agency_id", agencyId),
       this.client.from("home_safety_reports").select("*").eq("agency_id", agencyId),
       this.client.from("site_facts").select("*").eq("agency_id", agencyId),
       this.client.from("site_reviews").select("*").eq("agency_id", agencyId),
-      this.client.from("agency_branding").select("*").eq("agency_id", agencyId).maybeSingle(),
+      this.reference.read(agencyId, "branding", () =>
+        this.client.from("agency_branding").select("*").eq("agency_id", agencyId).maybeSingle()),
       this.client.from("staff_assignments").select("*").eq("agency_id", agencyId),
       this.client.from("appointments").select("*").eq("agency_id", agencyId),
     ]);
@@ -4087,7 +4135,7 @@ export class HostedApi implements ComplyraApi {
       membershipsRes,
       documentsRes,
       versionsRes,
-      requirementsRes,
+      requirementsKept,
       packetsRes,
       rowsRes,
       auditRes,
@@ -4113,6 +4161,19 @@ export class HostedApi implements ComplyraApi {
     ]) {
       throwIf(result.error, "Could not load the agency workspace.");
     }
+    // A requirement is readable when its person (or, without one, its house)
+    // is. When that changed since the kept copy was read (a move, a discharge,
+    // access given or taken away), the copy is not this person's to see.
+    const readable = JSON.stringify([individualsRes.data, sitesRes.data].map((rows) =>
+      (rows ?? []).map((row) => `${row.id} ${row.site_id ?? ""} ${row.status ?? ""}`).sort()));
+    let requirementsRes = requirementsKept;
+    const readWith = this.requirementsReadWith.get(requirementsRes);
+    if (readWith !== undefined && readWith !== readable) {
+      this.reference.forget("requirements");
+      requirementsRes = await readRequirements();
+      throwIf(requirementsRes.error, "Could not load the agency workspace.");
+    }
+    this.requirementsReadWith.set(requirementsRes, readable);
     // Appointments ship with Health H1; ignore until the migration is applied.
     const appointmentRows = appointmentsRes.error ? [] : (appointmentsRes.data ?? []);
 
@@ -4235,7 +4296,7 @@ export class HostedApi implements ComplyraApi {
     }
 
     const orderReminderDays = canViewPeople
-      ? (await this.loadOperatingRules(session)).orderReminderDays
+      ? (await this.operatingRulesOnScreen(session)).orderReminderDays
       : undefined;
     // The MAR medication list derives from active orders: a medication fed by a
     // discontinued order drops off the board.
@@ -4561,7 +4622,7 @@ export class HostedApi implements ComplyraApi {
       .single();
     throwIf(personError, "Individual not found.");
     const versionId = await this.versionIdFromSource(input.source);
-    const { error } = await this.client.from("requirement_definitions").insert({
+    const { error } = await this.changing(["requirements"], this.client.from("requirement_definitions").insert({
       agency_id: session.agencyId,
       document_version_id: versionId,
       individual_id: individual!.id,
@@ -4573,7 +4634,7 @@ export class HostedApi implements ComplyraApi {
       frequency: input.frequency,
       source_page: input.sourcePage,
       status: "pending_review",
-    });
+    }));
     throwIf(error, "Could not save the draft requirement.");
     await this.audit(
       session,
@@ -4598,10 +4659,10 @@ export class HostedApi implements ComplyraApi {
     const nextStatus = requirementStatusToDb(
       computeRequirementStatus(item!.due_on as string, item!.category as string),
     );
-    const { error: updateError } = await this.client
+    const { error: updateError } = await this.changing(["requirements"], this.client
       .from("requirement_definitions")
       .update({ status: nextStatus })
-      .eq("id", id);
+      .eq("id", id));
     throwIf(updateError, "Could not approve that requirement.");
 
     if (item!.document_version_id) {
@@ -4672,14 +4733,14 @@ export class HostedApi implements ComplyraApi {
     ) {
       throw new Error("You can only complete requirements assigned to you.");
     }
-    const { error: updateError } = await this.client
+    const { error: updateError } = await this.changing(["requirements"], this.client
       .from("requirement_definitions")
       .update({
         status: "compliant",
         evidence_note: evidence.trim(),
         completed_at: new Date().toISOString(),
       })
-      .eq("id", id);
+      .eq("id", id));
     throwIf(updateError, "Could not record completion.");
     const siteName = await this.siteName(item!.site_id as string);
     await this.audit(
@@ -4749,10 +4810,10 @@ export class HostedApi implements ComplyraApi {
         ),
       );
     }
-    const { error: updateError } = await this.client
+    const { error: updateError } = await this.changing(["requirements"], this.client
       .from("requirement_definitions")
       .update(update)
-      .eq("id", id);
+      .eq("id", id));
     throwIf(updateError, "Could not correct that requirement.");
     await this.audit(
       session,
@@ -4842,7 +4903,7 @@ export class HostedApi implements ComplyraApi {
       if ((input.sourcePage ?? 1) > input.pageCount) {
         throw new Error("The source page cannot exceed the document’s page count.");
       }
-      const { error: reqError } = await this.client.from("requirement_definitions").insert({
+      const { error: reqError } = await this.changing(["requirements"], this.client.from("requirement_definitions").insert({
         agency_id: session.agencyId,
         document_version_id: versionId,
         individual_id: individual!.id,
@@ -4854,7 +4915,7 @@ export class HostedApi implements ComplyraApi {
         frequency: input.frequency ?? "On plan update",
         source_page: input.sourcePage ?? 1,
         status: "pending_review",
-      });
+      }));
       throwIf(reqError, "Document saved, but the draft requirement could not be created.");
     }
     await this.audit(
@@ -7291,7 +7352,7 @@ export class HostedApi implements ComplyraApi {
   async getLatenessLedger(): Promise<LatenessLedger> {
     const session = await this.requireSession();
     const [rules, balances, events, writeups] = await Promise.all([
-      this.loadOperatingRules(session),
+      this.operatingRulesOnScreen(session),
       this.client.rpc("lateness_balances", { p_agency_id: session.agencyId }),
       this.client
         .from("lateness_events")
@@ -7557,7 +7618,7 @@ export class HostedApi implements ComplyraApi {
       throw new Error("Only a PM or administrator can set monthly due dates.");
     }
     const due = normalizeMonthlyDue(input);
-    const { error } = await this.client.from("agency_monthly_due").upsert(
+    const { error } = await this.changing(["monthlyDue"], this.client.from("agency_monthly_due").upsert(
       {
         agency_id: session.agencyId,
         equipment_day: due.equipmentDay,
@@ -7565,7 +7626,7 @@ export class HostedApi implements ComplyraApi {
         safety_day: due.safetyDay,
       },
       { onConflict: "agency_id" },
-    );
+    ));
     throwIf(error, "Could not save the monthly due dates.");
     await this.audit(
       session,
@@ -8235,14 +8296,14 @@ export class HostedApi implements ComplyraApi {
     validateLogoFile(file);
     const extension = file.type === "image/jpeg" ? "jpg" : "png";
     const path = `agency/${session.agencyId}/logo.${extension}`;
-    const { error: uploadError } = await this.client.storage
+    const { error: uploadError } = await this.changing(["logo"], this.client.storage
       .from(ASSETS_BUCKET)
-      .upload(path, file, { contentType: file.type, upsert: true });
+      .upload(path, file, { contentType: file.type, upsert: true }));
     throwIf(uploadError, "Could not upload the logo.");
-    const { error: brandError } = await this.client.from("agency_branding").upsert(
+    const { error: brandError } = await this.changing(["branding", "logo"], this.client.from("agency_branding").upsert(
       { agency_id: session.agencyId, logo_path: path },
       { onConflict: "agency_id" },
-    );
+    ));
     throwIf(brandError, "Logo uploaded, but the agency record could not be updated.");
     await this.audit(
       session,
@@ -8333,12 +8394,12 @@ export class HostedApi implements ComplyraApi {
       .maybeSingle();
     const path = branding?.logo_path as string | null;
     if (path) {
-      await this.client.storage.from(ASSETS_BUCKET).remove([path]);
+      await this.changing(["logo"], this.client.storage.from(ASSETS_BUCKET).remove([path]));
     }
-    const { error } = await this.client.from("agency_branding").upsert(
+    const { error } = await this.changing(["branding", "logo"], this.client.from("agency_branding").upsert(
       { agency_id: session.agencyId, logo_path: null },
       { onConflict: "agency_id" },
-    );
+    ));
     throwIf(error, "Could not remove the logo.");
     await this.audit(
       session,
@@ -8383,11 +8444,11 @@ export class HostedApi implements ComplyraApi {
     if (programMatch) {
       programId = programMatch.id as string;
     } else {
-      const { data: created, error: programError } = await this.client
+      const { data: created, error: programError } = await this.changing(["programs"], this.client
         .from("programs")
         .insert({ agency_id: session.agencyId, name: programName })
         .select("id")
-        .single();
+        .single());
       throwIf(programError, "Could not create the program.");
       programId = created!.id as string;
     }
@@ -8757,11 +8818,11 @@ export class HostedApi implements ComplyraApi {
     }
     const reasonProblem = transferReasonProblem(input.reason);
     if (reasonProblem) throw new Error(reasonProblem);
-    const { data, error } = await this.client.rpc("transfer_individual", {
+    const { data, error } = await this.changing(["requirements"], this.client.rpc("transfer_individual", {
       p_individual_id: input.individualId,
       p_to_site_id: input.toSiteId,
       p_reason: cleanTransferReason(input.reason),
-    });
+    }));
     throwIf(error, "Could not move this person.");
     return mapTransferResult((data ?? {}) as Record<string, unknown>);
   }
@@ -8793,11 +8854,11 @@ export class HostedApi implements ComplyraApi {
     }
     const problem = dischargeReasonProblem(input.reasonKey, input.note);
     if (problem) throw new Error(problem);
-    const { data, error } = await this.client.rpc("discharge_individual", {
+    const { data, error } = await this.changing(["requirements"], this.client.rpc("discharge_individual", {
       p_individual_id: input.individualId,
       p_reason_key: input.reasonKey,
       p_note: cleanDischargeNote(input.note),
-    });
+    }));
     throwIf(error, "Could not discharge this person.");
     return mapDischargeResult((data ?? {}) as Record<string, unknown>);
   }
@@ -8822,11 +8883,11 @@ export class HostedApi implements ComplyraApi {
     }
     const problem = readmitNoteProblem(input.note);
     if (problem) throw new Error(problem);
-    const { data, error } = await this.client.rpc("readmit_individual", {
+    const { data, error } = await this.changing(["requirements"], this.client.rpc("readmit_individual", {
       p_individual_id: input.individualId,
       p_site_id: input.siteId,
       p_note: cleanDischargeNote(input.note),
-    });
+    }));
     throwIf(error, "Could not re-admit this person.");
     const row = (data ?? {}) as Record<string, unknown>;
     return {
@@ -9432,16 +9493,19 @@ export class HostedApi implements ComplyraApi {
   }
 
   private async hostedLogoDataUrl(agencyId: string): Promise<string | null> {
-    const { data: branding } = await this.client
-      .from("agency_branding")
-      .select("logo_path")
-      .eq("agency_id", agencyId)
-      .maybeSingle();
-    const path = branding?.logo_path as string | null;
-    if (!path) return null;
-    const { data, error } = await this.client.storage.from(ASSETS_BUCKET).download(path);
-    if (error || !data || data.size === 0) return null;
-    return blobToDataUrl(data);
+    const { data: logo } = await this.reference.read(agencyId, "logo", async () => {
+      const { data: branding, error: brandingError } = await this.client
+        .from("agency_branding")
+        .select("logo_path")
+        .eq("agency_id", agencyId)
+        .maybeSingle();
+      const path = branding?.logo_path as string | null;
+      if (!path) return { data: null, error: brandingError };
+      const { data, error } = await this.client.storage.from(ASSETS_BUCKET).download(path);
+      if (error || !data || data.size === 0) return { data: null, error: error ?? "empty file" };
+      return { data: await blobToDataUrl(data), error: null };
+    });
+    return logo;
   }
 
   /** Roles whose RLS write policies permit clinical-renewal/training setup. */
@@ -10076,12 +10140,18 @@ export class HostedApi implements ComplyraApi {
           }
         : null;
     }
-    const { data: identity } = await this.client
+    const agencyId = membership.agency_id;
+    const roleKey = String(membership.role_key ?? membership.role);
+    this.reference.belongTo({
+      userId: profile.id,
+      agencyId,
+      as: [roleKey, membership.role, membership.site_id, profile.must_change_password, profile.platform_admin, agency?.status].join(" "),
+    });
+    const { data: identity } = await this.reference.read(agencyId, "identity", () => this.client
       .from("agencies")
       .select("address, phone, email, provider_type, license_number, timezone")
-      .eq("id", membership.agency_id)
-      .maybeSingle();
-    const roleKey = String(membership.role_key ?? membership.role);
+      .eq("id", agencyId)
+      .maybeSingle());
     const { data: agencyRole } = await this.client
       .from("agency_roles")
       .select("permissions")
@@ -16136,16 +16206,28 @@ export class HostedApi implements ComplyraApi {
    * Saved settings from effective_rules. Catalog defaults apply when the
    * migration is not on this database yet, so due items keep working.
    */
-  private async loadOperatingRules(session: SessionUser) {
+  private loadOperatingRules(session: SessionUser) {
+    return this.operatingRulesFromRead(session, () => this.client.rpc("effective_rules", {
+      p_agency_id: session.agencyId,
+      p_site_id: null,
+    }));
+  }
+
+  /** The same for lists and reminders. What decides whether a save is allowed uses loadOperatingRules. */
+  private operatingRulesOnScreen(session: SessionUser) {
+    return this.operatingRulesFromRead(session, () => readAgencyRules(this.client, session.agencyId));
+  }
+
+  private async operatingRulesFromRead(
+    session: SessionUser,
+    read: () => PromiseLike<{ data: unknown; error: unknown }>,
+  ) {
     // private.has_agency is false until the first-sign-in password change
     // completes, so effective_rules raises 42501 (HTTP 403) for exactly the
     // sessions that cannot act yet. Serve the catalog defaults quietly
     // instead of logging a console error on every page load.
     if (session.mustChangePassword) return operatingRulesFrom(null);
-    const { data, error } = await this.client.rpc("effective_rules", {
-      p_agency_id: session.agencyId,
-      p_site_id: null,
-    });
+    const { data, error } = await read();
     if (error || !data) return operatingRulesFrom(null);
     return operatingRulesFrom(
       (data as Array<Record<string, unknown>>).map(
@@ -16188,7 +16270,7 @@ export class HostedApi implements ComplyraApi {
       (row) => ({ id: String(row.id), name: String(row.full_name ?? "") }),
     );
     const peopleIds = people.map((p) => p.id);
-    const rules = await this.loadOperatingRules(session);
+    const rules = await this.operatingRulesOnScreen(session);
     const clock = dueItemClock();
     const today = clock.doseDate;
     const serviceDate = clock.serviceDate;
@@ -17135,7 +17217,7 @@ export class HostedApi implements ComplyraApi {
       throw new Error("You cannot view medication orders.");
     }
     const today = todayIso();
-    const thresholds = (await this.loadOperatingRules(session)).orderReminderDays;
+    const thresholds = (await this.operatingRulesOnScreen(session)).orderReminderDays;
     const { data, error } = await this.client
       .from("medication_orders")
       .select("*")
@@ -17890,7 +17972,7 @@ export class HostedApi implements ComplyraApi {
     // first bell open after the change.
     if (session.mustChangePassword) return medClearSiteIds;
     try {
-      const rules = await this.loadOperatingRules(session);
+      const rules = await this.operatingRulesOnScreen(session);
       const { data: siteRows, error: siteError } = await this.client
         .from("sites")
         .select("id, name")
@@ -18831,11 +18913,11 @@ export class HostedApi implements ComplyraApi {
 
   async getSignatureSettings(): Promise<SignatureSettings> {
     const session = await this.requireSession();
-    const { data, error } = await this.client
+    const { data, error } = await this.reference.read(session.agencyId, "signatureSettings", () => this.client
       .from("agency_signature_settings")
       .select("allow_draw, allow_type, allow_upload")
       .eq("agency_id", session.agencyId)
-      .maybeSingle();
+      .maybeSingle());
     throwIf(error, "Could not load signature settings.");
     const row = data as Record<string, unknown> | null;
     if (!row) return { allowDraw: true, allowType: true, allowUpload: true };
@@ -18864,7 +18946,7 @@ export class HostedApi implements ComplyraApi {
     if (!next.allowDraw && !next.allowType && !next.allowUpload) {
       throw new Error("Keep at least one adoption method on.");
     }
-    const { error } = await this.client.from("agency_signature_settings").upsert(
+    const { error } = await this.changing(["signatureSettings"], this.client.from("agency_signature_settings").upsert(
       {
         agency_id: session.agencyId,
         allow_draw: next.allowDraw,
@@ -18872,7 +18954,7 @@ export class HostedApi implements ComplyraApi {
         allow_upload: next.allowUpload,
       },
       { onConflict: "agency_id" },
-    );
+    ));
     throwIf(error, "Could not save signature settings.");
     await this.audit(
       session,
