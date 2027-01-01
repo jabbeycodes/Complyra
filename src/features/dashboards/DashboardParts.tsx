@@ -127,7 +127,7 @@ export function FilterBar({
             placeholder="Person"
             list={listId}
             value={filters.person}
-            onChange={(e) => set({ person: e.target.value })}
+            onChange={(e) => set({ person: e.target.value, individualId: null })}
           />
           <datalist id={listId}>
             {people.map((name) => (
@@ -191,7 +191,7 @@ export function FilterBar({
           className="button dash-clear"
           disabled={!active}
           onClick={() =>
-            onChange({ houseId: null, managerId: null, person: "", types: [], statuses: [], window: "any" })
+            onChange({ houseId: null, managerId: null, person: "", individualId: null, types: [], statuses: [], window: "any" })
           }
         >
           <RotateCcw size={15} aria-hidden="true" /> Clear filters

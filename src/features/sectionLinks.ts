@@ -25,6 +25,9 @@ export const CHART_SECTION_IDS = {
 /** T688: an appointment notice lands on the Health card's Appointments tab. */
 export const APPOINTMENTS_TAB_ID = "health-tab-appointments";
 
+/** The chart's Medication orders card, with its new order form open (for an RN). */
+export const NEW_MED_ORDER_ID = "chart-new-med-order";
+
 export type ChartBoardAction = keyof typeof CHART_SECTION_IDS;
 
 export function chartSectionId(action: ChartBoardAction): string {

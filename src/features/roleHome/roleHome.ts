@@ -58,6 +58,8 @@ export interface NextDue {
   label: string;
   /** ISO date the item falls due (or fell due, when overdue). */
   date: string;
+  /** The Individual it is about, for opening their chart. */
+  individualId?: string;
 }
 
 /** One donut's worth of counts. */
@@ -74,14 +76,14 @@ export const EMPTY_TALLY: StatusTally = { current: 0, dueSoon: 0, overdue: 0, to
 
 type Bucket = "current" | "dueSoon" | "overdue";
 
-function tallyOf(rows: { bucket: Bucket; label: string; date: string | null }[]): StatusTally {
+function tallyOf(rows: { bucket: Bucket; label: string; date: string | null; individualId?: string }[]): StatusTally {
   const t = { current: 0, dueSoon: 0, overdue: 0, total: rows.length };
   for (const row of rows) t[row.bucket] += 1;
   const open = rows
     .filter((row) => row.bucket !== "current" && row.date)
     .sort((a, b) => (a.date as string).localeCompare(b.date as string));
   const first = open[0];
-  return { ...t, next: first ? { label: first.label, date: first.date as string } : null };
+  return { ...t, next: first ? { label: first.label, date: first.date as string, individualId: first.individualId } : null };
 }
 
 /**
@@ -139,6 +141,7 @@ export function renewalTally(
             : "current") as Bucket,
         label: stack.individualName,
         date: renewal.nextDueOn,
+        individualId: stack.individualId,
       })),
   );
   return tallyOf(rows);
@@ -168,13 +171,14 @@ export function immunizationTally(
   today: string,
   now: Date = new Date(),
 ): StatusTally {
-  const rows: { bucket: Bucket; label: string; date: string | null }[] = [];
+  const rows: { bucket: Bucket; label: string; date: string | null; individualId: string }[] = [];
   for (const stack of inScope(stacks, individualIds)) {
     for (const renewal of stack.renewals.filter((r) => r.kind === "flu_shot")) {
       rows.push({
         bucket: renewal.status === "overdue" ? "overdue" : renewal.status === "due_soon" ? "dueSoon" : "current",
         label: `${stack.individualName} · ${renewal.title}`,
         date: renewal.nextDueOn,
+        individualId: stack.individualId,
       });
     }
   }
@@ -201,6 +205,7 @@ export function immunizationTally(
         bucket,
         label: `${name} · ${entry.details.vaccineName || "Immunization"}`,
         date: due,
+        individualId,
       });
     }
   }

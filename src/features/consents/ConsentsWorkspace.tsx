@@ -10,7 +10,7 @@ import { ConsentTypesForm } from './ConsentTypesForm';
 import { rightsPacketNeedsAttention } from '../../data/rightsPackets';
 import { type CoverageRow } from './consentsView';
 import { useConsentCoverage } from './useConsentCoverage';
-import { coverageSummary, overdueRequestNote } from './consentsView';
+import { coverageCountWord, coverageSummary, overdueRequestNote } from './consentsView';
 import './consents.css';
 
 type Filter = 'action' | 'all';
@@ -46,8 +46,16 @@ export default function ConsentsWorkspace() {
     const needing = inScope.filter(r => r.needsAction);
     const shown = filter === 'action' ? needing : inScope;
     const summary = coverageSummary(inScope);
+    const waiting = inScope.filter(r => r.unsigned.length > 0).length;
     const openRow = rows.find(r => r.id === openId) ?? null;
     const canConfigure = Boolean(session && canConfigureConsentTypes(session));
+
+    // The panel reads the record afresh, so the list is read again with it:
+    // a row from earlier must not disagree with the record it opens.
+    function open(id: string) {
+        setOpenId(id);
+        void load();
+    }
 
     async function saveTypes(types: ConsentType[]) {
         setBusy(true);
@@ -106,7 +114,7 @@ export default function ConsentsWorkspace() {
             <p>{filter === 'action' && inScope.length > 0
               // Without packet access there is no Rights or request verdict to give.
               ? seesPackets
-                ? 'Every required consent and rights packet in this view is current, and no signature request is overdue.'
+                ? `Every required consent and rights packet in this view is in force, and no signature request is overdue.${waiting ? ` ${waiting} Individual${waiting === 1 ? ' is' : 's are'} still waiting for a signature.` : ''}`
                 : 'Every required consent in this view is current.'
               : 'Try another home or clear the search.'}</p>
             {filter === 'action' && inScope.length > 0 && <button className="button" onClick={() => setFilter('all')}>Show everyone</button>}
@@ -121,12 +129,14 @@ export default function ConsentsWorkspace() {
               {seesPackets && <th scope="col">Signature requests</th>}
               <th scope="col"><span className="sr-only">Open</span></th>
             </tr></thead>
-            <tbody>{shown.map(row => <CoverageTableRow key={row.id} row={row} site={siteName(row.siteId)} seesPackets={seesPackets} onOpen={() => setOpenId(row.id)} />)}</tbody>
+            <tbody>{shown.map(row => <CoverageTableRow key={row.id} row={row} site={siteName(row.siteId)} seesPackets={seesPackets} onOpen={() => open(row.id)} />)}</tbody>
           </table></div>}
     </>}
 
     {openRow && <Modal side title={openRow.name} onClose={() => { setOpenId(null); void load(); }}>
       <p className="cw-panel-sub">{siteName(openRow.siteId)}</p>
+      <h3 className="cw-panel-label">Required consents</h3>
+      <div className="cw-panel-count"><RequiredConsents row={openRow} /></div>
       <NextStep row={openRow} manage={canManageConsents(role)} />
       <Consents individualId={openRow.id} embedded onChanged={load} />
     </Modal>}
@@ -149,11 +159,17 @@ function NextStep({ row, manage }: { row: CoverageRow; manage: boolean }) {
     const steps: string[] = [];
     if (row.rights.kind === 'never_signed') steps.push(row.rights.packet ? 'Record the Rights packet signature (or file the signed paper copy).' : 'Start this year\u2019s Rights packet.');
     if (row.rights.kind === 'signed_overdue' || row.rights.kind === 'signed_renewal_due') steps.push(row.openRights ? 'Record the Rights packet renewal signature (or file the signed paper copy).' : 'Start the Rights packet renewal.');
+    const drafts = row.problems.filter(p => p.badge.label === 'Draft');
+    const later = row.problems.filter(p => p.badge.status === 'pending' && p.badge.label !== 'Draft');
+    if (drafts.length) steps.push(`${drafts.map(p => p.label).join(', ')}: only a draft is on file. Add the signed date if it is missing, then activate the draft below.`);
+    if (later.length) steps.push(`${later.map(p => `${p.label} (${p.badge.label.toLowerCase()})`).join(', ')}: not in force today.`);
     if (gaps.length && row.openRequests.length === 0) steps.push(`${gaps.length} required consent${gaps.length === 1 ? ' is' : 's are'} not current. One consent packet covers all of them \u2014 prepare it and send the signing link.`);
     if (gaps.length && row.openRequests.length > 0) steps.push(`A consent packet is open${row.outstandingRequests ? ' and overdue \u2014 follow up with the signer or issue a replacement link' : ' \u2014 waiting for the signer'}.`);
     if (!gaps.length && expiring.length) steps.push(`${expiring.length} consent${expiring.length === 1 ? ' expires' : 's expire'} soon. Renew in the table below, or include ${expiring.length === 1 ? 'it' : 'them'} in this year\u2019s packet.`);
     const requestNote = overdueRequestNote(row);
     if (requestNote) steps.push(`${requestNote} Follow up with the signer, issue a replacement link, or file the signed paper copy.`);
+    // Nothing is late, but something is still unsigned, so not "Everything is current".
+    if (!steps.length && row.unsigned.length) steps.push(`Not signed yet: ${row.unsigned.join(', ')}. Record the signature below when you have it.${row.requiredCount ? ` The ${row.requiredCount} required consents in force still count.` : ''}`);
     const openCreate = () => {
         const el = document.getElementById(`cx-create-${row.id}`) as HTMLDetailsElement | null;
         if (!el) return;
@@ -181,8 +197,21 @@ function groupProblems(problems: CoverageRow['problems']) {
     return groups;
 }
 
+/** The count, what is wrong and what is unsigned: the list row and the panel header both show this. */
+function RequiredConsents({ row }: { row: CoverageRow }) {
+    // A draft is named under "Not signed yet".
+    const problems = row.problems.filter(p => p.badge.label !== 'Draft');
+    return <>
+      <span className="cw-count"><strong>{row.currentCount}</strong> of {row.requiredCount} {coverageCountWord(row)}</span>
+      {row.declined.length > 0 && <span className="cw-site">Declined: {row.declined.join(', ')}</span>}
+      {(problems.length > 0 || row.unsigned.length > 0) && <ul className="cw-problems">
+        {groupProblems(problems).map(g => <li key={`${g.status}:${g.label}`}><StatusBadge size="sm" status={g.status} label={g.count > 1 ? `${g.label} (${g.count})` : g.label} />{g.count <= 2 && <span className="cw-problem-names">{g.names.join(', ')}</span>}</li>)}
+        {row.unsigned.length > 0 && <li><StatusBadge size="sm" status="pending" label="Not signed yet" description="Still waiting for a signature." /><span className="cw-problem-names">{row.unsigned.join(', ')}</span></li>}
+      </ul>}
+    </>;
+}
+
 function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow; site: string; seesPackets: boolean; onOpen: () => void }) {
-    const problems = row.problems.filter(p => p.badge.status !== 'pending');
     const requestNote = overdueRequestNote(row);
     return <tr className="cw-row" onClick={onOpen}>
       <th scope="row">
@@ -190,13 +219,7 @@ function CoverageTableRow({ row, site, seesPackets, onOpen }: { row: CoverageRow
         {site && <span className="cw-site">{site}</span>}
       </th>
       {seesPackets && <td data-label="Rights packet">{row.rightsBadge ? <StatusBadge size="sm" status={row.rightsBadge.status} label={row.rightsBadge.label} /> : '—'}</td>}
-      <td data-label="Required consents">
-        <span className="cw-count"><strong>{row.currentCount}</strong> of {row.requiredCount} {row.declined.length ? 'answered' : 'current'}</span>
-        {row.declined.length > 0 && <span className="cw-site">Declined: {row.declined.join(', ')}</span>}
-        {problems.length > 0 && <ul className="cw-problems">
-          {groupProblems(problems).map(g => <li key={g.status}><StatusBadge size="sm" status={g.status} label={g.count > 1 ? `${g.label} (${g.count})` : g.label} />{g.count <= 2 && <span className="cw-problem-names">{g.names.join(', ')}</span>}</li>)}
-        </ul>}
-      </td>
+      <td data-label="Required consents"><RequiredConsents row={row} /></td>
       <td data-label="Next renewal" className="cw-col-renewal">{row.nextRenewal ? formatDateLong(row.nextRenewal) : '—'}</td>
       {seesPackets && <td data-label="Signature requests">{row.openRequests.length === 0
         ? <span className="cw-muted">None open</span>

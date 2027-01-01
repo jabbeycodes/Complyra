@@ -14,7 +14,7 @@ import { PacketSigners, blankPaperSigner } from './PacketSections';
 import { Download } from 'lucide-react';
 import { REQUEST_STEPS, requestStep } from './consentsView';
 import { formatConsentTimestamp } from './consentFormat';
-export default function Packets({ individualId, attentionOnly = false, siteId, onFiled, onChanged }: {
+export default function Packets({ individualId, attentionOnly = false, siteId, onFiled, onChanged, onList }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
@@ -26,9 +26,12 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
      * while a link is out.
      */
     onChanged?: () => void | Promise<void>;
+    /** Hands the loaded packets to the record around this section. Keep it stable. */
+    onList?: (packets: ConsentPacket[]) => void;
 }) {
     const { api, session, workspace } = useData();
     const [packets, setPackets] = useState<ConsentPacket[]>([]);
+    useEffect(() => { onList?.(packets); }, [packets, onList]);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [signerName, setSignerName] = useState('');

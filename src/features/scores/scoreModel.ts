@@ -251,10 +251,6 @@ function quarterOf(period: string): { year: number; q: number; start: string; en
   };
 }
 
-function individualKey(siteName: string, personName: string) {
-  return `${siteName}\u0000${personName}`;
-}
-
 // ───────────────────────────── builders ─────────────────────────────
 
 /**
@@ -271,9 +267,6 @@ export function buildScoreItems(inputs: ScoreInputs): ScoreItem[] {
   const siteById = new Map(inputs.sites.map((s) => [s.id, s]));
   const siteByName = new Map(inputs.sites.map((s) => [s.name, s]));
   const people = inputs.individuals.filter((p) => siteById.has(p.siteId));
-  const personByKey = new Map(
-    people.map((p) => [individualKey(siteById.get(p.siteId)!.name, p.name), p]),
-  );
   const personById = new Map(people.map((p) => [p.id, p]));
 
   const push = (item: Omit<ScoreItem, "individualId" | "individualName"> & { individualId?: string | null; individualName?: string | null }) =>
@@ -287,15 +280,16 @@ export function buildScoreItems(inputs: ScoreInputs): ScoreItem[] {
   for (const r of pool) {
     const site = siteByName.get(r.site);
     if (!site) continue;
-    const person = personByKey.get(individualKey(site.name, r.person));
     const state = REQUIREMENT_STATE[r.status] ?? "open";
     push({
       id: `req:${r.id}`,
       kind: "dmh",
       siteId: site.id,
       siteName: site.name,
-      individualId: person?.id ?? null,
-      individualName: person?.name ?? (r.person || null),
+      // The row's own ID says whose item it is; its name is only shown (two
+      // Individuals in one house may share it). No ID = the house's item.
+      individualId: r.individualId ?? null,
+      individualName: r.person || null,
       title: r.title,
       detail: r.category === "Consents" ? r.evidence : `${r.category} · ${r.status}${r.due ? ` · due ${r.due}` : ""}`,
       state,
