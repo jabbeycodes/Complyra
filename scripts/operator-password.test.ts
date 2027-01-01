@@ -82,6 +82,16 @@ for (const [name, env] of [
   });
 }
 
+test("operator repair changes nothing without an anon key", async () => {
+  const { code, output, calls } = await run("repair-platform-owner.ts", {
+    PLATFORM_OWNER_PASSWORD: MADE_UP_PASSWORD,
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(calls, [], "no password update reaches the server");
+  assert.match(output, /SUPABASE_ANON_KEY/);
+  assert.ok(!output.includes(MADE_UP_PASSWORD), "the private password is not printed");
+});
+
 test("operator repair sets the private password, checks it, ends old sessions and never prints it", async () => {
   const { code, output, calls } = await run("repair-platform-owner.ts", {
     PLATFORM_OWNER_PASSWORD: MADE_UP_PASSWORD,
