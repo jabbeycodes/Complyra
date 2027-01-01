@@ -28,7 +28,7 @@ test("compliance report PDF includes scores, site mix, status sections, and regi
   assert.ok(text.includes("Evergreen Care"), "agency name");
   assert.ok(text.includes("September 14, 2026"), "report date");
   assert.ok(text.includes("All sites"), "filter context");
-  assert.ok(text.includes("2026-09-14"), "as-of date");
+  assert.ok(text.includes("Sep 14, 2026"), "as-of date");
   assert.ok(text.includes("Executive Summary"), "summary");
   assert.ok(text.includes("Breakdown by site"), "site breakdown");
   assert.ok(text.includes("Cedar House"), "maple in site table");
@@ -43,6 +43,27 @@ test("compliance report PDF includes scores, site mix, status sections, and regi
   assert.ok(
     !text.includes("ILLUSTRATIVE DEMO"),
     "production export has no demo watermark",
+  );
+});
+
+test("requirement tables repeat their header on every continuation page", () => {
+  // A large register forces pagination; the header must recur per page so a
+  // wrapped table is never a headerless list of rows.
+  const many = Array.from({ length: 80 }, (_, i) => ({
+    ...seedRequirements[i % seedRequirements.length],
+    id: `req-${i}`,
+    title: `Item ${i + 1}`,
+  }));
+  const doc = buildComplianceReportPdf({ ...BASE, requirements: many });
+  const pages = doc.getNumberOfPages();
+  assert.ok(pages > 1, "large register paginates");
+  const text = doc.output() as string;
+  // "Requirement" is the first column header; row titles use "Item N" so the
+  // count reflects header repetition rather than row content.
+  const headerHits = (text.match(/Requirement/g) ?? []).length;
+  assert.ok(
+    headerHits >= pages,
+    `header should repeat per page (found ${headerHits} for ${pages} pages)`,
   );
 });
 

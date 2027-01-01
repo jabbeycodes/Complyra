@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { Badge, DueChip } from "../components";
-import { todayIso } from "../data/chart";
+import { centralTodayIso } from "../data/menuRecords";
 import {
   asMonthlyCollections,
   availableMonths,
@@ -23,8 +23,9 @@ import {
   type MonthlyTone,
   type SafetyLine,
 } from "../data/monthlyChecks";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import { useData } from "../data/DataProvider";
+import { SITE_MONTHLY_SECTION } from "../data/taskQueue";
 
 function badgeFor(tone: MonthlyTone) {
   if (tone === "current") return "Compliant";
@@ -34,12 +35,23 @@ function badgeFor(tone: MonthlyTone) {
 
 export default function SiteMonthlyChecks({
   siteId,
+  showDrills = true,
+  startMonth,
 }: {
   siteId: string;
+  /** The month a task opened the checks for; otherwise this month. */
+  startMonth?: string;
+  /**
+   * Issue #94: the site-detail Checklists tab leads with the new Emergency
+   * Drills Schedule section, so the monthly drill logging block can be hidden
+   * there to avoid a duplicate drills section. The standalone Monthly checks
+   * page keeps it (drill recording lives there).
+   */
+  showDrills?: boolean;
 }) {
   const { api, session, workspace, refresh } = useData();
-  const today = todayIso();
-  const [monthKey, setMonthKey] = useState(monthKeyFrom(today));
+  const today = centralTodayIso();
+  const [monthKey, setMonthKey] = useState(startMonth ?? monthKeyFrom(today));
   const [error, setError] = useState("");
   if (!session || !workspace) return null;
 
@@ -83,15 +95,14 @@ export default function SiteMonthlyChecks({
   if (!site) return null;
 
   return (
-    <section className="panel site-monthly" aria-labelledby="site-monthly-heading">
+    <section className="panel site-monthly" id={SITE_MONTHLY_SECTION} aria-labelledby="site-monthly-heading">
       <div className="panel-heading">
         <div>
           <h2 id="site-monthly-heading">Monthly home checks · {site.name}</h2>
           <p>
-            Emergency drills are due by the {dayOrdinal(drillDay)}. The home
-            safety report is due by the {dayOrdinal(safetyDay)}. A PM sets
-            those days in Settings. They reset when the month ends. Finished
-            months stay downloadable.
+            {`Emergency drills are due by the ${dayOrdinal(drillDay)}. The home safety report is due by the ${dayOrdinal(
+              safetyDay
+            )}. A PM sets those days in Settings. They reset when the month ends. Finished months stay downloadable.`}
           </p>
         </div>
         <label>
@@ -112,9 +123,10 @@ export default function SiteMonthlyChecks({
       {error && <p className="form-error">{error}</p>}
 
       <div className="monthly-site-grid">
-        <div>
-          <div className="monthly-toolbar">
-            <h3>Emergency drills</h3>
+        {showDrills && (
+          <div>
+            <div className="monthly-toolbar">
+              <h3>Emergency drills</h3>
             <DueChip date={monthDueOn(monthKey, drillDay)} status={badgeFor(drillTone)} />
             <Badge status={badgeFor(drillTone)} />
             <button
@@ -122,11 +134,11 @@ export default function SiteMonthlyChecks({
               disabled={!drillsDone}
               onClick={() =>
                 run(async () => {
-                  const file = await api.downloadMonthlyCheck({
+                  const file = await printableWithin(() => api.downloadMonthlyCheck({
                     kind: "drills",
                     id: siteId,
                     monthKey,
-                  });
+                  }));
                   await openPrintable(file.name, file.blob, "download");
                 })
               }
@@ -153,7 +165,8 @@ export default function SiteMonthlyChecks({
               }
             />
           ))}
-        </div>
+          </div>
+        )}
         <div>
           <div className="monthly-toolbar">
             <h3>Home safety report</h3>
@@ -164,11 +177,11 @@ export default function SiteMonthlyChecks({
               disabled={!safetyDone}
               onClick={() =>
                 run(async () => {
-                  const file = await api.downloadMonthlyCheck({
+                  const file = await printableWithin(() => api.downloadMonthlyCheck({
                     kind: "safety",
                     id: siteId,
                     monthKey,
-                  });
+                  }));
                   await openPrintable(file.name, file.blob, "download");
                 })
               }
@@ -320,7 +333,7 @@ function SafetyForm({
   onSave: (lines: SafetyLine[]) => void;
 }) {
   const [draft, setDraft] = useState(lines);
-  const today = todayIso();
+  const today = centralTodayIso();
   const grouped = useMemo(() => SAFETY_LINE_DEFS, []);
 
   function patch(key: SafetyLine["key"], next: Partial<SafetyLine>) {

@@ -1,7 +1,9 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { jsPDF } from "jspdf";
 import {
   QA_ITEMS,
   QA_ITEM_MAP,
+  QA_RESULT_LABELS,
   QA_SECTIONS,
   qaFileName,
   qaPeriodLabel,
@@ -10,7 +12,9 @@ import {
   type QaAuditItemState,
 } from "../data/qaAudit";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { siteLocationFields, type SiteAddressParts } from "../data/siteAddress";
+import { contentWidth, drawSignatureRow } from "./layout";
 
 /**
  * QA-AUDIT report PDF (2026-09-14). White and print-friendly: black text on
@@ -42,12 +46,13 @@ export function buildQaAuditPdf(input: {
   audit: QaAudit;
   items: QaAuditItemState[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { agencyName, siteName, audit, items } = input;
   const { doc, margin, y: startY } = startBrandedDoc(
     `QA audit — ${siteName} · ${qaPeriodLabel(audit.year, audit.quarter)}`,
-    { agencyName, logoDataUrl: input.logoDataUrl },
+    { agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
   );
   let y = startY;
   const width = 612 - margin * 2;
@@ -87,7 +92,7 @@ export function buildQaAuditPdf(input: {
       (i) => byItemId[i.itemId]?.sectionId === section.id,
     );
     if (sectionItems.length === 0) continue;
-    y = ensure(doc, y, 40, margin);
+    y = ensure(doc, y, 96, margin);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
     doc.text(section.title, margin, y);
@@ -96,7 +101,7 @@ export function buildQaAuditPdf(input: {
     doc.setTextColor(95, 81, 69);
     doc.text(sectionScoreLine(score, section.id), margin, y + 14);
     doc.setTextColor(36, 30, 24);
-    y += 26;
+    y += 30;
 
     // Group individual items under the person's name.
     let lastPerson: string | null = null;
@@ -106,23 +111,16 @@ export function buildQaAuditPdf(input: {
       if (item.individualName !== lastPerson) {
         lastPerson = item.individualName;
         if (lastPerson) {
-          y = ensure(doc, y, 20, margin);
+          // Keep the person sub-header with the first line of their item so it
+          // never orphans at the foot of a page.
+          y = ensure(doc, y, 72, margin);
           doc.setFont("helvetica", "bold");
           doc.setFontSize(9);
           doc.text(`Individual: ${lastPerson}`, margin, y);
           y += 14;
         }
       }
-      const resultLabel =
-        item.result === "yes"
-          ? "Yes"
-          : item.result === "no"
-            ? "No"
-            : item.result === "na"
-              ? "N/A"
-              : item.result === "skipped"
-                ? "Skipped"
-                : "—";
+      const resultLabel = item.result ? QA_RESULT_LABELS[item.result] : "—";
       const sourceLabel = item.locked ? "System-verified" : "Auditor";
       const lines = doc.splitTextToSize(
         `${resultLabel} · ${sourceLabel} — ${def.text}`,
@@ -164,7 +162,7 @@ export function buildQaAuditPdf(input: {
         if (item.disputeResolution) {
           const r = item.disputeResolution;
           const rr = doc.splitTextToSize(
-            `Resolution (${r.resolvedByName ?? "auditor"}, ${r.resolvedAt ?? ""}): ${r.approved ? "Approved" : "Not approved"} — ${r.reason}`,
+            `Resolution (${r.resolvedByName ?? "auditor"}, ${plainDates(r.resolvedAt ?? "")}): ${r.approved ? "Approved" : "Not approved"} — ${r.reason}`,
             width - 24,
           );
           doc.text(rr, margin + 16, y);
@@ -177,21 +175,29 @@ export function buildQaAuditPdf(input: {
     y += 8;
   }
 
-  // Signatures.
-  y = ensure(doc, y, 60, margin);
+  // Signatures — labeled completion lines, kept whole above the footer band.
+  y = ensure(doc, y, 70, margin);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
+  doc.setTextColor(47, 70, 48);
   doc.text("Signatures", margin, y);
-  y += 16;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  doc.text(
-    `Auditor: ${audit.auditorSignatureName ?? audit.auditorName ?? "—"}`,
-    margin,
+  doc.setTextColor(36, 30, 24);
+  y += 18;
+  const auditorName = audit.auditorSignatureName ?? audit.auditorName ?? "";
+  const signatureWidth = Math.round(contentWidth(margin) * 0.6);
+  y = drawSignatureRow(
+    doc,
     y,
+    [
+      { label: "Auditor signature", width: signatureWidth, value: auditorName },
+      {
+        label: "Date signed",
+        width: contentWidth(margin) - signatureWidth - 16,
+        value: plainDates(audit.signedAt ?? ""),
+      },
+    ],
+    { margin },
   );
-  y += 14;
-  doc.text(`Signed at: ${audit.signedAt ?? "—"}`, margin, y);
 
   stampRecordMark(doc, {
     documentId: audit.id,

@@ -54,6 +54,42 @@ test("attention: empty feed when nothing is due", () => {
   assert.equal(topAttention(items), null);
 });
 
+test("attention: a missed shift note surfaces as a NAMED overdue item (batch 9)", () => {
+  const items = buildAttentionFeed({
+    riskContext: riskContext(),
+    timelineFacts: timelineFacts(),
+    missingShiftNotes: [
+      {
+        id: "due-1",
+        individualId: "ind-bailey",
+        individualName: "Bailey Northstar",
+        siteName: "Maple House",
+        serviceDate: "2026-09-13",
+        blockLabel: "Day (7a–3p)",
+        staffName: "Dee DSP",
+      },
+    ],
+  });
+  assert.equal(items.length, 1);
+  const item = items[0];
+  assert.equal(item.kind, "overdue");
+  assert.equal(item.title, "Missing Shift note — Bailey Northstar");
+  assert.ok(item.detail.includes("Day (7a–3p)"));
+  assert.ok(item.detail.includes("2026-09-13"));
+  assert.ok(item.detail.includes("Dee DSP"));
+  assert.equal(item.personName, "Bailey Northstar");
+  assert.equal(item.siteName, "Maple House");
+  assert.equal(item.deepLink, "/plans/ind-bailey#chart-shift-notes");
+});
+
+test("attention: without missing-note facts the feed is unchanged", () => {
+  const items = buildAttentionFeed({
+    riskContext: riskContext(),
+    timelineFacts: timelineFacts(),
+  });
+  assert.deepEqual(items, []);
+});
+
 test("attention: kind order is overdue, due-today, escalation", () => {
   const items = buildAttentionFeed({
     riskContext: riskContext(),
@@ -129,4 +165,22 @@ test("attention: kind meta is icon + text, never color alone", () => {
     assert.ok(meta.icon.length > 0);
     assert.ok(meta.description.length > 0);
   }
+});
+
+test("attention: rights items keep their own wording instead of a generic past-due line", () => {
+  const feed = buildAttentionFeed({
+    riskContext: riskContext(),
+    timelineFacts: timelineFacts({
+      rightsRenewals: [
+        { id: "rp2", individualName: "Morgan Pruitt", siteName: "Cedar House", dueOn: "2026-09-10", unsigned: true, detail: "Not yet signed — awaiting signature since 2026-09-10" },
+        { id: "rp3", individualName: "Reese Lang", siteName: "Willow House", dueOn: "2026-09-14", unsigned: false, detail: "Due today" },
+      ],
+    }),
+  });
+  const overdue = feed.find((item) => item.sourceId === "rights-renewal:rp2")!;
+  assert.equal(overdue.kind, "overdue");
+  assert.equal(overdue.detail, "Not yet signed — awaiting signature since 2026-09-10");
+  const today = feed.find((item) => item.sourceId === "rights-renewal:rp3")!;
+  assert.equal(today.kind, "due-today");
+  assert.equal(today.detail, "Due today");
 });

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
 
 async function signIn(page: Page, username = "sarah.mitchell") {
   await page.goto("/");
@@ -35,8 +36,12 @@ test("admin adds a site, then a person by hand and from a PCSP", async ({
   await personDialog.getByLabel("Goes by").fill("Nora");
   await personDialog.getByLabel("Date of birth").fill("1991-04-12");
   await personDialog.getByLabel("Program site").selectOption({ label: "Poplar House" });
+  await fillAdmissionEssentials(personDialog);
   await personDialog.getByRole("button", { name: "Add Individual", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Nora Fields" })).toBeVisible();
+  await confirmAdmit(page);
+  // The chart title is the h1; the Rights packet and Consents register
+  // sections repeat the person's name in their own headings.
+  await expect(page.getByRole("heading", { name: "Nora Fields", exact: true, level: 1 })).toBeVisible();
   await expect(page.locator(".individual-chart")).toContainText("Nora");
 
   await page.getByRole("button", { name: "Back to individuals" }).click();
@@ -46,15 +51,30 @@ test("admin adds a site, then a person by hand and from a PCSP", async ({
   await uploadDialog.getByLabel("Legal name").fill("Eli Navarro");
   await uploadDialog.getByLabel("Date of birth").fill("1988-11-02");
   await uploadDialog.getByLabel("Program site").selectOption({ label: "Poplar House" });
+  await expect(uploadDialog.getByLabel("Page count")).toHaveValue("");
+  await uploadDialog.getByLabel("Page count").fill("1");
+  await expect(uploadDialog.getByLabel("Plan effective date")).toHaveValue(
+    await uploadDialog.getByLabel("Enrollment date (optional)").inputValue(),
+  );
   await uploadDialog.getByLabel("Choose PCSP PDF").setInputFiles({
     name: "eli-pcsp.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from("%PDF-1.4 fictional-data-for-test"),
   });
+  await fillAdmissionEssentials(uploadDialog);
   await uploadDialog
     .getByRole("button", { name: "Add Individual and send plan for review" })
     .click();
-  await expect(page.getByRole("status")).toContainText("Review queue");
+  await confirmAdmit(page);
+  // The confirmation is the toast; the app also carries transient
+  // role="status" loading lines ("Loading care records…" etc.), so a
+  // bare getByRole("status") is ambiguous while they are on screen.
+  // Toasts queue since the UI SDK slice 3 migration, so the earlier
+  // site-creation and add-by-hand toasts may still be on screen —
+  // target the PCSP confirmation toast specifically.
+  await expect(
+    page.locator(".toast").filter({ hasText: "The PCSP is in Review queue." }),
+  ).toContainText("Review queue");
 });
 
 test("DSP does not see add-site, add-person, or Intake", async ({ page }) => {

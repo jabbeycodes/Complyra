@@ -17,6 +17,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check } from "lucide-react";
 import { DEFAULT_PUNCH_RULES } from "../../data/hr";
+import { AppSelect } from "../../components/AppSelect";
+import { PUNCH_RULES_OWNERSHIP } from "../ruleOwnership";
 import type { HrPunchRules } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
 import {
@@ -32,8 +34,8 @@ export type RoundingMinutes = (typeof ROUNDING_OPTIONS)[number];
  * Plain-English summary of the active punch rules, e.g.
  * "Punch times are rounded to the nearest 5 minutes for payroll only.
  * Clock-ins within 5 minutes of a shift start aren't flagged late.
- * Staff still clocked in 30 minutes after their shift end are clocked out
- * automatically. Timecards scoring 90 or higher can auto-approve."
+ * Staff still clocked in 30 minutes after their shift end are listed for a
+ * manager to add the clock-out. Timecards scoring 90 or higher can auto-approve."
  */
 export function describePunchRules(rules: HrPunchRules): string {
   const parts: string[] = [];
@@ -56,10 +58,11 @@ export function describePunchRules(rules: HrPunchRules): string {
     );
   }
   if (rules.autoClockoutBufferMinutes <= 0) {
-    parts.push("Automatic clock-out is off — open punches stay open until someone clocks out.");
+    parts.push("The still-clocked-in alert is off — open punches stay open until someone clocks out.");
   } else {
     parts.push(
-      `Staff still clocked in ${rules.autoClockoutBufferMinutes} minutes after their shift end are clocked out automatically.`,
+      // T640: nothing clocks anyone out on its own yet; say what really happens.
+      `Staff still clocked in ${rules.autoClockoutBufferMinutes} minutes after their shift end are listed under Punch exceptions for a manager to add the clock-out. Nobody is clocked out automatically.`,
     );
   }
   if (rules.autoApprovalScoreThreshold <= 0) {
@@ -156,7 +159,7 @@ export function PunchRulesConfig({
       return;
     }
     if (!Number.isFinite(buffer) || buffer < 0 || buffer > 720) {
-      setError("Auto-clock-out buffer must be between 0 and 720 minutes.");
+      setError("The still-clocked-in alert must be between 0 and 720 minutes.");
       return;
     }
     if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
@@ -201,6 +204,7 @@ export function PunchRulesConfig({
         How kiosk punches are rounded, when lateness is flagged, when the
         system clocks people out, and which timecards can auto-approve.
       </p>
+      <p className="hub-sub">{PUNCH_RULES_OWNERSHIP}</p>
       {error && <div className="hub-error" role="alert">{error}</div>}
       {loading ? (
         <p>Loading clock settings…</p>
@@ -213,26 +217,25 @@ export function PunchRulesConfig({
           <div className="hub-form">
             <label>
               Rounding
-              <select
-                value={roundingMinutes}
-                onChange={(e) => setRoundingMinutes(Number(e.target.value) as RoundingMinutes)}
-              >
-                {ROUNDING_OPTIONS.map((n) => (
-                  <option key={n} value={n}>
-                    {n === 0 ? "No rounding — exact times" : `Nearest ${n} minutes`}
-                  </option>
-                ))}
-              </select>
+              <AppSelect
+                value={String(roundingMinutes)}
+                onChange={(next) => setRoundingMinutes(Number(next) as RoundingMinutes)}
+                options={ROUNDING_OPTIONS.map((n) => ({
+                  value: String(n),
+                  label: n === 0 ? "No rounding — exact times" : `Nearest ${n} minutes`,
+                }))}
+              />
             </label>
             <label>
               Rounding applies to
-              <select
+              <AppSelect
                 value={roundingApplies}
-                onChange={(e) => setRoundingApplies(e.target.value as HrPunchRules["roundingApplies"])}
-              >
-                <option value="payroll">Payroll only — staff see exact times</option>
-                <option value="display_and_payroll">Display + payroll — staff see rounded times</option>
-              </select>
+                onChange={(next) => setRoundingApplies(next as HrPunchRules["roundingApplies"])}
+                options={[
+                  { value: "payroll", label: "Payroll only — staff see exact times" },
+                  { value: "display_and_payroll", label: "Display + payroll — staff see rounded times" },
+                ]}
+              />
             </label>
             <label>
               Grace minutes (late/early flags)
@@ -245,7 +248,7 @@ export function PunchRulesConfig({
               />
             </label>
             <label>
-              Auto-clock-out buffer (minutes after shift end)
+              Still-clocked-in alert (minutes after shift end)
               <input
                 type="number"
                 min="0"
