@@ -91,6 +91,9 @@ export interface AllergiesStamp {
   updatedAt: string;
 }
 
+/** The allergy list on file for one Individual, and who last changed it. */
+export type AllergiesOnFile = Pick<IndividualProfile, "allergies" | "allergiesStamp">;
+
 export interface IndividualProfile {
   legalName: string;
   goesBy: string;

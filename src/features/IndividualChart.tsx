@@ -214,7 +214,7 @@ export default function IndividualChart({
   /** T837: the month an equipment check is owed for, when a task opened it. */
   initialMonth?: string;
 }) {
-  const { api, session, workspace, refresh } = useData();
+  const { api, session, workspace, refresh, showSavedAllergies } = useData();
   // T456: a discharged person's chart opens from the archive, read-only.
   const dischargedPerson = workspace?.dischargedIndividuals?.find((item) => item.id === individualId);
   const archived = Boolean(dischargedPerson);
@@ -489,13 +489,18 @@ export default function IndividualChart({
   }
 
   async function saveAllergies(allergies: Allergy[]): Promise<boolean> {
-    let saved = false;
-    const ok = await run(async () => {
-      saved = await saveCheckingMedications((confirmedMedicationIds) =>
-        api.updateIndividualAllergies(individualId, allergies, { confirmedMedicationIds }),
-      );
-    });
-    return ok && saved;
+    setError("");
+    try {
+      // Not run(): the saved list shows at once and the reload follows on its
+      // own, and going back saved nothing, so there is nothing to wait for.
+      return await saveCheckingMedications(async (confirmedMedicationIds) => {
+        const onFile = await api.updateIndividualAllergies(individualId, allergies, { confirmedMedicationIds });
+        showSavedAllergies?.(individualId, onFile);
+      });
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    }
   }
 
   // T732: what is printed (or picked to print) here is what the Report

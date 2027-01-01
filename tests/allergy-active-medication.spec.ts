@@ -27,6 +27,7 @@ async function recordConflict(page: Page) {
   // Going back saves nothing and keeps what was typed.
   await ask.getByRole("button", { name: "Go back" }).click();
   await expect(editor.getByLabel("Allergen").last()).toHaveValue("  LEVETIRACETAM ");
+  await expect(editor.getByRole("button", { name: "Save allergies" })).toBeEnabled();
   await editor.getByRole("button", { name: "Save allergies" }).click();
   await ask.getByRole("button", { name: "Save the allergy" }).click();
   await expect(editor).toBeHidden();
@@ -56,5 +57,18 @@ for (const [name, viewport] of [
     await expect(ask).toContainText("Do not give this medication");
     await ask.getByRole("button", { name: "Go back" }).click();
     await expect(flagged[2]).toContainText("Not marked");
+
+    // Taking the allergy off clears the warning everywhere too, with no reload.
+    const card = page.locator(".allergy-card");
+    await expect(card).toContainText("LEVETIRACETAM (active)");
+    await card.getByRole("button", { name: "Edit allergies" }).click();
+    await card.locator("fieldset.allergy-row").last().getByRole("button", { name: "Remove" }).click();
+    await card.getByRole("button", { name: "Save allergies" }).click();
+    await expect(card.getByRole("form")).toBeHidden();
+    await expect(card).not.toContainText("LEVETIRACETAM");
+    for (const place of flagged) {
+      await expect(place).toBeVisible();
+      await expect(place).not.toContainText("Do not give");
+    }
   });
 }
