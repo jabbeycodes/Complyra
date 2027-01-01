@@ -503,6 +503,42 @@ describe("screens with their own reads, while another tab saves", () => {
       });
     }
 
+    /** The first read of `method` answers when told to; each read after it fails. */
+    async function firstHeldThenFailing(method: string, work: (release: () => void) => Promise<void>) {
+      let release = nothing;
+      let reads = 0;
+      await replacing(method, async (real) => {
+        reads += 1;
+        if (reads > 1) throw new Error("offline");
+        const answer = await real();
+        await new Promise<void>((resolve) => { release = resolve; });
+        return answer;
+      }, () => work(() => release()));
+      assert.equal(reads, 2, "one read held, one failed");
+    }
+
+    for (const [name, method, kind, shown] of [
+      ["behavior", "getBehaviorPlan", "behavior", /First steps\./],
+      ["houseCard", "listHouseCardEntries", "houseCard", /Record an entry/],
+    ] as const) {
+      it(`${name}: a failed read for another tab's save does not leave the screen loading`, async () => {
+        await open("behavior");
+        await plan("First steps.")();
+        await settle();
+        rtl.cleanup();
+        await firstHeldThenFailing(method, async (release) => {
+          await open(name);
+          assert.match(page(), /Loading/);
+          wire.postMessage({ kind, who: `${ctx.session!.agencyId}:${ctx.session!.userId}` });
+          await settle();
+          release();
+          await settle();
+        });
+        assert.match(page(), shown);
+        assert.doesNotMatch(page(), /Loading|offline/);
+      });
+    }
+
     it("a slow read of one tracker never lands on the next one", async () => {
       await open("health");
       let release = nothing;
