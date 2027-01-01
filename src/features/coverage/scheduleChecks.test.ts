@@ -4,6 +4,7 @@ import { chicagoShiftInstants } from "./coverageWeek";
 import {
   checkAssignment,
   overrideNote,
+  shiftNotesForDisplay,
   planBulkRows,
   weekHoursFor,
   weekHoursSummary,
@@ -112,6 +113,7 @@ test("bulk fills never create overtime, double-booking, leave or not-cleared shi
   const jordanRow = { staffId: "jordan", ...chicagoShiftInstants("2026-11-24", "14:00", "22:00") };
   const busy = shift("jordan", "2026-11-24", "12:00", "20:00", "Willow House");
   const { keep, skipped } = planBulkRows({
+    now: new Date("2026-11-21T18:00:00.000Z"),
     rows: [...rows, taylorRow, caseyRow, jordanRow],
     agencyShifts: [busy],
     approvedLeave: [{ staffId: "casey", dates: ["2026-11-23"] }],
@@ -145,4 +147,78 @@ test("the week summary lists only people with hours, busiest first", () => {
     ["Alex Morgan", 48, "overtime"],
     ["Taylor Reed", 8, "ok"],
   ]);
+});
+
+test("an edit replaces the saved shift exactly once as its duration changes", () => {
+  const overnight = shift("staff", "2026-11-27", "22:00", "06:00");
+  for (const base of [[shift("staff", "2026-11-22", "06:00", "14:00")], fortyHours("staff")]) {
+    const existingHours = base.length * 8;
+    for (const [end, duration] of [["06:00", 8], ["05:00", 7]] as const) {
+      const result = check({
+        ...chicagoShiftInstants("2026-11-27", "22:00", end),
+        staffId: "staff",
+        staffName: "Test staff member",
+        shiftId: overnight.id,
+        agencyShifts: [...base, overnight],
+      });
+      assert.equal(result.weekHours, existingHours + duration);
+      assert.deepEqual(result.blockers, []);
+    }
+  }
+});
+
+test("a Sunday start belongs to the new Sunday-based work week", () => {
+  const saturday = shift("staff", "2026-11-28", "22:00", "06:00");
+  const sunday = shift("staff", "2026-11-29", "06:00", "14:00");
+  assert.equal(weekHoursFor([saturday, sunday], "staff", "2026-11-29"), 8);
+});
+
+test("overtime reasons carry no approval claim, including legacy generated notes", () => {
+  const reason = "Covering the overnight shift";
+  assert.equal(overrideNote(["overtime"], reason), `Overtime reason: ${reason}`);
+  assert.equal(
+    shiftNotesForDisplay(`Overtime approved · Working approved time off: ${reason}`),
+    `Overtime reason · Working approved time off: ${reason}`,
+  );
+});
+
+test("covering from outside the house needs a reason", () => {
+  const result = check({
+    ...chicagoShiftInstants("2026-11-24", "07:00", "15:00"),
+    outsideNote: "Works at Oak House, not assigned here. Needs a written reason.",
+  });
+  assert.deepEqual(result.needsReason, [
+    { kind: "outside", text: "Alex Morgan: Works at Oak House, not assigned here. Needs a written reason." },
+  ]);
+  assert.equal(overrideNote(["outside"], "Relief"), "Covering from outside this house: Relief");
+});
+
+test("correcting a past shift asks for one reason, about the correction; a double booking still blocks", () => {
+  const times = chicagoShiftInstants("2026-11-24", "07:00", "15:00");
+  const result = check({
+    ...times,
+    correction: true,
+    uncleared: true,
+    notReady: ["CPR"],
+    outsideNote: "Not direct care staff. Needs a written reason.",
+    agencyShifts: [shift("alex", "2026-11-24", "14:00", "22:00")],
+  });
+  assert.deepEqual(result.needsReason.map((row) => row.kind), ["correction"]);
+  assert.equal(result.blockers.length, 1);
+});
+
+test("a bulk fill leaves out past shifts and people from outside the house", () => {
+  const row = (staffId: string, date: string) => ({ staffId, ...chicagoShiftInstants(date, "07:00", "15:00") });
+  const plan = planBulkRows({
+    rows: [row("alex", "2026-11-23"), row("alex", "2026-11-25"), row("casey", "2026-11-26")],
+    agencyShifts: [],
+    approvedLeave: [],
+    unclearedIds: new Set(),
+    lines: LINES,
+    nameOf: (id) => id,
+    outsideNoteOf: (id) => (id === "casey" ? "Not assigned here." : null),
+    now: new Date("2026-11-24T18:00:00.000Z"),
+  });
+  assert.deepEqual(plan.keep, [row("alex", "2026-11-25")]);
+  assert.deepEqual(plan.skipped.map((item) => item.why), ["the shift has already ended", "casey is not assigned to this house"]);
 });

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useFollowSaved } from "../components/useFollowSaved";
 import { ROLE_TEMPLATES, canGrantRole, grantableRoleTemplates } from "../data/permissions";
 import { useData } from "../data/DataProvider";
 
@@ -34,12 +35,18 @@ export default function AssignRoleControl({
 
   // Staff rows are keyed by member name, so this instance can be reused for
   // a different member (or a changed assignment) after a refresh — re-sync
-  // the draft whenever the member's assignment changes underneath it.
-  useEffect(() => {
-    setNextRole(roleKey);
-    setNextSite(siteId ?? "");
-    setNextExpiry(expiresOn ?? "");
-  }, [userId, roleKey, siteId, expiresOn]);
+  // the draft whenever the member's assignment changes underneath it, unless
+  // someone is part-way through changing it.
+  useFollowSaved(
+    userId,
+    { role: roleKey, site: siteId ?? "", expiry: expiresOn ?? "" },
+    { role: nextRole, site: nextSite, expiry: nextExpiry },
+    (saved) => {
+      setNextRole(saved.role);
+      setNextSite(saved.site);
+      setNextExpiry(saved.expiry);
+    },
+  );
 
   if (session?.userId === userId && roleKey === "administrator") {
     return <span className="muted">Administrator</span>;

@@ -11,7 +11,10 @@ import { AppSelect } from "../../components/AppSelect";
 import { PersonHeader } from "./MobileMar";
 import MobileSheet from "./MobileSheet";
 import { groupLifeEventsByYear } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
+import { formatIsoDay } from "./mar";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Life Events — the chart's significant-events timeline as a
@@ -32,13 +35,14 @@ export default function MobileLifeEvents({
   api: ComplyraApi;
   session: SessionUser;
   person: WorkspaceIndividual;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
 }) {
   const [events, setEvents] = useState<LifeEventView[] | null>(null);
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const canRecord = canRecordLifeEvents(session);
+  useRecordChartView(api, person.id, true);
 
   const load = useCallback(async () => {
     try {
@@ -98,7 +102,7 @@ export default function MobileLifeEvents({
                 <span className="msh-row-main">
                   <strong>{row.title}</strong>
                   <small className="msh-status-text">
-                    {row.categoryLabel} · {row.eventDate}
+                    {row.categoryLabel} · {formatIsoDay(row.eventDate)}
                     {row.voided ? " · Voided" : ""}
                   </small>
                   {row.note && <small>{row.note}</small>}

@@ -42,8 +42,8 @@ async function dismissTour(page: Page) {
   await page.keyboard.press("Escape");
 }
 
-async function openStaff(page: Page) {
-  await signIn(page);
+async function openStaff(page: Page, username?: string) {
+  await signIn(page, username);
   await dismissTour(page);
   const menu = page.getByRole("button", { name: "Open navigation" });
   if (await menu.isVisible()) await menu.click();
@@ -112,4 +112,28 @@ test("staff search with no matches shows an empty state (D-09)", async ({
   await expect(page.locator(".panel .empty-state")).toContainText(
     /no staff|no matching|no team members/i,
   );
+});
+
+// T827 (and T242): HR does not open Individuals' records, so there is no
+// count to show. The column is left out, not filled with a refusal per row.
+test("HR sees the staff list without an Open requirements column (T827)", async ({ page }) => {
+  await openStaff(page, "tanya.brooks");
+  const headers = page.locator("table thead th");
+  await expect(headers.filter({ hasText: "Readiness" })).toBeVisible();
+  await expect(headers.filter({ hasText: "Open requirements" })).toHaveCount(0);
+  await expect(page.getByText("Unavailable in your access")).toHaveCount(0);
+  await expect(page.getByText("your role does not open those records")).toBeVisible();
+  const columns = await headers.count();
+  const rows = page.locator("table tbody tr");
+  expect(await rows.count()).toBeGreaterThan(5);
+  for (const row of await rows.all()) await expect(row.locator("td")).toHaveCount(columns);
+  await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/staff-hr-1440.png` });
+});
+
+test("an administrator keeps the Open requirements count (T827)", async ({ page }) => {
+  await openStaff(page);
+  const index = await headerIndex(page, "Open requirements");
+  for (const row of await page.locator("table tbody tr").all()) {
+    await expect(row.locator("td").nth(index)).toHaveText(/^\d+$/);
+  }
 });

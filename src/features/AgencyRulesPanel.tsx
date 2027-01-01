@@ -5,6 +5,10 @@
  * Changes take effect now or later, never backdated, need a reason, and keep
  * their history. Rules live in src/data/rules.ts and the database functions
  * in 20260926120000_rule_settings.sql.
+ *
+ * A rule whose feature is not built yet carries `waitsFor` in the catalog and
+ * shows "Not in use yet"; every other rule is live. Administrators edit event
+ * deadlines in one grid, a severity at a time.
  */
 import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Clock, Copy, Search } from "lucide-react";
@@ -25,6 +29,7 @@ import {
 } from "./ruleOwnership";
 import type { PendingAgency, SessionUser } from "../data/types";
 import { CopyRules } from "./rules/CopyRules";
+import { EventDeadlineGrid } from "./rules/EventDeadlineGrid";
 import { LockLabel, RuleEditor, fmtWhen, historyText } from "./rules/RuleEditor";
 import { filterRules, isChanged, lockOf, upcomingChanges, type RuleShow } from "./rules/ruleView";
 import "./rules/rules.css";
@@ -214,6 +219,24 @@ export function AgencyRulesPanel({
               {CATEGORIES.filter((c) => shown.some((d) => d.category === c)).map((c) => (
                 <section key={c} aria-label={RULE_CATEGORY_LABELS[c]}>
                   <h3>{RULE_CATEGORY_LABELS[c]}</h3>
+                  {RULE_CATALOG.filter((d) => d.category === c).every((d) => d.waitsFor) && (
+                    <p className="rules-note">You can prepare these now. They take effect when the matching feature is released.</p>
+                  )}
+                  {c === "events" && (
+                    <p className="rules-note">Deadlines apply to reports submitted after a change. A shorter state deadline still applies.</p>
+                  )}
+                  {c === "events" && audience === "agency" && !searching && show === "all" ? (
+                    <EventDeadlineGrid
+                      key={agency.id}
+                      agencyId={agency.id}
+                      agencyName={agency.name}
+                      effective={effective}
+                      history={history}
+                      store={store}
+                      onSaved={onSaved}
+                      onChanged={reload}
+                    />
+                  ) : (
                   <ul>
                     {shown.filter((d) => d.category === c).sort((a, b) => a.sortOrder - b.sortOrder).map((d) => {
                       const rule = ruleFor(d.key);
@@ -225,6 +248,7 @@ export function AgencyRulesPanel({
                               <strong>{d.label}</strong>
                               {d.help && <small>{d.help}</small>}
                               {RULE_EFFECT_NOTES[d.key] && <small className="rule-effect">{RULE_EFFECT_NOTES[d.key]}</small>}
+                              {d.waitsFor && <small className="rule-waits"><strong>Not in use yet</strong> · waits for {d.waitsFor}</small>}
                               <LockLabel lock={lockOf(d, rule)} />
                             </span>
                             <span className="rule-row-value">
@@ -238,6 +262,7 @@ export function AgencyRulesPanel({
                       );
                     })}
                   </ul>
+                  )}
                   {NOTES[c] && <p className="rules-note">{NOTES[c]}</p>}
                 </section>
               ))}

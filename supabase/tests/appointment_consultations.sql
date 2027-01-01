@@ -4,6 +4,11 @@ set local search_path = public, extensions;
 select plan(22);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
+-- Every date is the America/Chicago date, never bare current_date: the T797
+-- guard refuses to sign a visit before its own day on the visit's clock, and
+-- the CI database runs UTC, where after 18:00 Central (19:00 in summer) the
+-- date is already tomorrow.
+--
 -- Agency A: Home A (Person One), Home B (Person Two). Agency B for isolation.
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a4100000-0000-0000-0000-000000000001','Consult agency A','CONSA-MO','MO','active'),
@@ -41,9 +46,9 @@ insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
 insert into staff_assignments(agency_id,user_id,individual_id,site_id) values
  ('a4100000-0000-0000-0000-000000000001','d4100000-0000-0000-0000-000000000002','e4100000-0000-0000-0000-000000000001','c4100000-0000-0000-0000-000000000001');
 insert into appointments(id,agency_id,individual_id,starts_on,start_time,end_time,consultant) values
- ('f4100000-0000-0000-0000-000000000001','a4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000001',current_date,'09:00','10:00','Dr. Rivera'),
- ('f4100000-0000-0000-0000-000000000002','a4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000002',current_date,'09:00','10:00','Dr. Chen'),
- ('f4100000-0000-0000-0000-000000000003','a4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000001',current_date,'11:00','12:00','Dr. Removed');
+ ('f4100000-0000-0000-0000-000000000001','a4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000001',(now() at time zone 'America/Chicago')::date,'09:00','10:00','Dr. Rivera'),
+ ('f4100000-0000-0000-0000-000000000002','a4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000002',(now() at time zone 'America/Chicago')::date,'09:00','10:00','Dr. Chen'),
+ ('f4100000-0000-0000-0000-000000000003','a4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000001',(now() at time zone 'America/Chicago')::date,'11:00','12:00','Dr. Removed');
 update appointments set deleted_at=now() where id='f4100000-0000-0000-0000-000000000003';
 -- Person Two's form, seeded by the service role.
 insert into appointment_consultations(id,agency_id,individual_id,appointment_id,findings) values
@@ -75,7 +80,7 @@ select throws_ok($$insert into appointment_consultations(agency_id,individual_id
 select throws_ok($$insert into appointment_consultations(agency_id,individual_id,appointment_id)
   values ('a4100000-0000-0000-0000-000000000001','e4100000-0000-0000-0000-000000000001','f4100000-0000-0000-0000-000000000003')$$,
   'P0001',null,'A removed appointment cannot take a consultation form');
-select lives_ok($$update appointment_consultations set orders_and_changes='Start vitamin D', follow_up_required=true, follow_up_date=current_date + 90
+select lives_ok($$update appointment_consultations set orders_and_changes='Start vitamin D', follow_up_required=true, follow_up_date=(now() at time zone 'America/Chicago')::date + 90
   where appointment_id='f4100000-0000-0000-0000-000000000001'$$,
   'DSP saves more of the draft');
 select throws_ok($$update appointment_consultations set status='signed'
@@ -87,7 +92,7 @@ select throws_ok($$update appointment_consultations set follow_up_required=false
 select throws_ok($$update appointment_consultations set provider_signature='javascript:alert(1)'
   where appointment_id='f4100000-0000-0000-0000-000000000001'$$,
   '23514',null,'A drawn signature must be a PNG data URL');
-select lives_ok($$update appointment_consultations set status='signed', provider_name='Dr. Rivera', signed_on=current_date,
+select lives_ok($$update appointment_consultations set status='signed', provider_name='Dr. Rivera', signed_on=(now() at time zone 'America/Chicago')::date,
     provider_signature='data:image/png;base64,iVBORw0KGgo=', signed_by='d4100000-0000-0000-0000-000000000001'
   where appointment_id='f4100000-0000-0000-0000-000000000001'$$,
   'DSP records the provider''s sign-off');

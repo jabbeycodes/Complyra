@@ -1,5 +1,7 @@
+import { plainText } from "./plainText";
 import { assertCalendarDate } from "./access";
 import { canSeeMeds } from "./chart";
+import { normalizeReminders, reminderTimesText, type AppointmentReminderKind } from "./appointmentReminders";
 
 /** IANA zone printed on consultation packets. Missouri agencies default Central. */
 export const DEFAULT_APPOINTMENT_TIMEZONE = "America/Chicago";
@@ -39,6 +41,14 @@ export interface Appointment {
   completedAt: string | null;
   visitComments: string;
   consultationFileId: string | null;
+  /** T652: when reminders go out. Absent on rows saved before reminders. */
+  reminders?: AppointmentReminderKind[];
+  /**
+   * X6: the consultation form whose follow-up this visit was booked for.
+   * Staff set it when they book (or link) the follow-up; only this link
+   * closes the follow-up. null or absent: an ordinary visit.
+   */
+  followUpForFormId?: string | null;
 }
 
 /** UI and filters use Scheduled vs Completed — never "upcoming". */
@@ -60,6 +70,14 @@ export type AppointmentDraft = {
   specialty?: string;
   reason?: string;
   visitAddress?: string;
+  reminders?: AppointmentReminderKind[];
+  /** T687: the scheduler said yes to a second visit at the same time. */
+  overlapConfirmed?: boolean;
+  /**
+   * X6: the consultation form whose follow-up this visit books. Absent:
+   * leave the link as it is (an edit that does not touch it); null: clear it.
+   */
+  followUpForFormId?: string | null;
 };
 
 export type HealthActor = {
@@ -129,6 +147,12 @@ export function validateAppointmentDraft(input: AppointmentDraft): AppointmentDr
     specialty: input.specialty?.trim() ?? "",
     reason: input.reason?.trim() ?? "",
     visitAddress: input.visitAddress?.trim() ?? "",
+    reminders: normalizeReminders(input.reminders),
+    // Only present when the caller set or cleared the link, so an edit that
+    // leaves it out keeps the follow-up booked.
+    ...(input.followUpForFormId === undefined
+      ? {}
+      : { followUpForFormId: input.followUpForFormId?.trim() || null }),
   };
 }
 
@@ -164,6 +188,47 @@ export function sortAppointments(rows: Appointment[]) {
 
 export function isAppointmentRemoved(row: Pick<Appointment, "deletedAt">) {
   return Boolean(row.deletedAt);
+}
+
+/** The day on the visit's own clock. A zone that cannot be read is Central, as in the database. */
+function visitClockDay(timezone: string, at: Date) {
+  const day = (timeZone: string) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  try {
+    return day(timezone || DEFAULT_APPOINTMENT_TIMEZONE);
+  } catch {
+    return day(DEFAULT_APPOINTMENT_TIMEZONE);
+  }
+}
+
+type VisitDay = Pick<Appointment, "startsOn" | "timezone" | "completedAt">;
+
+/** T797: the visit's day has not come yet, so there is nothing to complete. */
+export function visitIsAhead(row: Pick<Appointment, "startsOn" | "timezone">, now = new Date()) {
+  return row.startsOn > visitClockDay(row.timezone, now);
+}
+
+export function visitAheadText(row: Pick<Appointment, "startsOn">) {
+  return `This visit is on ${formatLongDate(row.startsOn)}. It can be completed from that day. If it already happened, its date needs correcting first.`;
+}
+
+/** Refuses completing or signing a visit before its day. */
+export function assertVisitDayReached(row: Pick<Appointment, "startsOn" | "timezone">, now = new Date()) {
+  if (visitIsAhead(row, now)) throw new Error(visitAheadText(row));
+}
+
+/** A record completed before its own visit date (saved before T797 was fixed). */
+export function completedBeforeVisit(row: VisitDay) {
+  return Boolean(row.completedAt) && row.startsOn > visitClockDay(row.timezone, new Date(row.completedAt!));
+}
+
+/** Why a completed visit cannot take this date, or null. Leaving the date alone is always fine. */
+export function completedVisitDateProblem(row: VisitDay, startsOn: string): string | null {
+  if (!row.completedAt || startsOn === row.startsOn) return null;
+  const completedOn = visitClockDay(row.timezone, new Date(row.completedAt));
+  return startsOn > completedOn
+    ? `This visit was completed on ${formatLongDate(completedOn)}, so its date cannot be later than that. Add a new appointment for the next visit.`
+    : null;
 }
 
 export function appointmentStatus(row: Pick<Appointment, "completedAt" | "deletedAt">): AppointmentStatus {
@@ -332,7 +397,7 @@ export function assertConsultationUpload(file: File) {
 }
 
 export function formatCompletedBy(name: string, at: string) {
-  return `Completed by ${name} · ${formatHealthDateTime(at)}`;
+  return `Completed by ${plainText(name)} · ${formatHealthDateTime(at)}`;
 }
 
 /** DSP sees live rows only. RN/HM/admin still see removed appointments. */
@@ -372,22 +437,24 @@ export function formatHealthDateTime(iso: string, timeZone = DEFAULT_APPOINTMENT
 }
 
 export function formatLoggedBy(name: string, at: string) {
-  return `Logged by ${name} · ${formatHealthDateTime(at)}`;
+  return `Logged by ${plainText(name)} · ${formatHealthDateTime(at)}`;
 }
 
 export function formatUpdatedBy(name: string, at: string) {
-  return `Updated by ${name} · ${formatHealthDateTime(at)}`;
+  return `Updated by ${plainText(name)} · ${formatHealthDateTime(at)}`;
 }
 
 export function formatRemovedBy(name: string, at: string) {
-  return `Removed by ${name} · ${formatHealthDateTime(at)}`;
+  return `Removed by ${plainText(name)} · ${formatHealthDateTime(at)}`;
 }
 
 export function formatGeneratedBy(name: string, at: string) {
-  return `Generated by ${name} · ${formatHealthDateTime(at)}`;
+  return `Generated by ${plainText(name)} · ${formatHealthDateTime(at)}`;
 }
 
-const APPOINTMENT_FIELDS: { key: keyof AppointmentDraft; label: string }[] = [
+type AppointmentField = keyof AppointmentDraft & keyof Appointment;
+
+const APPOINTMENT_FIELDS: { key: AppointmentField; label: string }[] = [
   { key: "startsOn", label: "Date" },
   { key: "startTime", label: "Start" },
   { key: "endTime", label: "End" },
@@ -398,7 +465,7 @@ const APPOINTMENT_FIELDS: { key: keyof AppointmentDraft; label: string }[] = [
   { key: "visitAddress", label: "Address of visit" },
 ];
 
-function fieldValue(row: Appointment | AppointmentDraft, key: keyof AppointmentDraft) {
+function fieldValue(row: Appointment | AppointmentDraft, key: AppointmentField) {
   const value = row[key];
   return (value ?? "").toString();
 }
@@ -411,6 +478,12 @@ export function appointmentChangeDetail(before: Appointment, after: AppointmentD
     if (from === to) return [];
     return [`${label}: ${from || "(blank)"} → ${to || "(blank)"}`];
   });
+  const remindersFrom = reminderTimesText(before.reminders);
+  const remindersTo = reminderTimesText(after.reminders);
+  if (remindersFrom !== remindersTo) changes.push(`Reminders: ${remindersFrom} → ${remindersTo}`);
+  if (after.followUpForFormId !== undefined && (after.followUpForFormId ?? null) !== (before.followUpForFormId ?? null)) {
+    changes.push(after.followUpForFormId ? "Booked as a follow-up" : "Follow-up link removed");
+  }
   return changes.length ? changes.join("; ") : "Appointment updated";
 }
 
@@ -450,4 +523,23 @@ export function blankAppointmentStamps(
     visitComments: "",
     consultationFileId: null,
   };
+}
+
+/**
+ * T560: the calendar footer count, built as one string ("4 appointments in
+ * this range.") so separate text pieces can never render run together.
+ */
+export function appointmentCountText(count: number): string {
+  return `${count} ${count === 1 ? "appointment" : "appointments"} in this range.`;
+}
+
+/**
+ * T797: the calendar marks every visit in the month it shows, and the count
+ * is for From to To, so the line also accounts for marked days outside it.
+ */
+export function appointmentRangeText(inRange: number, outside: number, month: string): string {
+  const more = outside > 0
+    ? ` ${outside} more marked in ${month} ${outside === 1 ? "is" : "are"} outside it.`
+    : "";
+  return `${appointmentCountText(inRange)}${more}`;
 }

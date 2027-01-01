@@ -1,10 +1,10 @@
 /**
- * Mobile Health — the seven day-to-day trackers on a phone.
+ * Mobile Health — the day-to-day trackers on a phone.
  *
- * The chart's Trackers-and-logs section carries twelve kinds; the mobile
- * Health home carries the SEVEN observational logs staff record during a
- * shift — intake, elimination, vitals, blood glucose, skin monitoring,
- * seizures, and menses. (Immunizations, labs, infections, sleep, and
+ * The chart's Trackers-and-logs section carries thirteen kinds; the mobile
+ * Health home carries the EIGHT observational logs staff record during a
+ * shift — intake, elimination, vitals, weight, blood glucose, skin
+ * monitoring, seizures, and menses. (Immunizations, labs, infections, sleep, and
  * respiratory treatments stay on the chart in this phase.) Medications
  * are NOT a tracker here: the MAR is its own mobile view, and the Health
  * home deep-links to it rather than duplicating it.
@@ -16,6 +16,8 @@
  */
 import {
   HEALTH_TRACK_KIND_LABELS,
+  seizureEntryType,
+  weightReadings,
   type HealthTrackEntry,
   type HealthTrackKind,
 } from "../../data/healthTrack";
@@ -23,12 +25,14 @@ import { HEALTH_KIND_FIELDS } from "../healthTrack/kindFields";
 import { centralNowHhmm, formatDoseTime, formatIsoDay, shiftIsoDate } from "./mar";
 
 /**
- * The seven trackers on the mobile Health home, in display order. Vital
+ * The trackers on the mobile Health home, in display order. Vital
  * signs lead (founder direction, 2026-12-01: medications first, then the
- * logs starting with vitals); the rest follow in daily-driver order.
+ * logs starting with vitals); weight sits beside them, and the rest follow
+ * in daily-driver order.
  */
 export const MOBILE_HEALTH_KINDS: readonly HealthTrackKind[] = [
   "vitals",
+  "weight",
   "intake",
   "elimination",
   "glucose",
@@ -38,11 +42,12 @@ export const MOBILE_HEALTH_KINDS: readonly HealthTrackKind[] = [
 ];
 
 /**
- * Kinds that happen when they happen (an event, a cycle) rather than on a
- * daily rhythm — for these the useful status is the last-logged date,
+ * Kinds that happen when they happen (an event, a cycle, a weigh-in) rather
+ * than on a daily rhythm — for these the useful status is the last-logged date,
  * never a "missing today" framing.
  */
 export const EPISODIC_HEALTH_KINDS: ReadonlySet<HealthTrackKind> = new Set([
+  "weight",
   "seizure",
   "menses",
 ]);
@@ -65,6 +70,37 @@ export function sortHealthEntries(
 function entryHeadline(entry: HealthTrackEntry): string {
   const time = entry.details.timeOfDay?.trim();
   return time ? `${entry.title} · ${formatDoseTime(time)}` : entry.title;
+}
+
+/**
+ * "Last seizure today at 9:00 AM. " when the newest seizure-log entry is a
+ * "no activity" check, so a later check never hides a seizure on record.
+ */
+function lastSeizureLead(
+  sorted: readonly HealthTrackEntry[],
+  todayIso: string,
+): string {
+  const newest = sorted[0];
+  if (newest?.kind !== "seizure" || seizureEntryType(newest.details) === "seizure") return "";
+  const seizure = sorted.find((entry) => seizureEntryType(entry.details) === "seizure");
+  if (!seizure) return "";
+  const day = seizure.occurredOn === todayIso ? "today" : formatIsoDay(seizure.occurredOn);
+  const time = seizure.details.timeOfDay?.trim();
+  return `Last seizure ${day}${time ? ` at ${formatDoseTime(time)}` : ""}. `;
+}
+
+/**
+ * "154.5 lb with vitals today. " when the newest weight on record was taken
+ * during a vitals check, so the Weight row agrees with the chart's Weight tab.
+ */
+function vitalsWeightLead(
+  entries: readonly HealthTrackEntry[],
+  todayIso: string,
+): string {
+  const newest = weightReadings(entries)[0];
+  if (!newest?.withVitals) return "";
+  const day = newest.occurredOn === todayIso ? "today" : formatIsoDay(newest.occurredOn);
+  return `${newest.weightLb} lb with vitals ${day}. `;
 }
 
 export interface TrackerStatus {
@@ -100,6 +136,8 @@ export function trackerStatus(
   const todays = sorted.filter((entry) => entry.occurredOn === todayIso);
   const lastEntry = sorted[0] ?? null;
   const label = healthKindLabel(kind);
+  const lead =
+    kind === "weight" ? vitalsWeightLead(entries, todayIso) : lastSeizureLead(sorted, todayIso);
   let text: string;
   if (todays.length > 0) {
     const latest = todays[0];
@@ -132,10 +170,19 @@ export function trackerStatus(
     when = "Nothing logged yet";
     detail = "";
   }
-  return { kind, label, todayCount: todays.length, lastEntry, text, state, when, detail };
+  return {
+    kind,
+    label,
+    todayCount: todays.length,
+    lastEntry,
+    text: lead ? `${text}. ${lead.trim()}` : text,
+    state,
+    when,
+    detail: `${lead}${detail}`.trim(),
+  };
 }
 
-/** All seven tracker statuses for one person, in display order. */
+/** All tracker statuses for one person, in display order. */
 export function healthHomeStatuses(
   entries: readonly HealthTrackEntry[],
   todayIso: string,
@@ -144,7 +191,7 @@ export function healthHomeStatuses(
 }
 
 /**
- * How many entries across the seven mobile trackers are dated today.
+ * How many entries across the mobile trackers are dated today.
  * Summed from the same trackerStatus counts the Health home renders, so
  * a house-level total (the Quick log chooser sums this over the home's
  * Individuals) can never drift from what the Health home itself shows.

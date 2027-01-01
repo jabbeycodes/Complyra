@@ -13,6 +13,8 @@
  * place.
  */
 
+import { landOnSection } from "../navigation/scrollPlace";
+
 /** Chart board actions and the section each one must land on. */
 export const CHART_SECTION_IDS = {
   medicationBoard: "chart-meds",
@@ -20,18 +22,22 @@ export const CHART_SECTION_IDS = {
   shiftNotes: "chart-shift-notes",
 } as const;
 
+/** T688: an appointment notice lands on the Health card's Appointments tab. */
+export const APPOINTMENTS_TAB_ID = "health-tab-appointments";
+
+/** The chart's Medication orders card, with its new order form open (for an RN). */
+export const NEW_MED_ORDER_ID = "chart-new-med-order";
+
 export type ChartBoardAction = keyof typeof CHART_SECTION_IDS;
 
 export function chartSectionId(action: ChartBoardAction): string {
   return CHART_SECTION_IDS[action];
 }
 
-/** The browser scroll: bring the section into view if it is rendered. */
+/** Bring the section into view, and keep it there while the page loads. */
 export function scrollToSectionId(id: string): void {
   if (typeof document === "undefined") return;
-  document
-    .getElementById(id)
-    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  landOnSection(id);
 }
 
 /**

@@ -1,3 +1,5 @@
+import { agencyDay } from "./agencyDay";
+import { normalizeReminders } from "./appointmentReminders";
 import type { Appointment } from "./appointments";
 import type {
   DelegationForm,
@@ -30,6 +32,8 @@ import type {
   SafetyLine,
 } from "./monthlyChecks";
 import type { SiteReview, SiteReviewLine } from "./siteReview";
+import { normalizeCodeStatus } from "./planStack";
+import { normalizeReadinessExclusions } from "./readinessExclusions";
 
 type Row = Record<string, unknown>;
 
@@ -221,7 +225,7 @@ export function mapChartFile(row: Row): ChartFile {
     renewalId: (row.renewal_id as string | null) ?? null,
     evidenceKind: (row.evidence_kind as string | null) ?? null,
     title: (row.title as string | null) ?? null,
-    uploadedOn: row.created_at ? str(row.created_at).slice(0, 10) : null,
+    uploadedOn: row.created_at ? agencyDay(str(row.created_at)) : null,
   };
 }
 
@@ -259,6 +263,8 @@ export function mapAppointment(row: Row): Appointment {
     completedAt: isoDateTime(row.completed_at),
     visitComments: str(row.visit_comments),
     consultationFileId: strOrNull(row.consultation_file_id),
+    reminders: normalizeReminders(row.reminders),
+    followUpForFormId: strOrNull(row.follow_up_for_form_id),
   };
 }
 
@@ -303,11 +309,18 @@ export function mapMedication(row: Row): Medication {
     strength: str(row.strength),
     kind: (row.kind as Medication["kind"]) ?? "scheduled",
     controlled: bool(row.controlled),
+    controlledSince: strOrNull(row.controlled_since),
     pillsPerDay: num(row.pills_per_day),
     remainingPills: num(row.remaining_pills),
     lastDeliveryOn: isoDate(row.last_delivery_on),
     lastCountdownOn: isoDate(row.last_countdown_on),
+    countUnknownAt: strOrNull(row.count_unknown_at),
+    countUnknownBy: strOrNull(row.count_unknown_by),
+    countUnknownReason: strOrNull(row.count_unknown_reason),
     sourceOrderId: strOrNull(row.source_order_id),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
+    route: strOrNull(row.route),
+    directions: strOrNull(row.directions),
   };
 }
 
@@ -337,6 +350,18 @@ export function mapMedicationOrder(row: Row): MedicationOrder {
     discontinuedByName: str(row.discontinued_by_name),
     discontinuedAt: isoDateTime(row.discontinued_at),
     discontinueReason: str(row.discontinue_reason),
+    allergyOverrideReason: str(row.allergy_override_reason),
+    allergyOverrideBy: strOrNull(row.allergy_override_by),
+    allergyOverrideByName: str(row.allergy_override_by_name),
+    allergyOverrideAt: isoDateTime(row.allergy_override_at),
+    allergyOverrideAllergens: stringArray(row.allergy_override_allergens),
+    discardedBy: strOrNull(row.discarded_by),
+    discardedByName: str(row.discarded_by_name),
+    discardedAt: isoDateTime(row.discarded_at),
+    discardReason: str(row.discard_reason),
+    prescriptionFileId: strOrNull(row.prescription_file_id),
+    source: row.source === "pcsp" ? "pcsp" : "manual",
+    sourceItemId: strOrNull(row.source_item_id),
     createdAt: isoDateTime(row.created_at) ?? "",
     updatedAt: isoDateTime(row.updated_at) ?? "",
   };
@@ -530,5 +555,17 @@ export function profileFromRow(
     enrolledOn: typeof stored.enrolledOn === "string" ? stored.enrolledOn : "",
     allergies: Array.isArray(stored.allergies) ? stored.allergies : [],
     allergiesStamp: stored.allergiesStamp ?? null,
+    // T521: the D63 Not-applicable records. Dropping them here meant the
+    // readiness score never saw an N/A the server had stored.
+    readinessExclusions: normalizeReadinessExclusions(stored.readinessExclusions),
+    // T520: admission details captured once at intake (data/admission.ts).
+    medicaidNumber: typeof stored.medicaidNumber === "string" ? stored.medicaidNumber : "",
+    fundingSource: typeof stored.fundingSource === "string" ? stored.fundingSource : "",
+    mobility: typeof stored.mobility === "string" ? stored.mobility : "",
+    communication: typeof stored.communication === "string" ? stored.communication : "",
+    risks: typeof stored.risks === "string" ? stored.risks : "",
+    // T689: printed on the emergency sheet.
+    codeStatus: normalizeCodeStatus(stored.codeStatus),
+    codeStatusNote: typeof stored.codeStatusNote === "string" ? stored.codeStatusNote : "",
   };
 }

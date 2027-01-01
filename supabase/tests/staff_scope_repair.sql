@@ -14,6 +14,8 @@ select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 --    membership site. This pins the therap nurse model:
 --    can_read_individual staying false for an unassigned nurse is
 --    load-bearing for the GER scope guard (therap_core_gaps_rls).
+--  * D68 retest (20261218160000): only a HOUSE-level row places someone at
+--    a house; an Individual (person-level) row opens that one Individual.
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a1000000-0000-0000-0000-000000000001','Scope agency','SCOPEA-MO','MO','active');
@@ -76,8 +78,8 @@ select is((select count(*)::int from individuals),2,
 
 -- DSP with a membership home AND an assignment to an Individual elsewhere.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d1000000-0000-0000-0000-000000000002"}',true);
-select ok(private.dsp_works_at_site('a1000000-0000-0000-0000-000000000001','c1000000-0000-0000-0000-000000000002'),
-  'DSP works at a site via an Individual assignment there');
+select ok(not private.dsp_works_at_site('a1000000-0000-0000-0000-000000000001','c1000000-0000-0000-0000-000000000002'),
+  'D68 retest: an Individual assignment does NOT place the DSP at that person''s house');
 select ok(private.can_read_individual('a1000000-0000-0000-0000-000000000001','e1000000-0000-0000-0000-000000000003'),
   'DSP reads the assigned Individual at the other site');
 select ok(private.can_read_individual('a1000000-0000-0000-0000-000000000001','e1000000-0000-0000-0000-000000000001'),
@@ -144,10 +146,12 @@ select is((select count(*)::int from individuals),3,
   'RLS: nurse with assignments at both homes reads every Individual');
 
 -- House manager with a NULL membership site and an Individual assignment
--- to the Home B person (no site_id on the assignment row).
+-- to the Home B person (no site_id on the assignment row). D68 retest: the
+-- row opens that one person (can_read_individual's person branch), never
+-- the house.
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d1000000-0000-0000-0000-000000000008"}',true);
-select ok(private.can_read_site('a1000000-0000-0000-0000-000000000001','c1000000-0000-0000-0000-000000000002'),
-  'House manager reads the site of an Individual assignment');
+select ok(not private.can_read_site('a1000000-0000-0000-0000-000000000001','c1000000-0000-0000-0000-000000000002'),
+  'D68 retest: an Individual assignment does NOT open that person''s house to the house manager');
 select ok(not private.can_read_site('a1000000-0000-0000-0000-000000000001','c1000000-0000-0000-0000-000000000001'),
   'House manager with one Individual assignment cannot read the other site');
 select ok(private.can_read_individual('a1000000-0000-0000-0000-000000000001','e1000000-0000-0000-0000-000000000003'),

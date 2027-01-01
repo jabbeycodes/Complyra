@@ -76,7 +76,7 @@ test("PM can change monthly due days in settings", async ({ page }) => {
   await page.getByLabel("Emergency drills due day").fill("10");
   await page.getByLabel("Home safety report due day").fill("5");
   await page.getByRole("button", { name: "Save due dates" }).click();
-  await expect(page.getByRole("status")).toContainText("Monthly due dates saved");
+  await expect(page.getByRole("status").filter({ hasText: "Monthly due dates saved" })).toBeVisible();
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
   await page.getByRole("heading", { name: "Ellis Hart" }).click();
   await expect(page.getByText(/checked by the 15th of each month/)).toBeVisible();

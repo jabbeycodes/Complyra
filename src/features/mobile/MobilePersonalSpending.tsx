@@ -1,4 +1,7 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
 import PrintBrandHeader from "../../components/PrintBrandHeader";
@@ -39,7 +42,9 @@ import {
   type MoneySheetValues,
 } from "./money";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 import "../personalSpending/personalSpending.css";
+import { personLabel } from "../../components/personLabel";
 
 export interface MobileSpendingStaffOption {
   id: string;
@@ -129,7 +134,7 @@ export default function MobilePersonalSpending({
   siteName: string;
   staffOptions: MobileSpendingStaffOption[];
   onBack: () => void;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
 }) {
   const individualId = person.id;
   const individualName = person.name;
@@ -166,16 +171,23 @@ export default function MobilePersonalSpending({
   const canRecord = canRecordPersonalSpending(session.roleKey);
   const canClose = canClosePersonalSpendingMonth(session.roleKey);
 
-  const reload = useCallback(async () => {
-    setLoadError("");
+  // Another tab's save reads quietly: a read that fails keeps the ledger and
+  // the forms on screen.
+  const reads = useNewestRead();
+  const reload = useCallback(async (quiet = false) => {
+    const newest = reads.start();
+    if (!quiet) setLoadError("");
     try {
       const [nextEntries, nextCloses] = await Promise.all([
         api.listPersonalSpendingEntries(individualId),
         api.listPersonalSpendingMonthCloses(individualId),
       ]);
+      if (!newest()) return;
       setEntries(nextEntries);
       setCloses(nextCloses);
+      setLoadError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setEntries(null);
       setLoadError(
         err instanceof Error
@@ -183,11 +195,15 @@ export default function MobilePersonalSpending({
           : "Could not load the personal spending ledger.",
       );
     }
-  }, [api, individualId]);
+  }, [api, individualId, reads]);
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return reads.drop;
+  }, [reload, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "spending") void reload(true);
+  });
 
   const balance = useMemo(
     () => (entries ? computePersonalBalanceCents(entries) : 0),
@@ -565,7 +581,7 @@ export default function MobilePersonalSpending({
                 <p className="ps-close-note">
                   <strong>{monthLabel(month)} is closed and signed</strong>{" "}
                   by {close.printedName} on{" "}
-                  {formatDate(close.signedAt.slice(0, 10))}. Closing balance
+                  {formatDate(close.signedAt)}. Closing balance
                   at sign-off: {formatCents(close.closingBalanceCents)}.{" "}
                   {signoffSummary(close, individualName)}
                   {postCloseCount > 0 &&
@@ -737,7 +753,7 @@ export default function MobilePersonalSpending({
                 <div className="ps-section">
                   <h3>Close {monthLabel(month)}</h3>
                   <p className="stack-help">
-                    Closing signs the month off as {session.fullName}, with{" "}
+                    Closing signs the month off as {plainText(session.fullName)}, with{" "}
                     {individualName}&rsquo;s sign-off recorded alongside.
                     After closing, only managers can record or void entries
                     in this month, and what they write is marked as a
@@ -749,7 +765,7 @@ export default function MobilePersonalSpending({
                       <input
                         type="text"
                         value={signature}
-                        placeholder={session.fullName}
+                        placeholder={plainText(session.fullName)}
                         onChange={(e) => setSignature(e.target.value)}
                       />
                     </label>
@@ -788,7 +804,7 @@ export default function MobilePersonalSpending({
                               { value: "", label: "Choose one…" },
                               ...secondStaffChoices.map((member) => ({
                                 value: member.id,
-                                label: member.name,
+                                label: personLabel(member, secondStaffChoices),
                               })),
                             ]}
                           />
@@ -1002,7 +1018,7 @@ export default function MobilePersonalSpending({
                 <br />
                 Signature: {close.signatureText}
                 <br />
-                Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                Date signed: {formatDate(close.signedAt)}
               </p>
               {close.individualSignoff === "individual_signed" ? (
                 <p>
@@ -1010,7 +1026,7 @@ export default function MobilePersonalSpending({
                   <br />
                   Sign-off: the Individual signed this statement.
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               ) : (
                 <p>
@@ -1021,7 +1037,7 @@ export default function MobilePersonalSpending({
                   <br />
                   Signature: {close.secondStaffSignatureText ?? ""}
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               )}
             </>

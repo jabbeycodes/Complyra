@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { test, expect, type Page } from "./fixtures";
+import { moveVisitToToday, test, expect, type Page } from "./fixtures";
 
 function appointmentCard(root: Page | Locator, dateLabel: string) {
   return root.locator(".appointment-card").filter({ hasText: dateLabel });
@@ -165,16 +165,17 @@ test("uploading a consultation form completes the appointment", async ({ page })
   await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
   const chart = page.locator(".individual-chart");
   await chart.getByRole("tab", { name: "Appointments" }).click();
-  const sep22 = appointmentCard(chart, "September 22, 2026");
-  await sep22.getByRole("button", { name: "Upload consultation form" }).click();
-  await sep22.getByLabel("Consultation form").setInputFiles({
+  await moveVisitToToday(chart, appointmentCard(chart, "September 22, 2026"));
+  const visit = appointmentCard(chart, "September 12, 2026 ·");
+  await visit.getByRole("button", { name: "Upload consultation form" }).click();
+  await visit.getByLabel("Consultation form").setInputFiles({
     name: "shah-visit.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from("%PDF-1.4 test"),
   });
-  await sep22.getByPlaceholder("Optional notes from the visit").fill("Brought seizure log.");
-  await sep22.getByRole("button", { name: "Upload and complete" }).click();
-  await expect(sep22).toContainText("Completed by Sarah Mitchell");
-  await expect(sep22).toContainText("Brought seizure log.");
-  await expect(sep22.getByRole("button", { name: "Upload consultation form" })).toHaveCount(0);
+  await visit.getByPlaceholder("Optional notes from the visit").fill("Brought seizure log.");
+  await visit.getByRole("button", { name: "Upload and complete" }).click();
+  await expect(visit).toContainText("Completed by Sarah Mitchell");
+  await expect(visit).toContainText("Brought seizure log.");
+  await expect(visit.getByRole("button", { name: "Upload consultation form" })).toHaveCount(0);
 });

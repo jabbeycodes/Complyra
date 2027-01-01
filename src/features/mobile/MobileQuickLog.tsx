@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { personLabel } from "../../components/personLabel";
 import {
   Car,
   ClipboardList,
@@ -78,6 +79,7 @@ import { PersonHeader } from "./MobileMar";
 import MobileGerLog from "./MobileGerLog";
 import MobileHealth from "./MobileHealth";
 import MobileIsp from "./MobileIsp";
+import { keepOpenRecord, openRecordOn } from "./openRecord";
 import MoneyEntrySheet, { HOUSE_CATEGORY_ICONS } from "./MoneyEntrySheet";
 import { houseSheetToDraft } from "./MobileHouseCard";
 import { personalSheetToDraft } from "./MobilePersonalSpending";
@@ -99,6 +101,7 @@ import {
   type SpendingEntriesByPerson,
 } from "./money";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Quick log — one door for the field logs that used to live only
@@ -174,6 +177,7 @@ export default function MobileQuickLog({
   session,
   siteId,
   siteName,
+  site,
   people,
   drills,
   onOpenChart,
@@ -185,10 +189,11 @@ export default function MobileQuickLog({
   session: SessionUser;
   siteId: string;
   siteName: string;
+  site?: ComponentProps<typeof MobileIsp>["site"];
   people: WorkspaceIndividual[];
   /** The current home's scheduled drill rows (workspace monthly data). */
   drills: EmergencyDrill[];
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson, sectionId?: string) => void;
   /** The Health flow's Medications row deep-links to the MAR. */
   onOpenMedications: () => void;
   /** The full mobile House Card view (Today / This month / print). */
@@ -202,7 +207,13 @@ export default function MobileQuickLog({
     () => fieldLogAccess(session.roleKey, session.permissions),
     [session],
   );
-  const [screen, setScreen] = useState<"chooser" | FieldLogDomain>("chooser");
+  const [screen, setScreen] = useState<"chooser" | FieldLogDomain>(() =>
+    openRecordOn("openEventReport", "quicklog")
+      ? "ger"
+      : openRecordOn("openShiftNote", "quicklog")
+        ? "shiftnotes"
+        : "chooser",
+  );
   const [refreshKey, setRefreshKey] = useState(0);
   const [ispPrograms, setIspPrograms] = useState<IspProgramView[]>([]);
   const [ispNotes, setIspNotes] = useState<ShiftNoteView[]>([]);
@@ -379,6 +390,7 @@ export default function MobileQuickLog({
           people={people}
           siteId={siteId}
           siteName={siteName}
+          site={site}
           onOpenChart={onOpenChart}
           onBack={() => setScreen("chooser")}
           backLabel="Quick log"
@@ -458,7 +470,10 @@ export default function MobileQuickLog({
         reports={reports}
         canCreate={access.gerCreate}
         canView={access.gerView}
-        onBack={() => setScreen("chooser")}
+        onBack={() => {
+          keepOpenRecord("openEventReport", null);
+          setScreen("chooser");
+        }}
         onLogged={onLogged}
       />
     );
@@ -552,7 +567,7 @@ function MenuLogScreen({
   people: WorkspaceIndividual[];
   entries: MenuEntryView[];
   todayIso: string;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
   onLogged: () => void;
 }) {
@@ -964,7 +979,7 @@ function MileageLogSheet({
                   checked={riderIds.includes(person.id)}
                   onChange={() => toggleRider(person.id)}
                 />
-                <span>{person.name}</span>
+                <span>{personLabel(person, people)}</span>
               </label>
             ))}
             {people.length === 0 && (
@@ -1557,7 +1572,7 @@ function SpendingLogScreen({
   entriesByPerson: SpendingEntriesByPerson | null;
   canRecord: boolean;
   todayIso: string;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onOpenSpending: (person: WorkspaceIndividual) => void;
   onBack: () => void;
   onLogged: () => void;

@@ -6,11 +6,14 @@
  * what one row needs and maps each onto the shared StatusBadge
  * vocabulary, so no surface re-derives a verdict.
  */
+import { formatDateLong } from '../../components';
 import type { ComplianceStatus } from '../../data/complianceStatus';
+import { plainText } from '../../data/plainText';
 import { centralTodayIso } from '../../data/menuRecords';
-import { consentDisplayText, consentStatusFor, inReviewWindow, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
+import { consentDisplayText, consentOnFile, consentStatusFor, inReviewWindow, isConsentInForce, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
 import { packetOutstanding, packetStatus, type ConsentPacket } from '../../data/consentPackets';
-import { rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from '../../data/rightsPackets';
+import { consentDeclinedText, consentProblemsText, type IndividualConsentStanding } from '../overview/consentCompliance';
+import { openRightsPacket, rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from '../../data/rightsPackets';
 
 export interface BadgeView {
     status: ComplianceStatus;
@@ -54,6 +57,92 @@ export function rightsBadge(status: RightsPacketStatus): BadgeView | null {
     }
 }
 
+export interface OpenRightsView {
+    packet: RightsPacket;
+    title: string;
+    detail: string;
+    recordLabel: string;
+    fileLabel: string;
+}
+
+/**
+ * T834: an unsigned packet beside a signed one, in words. The signed packet is
+ * the person's status; the open one is a separate record, nearly always the
+ * next year's started early. Null when only one of the two exists, because
+ * then the badge already says everything.
+ */
+export function openRightsView(packets: readonly RightsPacket[] | null, status: RightsPacketStatus): OpenRightsView | null {
+    const packet = openRightsPacket(packets ?? []);
+    if (!packet || !status.renewal) return null;
+    const signed = status.packet;
+    const renewal = Date.parse(packet.createdAt) >= Date.parse(signed.signedAt ?? signed.createdAt);
+    const renewalOn = formatDateLong(status.renewal.renewalOn);
+    return {
+        packet,
+        title: renewal ? 'Renewal started, not signed yet' : 'Another packet, not signed yet',
+        detail: `Started ${formatDateLong(packet.createdAt)}${renewal ? '' : ', before the packet above was signed'}. `
+            + `Waiting for ${plainText(packet.signerName)} to sign. `
+            + (status.kind === 'signed_overdue'
+                ? `The signed packet above was due for renewal ${renewalOn}.`
+                : `The signed packet above still counts until ${renewalOn}.`),
+        recordLabel: renewal ? 'Record renewal signature' : 'Record signature',
+        fileLabel: renewal ? 'File signed renewal' : 'File signed paper copy',
+    };
+}
+
+/**
+ * Everything one person still has to sign, by name: required consents whose
+ * newest version is a draft, then an open consent packet, then an open Rights
+ * packet. The list row, the panel header, the record and the phone all read
+ * this, so none can call a person fully current while another asks for a
+ * signature. A signed version still counts while its renewal waits, so this
+ * never lowers a count or a score.
+ */
+export function unsignedItems(input: {
+    register: ConsentRegister;
+    individualId: string;
+    /** Null while loading, or for a role that cannot see packets. */
+    rightsPackets: readonly RightsPacket[] | null;
+    consentPackets: readonly ConsentPacket[] | null;
+    today?: string;
+}): string[] {
+    const { register, individualId } = input;
+    const drafts = register.types.filter(type => {
+        if (!type.required) return false;
+        const { row, status } = consentOnFile(register, individualId, type.id, input.today);
+        // A draft made before the version in force was replaced by it.
+        const since = row && isConsentInForce(status) ? row.createdAt : '';
+        return register.records.some(r => r.individualId === individualId && r.typeId === type.id && !r.activatedAt && r.createdAt > since);
+    }).map(type => type.label);
+    const requests = openConsentPackets(input.consentPackets, individualId).length;
+    const rights = openRightsPacket((input.rightsPackets ?? []).filter(p => p.individualId === individualId));
+    return [
+        ...drafts,
+        ...(requests ? [requests === 1 ? 'Consent packet' : `Consent packets (${requests})`] : []),
+        ...(rights ? ['Rights packet'] : []),
+    ];
+}
+
+function openConsentPackets(packets: readonly ConsentPacket[] | null, individualId: string): ConsentPacket[] {
+    return (packets ?? []).filter(p => p.individualId === individualId && p.status !== 'signed' && p.status !== 'filed');
+}
+
+/** The word after "9 of 9". "Current" is only for a full set with nothing left to sign. */
+export function coverageCountWord(row: Pick<CoverageRow, 'currentCount' | 'requiredCount' | 'declined' | 'unsigned'>): string {
+    if (row.declined.length) return 'answered';
+    return row.unsigned.length && row.currentCount === row.requiredCount ? 'in force' : 'current';
+}
+
+/** One person's standing in a sentence, for the record on the chart and the phone. */
+export function consentStandingText(standing: IndividualConsentStanding, unsigned: readonly string[], maskMissing: boolean): string {
+    const verdict = standing.required === 0
+        ? 'No required consent types are configured for this agency.'
+        : standing.compliant
+            ? `✓ Compliant — all ${standing.required} required consents are ${unsigned.length ? 'in force' : 'current'}.`
+            : `Not compliant — required consents not current: ${consentProblemsText(standing, maskMissing)}.`;
+    return verdict + (unsigned.length ? ` Not signed yet: ${unsigned.join(', ')}.` : '') + consentDeclinedText(standing);
+}
+
 export interface ConsentProblem {
     typeId: string;
     label: string;
@@ -65,6 +154,8 @@ export interface CoverageRow {
     name: string;
     siteId: string;
     rights: RightsPacketStatus;
+    /** The packet waiting for a signature, whether or not an earlier one is signed. */
+    openRights: RightsPacket | null;
     rightsBadge: BadgeView | null;
     requiredCount: number;
     /** Required consents with an answer in force, declined ones included. */
@@ -77,6 +168,8 @@ export interface CoverageRow {
     nextRenewal: string | null;
     openRequests: ConsentPacket[];
     outstandingRequests: number;
+    /** What still has to be signed, by name (unsignedItems). */
+    unsigned: string[];
     needsAction: boolean;
 }
 
@@ -114,16 +207,18 @@ export function coverageRows(input: {
         }
         if (rights.renewal) reviewDates.push(rights.renewal.renewalOn);
         problems.sort((a, b) => SEVERITY[a.badge.status] - SEVERITY[b.badge.status]);
-        const mineRequests = (consentPackets ?? []).filter(p => p.individualId === person.id);
-        const openRequests = mineRequests.filter(p => p.status !== 'signed' && p.status !== 'filed');
+        const openRequests = openConsentPackets(consentPackets, person.id);
         const outstandingRequests = openRequests.filter(p => packetOutstanding(p, input.now)).length;
         const nextRenewal = reviewDates.sort()[0] ?? null;
-        const needsAction = problems.some(p => p.badge.status !== 'pending') || rightsPacketNeedsAttention(rights) || outstandingRequests > 0;
+        // A required consent that is only a draft is not in force: the score
+        // and the alerts already count it, so the list does too.
+        const needsAction = problems.length > 0 || rightsPacketNeedsAttention(rights) || outstandingRequests > 0;
         return {
             id: person.id,
             name: person.fullName,
             siteId: person.siteId,
             rights,
+            openRights: openRightsPacket(mineRights ?? []),
             rightsBadge: rightsBadge(rights),
             requiredCount: required.length,
             currentCount,
@@ -132,9 +227,40 @@ export function coverageRows(input: {
             nextRenewal,
             openRequests,
             outstandingRequests,
+            unsigned: unsignedItems({ register, individualId: person.id, rightsPackets, consentPackets, today: input.today }),
             needsAction,
         };
     });
+}
+
+/**
+ * The page's header counts (T798). Everyone is in exactly one of two groups,
+ * needs action or does not, so the two always add up to the total. The old
+ * line counted "fully current" on its own, which also held people whose next
+ * renewal is due, and they were counted a second time under "need action".
+ * They are now named as part of that group.
+ */
+export function coverageSummary(rows: Pick<CoverageRow, 'needsAction' | 'currentCount' | 'requiredCount' | 'rights'>[]) {
+    const needing = rows.filter(r => r.needsAction);
+    return {
+        total: rows.length,
+        noAction: rows.length - needing.length,
+        needAction: needing.length,
+        dueSoonOnly: needing.filter(r => r.currentCount === r.requiredCount
+            && (r.rights.kind === 'signed_current' || r.rights.kind === 'signed_renewal_due')).length,
+    };
+}
+
+/**
+ * An overdue signature request beside a full set of consents reads as a
+ * contradiction ("9 of 9", "1 overdue"). They are two different records: the
+ * consents already on file, and a packet sent for signing and not returned.
+ * Null when a consent is missing, because then the packet is what fixes it.
+ */
+export function overdueRequestNote(row: Pick<CoverageRow, 'outstandingRequests' | 'currentCount' | 'requiredCount'>): string | null {
+    if (!row.outstandingRequests || !row.requiredCount || row.currentCount < row.requiredCount) return null;
+    const packets = row.outstandingRequests === 1 ? 'The open packet was' : `${row.outstandingRequests} open packets were`;
+    return `${packets} sent and not signed in time. The ${row.requiredCount} required consents on file still count.`;
 }
 
 /** Where a signature request stands, as ordered steps for the progress line. */

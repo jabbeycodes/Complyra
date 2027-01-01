@@ -16,6 +16,10 @@ import {
 } from "./seed";
 import { DEMO_PASSWORD } from "./types";
 
+/** D61: a prescription (script) on file, so activation is not refused for a missing script. */
+const testScript = () => new File(["%PDF-1.4"], "script.pdf", { type: "application/pdf" });
+
+
 function store() {
   return new MemoryStore(structuredClone(createEvergreenSeed()));
 }
@@ -49,6 +53,7 @@ test("activating an order projects it onto the MAR; discontinuing takes it off",
   const beforeIds = new Set(before.map((row) => row.medicationId));
 
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: ellis.id,
     medicationName: "Levetiracetam",
     dose: "500 mg",
@@ -89,15 +94,23 @@ test("activating an order projects it onto the MAR; discontinuing takes it off",
 });
 
 test("a house manager can start a reconciliation for their home; only a nurse signs it off", async () => {
-  const api = new LocalApi(store());
+  const st = store();
+  const api = new LocalApi(st);
   // James Wilson (demo HM) is assigned to Willow House — use a Willow Individual.
-  // The demo nurse is Cedar-only, so an administrator creates the order first.
   const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
   const workspace = await api.loadWorkspace(admin);
   const reese = workspace.individuals.find((person) => person.name === "Reese Lang");
   assert.ok(reese);
+  // D61: only an RN adds an order. The demo nurse is Cedar-only, so for
+  // this case the nurse's seat covers Reese's home while the order is written.
+  const nurse = st.db.profiles.find((p) => p.username === DEMO_NURSE_USERNAME)!;
+  const nurseSeat = st.db.memberships.find((m) => m.userId === nurse.id)!;
+  const nurseHome = nurseSeat.siteId;
+  nurseSeat.siteId = st.db.individuals.find((p) => p.id === reese.id)!.siteId;
+  await api.signIn(login(DEMO_NURSE_USERNAME));
 
   await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: reese.id,
     medicationName: "Melatonin",
     dose: "3 mg",
@@ -108,6 +121,7 @@ test("a house manager can start a reconciliation for their home; only a nurse si
     reason: "Sleep",
     startDate: "2026-10-01",
   }).then((order) => api.activateMedicationOrder(order.id, { initialCount: 30 }));
+  nurseSeat.siteId = nurseHome;
 
   await api.signIn(login(DEMO_HM_USERNAME));
   const started = await api.startReconciliation({
@@ -155,6 +169,7 @@ test("the worklist lists drafts and flags an expired active order", async () => 
   const api = new LocalApi(store());
   const { ellis } = await nurseOnEllis(api);
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: ellis.id,
     medicationName: "Valproate",
     dose: "250 mg",
@@ -180,6 +195,7 @@ test("the worklist queues one order-expired notice per role, deduped per role", 
   const api = new LocalApi(s);
   const { ellis } = await nurseOnEllis(api);
   const draft = await api.createMedicationOrder({
+    prescriptionFile: testScript(),
     individualId: ellis.id,
     medicationName: "Carbamazepine",
     dose: "200 mg",
@@ -230,8 +246,16 @@ test("the worklist also notifies the house manager of the order's home — and o
   const jamesId = s.db.memberships.find((m) => m.roleKey === "house_manager")?.userId;
   assert.ok(jamesId, "seed includes a house manager membership");
 
+  // D61: only an RN writes orders — the demo nurse's seat is pointed at each
+  // Individual's home while the order is written, then the admin reads on.
+  const nurse = s.db.profiles.find((p) => p.username === DEMO_NURSE_USERNAME)!;
+  const nurseSeat = s.db.memberships.find((m) => m.userId === nurse.id)!;
+  const nurseHome = nurseSeat.siteId;
   async function activeOrder(individualId: string, name: string, endReviewDate: string) {
+    nurseSeat.siteId = s.db.individuals.find((p) => p.id === individualId)!.siteId;
+    await api.signIn(login(DEMO_NURSE_USERNAME));
     const draft = await api.createMedicationOrder({
+      prescriptionFile: testScript(),
       individualId,
       medicationName: name,
       dose: "100 mg",
@@ -243,7 +267,10 @@ test("the worklist also notifies the house manager of the order's home — and o
       startDate: "2025-01-01",
       endReviewDate,
     });
-    return api.activateMedicationOrder(draft.id, { initialCount: 30 });
+    const active = await api.activateMedicationOrder(draft.id, { initialCount: 30 });
+    nurseSeat.siteId = nurseHome;
+    await api.signIn(login(DEMO_ADMIN_USERNAME));
+    return active;
   }
 
   const expiredWillow = await activeOrder(reese.id, "WillowExpiredMed", "2025-06-01");

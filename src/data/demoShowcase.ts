@@ -12,6 +12,7 @@
  * protected shift-note gap, which uses the detector's own yesterday.
  */
 import { todayIso } from "./chart";
+import { EMPTY_ORDER_SAFETY_FIELDS } from "./medicationOrders";
 import { dueItemClock } from "./operatingReminders";
 import { addDaysIso, buildChecklistItems, weekOfSundayIso } from "./hmChecklist";
 import {
@@ -52,7 +53,8 @@ import type { ConsentRecord } from "./consents";
 import { HEALTH_SCOPE, PACKET_COPY_VERSION, PACKET_ITEMS, PACKET_SECTIONS, type ConsentPacket } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, type RightsPacket } from "./rightsPackets";
 import type { LifeEventRow } from "./lifeEvents";
-import type { GerReport } from "./ger";
+import { gerDeadlineStamps, type GerReport } from "./ger";
+import { DEFAULT_OPERATING_RULES } from "./rules";
 import type { HouseCardEntryRow } from "./houseCard";
 import type {
   PersonalSpendingEntryRow,
@@ -628,6 +630,7 @@ function addGerReports(db: LocalDatabase) {
     immediateActions: string;
     notificationsMade: GerReport["notificationsMade"];
     witnesses: string;
+    typeDetails?: GerReport["typeDetails"];
     status: GerReport["status"];
     reviewedBy?: string;
     resolutionStatus: GerReport["resolutionStatus"];
@@ -657,6 +660,15 @@ function addGerReports(db: LocalDatabase) {
         { party: "Agency administrator", name: "Sarah Mitchell", atTime: "9:10 AM" },
       ],
       witnesses: "Taylor Reed",
+      typeDetails: {
+        hurt: "No",
+        head: "No",
+        vitals: "No",
+        vitalsWhy: "He did not go to the floor and had no visible injury",
+        nurse: "No",
+        guardian: "Yes",
+        guardianWho: "Mary Hart, 9:05 AM",
+      },
       status: "submitted",
       resolutionStatus: "unaddressed",
     },
@@ -726,6 +738,15 @@ function addGerReports(db: LocalDatabase) {
         { party: "House manager", name: "James Wilson", atTime: "8:25 PM" },
       ],
       witnesses: "Jordan Lee",
+      typeDetails: {
+        medError: "Caught before it was given",
+        medicine: "Evening dose",
+        reaction: "No",
+        nurse: "Yes",
+        nurseWho: "Cameron Price, 8:20 PM",
+        guardian: "No",
+        guardianWhy: "No medicine was given in error",
+      },
       status: "approved",
       reviewedBy: "James Wilson",
       resolutionStatus: "in_progress",
@@ -743,6 +764,8 @@ function addGerReports(db: LocalDatabase) {
     const reviewedById = spec.reviewedBy ? userId(db, spec.reviewedBy) : null;
     const stamp = `${eventDate}T21:00:00.000Z`;
     db.gerReports.push({
+      ...gerDeadlineStamps(spec.severity, stamp, DEFAULT_OPERATING_RULES.eventDeadlines),
+      followUpStartedAt: spec.resolutionStatus === "unaddressed" ? null : stamp,
       id,
       agencyId: agency,
       siteId: siteId(db, spec.house),
@@ -757,6 +780,8 @@ function addGerReports(db: LocalDatabase) {
       immediateActions: spec.immediateActions,
       notificationsMade: spec.notificationsMade,
       witnesses: spec.witnesses,
+      // Every row names it, so a bulk insert never sends null for the others.
+      typeDetails: spec.typeDetails ?? {},
       reporterName: spec.reporter,
       reporterSignature: spec.reporter,
       reporterDate: eventDate,
@@ -1577,6 +1602,12 @@ function addConsultationForms(db: LocalDatabase) {
   );
   if (harperVisit && !has(harperVisit.id)) {
     const signedAt = `${harperVisit.startsOn}T16:20:00.000Z`;
+    // X6: the follow-up is booked because staff linked her next visit with
+    // the same clinic to this form, not because that visit exists.
+    const harperNext = db.appointments.find(
+      (row) => row.id === SHOWCASE_APPOINTMENT_IDS["Harper Soto"].next && !row.deletedAt,
+    );
+    if (harperNext && !harperNext.followUpForFormId) harperNext.followUpForFormId = "cf-showcase-harper";
     forms.push({
       id: "cf-showcase-harper",
       agencyId: harperVisit.agencyId,
@@ -1591,7 +1622,7 @@ function addConsultationForms(db: LocalDatabase) {
       medicationChanges: "No changes. Continue lisinopril 10 mg once daily in the morning.",
       comments: "Staff to keep logging weekly blood pressures. No sulfa products.",
       followUpRequired: true,
-      followUpDate: addDaysIso(harperVisit.startsOn, 90),
+      followUpDate: harperNext?.startsOn ?? addDaysIso(harperVisit.startsOn, 90),
       followUpDetails: "Primary care, same clinic. Bring the blood pressure log and lab slip.",
       providerName: "Dr. Grace Ibarra",
       providerSignature: DEMO_PROVIDER_SIGNATURE,
@@ -2491,6 +2522,12 @@ function addMedicationOrders(db: LocalDatabase) {
   ];
   for (const spec of specs) {
     const id = `order-showcase-${spec.slug}`;
+    // T746: an active order's route and directions show on the MAR.
+    const fed = db.medications.find((row) => row.id === spec.medicationId);
+    if (fed) {
+      fed.route ??= "Oral";
+      fed.directions ??= spec.schedule;
+    }
     if (db.medicationOrders.some((row) => row.id === id)) continue;
     const order: MedicationOrder = {
       id,
@@ -2517,6 +2554,7 @@ function addMedicationOrders(db: LocalDatabase) {
       discontinuedByName: "",
       discontinuedAt: null,
       discontinueReason: "",
+      ...EMPTY_ORDER_SAFETY_FIELDS,
       createdAt: `${spec.startDate}T14:00:00.000Z`,
       updatedAt: `${spec.startDate}T15:00:00.000Z`,
     };

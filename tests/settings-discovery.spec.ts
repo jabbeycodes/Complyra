@@ -101,6 +101,26 @@ test('DSP: no discovery section on Settings', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Open (Pay settings|Binder templates|Consent types)/ })).toHaveCount(0);
 });
 
+// T814: a DSP who types the Settings address gets their own account and none
+// of the agency's settings.
+for (const [view, width] of [['desktop', 1440], ['mobile', 390], ['mobile', 320]] as const) {
+  test(`DSP: #/settings shows only their own account (${view}, ${width}px)`, async ({ page }) => {
+    await signIn(page, 'alex.morgan');
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript((mode) => localStorage.setItem('complyrer.viewMode', mode), view);
+    await page.goto('/#/settings');
+    await page.reload();
+    const sections = page.locator('.settings-section');
+    await expect(page.getByRole('region', { name: 'Your account' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Open your account' })).toBeVisible();
+    await expect(page.locator('section[id^="settings-"]')).toHaveCount(1);
+    await expect(sections.getByText(/Provider code|Agency logo|Monthly check due dates|Idle session timeout|Electronic signature methods|Clock in and out from the phone/)).toHaveCount(0);
+    await expect(page.getByText('An administrator manages your agency’s settings.')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/dsp-${width}.png` });
+  });
+}
+
 test('Settings discovery rows hold up at phone width', async ({ page }) => {
   await signIn(page);
   await openSettings(page);
@@ -151,6 +171,34 @@ test('Roles & access: search, unsaved guard, and a saved change reaches that rol
   await page.getByRole('button', { name: /ADM|Administrator/ }).first().click();
   await page.getByLabel('Find a permission').fill('role access');
   await expect(page.getByRole('checkbox', { name: /Edit role access levels/ })).toBeDisabled();
+});
+
+test("administrator: changes an event deadline, with a reason, and sees what is not in use yet", async ({ page }) => {
+  await signIn(page);
+  await openSettings(page);
+  await page.getByRole("button", { name: /^Agency rules.*Whole agency/s }).click();
+  const rules = page.getByRole("region", { name: "Agency rules" });
+  await rules.getByRole("button", { name: "Change High deadlines" }).click();
+  await rules.getByLabel("Approve (hours)").fill("8");
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rules.getByRole("alert")).toHaveText("Add a reason for the change.");
+  await rules.getByLabel("Close (days)").fill("1");
+  await rules.getByLabel("Reason").fill("Agency policy");
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rules.getByRole("alert")).toHaveText("Closing can't be due before approval or follow-up.");
+  await rules.getByLabel("Close (days)").fill("5");
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rules.getByRole("row", { name: /^High/ })).toContainText("8 hours");
+  await rules.getByRole("group", { name: "Show" }).getByRole("button", { name: /^Changed/ }).click();
+  await expect(rules.locator(".rule-row", { hasText: "High: approve" })).toBeVisible();
+  await expect(rules.locator(".rule-row", { hasText: "Low: approve" })).toHaveCount(0);
+  await rules.getByRole("group", { name: "Show" }).getByRole("button", { name: /^All/ }).click();
+  await rules.getByRole("navigation", { name: "Categories" }).getByRole("button", { name: /^Monthly records/ }).click();
+  await expect(rules.getByText("Provider summary due day")).toBeVisible();
+  await expect(rules.getByText("Not in use yet").first()).toBeVisible();
+  await rules.getByRole("navigation", { name: "Categories" }).getByRole("button", { name: /^Documentation/ }).click();
+  await rules.getByRole("button", { name: /Note grace after shift end/ }).click();
+  await expect(page.getByRole("dialog", { name: "Note grace after shift end" }).getByText("0 to 60 minutes")).toBeVisible();
 });
 
 test('Settings Homes and Sites & programs show the same program site count', async ({ page }) => {

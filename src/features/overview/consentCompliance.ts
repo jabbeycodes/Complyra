@@ -39,6 +39,7 @@
  * unknown: every required type reads Missing and scores accordingly.
  */
 
+import { plainText } from "../../data/plainText";
 import {
   consentOnFile,
   isConsentInForce,
@@ -49,7 +50,12 @@ import type { Requirement, Status } from "../../domain";
 
 export type ConsentScoreInput =
   | { kind: "excluded" }
-  | { kind: "unknown" }
+  /**
+   * The register is not in hand. `reason` says why, so a surface can
+   * say "loading" while it loads and "unavailable" when it failed —
+   * never "still loading" forever after an error. Absent means loading.
+   */
+  | { kind: "unknown"; reason?: "loading" | "error" }
   | { kind: "ready"; items: Requirement[] };
 
 export const CONSENT_SCORE_EXCLUDED: ConsentScoreInput = { kind: "excluded" };
@@ -79,7 +85,7 @@ export function consentScoreStatus(status: ConsentStatus): Status {
  * types never score. An Individual whose site is missing from
  * `siteNameForId` keeps an empty site name: house slices (which match on
  * site name) skip the item, while per-Individual slices (which match on
- * the person's name) still count it.
+ * the Individual's ID) still count it.
  */
 export function consentRequirementItems(
   register: ConsentRegister,
@@ -99,7 +105,9 @@ export function consentRequirementItems(
       items.push({
         id: `consent:${person.id}:${type.id}`,
         title: type.label,
-        person: person.fullName,
+        // Cleaned like the workspace's names, which these rows are matched to.
+        person: plainText(person.fullName),
+        individualId: person.id,
         site: siteNameForId.get(person.siteId) ?? "",
         category: "Consents",
         owner: "",

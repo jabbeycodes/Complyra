@@ -122,7 +122,13 @@ function makeClient() {
   const submitted: Array<{ token: string; input: KioskPunchInput }> = [];
   const client = {
     resolveKioskToken: async () => ({ ...SITE }),
-    verifyKioskPin: async () => ({ ok: true, staffId: "staff-1", displayName: "Test Staffer" }),
+    verifyKioskCredential: async () => ({
+      ok: true,
+      staffId: "staff-1",
+      displayName: "Test Staffer",
+      photoUrl: null,
+      pass: "pass-abc",
+    }),
     suggestKioskShift: async () => ({
       shiftLabel: "Day 7a–3p",
       serviceType: "ISL Support",
@@ -245,23 +251,23 @@ describe("kiosk ID step IME-safe Enter (rendered)", () => {
       container.querySelector("#kiosk-employee-id") as HTMLInputElement | null;
 
     // Token resolved: the ID step is showing.
-    assert.ok(idInput(), "expected the Employee ID input on the ID step");
+    assert.ok(idInput(), "expected the employee number input on the ID step");
     await pressDigits(container, "4321");
     assert.equal(idInput()?.value, "4321");
 
     // An Enter that confirms an IME composition candidate must not submit
     // (ime-safe-enter-submit); keyCode 229 is Safari's out-of-order variant.
     await keyDownEnter(idInput()!, { isComposing: true });
-    assert.ok(!text().includes("Enter your PIN"), text());
+    assert.ok(!text().includes("Last 4 of your Social Security number"), text());
     assert.ok(idInput(), "expected to still be on the ID step");
 
     await keyDownEnter(idInput()!, { keyCode: 229 });
-    assert.ok(!text().includes("Enter your PIN"), text());
+    assert.ok(!text().includes("Last 4 of your Social Security number"), text());
     assert.ok(idInput(), "expected to still be on the ID step");
 
-    // A plain Enter continues to the PIN step.
+    // A plain Enter continues to the last-4 step.
     await keyDownEnter(idInput()!, {});
-    assert.ok(text().includes("Enter your PIN"), text());
+    assert.ok(text().includes("Last 4 of your Social Security number"), text());
 
     await React.act(async () => root.unmount());
     container.remove();

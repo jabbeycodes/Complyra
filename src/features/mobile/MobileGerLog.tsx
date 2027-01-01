@@ -1,16 +1,21 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
   GER_EVENT_TYPES,
   GER_SEVERITIES,
+  canReadAllGerReports,
   deriveGerResolutionDisplay,
+  gerEventTime,
+  gerMissingDetails,
+  gerOverdueText,
   validateGerDraft,
   type GerEventType,
   type GerReport,
   type GerReportDraft,
   type GerSeverity,
 } from "../../data/ger";
+import { gerAsksWhoWasTold, gerDetailRows, gerToldLines, gerUnanswered } from "../../data/gerTypeQuestions";
 import { centralNowHhmm, centralTodayIso, formatIsoDay } from "./mar";
 import { AppSelect } from "../../components/AppSelect";
 import {
@@ -18,7 +23,18 @@ import {
   newGerDraft,
   parseNotificationsText,
 } from "./fieldLogs";
+import { keepOpenRecord, openRecordOn } from "./openRecord";
+import { leavePage } from "../../navigation/leaveGuard";
+import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
+import { reportQuestion, reportValues } from "../ger/reportLeave";
 import type { WorkspaceIndividual } from "./types";
+import FallPromptList from "../ger/FallPromptList";
+import GerTypeQuestions, { GerBlankCount } from "../ger/GerTypeQuestions";
+import ReportChartLink from "../ger/ReportChartLink";
+import GerReportFilters from "../ger/GerReportFilters";
+import { filterGerReports, GER_RESOLUTION_LABELS, gerFiltersActive, NO_GER_FILTERS } from "../ger/gerFilters";
+import "../ownership/ownership.css";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Mobile incident reports (GER) — file a general event report from the
@@ -27,15 +43,10 @@ import type { WorkspaceIndividual } from "./types";
  * (validateGerDraft — the API re-validates with the site context), same
  * draft → submit lifecycle (Save draft, or File report = create +
  * submit). Filing follows the ger.create permission the API asserts;
- * reading follows canViewGerReports — auditors read everything here
- * and file nothing.
+ * opening the log follows canViewGerReports, and the reports list
+ * itself arrives reporter-scoped from the API — managers and auditors
+ * read the home's reports, a DSP reads only the reports they filed.
  */
-const RESOLUTION_LABELS: Record<string, string> = {
-  unaddressed: "Unaddressed",
-  in_progress: "In progress",
-  overdue: "Overdue",
-  resolved: "Resolved",
-};
 
 export default function MobileGerLog({
   api,
@@ -48,6 +59,7 @@ export default function MobileGerLog({
   canView,
   onBack,
   onLogged,
+  listNotice,
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -57,19 +69,31 @@ export default function MobileGerLog({
   reports: GerReport[];
   canCreate: boolean;
   canView: boolean;
-  onBack: () => void;
+  /** Back to Quick log. Absent when the screen was opened from More. */
+  onBack?: () => void;
   onLogged: () => void;
+  /** Said above the list while it is loading or could not be read. */
+  listNotice?: ReactNode;
 }) {
   const [mode, setMode] = useState<"list" | "form">("list");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState(() => openRecordOn("openEventReport", onBack ? "quicklog" : "eventreports"));
+  const open = (id: string | null) => {
+    setSelectedId(id);
+    keepOpenRecord("openEventReport", id);
+  };
 
-  const nameOf = useMemo(() => {
-    const names = new Map(people.map((person) => [person.id, person.name]));
-    return (id: string) => names.get(id) ?? "An Individual";
+  const personOf = useMemo(() => {
+    const byId = new Map(people.map((person) => [person.id, person]));
+    return (id: string) => byId.get(id);
   }, [people]);
+  const knownName = (id: string) => personOf(id)?.name ?? null;
+  const nameOf = (id: string) => knownName(id) ?? "An Individual";
 
   const selected = reports.find((report) => report.id === selectedId) ?? null;
-  const recent = reports.slice(0, 8);
+  const [find, setFind] = useState(NO_GER_FILTERS);
+  const finding = gerFiltersActive(find);
+  // The short list is for a glance; a search looks through every report.
+  const recent = finding ? filterGerReports(reports, find, knownName) : reports.slice(0, 8);
 
   if (mode === "form") {
     return (
@@ -81,7 +105,7 @@ export default function MobileGerLog({
         onCancel={() => setMode("list")}
         onSaved={(reportId) => {
           setMode("list");
-          setSelectedId(reportId);
+          open(reportId);
           onLogged();
         }}
       />
@@ -90,10 +114,13 @@ export default function MobileGerLog({
 
   return (
     <div>
-      <button type="button" className="msh-text-button" onClick={onBack}>
-        ‹ Quick log
-      </button>
-      <h3 className="msh-pass-title">Incident reports — {siteName}</h3>
+      {onBack && (
+        <button type="button" className="msh-text-button" onClick={onBack}>
+          ‹ Quick log
+        </button>
+      )}
+      <h3 className="msh-pass-title">Event reports (GER) — {siteName}</h3>
+      <FallPromptList api={api} session={session} people={people} refreshKey={reports} />
       {canCreate && (
         <button
           type="button"
@@ -111,10 +138,20 @@ export default function MobileGerLog({
       )}
       {canView && (
         <>
-          <h4 className="msh-pass-title">Recent reports</h4>
+          <h4 className="msh-pass-title">{finding ? "Matching reports" : "Recent reports"}</h4>
+          {reports.length > 0 && (
+            <GerReportFilters reports={reports} shown={recent.length} filters={find} onChange={setFind} nameOf={knownName} personOf={personOf} />
+          )}
           <div className="msh-list">
-            {recent.length === 0 && (
-              <p className="msh-empty">No reports filed at this home yet.</p>
+            {listNotice}
+            {recent.length === 0 && !listNotice && (
+              <p className="msh-empty">
+                {finding
+                  ? "No event reports match your search and filters."
+                  : canReadAllGerReports(session)
+                  ? "No reports filed at this home yet."
+                  : "You have not filed a report at this home yet. Managers review the reports other staff file."}
+              </p>
             )}
             {recent.map((report) => (
               <button
@@ -122,7 +159,7 @@ export default function MobileGerLog({
                 type="button"
                 className="msh-row"
                 onClick={() =>
-                  setSelectedId(selectedId === report.id ? null : report.id)
+                  open(selectedId === report.id ? null : report.id)
                 }
               >
                 <span className="msh-row-main">
@@ -130,13 +167,17 @@ export default function MobileGerLog({
                     {report.eventType} — {nameOf(report.individualId)}
                   </strong>
                   <small>
-                    {formatIsoDay(report.eventDate)}
-                    {report.eventTime ? ` · ${report.eventTime}` : ""} ·
+                    <span className="ger-when">
+                      {formatIsoDay(report.eventDate)}
+                      {report.eventTime ? ` · ${gerEventTime(report.eventTime)}` : ""}
+                    </span>{" "}
+                    ·
                     Severity: {report.severity}
                   </small>
                   <small className="msh-status-text">
                     {GER_STATUS_LABELS[report.status]} · Follow-up:{" "}
-                    {RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
+                    {GER_RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
+                    {gerOverdueText(report)}
                   </small>
                 </span>
                 <span className="msh-chevron" aria-hidden="true">
@@ -145,7 +186,15 @@ export default function MobileGerLog({
               </button>
             ))}
           </div>
-          {selected && <GerReportDetail report={selected} nameOf={nameOf} />}
+          {!finding && reports.length > recent.length && (
+            <p className="msh-section-note">
+              Showing {recent.length} of {reports.length}, most urgent first. Search or
+              filter to find the rest.
+            </p>
+          )}
+          {selected && (
+            <GerReportDetail report={selected} person={personOf(selected.individualId)} roleKey={session.roleKey} />
+          )}
           {!canCreate && (
             <p className="msh-section-note">
               Read-only — your role can review reports but not file new
@@ -160,21 +209,23 @@ export default function MobileGerLog({
 
 function GerReportDetail({
   report,
-  nameOf,
+  person,
+  roleKey,
 }: {
   report: GerReport;
-  nameOf: (id: string) => string;
+  person: WorkspaceIndividual | undefined;
+  roleKey: string;
 }) {
-  const notifications = report.notificationsMade.length
-    ? report.notificationsMade
-        .map((n) => `${n.party} — ${n.name}${n.atTime ? ` (${n.atTime})` : ""}`)
-        .join("; ")
-    : "None recorded";
+  const notifications = [
+    ...gerToldLines(report.eventType, report.typeDetails),
+    ...report.notificationsMade.map((n) => `${n.party} — ${n.name}${n.atTime ? ` (${n.atTime})` : ""}`),
+  ].join("; ") || "None recorded";
   return (
     <section className="msh-ger-detail" aria-label="Report detail">
       <h4 className="msh-pass-title">
-        {report.eventType} — {nameOf(report.individualId)}
+        {report.eventType} — {person?.name ?? "An Individual"}
       </h4>
+      <ReportChartLink className="msh-button secondary msh-chart-link" person={person} roleKey={roleKey} />
       <div className="msh-facts">
         <div>
           <h4>Severity</h4>
@@ -184,7 +235,7 @@ function GerReportDetail({
           <h4>When</h4>
           <p>
             {formatIsoDay(report.eventDate)}
-            {report.eventTime ? ` at ${report.eventTime}` : ""}
+            {report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}
             {report.location ? ` · ${report.location}` : ""}
           </p>
         </div>
@@ -192,6 +243,12 @@ function GerReportDetail({
           <h4>What happened</h4>
           <p>{report.description}</p>
         </div>
+        {gerDetailRows(report.eventType, report.typeDetails).map(([label, value]) => (
+          <div key={label}>
+            <h4>{label}</h4>
+            <p>{value}</p>
+          </div>
+        ))}
         <div>
           <h4>Immediate actions</h4>
           <p>{report.immediateActions || "—"}</p>
@@ -214,7 +271,7 @@ function GerReportDetail({
           <h4>Status</h4>
           <p>
             {GER_STATUS_LABELS[report.status]} · Follow-up:{" "}
-            {RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
+            {GER_RESOLUTION_LABELS[deriveGerResolutionDisplay(report)]}
           </p>
         </div>
       </div>
@@ -250,6 +307,19 @@ function GerReportForm({
   const [notificationsText, setNotificationsText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // T836: times filing was tried while the type's questions had blanks.
+  const [blankTries, setBlankTries] = useState(0);
+
+  const missing = gerMissingDetails({ ...draft, witnesses: draft.witnesses ?? "" });
+
+  // What is kept if the person leaves now: the form as it opened, or as last saved.
+  const [kept, setKept] = useState({ draft, onFile: false });
+  const { closeSaved, onFocus } = useLeaveCheck({
+    question: sameValues(reportValues(kept.draft, kept.onFile), reportValues(draft, kept.onFile))
+      ? null
+      : reportQuestion(kept.onFile, "incident report"),
+    busy,
+  });
 
   const set = (patch: Partial<GerReportDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -265,11 +335,19 @@ function GerReportForm({
       };
     });
 
+  // T849: saved but not submitted; trying again updates it, never a second one.
+  const savedId = useRef<string | null>(null);
+
   const save = async (submitAfter: boolean) => {
     const full: GerReportDraft = {
       ...draft,
       notificationsMade: parseNotificationsText(notificationsText),
     };
+    if (submitAfter && gerUnanswered(full.eventType, full.typeDetails).length > 0) {
+      setError("");
+      setBlankTries((tries) => tries + 1);
+      return;
+    }
     const errors = validateGerDraft(full);
     if (errors.length > 0) {
       setError(errors[0]);
@@ -278,9 +356,13 @@ function GerReportForm({
     setBusy(true);
     setError("");
     try {
-      const saved = await api.createGerReport(full);
+      const saved = savedId.current
+        ? await api.updateGerReport(savedId.current, full)
+        : await api.createGerReport(full);
+      savedId.current = saved.id;
+      setKept({ draft: full, onFile: true });
       if (submitAfter) await api.submitGerReport(saved.id);
-      onSaved(saved.id);
+      closeSaved(() => onSaved(saved.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save.");
       setBusy(false);
@@ -289,11 +371,12 @@ function GerReportForm({
 
   return (
     <div>
-      <button type="button" className="msh-text-button" onClick={onCancel}>
-        ‹ Incident reports
+      <button type="button" className="msh-text-button" onClick={() => leavePage(onCancel)}>
+        ‹ Event reports
       </button>
       <h3 className="msh-pass-title">New incident report</h3>
       <form
+        onFocus={onFocus}
         onSubmit={(event) => {
           event.preventDefault();
           if (!busy) void save(false);
@@ -307,7 +390,7 @@ function GerReportForm({
             required
             options={people.map((person) => ({
               value: person.id,
-              label: person.name,
+              label: personLabel(person, people),
             }))}
           />
         </label>
@@ -322,7 +405,7 @@ function GerReportForm({
                   checked={(draft.linkedIndividualIds ?? []).includes(person.id)}
                   onChange={() => toggleLinked(person.id)}
                 />
-                <span>{person.name}</span>
+                <span>{personLabel(person, people)}</span>
               </label>
             ))}
           {people.length <= 1 && (
@@ -353,9 +436,10 @@ function GerReportForm({
             <span>Event type</span>
             <AppSelect
               value={draft.eventType}
-              onChange={(next) =>
-                set({ eventType: next as GerEventType })
-              }
+              onChange={(next) => {
+                set({ eventType: next as GerEventType, typeDetails: {} });
+                setBlankTries(0);
+              }}
               options={GER_EVENT_TYPES.map((type) => ({
                 value: type,
                 label: type,
@@ -376,6 +460,12 @@ function GerReportForm({
             />
           </label>
         </div>
+        <GerTypeQuestions
+          type={draft.eventType}
+          details={draft.typeDetails}
+          onChange={(typeDetails) => set({ typeDetails })}
+          checked={blankTries}
+        />
         <label className="msh-field">
           <span>Location</span>
           <input
@@ -402,7 +492,7 @@ function GerReportForm({
           />
         </label>
         <label className="msh-field">
-          <span>Notifications made (one per line: who — name — time)</span>
+          <span>{gerAsksWhoWasTold(draft.eventType) ? "Anyone else told" : "Notifications made"} (one per line: who — name — time)</span>
           <textarea
             value={notificationsText}
             onChange={(event) => {
@@ -452,6 +542,12 @@ function GerReportForm({
             />
           </label>
         </div>
+        {missing.length > 0 && (
+          <p className="msh-section-note">
+            {`A Critical report needs ${missing.join(" and ")} before it is approved. Write "None" if there were none.`}
+          </p>
+        )}
+        <GerBlankCount type={draft.eventType} details={draft.typeDetails} checked={blankTries} />
         {error && (
           <p className="msh-alert" role="alert">
             {error}
@@ -461,7 +557,7 @@ function GerReportForm({
           <button
             type="button"
             className="msh-button secondary"
-            onClick={onCancel}
+            onClick={() => leavePage(onCancel)}
             disabled={busy}
           >
             Cancel

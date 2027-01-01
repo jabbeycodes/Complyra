@@ -1,4 +1,7 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
 import PrintBrandHeader from "../../components/PrintBrandHeader";
@@ -33,10 +36,13 @@ import {
   type HouseCardReceiptPhoto,
 } from "../../data/houseCard";
 import "./houseCard.css";
+import { personLabel } from "../../components/personLabel";
 
 export interface HouseCardPerson {
   id: string;
   name: string;
+  /** Tells apart two who share a name. */
+  dateOfBirth?: string;
 }
 
 interface EntryFormState {
@@ -223,7 +229,7 @@ function EntryFormFields({
                 <option value="">Choose one…</option>
                 {people.map((person) => (
                   <option key={person.id} value={person.id}>
-                    {person.name}
+                    {personLabel(person, people)}
                   </option>
                 ))}
               </select>
@@ -268,7 +274,7 @@ function EntryFormFields({
 function entryDetailText(entry: HouseCardEntryView): string {
   const parts: string[] = [HOUSE_CARD_KIND_LABELS[entry.kind]];
   if (entry.category) parts.push(houseCardCategoryLabel(entry.category));
-  if (entry.individualName) parts.push(entry.individualName);
+  if (entry.individualName) parts.push(plainText(entry.individualName));
   return parts.join(" · ");
 }
 
@@ -310,16 +316,23 @@ export default function HouseCardPanel({
   const canRecord = canRecordHouseCard(session.roleKey);
   const canClose = canCloseHouseCardMonth(session.roleKey);
 
-  const reload = useCallback(async () => {
-    setLoadError("");
+  // Another tab's save reads quietly: a read that fails keeps the ledger and
+  // the forms on screen.
+  const reads = useNewestRead();
+  const reload = useCallback(async (quiet = false) => {
+    const newest = reads.start();
+    if (!quiet) setLoadError("");
     try {
       const [nextEntries, nextCloses] = await Promise.all([
         api.listHouseCardEntries(siteId),
         api.listHouseCardMonthCloses(siteId),
       ]);
+      if (!newest()) return;
       setEntries(nextEntries);
       setCloses(nextCloses);
+      setLoadError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setEntries(null);
       setLoadError(
         err instanceof Error
@@ -327,11 +340,15 @@ export default function HouseCardPanel({
           : "Could not load the house card ledger.",
       );
     }
-  }, [api, siteId]);
+  }, [api, siteId, reads]);
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return reads.drop;
+  }, [reload, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "houseCard") void reload(true);
+  });
 
   const names = useMemo(
     () => new Map(people.map((person) => [person.id, person.name])),
@@ -520,7 +537,7 @@ export default function HouseCardPanel({
         {close ? (
           <p className="hc-close-note">
             <strong>{monthLabel(month)} is closed and signed</strong> by{" "}
-            {close.printedName} on {formatDate(close.signedAt.slice(0, 10))}.
+            {close.printedName} on {formatDate(close.signedAt)}.
             Closing balance at sign-off:{" "}
             {formatCents(close.closingBalanceCents)}.
             {postCloseCount > 0 &&
@@ -789,7 +806,7 @@ export default function HouseCardPanel({
           <section className="hc-section" aria-label="Close the month">
             <h3>Close {monthLabel(month)}</h3>
             <p className="stack-help">
-              Closing signs the month off as {session.fullName}. After
+              Closing signs the month off as {plainText(session.fullName)}. After
               closing, new entries cannot be back-dated into this month;
               corrections stay possible and are marked as post-close
               corrections.
@@ -799,7 +816,7 @@ export default function HouseCardPanel({
               <input
                 type="text"
                 value={signature}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 onChange={(e) => setSignature(e.target.value)}
               />
             </label>
@@ -896,7 +913,7 @@ export default function HouseCardPanel({
             <br />
             Signature: {close.signatureText}
             <br />
-            Date signed: {formatDate(close.signedAt.slice(0, 10))}
+            Date signed: {formatDate(close.signedAt)}
           </p>
         ) : (
           <p>Not yet signed.</p>

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useFollowSaved } from "../components/useFollowSaved";
 import { canConfigureMonthlyDue, dayOrdinal, MONTHLY_DUE_DAY_MAX, MONTHLY_DUE_DAY_MIN } from "../data/monthlyChecks";
 import { useData } from "../data/DataProvider";
 
@@ -14,12 +15,16 @@ export default function MonthlyDueSettings({
   const [safetyDay, setSafetyDay] = useState(due?.safetyDay ?? 7);
   const [error, setError] = useState("");
   // The workspace can arrive or change after this first renders.
-  useEffect(() => {
-    if (!due) return;
-    setEquipmentDay(due.equipmentDay);
-    setDrillDay(due.drillDay);
-    setSafetyDay(due.safetyDay);
-  }, [due?.equipmentDay, due?.drillDay, due?.safetyDay]);
+  useFollowSaved(
+    session?.agencyId,
+    due && { equipmentDay: due.equipmentDay, drillDay: due.drillDay, safetyDay: due.safetyDay },
+    { equipmentDay, drillDay, safetyDay },
+    (saved) => {
+      setEquipmentDay(saved.equipmentDay);
+      setDrillDay(saved.drillDay);
+      setSafetyDay(saved.safetyDay);
+    },
+  );
   if (!session || !due) return null;
 
   const canEdit = canConfigureMonthlyDue(session.roleKey);

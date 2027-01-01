@@ -1,21 +1,27 @@
+import { agencyDay } from "../../data/agencyDay";
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useState } from 'react';
+import { useNewestRead } from '../../data/newestRead';
+import { useOnSavedElsewhere } from '../../data/savedElsewhere';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
 import { evidenceBlob } from '../../data/consentPackets';
 import {
     isCompletedRightsPacket,
+    openRightsPacket,
     rightsPacketNeedsAttention,
     rightsPacketStatusFor,
     type RightsPacket,
     type RightsPacketCompletion,
 } from '../../data/rightsPackets';
 import { buildRightsPacketPdf } from '../../pdf/rightsPacketPdf';
-import { openPrintable, downloadBlob } from '../../data/openFile';
+import { downloadBlob } from '../../data/openFile';
+import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import RightsPacketForm from './RightsPacketForm';
-import { Download, Printer } from 'lucide-react';
+import { Download } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge';
 import { formatDateLong } from '../../components';
-import { rightsBadge } from './consentsView';
+import { openRightsView, rightsBadge } from './consentsView';
 
 const emptyCompletion = (): RightsPacketCompletion => ({
     reviewedBy: '',
@@ -30,10 +36,14 @@ const emptyCompletion = (): RightsPacketCompletion => ({
  * typed date. Awaiting-signature and due/overdue states surface in the
  * attention view alongside consent gaps.
  */
-export default function RightsPackets({ individualId, attentionOnly = false, siteId }: {
+export default function RightsPackets({ individualId, attentionOnly = false, siteId, onChanged, onList }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
+    /** T611: a packet was started, signed or filed (the page summary re-reads). */
+    onChanged?: () => void | Promise<void>;
+    /** Hands the loaded packets to the record around this section. Keep it stable. */
+    onList?: (packets: RightsPacket[]) => void;
 }) {
     const { api, session, workspace } = useData();
     // null until the packet list has actually loaded. An empty array is
@@ -52,21 +62,28 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
     const manage = canManageConsents(role);
     const visible = canSeeConsents(role) && role !== 'dsp';
 
-    const load = useCallback(async () => {
+    const reads = useNewestRead();
+    const load = useCallback(async (quiet = false) => {
         if (!visible) return;
+        const newest = reads.start();
         try {
-            setPackets(await api.listRightsPackets());
-            setError('');
+            const rows = await api.listRightsPackets();
+            if (!newest()) return;
+            setPackets(rows);
+            if (!quiet) setError('');
         } catch (e) {
+            if (quiet || !newest()) return;
             setError(e instanceof Error ? e.message : 'Could not load rights packets.');
         }
-    }, [api, visible]);
+    }, [api, visible, reads]);
 
-    useEffect(() => { void load(); }, [load, session?.userId]);
+    useEffect(() => { void load(); return reads.drop; }, [load, reads, session?.userId]);
+    useOnSavedElsewhere((kind) => { if (kind === 'consents') void load(true); });
+    useEffect(() => { if (packets) onList?.(packets); }, [packets, onList]);
 
     if (!visible) return null;
 
-    async function run(action: () => Promise<unknown>) {
+    async function run(action: () => Promise<unknown>, { saves = true } = {}) {
         setBusy(true);
         setError('');
         try {
@@ -75,6 +92,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
             setStartingFor(null);
             setFile(undefined);
             await load();
+            if (saves) void onChanged?.();
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not update the rights packet.');
         } finally {
@@ -121,14 +139,15 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
     {people.length === 0 && <p>No Individuals in your scope.</p>}
     {tracked.map(({ person, packets: mine, status }) => {
         const latest = status.kind === 'signed_current' || status.kind === 'signed_renewal_due' || status.kind === 'signed_overdue' ? status.packet : null;
-        const awaiting = mine.filter(p => p.status === 'awaiting_signature').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        const awaiting = openRightsPacket(mine);
+        const beside = openRightsView(mine, status);
         const history = mine.filter(p => p.id !== latest?.id && p.id !== awaiting?.id)
             .sort((a, b) => (b.packetOn ?? b.createdAt).localeCompare(a.packetOn ?? a.createdAt));
         const printable = latest ?? awaiting;
         const badge = rightsBadge(status);
         const pdf = () => buildRightsPacketPdf(printable!, person.name, session?.agencyName ?? '', { logoDataUrl: workspace?.branding?.logoUrl ?? null }).output('blob');
         return <article key={person.id} className="cx-request">
-      <h3 className="sr-only">{person.name} — Rights packet: {status.text}</h3>
+      <h3 className="sr-only">{plainText(person.name)} — Rights packet: {status.text}</h3>
       <div className="cx-line">
         {!individualId && <strong>{person.name}</strong>}
         {badge && <StatusBadge status={badge.status} label={badge.label} />}
@@ -137,31 +156,36 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
       {(latest || awaiting) && <dl className="cx-facts">
         {latest && <>
           <dt>Packet date</dt><dd>{formatDateLong(latest.packetOn!)}{status.renewal && <> · renews {formatDateLong(status.renewal.renewalOn)}</>}</dd>
-          <dt>Signed by</dt><dd>{latest.signer?.printedName} ({latest.signer?.authority}{latest.signer?.authorityOther ? `: ${latest.signer.authorityOther}` : ''})</dd>
-          <dt>Reviewed by</dt><dd>{latest.reviewedBy}{latest.signer?.witness ? ` · witness ${latest.signer.witness}` : ''}</dd>
+          <dt>Signed by</dt><dd>{plainText(latest.signer?.printedName ?? "")} ({latest.signer?.authority}{latest.signer?.authorityOther ? `: ${latest.signer.authorityOther}` : ''})</dd>
+          <dt>Reviewed by</dt><dd>{plainText(latest.reviewedBy ?? "")}{latest.signer?.witness ? ` · witness ${plainText(latest.signer.witness)}` : ''}</dd>
           <dt>Evidence</dt><dd>{latest.status === 'filed' ? 'Signed paper copy filed' : 'Signed in Complyrer'}</dd>
         </>}
-        {awaiting && <><dt>Awaiting</dt><dd>{awaiting.signerName} · started {formatDateLong(awaiting.createdAt.slice(0, 10))}</dd></>}
+        {awaiting && !beside && <><dt>Awaiting</dt><dd>{plainText(awaiting.signerName)} · started {formatDateLong(awaiting.createdAt)}</dd></>}
       </dl>}
       <div className="cx-buttons">
-        {manage && awaiting && <>
+        {manage && awaiting && !beside && <>
           <button className="button primary" disabled={busy} onClick={() => beginComplete(awaiting, false)}>Record signature</button>
           <button className="button" disabled={busy} onClick={() => beginComplete(awaiting, true)}>File signed paper copy</button>
         </>}
         {manage && !awaiting && <button className={`button ${status.kind === 'signed_current' ? '' : 'primary'}`} disabled={busy} onClick={() => { setStartingFor(person.id); setSignerName(latest?.signer?.printedName ?? ''); }}>{latest ? 'Start renewal' : 'Start a new Rights packet'}</button>}
-        {printable && <>
-          <button className="button ghost" aria-label="Download packet" onClick={() => downloadBlob('Rights packet.pdf', pdf())}><Download size={16} aria-hidden="true" />Download</button>
-          <button className="button ghost" aria-label="Print packet" onClick={() => void openPrintable('Rights packet.pdf', pdf(), 'print')}><Printer size={16} aria-hidden="true" />Print</button>
-        </>}
-        {latest?.status === 'filed' && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getRightsPacketEvidence(latest.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
+        {printable && <PrintDownloadButtons what="packet" className="button ghost" load={async () => ({ name: 'Rights packet.pdf', blob: pdf() })} />}
+        {latest?.status === 'filed' && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getRightsPacketEvidence(latest.id); downloadBlob(evidence.name, evidenceBlob(evidence)); }, { saves: false })}>Download filed signed evidence</button>}
       </div>
+      {beside && <div className="cx-beside" role="group" aria-label={beside.title}>
+        <h4>{beside.title}</h4>
+        <p>{beside.detail}</p>
+        {manage && <div className="cx-buttons">
+          <button className={`button ${status.kind === 'signed_current' ? '' : 'primary'}`} disabled={busy} onClick={() => beginComplete(beside.packet, false)}>{beside.recordLabel}</button>
+          <button className="button" disabled={busy} onClick={() => beginComplete(beside.packet, true)}>{beside.fileLabel}</button>
+        </div>}
+      </div>}
       {manage && startingFor === person.id && <form className="cx-form" onSubmit={e => { e.preventDefault(); void run(() => api.createRightsPacket({ individualId: person.id, signerName })); }}>
         <h4>Start the annual Rights packet for {person.name}</h4>
         <p>Last year's signer is filled in when there is one. The packet waits here until it is signed or a paper copy is filed.</p>
         <label>Expected signer<input required value={signerName} onChange={e => setSignerName(e.target.value)} /></label>
         <div className="cx-form-actions"><button type="button" className="button" onClick={() => setStartingFor(null)}>Cancel</button><button className="button primary" disabled={busy}>Start packet</button></div>
       </form>}
-      {history.length > 0 && <details className="cx-history"><summary>Packet history ({history.length})</summary>{history.map(p => <p key={p.id}>{isCompletedRightsPacket(p) ? `Packet date ${p.packetOn} · signed by ${p.signer?.printedName} (${p.signer?.authority}) · ${p.status}` : `Started ${p.createdAt.slice(0, 10)} · awaiting signature · expected signer ${p.signerName}`}</p>)}</details>}
+      {history.length > 0 && <details className="cx-history"><summary>Packet history ({history.length})</summary>{history.map(p => <p key={p.id}>{isCompletedRightsPacket(p) ? `Packet date ${p.packetOn} · signed by ${p.signer?.printedName} (${p.signer?.authority}) · ${p.status}` : `Started ${agencyDay(p.createdAt)} · awaiting signature · expected signer ${p.signerName}`}</p>)}</details>}
     </article>;
     })}
     {completing && <form className="cx-form" onSubmit={e => { e.preventDefault(); void run(async () => {
@@ -173,7 +197,7 @@ export default function RightsPackets({ individualId, attentionOnly = false, sit
         }
     }); }}>
       <h3>{completing.paper ? 'File the signed paper Rights packet' : 'Record the Rights packet signature'}</h3>
-      <RightsPacketForm paper={completing.paper} value={completion} onChange={setCompletion} />
+      <RightsPacketForm paper={completing.paper} copyVersion={completing.packet.copyVersion} value={completion} onChange={setCompletion} />
       {completing.paper && <label>Signed copy (PDF, PNG, JPEG; up to 4 MB)<input required type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0])} /></label>}
       <div className="cx-form-actions"><button type="button" className="button" onClick={() => setCompleting(null)}>Cancel</button><button className="button primary" disabled={busy || (completing.paper && !file)}>{completing.paper ? 'File signed packet' : 'Complete packet'}</button></div>
     </form>}

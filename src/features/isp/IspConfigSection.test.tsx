@@ -7,6 +7,7 @@ import type {
   IspScoringMethod,
 } from "../../data/shiftNotes";
 import type { IspChartData } from "./useIspData";
+import { todayIso } from "../../data/chart";
 
 /**
  * Fix wave 3, item 3 (flagged by PR #197 and PR #200): IspConfigSection's
@@ -105,7 +106,7 @@ describe("IspConfigSection close-on-failure gating", () => {
   };
 
   function programFixture(): IspProgramView {
-    const year = new Date().getFullYear();
+    const year = Number(todayIso().slice(0, 4)); // the agency's year, not the test machine's
     return {
       id: "prog-1",
       agencyId: "agency-1",
@@ -329,6 +330,51 @@ describe("IspConfigSection close-on-failure gating", () => {
         (button) => button.textContent === "Edit tasks (1)",
       ),
       "task editor closes after a successful save",
+    );
+    await act(async () => root.unmount());
+  });
+
+  it("T151: Save tasks sends each kept task's id so the removal is logged per task", async () => {
+    let saved: { id?: string; title: string; instructions: string }[] | null = null;
+    const api: Partial<ComplyraApi> = {
+      saveIspProgramTasks: async (_programId, tasks) => {
+        saved = tasks;
+      },
+    };
+    const program = programFixture();
+    program.status = "draft";
+    program.tasks = [
+      ...program.tasks,
+      { id: "task-2", programId: "prog-1", title: "Evening call", instructions: "", sortOrder: 1 },
+    ];
+    const { act, container, root } = await renderSection(api, {
+      programs: [program],
+      scoringMethods: [methodFixture],
+      notes: [],
+    });
+    await click(container, act, "Edit tasks (2)");
+    const remove = container.querySelector<HTMLButtonElement>('button[aria-label="Remove task 2"]');
+    assert.ok(remove, "remove button for the second task");
+    await act(async () => {
+      remove.click();
+    });
+    await click(container, act, "Save tasks");
+    assert.deepEqual(saved, [{ id: "task-1", title: "Morning routine", instructions: "" }]);
+    await act(async () => root.unmount());
+  });
+
+  it("T146: a discarded program is labelled Discarded and offers no Approve", async () => {
+    const program = programFixture();
+    program.status = "discarded";
+    const { act, container, root } = await renderSection({}, {
+      programs: [program],
+      scoringMethods: [methodFixture],
+      notes: [],
+    });
+    assert.ok(container.textContent?.includes("Discarded"), "status reads Discarded, not Superseded");
+    assert.ok(
+      ![...container.querySelectorAll("button")].some((button) => button.textContent === "Approve"),
+      "no Approve button",
     );
     await act(async () => root.unmount());
   });

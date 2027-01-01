@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useData } from "../data/DataProvider";
 import "./addSite.css";
+import { personLabel } from "../components/personLabel";
 
 const DEFAULT_PROGRAMS = ["Residential services", "Supported living"];
 
@@ -105,7 +106,7 @@ export default function AddSiteForm({
             <option value="">Assign later</option>
             {managers.map((member) => (
               <option key={member.id} value={member.id}>
-                {member.name}
+                {personLabel(member, managers)}
               </option>
             ))}
           </select>

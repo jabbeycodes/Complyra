@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere, useSavesElsewhere } from "../../data/savedElsewhere";
 import {
+  CheckCircle2,
   ChevronRight,
   FileHeart,
   FileSignature,
   HeartPulse,
+  ClipboardList,
+  PackageSearch,
   Pill,
   Plus,
   Wallet,
@@ -28,6 +33,9 @@ import {
 import {
   HEALTH_DATE_LABELS,
   HEALTH_KIND_FIELDS,
+  formatHealthTime,
+  healthOptionLabel,
+  shownHealthDetails,
 } from "../healthTrack/kindFields";
 import { centralTodayIso, formatIsoDay } from "./mar";
 import { AppSelect } from "../../components/AppSelect";
@@ -40,12 +48,14 @@ import {
 import MobilePeopleList from "./MobilePeopleList";
 import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Health home — Medications first (the door to the MAR), then the
- * seven day-to-day trackers (vitals, intake, elimination, blood glucose,
- * skin, seizures, menses) as a
+ * day-to-day trackers (vitals, weight, intake, elimination, blood
+ * glucose, skin, seizures, menses) as a
  * phone-first view over the SAME health-entry store the chart reads.
  * Rows state facts in words (logged today / last logged), never a
  * due-or-missed judgment: these are observational logs. Quick-log
@@ -125,11 +135,13 @@ export default function MobileHealth({
   onOpenCarePlans,
   onOpenConsents,
   onOpenLifeEvents,
+  onOpenSupplyForecast,
+  onOpenControlledCounts,
 }: {
   api: ComplyraApi;
   session: SessionUser;
   people: WorkspaceIndividual[];
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onOpenMedications: () => void;
   /**
    * Embedding door (the Quick log chooser): when set, the people picker
@@ -157,6 +169,15 @@ export default function MobileHealth({
   onOpenCarePlans?: (person: WorkspaceIndividual) => void;
   onOpenConsents?: (person: WorkspaceIndividual) => void;
   onOpenLifeEvents?: (person: WorkspaceIndividual) => void;
+  /**
+   * Supply forecast door (mobile remainders, 2026-12-21): medications live
+   * under Health on the phone, so the pills-on-hand forecast opens from
+   * here, right under the MAR door. The host passes it only when the
+   * desktop page gate (pageVisible "Supply forecast") lets the person in.
+   */
+  onOpenSupplyForecast?: () => void;
+  /** Same rule, for the shift-change count. */
+  onOpenControlledCounts?: () => void;
 }) {
   const todayIso = centralTodayIso();
   const [personId, setPersonId] = useState<string | null>(null);
@@ -164,16 +185,20 @@ export default function MobileHealth({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [logKind, setLogKind] = useState<HealthTrackKind | null>(null);
+  // T493: every save says so in words, on the screen the sheet returns to.
+  const [savedNotice, setSavedNotice] = useState("");
   const [spendingBalance, setSpendingBalance] = useState<number | null>(
     null,
   );
 
   const person = people.find((row) => row.id === personId) ?? null;
   const visible = canViewHealthTrack(session);
+  useRecordChartView(api, person?.id ?? "", visible);
   const medsVisible = canSeeMeds(session.roleKey);
   const canRecord = session.permissions["health.record"] === true;
   const spendingVisible = canViewPersonalSpending(session.roleKey);
 
+  const spentElsewhere = useSavesElsewhere("spending");
   // The person's current personal-funds balance, for the spending row
   // below. Best-effort: a failed load just shows the plain row.
   useEffect(() => {
@@ -195,25 +220,33 @@ export default function MobileHealth({
     return () => {
       cancelled = true;
     };
-  }, [api, personId, spendingVisible, onOpenSpending]);
+  }, [api, personId, spendingVisible, onOpenSpending, spentElsewhere]);
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
     if (!personId || !visible) return;
+    const newest = reads.start();
     try {
-      setEntries(await api.listHealthTrackEntries({ individualId: personId }));
+      const rows = await api.listHealthTrackEntries({ individualId: personId });
+      if (!newest()) return;
+      setEntries(rows);
       setError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setError(
         err instanceof Error ? err.message : "Could not load health records.",
       );
-    } finally {
-      setLoaded(true);
     }
-  }, [api, personId, visible]);
+    setLoaded(true);
+  }, [api, personId, visible, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "health") void load(true);
+  });
 
   const hasDoors =
     (spendingVisible && Boolean(onOpenSpending)) ||
@@ -239,6 +272,22 @@ export default function MobileHealth({
           </button>
         )}
         {medsVisible && <MedicationsEntry band onOpen={onOpenMedications} />}
+        {medsVisible && onOpenControlledCounts && (
+          <DoorRow
+            icon={<ClipboardList size={20} />}
+            title="Controlled counts"
+            detail="Two people count at every shift change"
+            onOpen={onOpenControlledCounts}
+          />
+        )}
+        {medsVisible && onOpenSupplyForecast && (
+          <DoorRow
+            icon={<PackageSearch size={20} />}
+            title="Supply forecast"
+            detail="Pills on hand and what needs reordering"
+            onOpen={onOpenSupplyForecast}
+          />
+        )}
         <h3 className="msh-health-heading">Individuals</h3>
         <p className="msh-section-note">
           Pick the Individual whose health you are logging or checking.
@@ -263,6 +312,7 @@ export default function MobileHealth({
           setPersonId(null);
           setEntries([]);
           setLogKind(null);
+          setSavedNotice("");
         }}
       >
         ‹ All Individuals
@@ -282,6 +332,13 @@ export default function MobileHealth({
           {error}
         </p>
       )}
+      <p className="msh-saved" role="status" aria-live="polite">
+        {savedNotice && (
+          <>
+            <CheckCircle2 size={16} aria-hidden="true" /> {savedNotice}
+          </>
+        )}
+      </p>
       {!loaded ? (
         <p className="msh-empty">Loading health records…</p>
       ) : (
@@ -313,7 +370,10 @@ export default function MobileHealth({
                       type="button"
                       className={`msh-row msh-track-row is-${status.state}`}
                       aria-label={`Log ${status.label} for ${person.name}. ${status.text}`}
-                      onClick={() => setLogKind(status.kind)}
+                      onClick={() => {
+                        setSavedNotice("");
+                        setLogKind(status.kind);
+                      }}
                     >
                       {main}
                     </button>
@@ -385,8 +445,14 @@ export default function MobileHealth({
           kind={logKind}
           todayIso={todayIso}
           onClose={() => setLogKind(null)}
-          onSaved={() => {
+          onSaved={(saved) => {
             setLogKind(null);
+            const time = saved.details.timeOfDay?.trim();
+            setSavedNotice(
+              `Saved: ${healthKindLabel(saved.kind)} for ${person.name} — ${saved.title}, ${formatIsoDay(saved.occurredOn)}${
+                time ? ` at ${formatHealthTime(time)}` : ""
+              }.`,
+            );
             void load();
             onEntrySaved?.();
           }}
@@ -415,7 +481,7 @@ function HealthLogSheet({
   kind: HealthTrackKind;
   todayIso: string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (saved: HealthTrackEntry) => void;
 }) {
   const [occurredOn, setOccurredOn] = useState(todayIso);
   const [details, setDetails] = useState<Record<string, string>>(() =>
@@ -431,7 +497,13 @@ function HealthLogSheet({
   const label = HEALTH_DATE_LABELS[kind];
 
   const save = async () => {
-    const draft = { kind, occurredOn, details, flaggedAbnormal: false, note };
+    const draft = {
+      kind,
+      occurredOn,
+      details: shownHealthDetails(kind, details),
+      flaggedAbnormal: false,
+      note,
+    };
     const errors = validateHealthTrackDraft(draft);
     if (errors.length > 0) {
       setError(errors[0]);
@@ -440,10 +512,12 @@ function HealthLogSheet({
     setBusy(true);
     setError("");
     try {
-      await api.addHealthTrackEntry(person.id, draft);
-      onSaved();
+      const saved = await api.addHealthTrackEntry(person.id, draft);
+      onSaved(saved);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save.");
+      setError(
+        `Not saved. ${err instanceof Error ? err.message : "Something went wrong — try again."}`,
+      );
       setBusy(false);
     }
   };
@@ -487,7 +561,7 @@ function HealthLogSheet({
                     { value: "", label: "—" },
                     ...(field.options ?? []).map((option) => ({
                       value: option,
-                      label: option,
+                      label: healthOptionLabel(option),
                     })),
                   ]}
                 />

@@ -20,10 +20,12 @@ import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../components";
 import PrintBrandHeader from "../components/PrintBrandHeader";
 import { useData } from "../data/DataProvider";
+import { useDosesSavedElsewhere } from "../data/savedElsewhere";
 import {
   MAR_CELL_LABEL,
   MAR_LEGEND,
   MAR_CELL_CODE,
+  MAR_CELL_DEFINITION,
   buildMarMonth,
   monthDays,
   monthLabel,
@@ -74,7 +76,8 @@ export default function MarMonthGrid({
   initialMonth?: string;
   variant?: "desktop" | "phone";
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
+  const dosesElsewhere = useDosesSavedElsewhere();
   const rules = useOperatingRules(session);
   const todayIso = centralTodayIso();
   const [month, setMonth] = useState(initialMonth ?? todayIso.slice(0, 7));
@@ -83,11 +86,18 @@ export default function MarMonthGrid({
   const [filter, setFilter] = useState<RowFilter>("all");
   const [selected, setSelected] = useState<{ rowKey: string; date: string } | null>(null);
 
+  // Another person or month starts afresh; a change saved here or in another
+  // tab is read again in place.
+  const page = `${individualId}|${month}`;
+  const shownPage = useRef("");
   useEffect(() => {
     let live = true;
-    setData(null);
-    setError("");
-    setSelected(null);
+    if (shownPage.current !== page) {
+      shownPage.current = page;
+      setData(null);
+      setError("");
+      setSelected(null);
+    }
     const days = monthDays(month);
     Promise.all([
       api.getMedInventory(individualId),
@@ -104,7 +114,8 @@ export default function MarMonthGrid({
     return () => {
       live = false;
     };
-  }, [api, individualId, month]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, page, workspace, dosesElsewhere]);
 
   const grid = useMemo(
     () =>
@@ -261,8 +272,24 @@ export default function MarMonthGrid({
             <dd>{grid.totals.refused}</dd>
           </div>
           <div>
+            <dt>Held</dt>
+            <dd>{grid.totals.held}</dd>
+          </div>
+          <div>
+            <dt>Wasted</dt>
+            <dd>{grid.totals.wasted}</dd>
+          </div>
+          <div>
             <dt>Missed</dt>
             <dd>{grid.totals.missed}</dd>
+          </div>
+          <div>
+            <dt>On hold</dt>
+            <dd>{grid.totals.onHold}</dd>
+          </div>
+          <div>
+            <dt>LOA</dt>
+            <dd>{grid.totals.loa}</dd>
           </div>
           <div>
             <dt>PRN given</dt>
@@ -403,6 +430,16 @@ export default function MarMonthGrid({
               Recorded late
             </li>
           </ul>
+          <dl className="mar-month-definitions" aria-label="What each code means">
+            {MAR_LEGEND.filter((status) => MAR_CELL_DEFINITION[status]).map((status) => (
+              <div key={status} style={{ display: "contents" }}>
+                <dt>
+                  {MAR_CELL_CODE[status]} · {MAR_CELL_LABEL[status]}
+                </dt>
+                <dd>{MAR_CELL_DEFINITION[status]}</dd>
+              </div>
+            ))}
+          </dl>
           {grid.staff.length > 0 && (
             <ul className="mar-month-staff" aria-label="Staff initials">
               {grid.staff.map((member) => (
@@ -471,6 +508,7 @@ const ATTENTION: MarCell["status"][] = [
   "missed",
   "refused",
   "held",
+  "wasted",
   "loa",
   "on_hold",
 ];

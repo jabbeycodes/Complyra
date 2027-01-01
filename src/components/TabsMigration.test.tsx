@@ -24,7 +24,7 @@ import type { SessionUser } from "../data/types";
  * draft rows live inside the panel (reset on return), identical to the
  * pre-migration behavior.
  *
- * Part C renders the real HealthTrackSection: 12 tracker tabs sharing
+ * Part C renders the real HealthTrackSection: 13 tracker tabs sharing
  * ONE panel id (`health-track-panel`, asserted by
  * tests/chart-tabs.spec.ts), the panel's aria-labelledby tracking the
  * active tab, and the form-reset contract — switching trackers clears
@@ -38,6 +38,7 @@ describe("Tabs migration (slice 7)", () => {
   let DataContext: typeof import("../data/DataProvider").DataContext;
   let HealthCard: typeof import("../features/HealthCard").default;
   let HealthTrackSection: typeof import("../features/healthTrack/HealthTrackSection").default;
+  let ConfirmDialogHost: typeof import("./ConfirmDialog").ConfirmDialogHost;
 
   before(async () => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -134,6 +135,7 @@ describe("Tabs migration (slice 7)", () => {
     ({ createRoot } = await import("react-dom/client"));
     ({ DataContext } = await import("../data/DataProvider"));
     HealthCard = (await import("../features/HealthCard")).default;
+    ({ ConfirmDialogHost } = await import("./ConfirmDialog"));
     HealthTrackSection = (
       await import("../features/healthTrack/HealthTrackSection")
     ).default;
@@ -418,16 +420,18 @@ describe("Tabs migration (slice 7)", () => {
         individualName="Test Person"
         defaultVisitAddress="1 Main St"
         appointments={[]}
+        followUps={[]}
         profile={profile}
         canManage
         canComplete={false}
-        onCreate={async () => {}}
-        onUpdate={async () => {}}
+        onCreate={async () => true}
+        onUpdate={async () => true}
+        overlapsFor={() => ({ samePerson: [], sameHome: [] })}
         onDelete={async () => {}}
-        onGenerate={async () => {}}
+        onGenerate={async () => "download"}
         onComplete={async () => {}}
         onOpenConsultation={async () => {}}
-        onSaveAllergies={async () => {}}
+        onSaveAllergies={async () => true}
       />
     );
   }
@@ -468,19 +472,30 @@ describe("Tabs migration (slice 7)", () => {
     );
     assert.ok(editButton, "edit button present");
     await click(editButton!);
+    // T167: an empty chart opens the editor with NO rows (no seeded row);
+    // add one explicitly to make a draft.
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("Add allergen"),
+    );
+    assert.ok(addButton, "allergy form mounted");
+    await click(addButton!);
     const allergen = container.querySelector(
       ".allergy-row input",
     ) as HTMLInputElement;
-    assert.ok(allergen, "allergy form mounted");
+    assert.ok(allergen, "added row present");
     await type(allergen, "Peanuts");
     assert.equal(allergen.value, "Peanuts");
     await click(container.querySelector("#health-tab-appointments")!);
     await click(container.querySelector("#health-tab-overview")!);
-    const remounted = container.querySelector(
-      ".allergy-row input",
-    ) as HTMLInputElement;
-    assert.ok(remounted, "still in editing mode — HealthCard state survived");
-    assert.equal(remounted.value, "", "draft rows reset on remount — as before");
+    assert.ok(
+      container.querySelector('form[aria-label="Edit allergies"]'),
+      "still in editing mode — HealthCard state survived",
+    );
+    assert.equal(
+      container.querySelectorAll(".allergy-row").length,
+      0,
+      "draft rows reset on remount to exactly the recorded (none) — as before",
+    );
     await unmount(root, container);
   });
 
@@ -524,15 +539,25 @@ describe("Tabs migration (slice 7)", () => {
         }
       >
         <HealthTrackSection individualId="i1" individualName="Test Person" />
+        <ConfirmDialogHost />
       </DataContext.Provider>
     );
     return mount(element);
   }
 
-  it("HealthTrack: 12 tabs share one panel id; labelledby tracks the active tab", async () => {
+  /** A typed entry asks before the tab changes. */
+  async function discardEntry() {
+    const button = Array.from(document.querySelectorAll('[role="alertdialog"] button')).find(
+      (b) => b.textContent === "Discard entry",
+    );
+    assert.ok(button, "asked before the note is lost");
+    await click(button);
+  }
+
+  it("HealthTrack: 13 tabs share one panel id; labelledby tracks the active tab", async () => {
     const { container, root } = await mountHealthTrack();
     const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
-    assert.equal(tabs.length, 12);
+    assert.equal(tabs.length, 13);
     // Every tab's panel uses the one shared id; the SDK puts
     // aria-controls on the tab whose panel is mounted (the selected
     // one) — the panel itself always carries the shared id, which is
@@ -584,6 +609,7 @@ describe("Tabs migration (slice 7)", () => {
     ) as HTMLInputElement;
     await type(date, "2026-01-15");
     await click(container.querySelector("#health-track-tab-sleep")!);
+    await discardEntry();
     await click(container.querySelector("#health-track-tab-immunization")!);
     const formAfter = container.querySelector(".health-track-form");
     const noteAfter = Array.from(formAfter!.querySelectorAll("label"))
@@ -609,6 +635,7 @@ describe("Tabs migration (slice 7)", () => {
     ) as HTMLButtonElement;
     first.focus();
     await key(first, "ArrowRight");
+    await discardEntry();
     const second = container.querySelector(
       "#health-track-tab-lab",
     ) as HTMLButtonElement;

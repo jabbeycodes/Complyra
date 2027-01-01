@@ -1,24 +1,40 @@
 import { publicAppOrigin } from "../../mobile/native";
+import { personLabel } from '../../components/personLabel';
+import { consentSigningLink } from "../../data/consentSigningLink";
 import { useEffect, useState } from 'react';
+import { useNewestRead } from '../../data/newestRead';
+import { useOnSavedElsewhere } from '../../data/savedElsewhere';
 import { useData } from '../../data/DataProvider';
 import { canManageConsents, canSeeConsents } from '../../data/consents';
 import { packetStatus, packetOutstanding, evidenceBlob, type ConsentPacket, type PacketChoices, type PacketSignature } from '../../data/consentPackets';
 import { buildConsentPacketPdf } from '../../pdf/consentPacketPdf';
-import { openPrintable, downloadBlob } from '../../data/openFile';
+import { downloadBlob } from '../../data/openFile';
+import PrintDownloadButtons from '../../components/PrintDownloadButtons';
 import { todayStamp } from '../../data/status';
 import PacketForm from './PacketForm';
+import SigningLinkBox from './SigningLinkBox';
 import { PacketSigners, blankPaperSigner } from './PacketSections';
-import { Download, Printer } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { REQUEST_STEPS, requestStep } from './consentsView';
 import { formatConsentTimestamp } from './consentFormat';
-export default function Packets({ individualId, attentionOnly = false, siteId, onFiled }: {
+export default function Packets({ individualId, attentionOnly = false, siteId, onFiled, onChanged, onList }: {
     individualId?: string;
     attentionOnly?: boolean;
     siteId?: string | null;
     onFiled?: () => Promise<void>;
+    /**
+     * T611: any packet change succeeded (created, generated, link issued or
+     * replaced, paper filed). The Rights & consents list behind the side
+     * panel re-reads at once, so "Signature requests" never says "None open"
+     * while a link is out.
+     */
+    onChanged?: () => void | Promise<void>;
+    /** Hands the loaded packets to the record around this section. Keep it stable. */
+    onList?: (packets: ConsentPacket[]) => void;
 }) {
     const { api, session, workspace } = useData();
     const [packets, setPackets] = useState<ConsentPacket[]>([]);
+    useEffect(() => { onList?.(packets); }, [packets, onList]);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [signerName, setSignerName] = useState('');
@@ -35,13 +51,20 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     const role = session?.roleKey ?? '';
     const manage = canManageConsents(role);
     const visible = canSeeConsents(role) && role !== 'dsp';
+    const reads = useNewestRead();
+    async function reread() {
+        const newest = reads.start();
+        const rows = await api.listConsentPackets();
+        if (newest()) setPackets(rows);
+    }
     useEffect(() => { if (!visible)
-        return; let live = true; api.listConsentPackets().then(p => { if (live)
-        setPackets(p); }).catch(e => { if (live)
-        setError(e.message); }); return () => { live = false; }; }, [api, session?.userId, visible]);
+        return; let live = true; reread().catch(e => { if (live)
+        setError(e.message); }); return () => { live = false; reads.drop(); }; }, [api, session?.userId, visible]);
+    useOnSavedElsewhere((kind) => { if (kind === 'consents' && visible) void reread().catch(() => {}); });
     async function run(action: () => Promise<unknown>) { setBusy(true); setError(''); try {
         await action();
-        setPackets(await api.listConsentPackets());
+        await reread();
+        void onChanged?.();
     }
     catch (e) {
         setError(e instanceof Error ? e.message : 'Could not update packet.');
@@ -51,7 +74,11 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     } }
     if (!visible)
         return null;
-    const shown = packets.filter(p => (!individualId || p.individualId === individualId) && (!siteId || workspace?.individuals.some(i => i.id === p.individualId && i.siteId === siteId)) && (!attentionOnly || packetOutstanding(p)));
+    // T533: outside one chart, only active people's packets are listed or
+    // counted (workspace.individuals holds active people only); a discharged
+    // person's packets stay on their archived chart.
+    const activeIds = new Set((workspace?.individuals ?? []).map(i => i.id));
+    const shown = packets.filter(p => (individualId ? p.individualId === individualId : activeIds.has(p.individualId)) && (!siteId || workspace?.individuals.some(i => i.id === p.individualId && i.siteId === siteId)) && (!attentionOnly || packetOutstanding(p)));
     if (attentionOnly)
         return manage && shown.length > 0 ? <section className="consents"><h2>Outstanding consent packets</h2><ul>{shown.map(p => <li key={p.id}><a href="#/consents">{p.snapshot.individualName}: {packetStatus(p)} — unsigned since {p.sentAt?.slice(0, 10)}</a></li>)}</ul></section> : null;
     const fmt = (iso: string | null) => iso ? formatConsentTimestamp(iso) : '—';
@@ -59,7 +86,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
     return <section aria-label="Consent packets">
  <div className="cx-section-head"><h2>Consent packet</h2><p>One packet covers every consent type. Send a private signing link to the signer, or file a signed paper copy; either way the register updates itself.</p></div>
  {error && <p className="cx-alert" role="alert">{error}</p>}
- {link && <div className="cx-link" role="status"><p>Signing link issued. Share it only with the intended signer; anyone holding it can sign this packet until it expires.</p><label>Secure signing link<input readOnly value={link}/></label><div className="cx-buttons"><button className="button primary" onClick={() => void navigator.clipboard.writeText(link).catch(() => setError('Copy the signing link from the field.'))}>Copy signing link</button><a className="button" href={`mailto:?subject=${encodeURIComponent('Your ComplyRer consent packet')}&body=${encodeURIComponent('Review and sign your consent packet using this private link: ' + link)}`}>Open email to signer</a><button className="button ghost" onClick={() => setLink('')}>Hide link</button></div></div>}
+ {link && <SigningLinkBox key={link} link={link} onHide={() => setLink('')}/>}
  {shown.length === 0 && <p className="cx-muted">{individualId ? 'No packet has been prepared for this Individual.' : 'No packets in this scope.'}</p>}
  {shown.map(p => {
         const step = requestStep(p);
@@ -75,8 +102,8 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
   {p.signer && <PacketSigners snapshot={p.snapshot} signer={p.signer}/>}
  <div className="cx-buttons">
  {manage && p.status === 'draft' && <button className="button primary" disabled={busy} onClick={() => void run(() => api.generateConsentPacket(p.id))}>Generate packet</button>}
- {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(`${publicAppOrigin()}${window.location.pathname}#/consent-sign/${token}`); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
- {p.generatedAt && <><button className="button ghost" aria-label="Download packet" onClick={() => downloadBlob('Consent packet.pdf', pdf(p))}><Download size={16} aria-hidden="true"/>Download</button><button className="button ghost" aria-label="Print packet" onClick={() => void openPrintable('Consent packet.pdf', pdf(p), 'print')}><Printer size={16} aria-hidden="true"/>Print</button></>}
+ {manage && p.generatedAt && !p.signedAt && <><button className="button primary" disabled={busy} onClick={() => void run(async () => { const token = await api.sendConsentPacket(p.id, expiry); setLink(consentSigningLink(publicAppOrigin(), window.location.pathname, token)); })}>{p.sentAt ? 'Issue a replacement link' : 'Issue secure link for sharing'}</button><button className="button" disabled={busy} onClick={() => { setPaper(p); setChoices({}); setSigner(blankPaperSigner(p.snapshot)); setFile(undefined); }}>File signed paper copy</button></>}
+ {p.generatedAt && <PrintDownloadButtons what="packet" className="button ghost" load={async () => ({ name: 'Consent packet.pdf', blob: pdf(p) })}/>}
  {p.signedAt && <button className="button ghost" disabled={busy} onClick={() => void run(async () => { const evidence = await api.getConsentPacketEvidence(p.id); downloadBlob(evidence.name, evidenceBlob(evidence)); })}>Download filed signed evidence</button>}
  </div>
  {manage && p.generatedAt && !p.signedAt && <details className="cx-history"><summary>Link settings</summary><label className="cx-inline-field">Signing link expires in days<input type="number" min={1} max={30} value={expiry} onChange={e => setExpiry(Number(e.target.value))}/></label><p>Issuing a replacement link closes the previous one.</p></details>}
@@ -87,7 +114,7 @@ export default function Packets({ individualId, attentionOnly = false, siteId, o
         void run(async () => { await api.filePaperConsentPacket(paper.id, choices, signer, file); setPaper(null); await onFiled?.(); }); }}><h4>Confirm paper packet choices and signatures</h4><PacketForm paper snapshot={paper.snapshot} choices={choices} signer={signer} onChoices={setChoices} onSigner={setSigner}/><label>Signed copy (PDF, PNG, JPEG; up to 4 MB)<input required type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0])}/></label><div className="cx-form-actions"><button type="button" className="button" onClick={() => setPaper(null)}>Cancel</button><button className="button primary" disabled={busy || !file}>File signed packet</button></div></form>}
  {manage && <details className="cx-create" id={individualId ? `cx-create-${individualId}` : undefined}><summary>Create a packet</summary><form className="cx-form" onSubmit={e => { e.preventDefault(); void run(async () => { await api.createConsentPacket({ individualId: person, signerName, effectiveOn, reviewOn, outstandingAfterDays: windowDays }); }); }}>
  <div className="cx-form-grid">
- {individualId ? null : <label>Individual<select required value={person} onChange={e => setPerson(e.target.value)}><option value="">Choose Individual</option>{workspace?.individuals.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>}
+ {individualId ? null : <label>Individual<select required value={person} onChange={e => setPerson(e.target.value)}><option value="">Choose Individual</option>{workspace?.individuals.map(i => <option key={i.id} value={i.id}>{personLabel(i, workspace.individuals)}</option>)}</select></label>}
  <label>Expected signer<input required value={signerName} onChange={e => setSignerName(e.target.value)}/></label>
  <label>Effective date<input type="date" required value={effectiveOn} onChange={e => setEffective(e.target.value)}/></label><label>Expiry/review date<input type="date" required value={reviewOn} onChange={e => setReview(e.target.value)}/></label><label>Alert when unsigned for this many days<input type="number" min={1} max={90} required value={windowDays} onChange={e => setWindow(Number(e.target.value))}/></label>
  </div>

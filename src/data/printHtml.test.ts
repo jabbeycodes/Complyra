@@ -8,9 +8,9 @@ const LOGO =
 test("brandedPrintHtml carries the agency logo, name, and Complyrer header + footer", () => {
   const html = brandedPrintHtml({
     brand: { agencyName: "Evergreen Care", logoDataUrl: LOGO },
-    title: "Behavior log — Harper Soto",
+    title: "Event report — Test Person",
     styles: "table{border-collapse:collapse}",
-    bodyHtml: "<h1>Behavior log — Harper Soto</h1><table></table>",
+    bodyHtml: "<h1>Event report — Test Person</h1><table></table>",
   });
   assert.ok(html.includes(`<img src="${LOGO}"`), "logo renders in the header");
   assert.ok(html.includes("Evergreen Care"), "agency name renders in the header");
@@ -20,7 +20,7 @@ test("brandedPrintHtml carries the agency logo, name, and Complyrer header + foo
     "record mark renders as the footer",
   );
   assert.ok(
-    html.includes("<h1>Behavior log — Harper Soto</h1><table></table>"),
+    html.includes("<h1>Event report — Test Person</h1><table></table>"),
     "body markup passes through unchanged",
   );
   assert.ok(html.includes("table{border-collapse:collapse}"), "caller styles are kept");
@@ -45,4 +45,9 @@ test("brandedPrintHtml escapes the agency name and title", () => {
   });
   assert.ok(html.includes("A &amp; B &lt;Care&gt;"));
   assert.ok(html.includes("<title>Log — A &amp; B</title>"));
+});
+
+test("T836: a print page names its encoding first, so dashes and names print as written", () => {
+  const html = brandedPrintHtml({ brand: { agencyName: "Agency", logoDataUrl: null }, title: "Fall — José", bodyHtml: "" });
+  assert.ok(html.startsWith('<!doctype html><html><head><meta charset="utf-8">'), html.slice(0, 80));
 });

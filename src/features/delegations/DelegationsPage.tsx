@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 import { useEffect, useState } from "react";
 import { FileBadge2, Plus } from "lucide-react";
 import { Badge, Empty, formatDate, PageHeading } from "../../components";
@@ -14,6 +15,7 @@ import {
 import { delegationObligationLabel } from "../../data/delegationStatus";
 import DelegationFormDetail from "./DelegationFormDetail";
 import DelegationTemplatesSection from "./DelegationTemplatesSection";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Agency-wide delegations page: every RN delegation of a specified nursing
@@ -174,7 +176,7 @@ function DelegationRow({
           <div className={review.overdue ? "delegation-warn" : "delegation-small"}>{review.label}</div>
         )}
       </td>
-      <td>{individualName}</td>
+      <td>{plainText(individualName)}</td>
       <td>
         <Badge status={delegationObligationLabel(item)} />
         <div className="delegation-small">
@@ -294,7 +296,7 @@ function NewDelegationForm({
             <option value="">{siteId ? "Select…" : "Choose a site first"}</option>
             {people.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {personLabel(p, people)}
               </option>
             ))}
           </select>

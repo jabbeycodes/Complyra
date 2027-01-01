@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import type { ConsentRegister, ConsentRecord } from "../../data/consents";
 import type { ConsentPacket } from "../../data/consentPackets";
 import type { RightsPacket } from "../../data/rightsPackets";
-import { consentBadge, coverageRows, requestStep, rightsBadge } from "./consentsView";
+import { consentBadge, coverageRows, overdueRequestNote, coverageSummary, requestStep, rightsBadge } from "./consentsView";
 
 const TODAY = "2026-12-01";
 
@@ -50,6 +50,18 @@ test("a fully current Individual needs no action and reports the earliest renewa
   assert.deepEqual(ellis.problems, []);
   assert.equal(ellis.needsAction, false);
   assert.equal(ellis.nextRenewal, "2027-06-01");
+});
+
+test("T798: the summary's two groups add up to everyone; an up-to-date person with a renewal due is named as part of the second", () => {
+  const people = [
+    { requiredCount: 2, currentCount: 2, needsAction: false, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "signed_current" } }, // a consent expires soon
+    { requiredCount: 2, currentCount: 1, needsAction: true, rights: { kind: "signed_current" } },
+    { requiredCount: 2, currentCount: 2, needsAction: true, rights: { kind: "never_signed" } },
+  ] as Parameters<typeof coverageSummary>[0];
+  const summary = coverageSummary(people);
+  assert.deepEqual(summary, { total: 4, noAction: 1, needAction: 3, dueSoonOnly: 1 });
+  assert.equal(summary.noAction + summary.needAction, summary.total);
 });
 
 test("missing and expiring required consents are listed worst first; optional types never count", () => {
@@ -107,4 +119,17 @@ test("a declined consent is answered, named, and not a problem until its review 
 
 test("a declined consent has its own badge, never Current", () => {
   assert.deepEqual(consentBadge({ kind: "declined", text: "Declined", row: null, daysUntilReview: 90 }, "dsp"), { status: "pending", label: "Declined", description: "Answered No. Permission was not given." });
+});
+
+test("an overdue signature request beside a full set of consents says it is separate from them", () => {
+  const sent = { id: "k1", individualId: "p1", status: "sent", sentAt: "2026-11-01T00:00:00Z", outstandingAfterDays: 7 } as unknown as ConsentPacket;
+  const rowsFor = (individualId: string) => coverageRows({
+    register, rightsPackets: [signedRights("p1", "2026-06-01")], consentPackets: [{ ...sent, individualId }], roleKey: "administrator", today: TODAY, now: new Date(`${TODAY}T12:00:00Z`),
+  }).find(r => r.id === individualId)!;
+  const full = rowsFor("p1");
+  assert.equal(full.currentCount, full.requiredCount);
+  assert.equal(full.outstandingRequests, 1, "the request still needs a follow-up");
+  assert.match(overdueRequestNote(full)!, /open packet .*not signed.*2 required consents on file still count/i);
+  assert.equal(overdueRequestNote(rowsFor("p2")), null, "with a consent missing, the packet is what fixes it");
+  assert.equal(overdueRequestNote({ ...full, outstandingRequests: 0 }), null);
 });

@@ -5,6 +5,7 @@
  * mobile views render these rows and call the same API methods, so the
  * phone can never disagree with the chart about what a record says.
  */
+import { agencyDay } from "../../data/agencyDay";
 import {
   canAcknowledgeCare,
   type CarePlan,
@@ -22,10 +23,12 @@ import {
 import type { LifeEventView } from "../../data/lifeEvents";
 import {
   isCompletedRightsPacket,
+  openRightsPacket,
   rightsPacketStatusFor,
   type RightsPacket,
 } from "../../data/rightsPackets";
 import { todayStamp } from "../../data/status";
+import { openRightsView, type OpenRightsView } from "../consents/consentsView";
 
 /* ------------------------------ Care plans ------------------------------ */
 
@@ -143,6 +146,8 @@ export interface RightsPacketSummary {
   latest: RightsPacket | null;
   /** The open packet awaiting signature, if any. */
   awaiting: RightsPacket | null;
+  /** How that open packet reads beside a signed one (T834). */
+  beside: OpenRightsView | null;
   /** Everything else, newest first — prior years stay in history. */
   history: RightsPacket[];
 }
@@ -168,10 +173,7 @@ export function rightsPacketSummary(
     status.kind === "signed_overdue"
       ? status.packet
       : null;
-  const awaiting =
-    [...list]
-      .filter((packet) => packet.status === "awaiting_signature")
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  const awaiting = openRightsPacket(list);
   const history = list
     .filter((packet) => packet.id !== latest?.id && packet.id !== awaiting?.id)
     .sort((a, b) =>
@@ -184,6 +186,7 @@ export function rightsPacketSummary(
     renewalOn: status.renewal?.renewalOn ?? null,
     latest,
     awaiting,
+    beside: openRightsView(packets, status),
     history,
   };
 }
@@ -191,7 +194,7 @@ export function rightsPacketSummary(
 export function rightsHistoryLine(packet: RightsPacket): string {
   return isCompletedRightsPacket(packet)
     ? `Packet date ${packet.packetOn} · signed by ${packet.signer?.printedName} (${packet.signer?.authority}) · ${packet.status}`
-    : `Started ${packet.createdAt.slice(0, 10)} · awaiting signature · expected signer ${packet.signerName}`;
+    : `Started ${agencyDay(packet.createdAt)} · awaiting signature · expected signer ${packet.signerName}`;
 }
 
 /* ------------------------------ Life events ----------------------------- */

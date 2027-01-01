@@ -18,6 +18,7 @@ import type {
 } from "../../data/houseCard";
 import MobileSheet from "./MobileSheet";
 import type { MoneySheetValues } from "./money";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * The shared quick-entry sheet for both mobile money views — one
@@ -49,6 +50,7 @@ export interface MoneySheetCategoryOption {
 export interface MoneySheetPersonOption {
   id: string;
   name: string;
+  dateOfBirth?: string;
 }
 
 /** Simple glyphs for the house-card category grid. */
@@ -254,7 +256,7 @@ export default function MoneyEntrySheet({
                       }
                     >
                       {selected ? "✓ " : ""}
-                      {person.name}
+                      {personLabel(person, people)}
                     </Toggle>
                   );
                 })}

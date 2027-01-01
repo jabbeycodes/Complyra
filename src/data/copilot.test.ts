@@ -7,6 +7,7 @@ import {
   copilotFallbackText,
   copilotScopeLabel,
   copilotSuggestions,
+  peopleInQuestion,
 } from "./copilot";
 
 // Batch 13: Ask Complyrer showed the Evergreen demo's content — the
@@ -22,6 +23,7 @@ function requirement(partial: Partial<Requirement>): Requirement {
     id: "req-1",
     title: "Acknowledge current PCSP",
     person: "Alex Rivera",
+    individualId: "alex",
     site: "Maple House",
     category: "PCSP acknowledgments",
     owner: "Harper Lane",
@@ -38,7 +40,7 @@ function requirement(partial: Partial<Requirement>): Requirement {
 
 const realAgency = {
   demoMode: false,
-  individuals: [{ name: "Alex Rivera" }, { name: "Bailey Chen" }],
+  individuals: [{ id: "alex", name: "Alex Rivera" }, { id: "bailey", name: "Bailey Chen" }],
   requirements: [requirement({})],
 };
 
@@ -74,8 +76,8 @@ test("a suggestion never names a person outside the caller's scoped list", () =>
   // Individuals this caller can see — no Ellis suggestion may appear.
   const suggestions = copilotSuggestions({
     demoMode: false,
-    individuals: [{ name: "Alex Rivera" }],
-    requirements: [requirement({ person: "Ellis Hart" })],
+    individuals: [{ id: "alex", name: "Alex Rivera" }],
+    requirements: [requirement({ person: "Ellis Hart", individualId: "ellis" })],
   });
   assert.ok(!suggestions.some((s) => /Ellis/i.test(s)));
   assert.ok(suggestions.includes("What’s overdue right now?"));
@@ -84,7 +86,7 @@ test("a suggestion never names a person outside the caller's scoped list", () =>
 test("without PCSP work in scope, the third suggestion stays generic", () => {
   const suggestions = copilotSuggestions({
     demoMode: false,
-    individuals: [{ name: "Alex Rivera" }],
+    individuals: [{ id: "alex", name: "Alex Rivera" }],
     requirements: [requirement({ category: "Nursing delegations" })],
   });
   assert.equal(suggestions.length, 3);
@@ -94,10 +96,37 @@ test("without PCSP work in scope, the third suggestion stays generic", () => {
 test("demo session keeps the sample framing and its own Ellis suggestion", () => {
   const suggestions = copilotSuggestions({
     demoMode: true,
-    individuals: [{ name: "Ellis Hart" }, { name: "Morgan Pruitt" }],
-    requirements: [requirement({ person: "Ellis Hart" })],
+    individuals: [{ id: "ellis", name: "Ellis Hart" }, { id: "morgan", name: "Morgan Pruitt" }],
+    requirements: [requirement({ person: "Ellis Hart", individualId: "ellis" })],
   });
   assert.ok(suggestions.includes("Who needs to acknowledge Ellis’s PCSP?"));
   assert.match(copilotDisclosure(true, "All sites"), /sample records/);
   assert.equal(copilotScopeLabel(true, "All sites"), "the sample agency");
+});
+
+test("the PCSP suggestion goes by the row's ID, never its name", () => {
+  const ask = (row: Partial<Requirement>) => copilotSuggestions({ ...realAgency, requirements: [requirement(row)] })[2];
+  assert.equal(ask({ person: "Bailey Chen", individualId: "alex" }), "Who needs to acknowledge Alex’s PCSP?");
+  assert.equal(ask({ individualId: null }), "What’s overdue right now?", "a row with no ID belongs to nobody");
+  assert.equal(ask({ individualId: "someone-else" }), "What’s overdue right now?");
+});
+
+test("a question finds everyone it could mean, so nobody is picked by guess", () => {
+  const people = [
+    { id: "1", name: "Same Name", site: "North" },
+    { id: "2", name: "Same Name", site: "South" },
+    { id: "3", name: "Same Other", site: "North" },
+    { id: "4", name: "Al Park", site: "North" },
+    { id: "5", name: "José Ruiz", site: "South" },
+  ];
+  const ids = (question: string, site?: string) => peopleInQuestion(question, people, site).map((p) => p.id);
+  assert.deepEqual(ids("What is open for same name?"), ["1", "2"], "a full name fits both people who have it");
+  assert.deepEqual(ids("Same Other’s PCSP"), ["3"], "a full name beats a first name");
+  assert.deepEqual(ids("Who needs to acknowledge Same’s PCSP?"), ["1", "2", "3"], "a first name fits everyone with it");
+  assert.deepEqual(ids("Same Name's PCSP", "South"), ["2"], "a house narrows it");
+  assert.deepEqual(ids("Al Park", "South"), ["4"], "a house they are not in does not hide them");
+  assert.deepEqual(ids("what is overdue at all sites"), [], "part of a word is not a name");
+  assert.deepEqual(ids("als pcsp"), ["4"]);
+  assert.deepEqual(ids("jose"), ["5"]);
+  assert.deepEqual(ids(""), []);
 });

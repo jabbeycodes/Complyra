@@ -1,3 +1,6 @@
+import { agencyDay } from "../data/agencyDay";
+import ReadinessDonut from "../features/personalCompliance/ReadinessDonut";
+import { complianceScoreSlices, dmhReadinessSlices } from "./scoreSlices";
 import { Modal } from "../components";
 import { auditSourceRecords, selectAuditSources } from "../data/auditSourceRecords";
 import { centralTodayIso } from "../data/menuRecords";
@@ -85,6 +88,7 @@ import type {
 } from "../data/types";
 import type { WorkspaceSite, WorkspaceView } from "../data/localApi";
 import "./CommandCenter.css";
+import { personLabel } from "./personLabel";
 
 /** Everything the view needs, already loaded. */
 export interface CommandCenterData {
@@ -102,11 +106,14 @@ export interface CommandCenterData {
   readinessSources?: ReadinessSources;
   /** Missed shift notes as named facts for the attention feed (batch 9). */
   missingShiftNotes?: import("../data/attentionFeed").MissingShiftNoteFact[];
+  controlledCounts?: import("../data/attentionFeed").AttentionInput["controlledCounts"];
   medications?: MedInventoryView[];
   planStacks?: WorkspaceView["planStacks"];
   rightsPackets?: import("../data/rightsPackets").RightsPacket[];
   /** Printed physician order letters still awaiting signature. */
   physicianOrderLetters?: import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[];
+  /** Follow-ups recorded on visits and not booked yet. */
+  appointmentFollowUps?: import("../data/consultationForms").AppointmentFollowUp[];
 }
 
 export interface AddActionInput {
@@ -321,14 +328,14 @@ export function CommandCenterView({
       // (batch 86: Audit Me declared a never-counted med out of stock
       // at a home where the same-named counted med read 28 pills).
       // Only counted meds make stock claims — the same rule the
-      // supply tallies use. Rows name the Individual: med names repeat
+      // supply tallies use; the rest are listed as needing a count. Rows name the Individual: med names repeat
       // across people, so a site-only label is not identifiable.
-      medications: (data.medications ?? []).filter((med) => med.status !== "ok" && medHasCountOnFile(med)).map((med) => {
+      medications: (data.medications ?? []).filter((med) => med.status !== "ok").map((med) => {
         const person = data.individuals.find((row) => row.id === med.individualId);
         return { id: med.medicationId, medName: med.medicationName,
           personName: person?.name,
           siteId: person?.siteId ?? "", siteName: person?.site ?? "Unknown site",
-          daysRemaining: med.daysRemaining, status: med.status as "low" | "critical" | "out" };
+          daysRemaining: med.daysRemaining, status: medHasCountOnFile(med) ? (med.status as "low" | "critical" | "out" | "unknown") : "unknown" };
       }),
       requirements: data.requirements
         .filter((req) => req.status === "Overdue" || req.status === "Expired")
@@ -401,6 +408,12 @@ export function CommandCenterView({
           ? [{ ...letter, individualName: person.name, siteName: person.site }]
           : [];
       }),
+      appointmentFollowUps: (data.appointmentFollowUps ?? []).flatMap((followUp) => {
+        const person = (data.individuals ?? []).find((row) => row.id === followUp.individualId);
+        return person
+          ? [{ ...followUp, individualName: person.name, siteName: person.site }]
+          : [];
+      }),
       rightsRenewals: (data.individuals ?? []).flatMap((person): NonNullable<TimelineFacts["rightsRenewals"]> => {
         const mine = (data.rightsPackets ?? []).filter((packet) => packet.individualId === person.id);
         // The shared selector, fed null when the packet load failed:
@@ -422,9 +435,9 @@ export function CommandCenterView({
           id: status.packet.id,
           individualName: person.name,
           siteName: person.site,
-          dueOn: status.packet.createdAt.slice(0, 10),
+          dueOn: agencyDay(status.packet.createdAt),
           unsigned: true,
-          detail: `Not yet signed — awaiting signature since ${status.packet.createdAt.slice(0, 10)}`,
+          detail: `Not yet signed — awaiting signature since ${agencyDay(status.packet.createdAt)}`,
         }];
       }),
     }),
@@ -439,8 +452,9 @@ export function CommandCenterView({
         riskContext,
         timelineFacts,
         missingShiftNotes: data.missingShiftNotes ?? [],
+        controlledCounts: data.controlledCounts,
       }),
-    [riskContext, timelineFacts, data.missingShiftNotes],
+    [riskContext, timelineFacts, data.missingShiftNotes, data.controlledCounts],
   );
 
   /* ---------------- DMH readiness (honest evidence) ---------------- */
@@ -498,7 +512,7 @@ export function CommandCenterView({
       checklists: checklists.map((list) => ({
         siteName: siteNameById.get(list.siteId) ?? "Unknown site",
         checklistTitle: "Weekly checklist",
-        dueOn: list.dueAt ? list.dueAt.slice(0, 10) : todayIso(),
+        dueOn: list.dueAt ? agencyDay(list.dueAt) : todayIso(),
         submitted: list.status === "submitted",
       })),
     });
@@ -572,7 +586,14 @@ export function CommandCenterView({
           <span className="cc-score-label">Agency score</span>
           {agencyScore && scoreBand ? (
             <>
-              <span className="cc-score-number">{agencyScore.score}</span>
+              <ReadinessDonut
+                segments={complianceScoreSlices(agencyScore)}
+                total={agencyScore.factCount}
+                center={{ value: String(agencyScore.score), label: "of 100" }}
+                label={`Agency score ${agencyScore.score} of 100`}
+                size={160}
+                showPercent={false}
+              />
               <span className={`cc-badge ${scoreBand.className}`}>
                 <span aria-hidden="true">{scoreBand.icon}</span>
                 <span>{scoreBand.label}</span>
@@ -580,6 +601,9 @@ export function CommandCenterView({
               <span className="cc-score-facts">
                 {agencyScore.factCount} facts checked · {riskTally.critical} critical ·{" "}
                 {riskTally.warning} warnings
+              </span>
+              <span className="cc-score-facts">
+                Requirements and certificates count most. Items due or in progress count half.
               </span>
             </>
           ) : (
@@ -675,13 +699,18 @@ export function CommandCenterView({
                 <article key={site.siteId ?? site.siteName} className="cc-card">
                   <h3 className="cc-card-title">{site.siteName ?? "Unknown site"}</h3>
                   <button type="button" className="text-button" onClick={() => setSourceIds(sourceRecords.filter(row => row.scoreFact && row.siteId === site.siteId).map(row => row.key))}>View source records for {site.siteName ?? "Unassigned"}</button>
-                  <p className="cc-card-score">
-                    <span className="cc-score-number cc-score-number-sm">{site.score}</span>
-                    <span className={`cc-badge ${meta.className}`}>
-                      <span aria-hidden="true">{meta.icon}</span>
-                      <span>{meta.label}</span>
-                    </span>
-                  </p>
+                  <ReadinessDonut
+                    segments={complianceScoreSlices(site)}
+                    total={site.factCount}
+                    center={{ value: String(site.score), label: "of 100" }}
+                    label={`${site.siteName ?? "Site"} score ${site.score} of 100`}
+                    size={112}
+                    showPercent={false}
+                  />
+                  <span className={`cc-badge ${meta.className}`}>
+                    <span aria-hidden="true">{meta.icon}</span>
+                    <span>{meta.label}</span>
+                  </span>
                   <p className="cc-card-facts">{site.factCount} facts checked</p>
                 </article>
               );
@@ -753,7 +782,7 @@ export function CommandCenterView({
                 <option value="">Unassigned</option>
                 {data.staff.map((person) => (
                   <option key={person.id} value={person.id}>
-                    {person.name} — {person.site}
+                    {personLabel(person, data.staff, ["site"])} — {person.site}
                   </option>
                 ))}
               </select>
@@ -821,6 +850,15 @@ export function CommandCenterView({
         <h2 id="cc-readiness" className="cc-section-title">DMH review readiness</h2>
         <p className="cc-section-note">{DMH_REGULATORY_BASIS_NOTE}</p>
         <p className="cc-section-note cc-caveat">{DMH_SOURCE_CAVEAT}</p>
+        {readinessScore.percent !== null && (
+          <ReadinessDonut
+            segments={dmhReadinessSlices(readinessTotal)}
+            total={readinessScore.evaluated}
+            center={{ value: `${readinessScore.percent}%`, label: "met" }}
+            label={`DMH review readiness ${readinessScore.percent}% of evaluated checks met`}
+            size={160}
+          />
+        )}
         <p className="cc-section-note" aria-live="polite">
           {readinessScore.percent === null ? (
             <>
@@ -964,7 +1002,7 @@ export function CommandCenterView({
                   r={4}
                   className="cc-chart-dot"
                 >
-                  <title>{`${snap.computedAt.slice(0, 10)}: ${snap.score}`}</title>
+                  <title>{`${agencyDay(snap.computedAt)}: ${snap.score}`}</title>
                 </circle>
               ))}
             </svg>
@@ -1046,7 +1084,7 @@ export default function CommandCenter() {
       const optional = async <T,>(label: string, request: Promise<T>, fallback: T): Promise<T> => {
         try { return await request; } catch { unavailable.push(label); return fallback; }
       };
-      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters, readinessSources] = await Promise.all([
+      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters, appointmentFollowUps, readinessSources] = await Promise.all([
         api.listCorrectiveActions(),
         optional("Certificates", api.certificatesExpiringSoon(36500), []),
         optional("Staff training", api.listStaffNeedingClearance(), [] as StaffClearanceRow[]),
@@ -1058,6 +1096,7 @@ export default function CommandCenter() {
         // knows them by name per site — surface them in the feed.
         optional("Missing shift notes", Promise.all((workspace?.sites ?? []).map((site) => api.getSiteDueItems(site.id))), [] as import("../data/dueItems").SiteDueItemsResult[]),
         optional("Physician order letters", api.listOpenPhysicianOrderLetters(), [] as import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[]),
+        optional("Appointment follow-ups", api.listAppointmentFollowUps(), [] as import("../data/consultationForms").AppointmentFollowUp[]),
         // Not in `unavailable`: each readiness check reports its own failed read.
         api.getReadinessSources().catch(failedReadinessSources),
       ]);
@@ -1080,6 +1119,7 @@ export default function CommandCenter() {
               staffName: item.shift!.staffName,
             })),
         );
+      if (dueItemGroups.some((group) => group.controlledCountUnavailable)) unavailable.push("Controlled counts");
       if (request !== loadSequence.current) return;
       setData({
         actions: sortCorrectiveActions(actions, new Date()),
@@ -1096,7 +1136,15 @@ export default function CommandCenter() {
         planStacks: workspace?.planStacks ?? [],
         rightsPackets,
         missingShiftNotes,
+        controlledCounts: dueItemGroups.flatMap((group, index) =>
+          group.items
+            .filter((item) => item.kind === "controlled_count" && item.severity === "overdue")
+            .map((item) => ({
+              item, siteId: workspace?.sites[index]?.id ?? "", siteName: workspace?.sites[index]?.name ?? "",
+            })),
+        ),
         physicianOrderLetters,
+        appointmentFollowUps,
         readinessSources,
       });
     } catch (err) {

@@ -7,7 +7,7 @@ import {
   monthKeyFrom,
   siteSafetyView,
 } from "../data/monthlyChecks";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import {
   SERVICE_TYPE_LABELS,
   SITE_REVIEW_LINE_DEFS,
@@ -25,6 +25,7 @@ import {
 } from "../data/siteReview";
 import { shiftClockFromFacts, shiftScheduleProblem, shiftScheduleSummary } from "../data/dueItems";
 import { useData } from "../data/DataProvider";
+import { SITE_REVIEW_SECTION } from "../data/taskQueue";
 
 const STATUS_OPTIONS: { value: SiteReviewLineStatus; label: string }[] = [
   { value: "unchecked", label: "Not marked" },
@@ -97,7 +98,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
   if (!site || !review || !facts) return null;
 
   return (
-    <section className="panel site-review" aria-labelledby="site-review-heading">
+    <section className="panel site-review" id={SITE_REVIEW_SECTION} aria-labelledby="site-review-heading">
       <div className="panel-heading">
         <div>
           <h2 id="site-review-heading">Site review pack · {site.name}</h2>
@@ -123,7 +124,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
             className="button"
             onClick={() =>
               run(async () => {
-                const file = await api.downloadSiteReviewPdf(siteId);
+                const file = await printableWithin(() => api.downloadSiteReviewPdf(siteId));
                 await openPrintable(file.name, file.blob, "download");
               })
             }
@@ -134,7 +135,7 @@ export default function SiteReviewPanel({ siteId }: { siteId: string }) {
             className="button"
             onClick={() =>
               run(async () => {
-                const file = await api.downloadPreSurveyPdf(siteId);
+                const file = await printableWithin(() => api.downloadPreSurveyPdf(siteId));
                 await openPrintable(file.name, file.blob, "download");
               })
             }

@@ -18,6 +18,7 @@
  * over-broad from a store is dropped here rather than displayed.
  */
 
+import { formatAgencyTime } from "../../data/agencyTime";
 import type {
   HrMissedPunchReport,
   HrPunch,
@@ -84,9 +85,9 @@ export interface RightNowInputs {
   staff: RightNowStaff[];
   /** Open "in" punches (store's listOpenPunches) for the scoped sites. */
   openPunches: HrPunch[];
-  /** Every punch recorded today for staff who have a shift or an open punch. */
+  /** Punches since yesterday for staff who have a shift or an open punch. */
   punchesToday: HrPunch[];
-  /** Shifts whose start falls on `today` (any site; helper re-scopes). */
+  /** Shifts expected now (see isExpectedNow; any site; helper re-scopes). */
   shiftsToday: HrShift[];
   /** All time-off requests (helper filters by status/scope). */
   timeOff: HrTimeOffRequest[];
@@ -164,6 +165,14 @@ export interface RightNowModel {
     missedPunches: number;
     total: number;
   };
+  /**
+   * T558: assigned, not-cancelled shifts in scope that start today, and how
+   * many of them have started by now. The "Expected, not arrived" empty
+   * state reads these so it never says "Everyone expected has arrived"
+   * when nobody was expected.
+   */
+  scheduledToday: number;
+  startedSoFar: number;
   /** Tonight's overnight coverage per scoped home (empty when not judged). */
   tonight: TonightCoverageEntry[];
   /**
@@ -200,10 +209,7 @@ export function agencyDateOf(iso: string): string {
 
 /** "7:00 AM" style clock label for a wall-clock stamp. */
 export function clockLabel(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return formatAgencyTime(iso);
 }
 
 /** "2:30 PM" style label for an "HH:MM" window bound (open-shift postings). */
@@ -212,6 +218,34 @@ export function hhmmLabel(value: string | null): string {
   const [h, m] = value.split(":").map(Number);
   const mer = h < 12 ? "AM" : "PM";
   return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")} ${mer}`;
+}
+
+/** A shift that starts today, or one from last night that is still running. */
+export function isExpectedNow(
+  shift: Pick<HrShift, "startsAt" | "endsAt">,
+  today: string,
+  nowIso: string,
+): boolean {
+  const day = agencyDateOf(shift.startsAt);
+  return day === today || (day < today && Date.parse(shift.endsAt) > Date.parse(nowIso));
+}
+
+/**
+ * Did this person work any of THIS shift? A clock-in counts when its time
+ * overlaps the shift: early and still here counts, very late counts, and a
+ * morning clocked out before the evening starts does not.
+ */
+function cameFor(shift: HrShift, punches: readonly HrPunch[]): boolean {
+  const start = Date.parse(shift.startsAt);
+  const end = Date.parse(shift.endsAt);
+  const clock = punches
+    .filter((p) => p.kind === "in" || p.kind === "out")
+    .sort((a, b) => Date.parse(a.punchedAt) - Date.parse(b.punchedAt));
+  return clock.some((punch, i) => {
+    if (punch.kind !== "in" || Date.parse(punch.punchedAt) >= end) return false;
+    const until = clock[i + 1];
+    return !until || Date.parse(until.punchedAt) > start;
+  });
 }
 
 function hoursBetween(startsAt: string, endsAt: string): number {
@@ -323,7 +357,6 @@ export function buildRightNowModel(inputs: RightNowInputs): RightNowModel {
 
   /* --------------------------- Out today ---------------------------- */
   const outToday: OutTodayEntry[] = [];
-  const excusedFullDay = new Set<string>();
   for (const req of inputs.timeOff) {
     const hours = approvedHoursOn(req, inputs.today);
     if (hours === null) continue;
@@ -338,34 +371,36 @@ export function buildRightNowModel(inputs: RightNowInputs): RightNowModel {
       partial,
       hours,
     });
-    if (!partial) excusedFullDay.add(req.staffId);
   }
   outToday.sort((a, b) => a.name.localeCompare(b.name));
 
   /* --------------------- Expected, not arrived ---------------------- */
-  const arrived = new Set(
-    inputs.punchesToday.filter((p) => p.kind === "in").map((p) => p.staffId),
-  );
-  // Approved partial-day hours per staffer, for the shift-coverage excuse.
-  const partialHours = new Map<string, number>();
-  for (const entry of outToday) {
-    if (entry.partial) partialHours.set(entry.staffId, entry.hours);
-  }
+  // Leave excuses the shift that starts on its day, so last night's shift is
+  // read against yesterday's leave.
+  const leaveHoursOn = (staffId: string, day: string): number =>
+    Math.max(
+      0,
+      ...inputs.timeOff.filter((r) => r.staffId === staffId).map((r) => approvedHoursOn(r, day) ?? 0),
+    );
   const notArrived: NotArrivedEntry[] = [];
+  let scheduledToday = 0;
+  let startedSoFar = 0;
   for (const shift of inputs.shiftsToday) {
     if (!shift.staffId) continue; // unassigned = coverage gap, not a no-show
     if (shift.status === "cancelled") continue;
-    if (agencyDateOf(shift.startsAt) !== inputs.today) continue;
+    if (!isExpectedNow(shift, inputs.today, inputs.nowIso)) continue;
     if (!inScope(shift.siteId, shift.staffId)) continue;
+    scheduledToday += 1;
     if (Date.parse(shift.startsAt) > Date.parse(inputs.nowIso)) continue; // not started yet
-    if (arrived.has(shift.staffId)) continue;
+    startedSoFar += 1;
     if (clockedIn.some((c) => c.staffId === shift.staffId)) continue;
-    if (excusedFullDay.has(shift.staffId)) continue;
+    if (cameFor(shift, punchesByStaff.get(shift.staffId) ?? [])) continue;
+    const leaveHours = leaveHoursOn(shift.staffId, agencyDateOf(shift.startsAt));
+    if (leaveHours >= FULL_DAY_HOURS) continue;
     // Partial-day excuse: per-day hours carry no time range, so a staffer
     // is excused only when the approved hours cover the whole shift.
     const shiftHours = hoursBetween(shift.startsAt, shift.endsAt);
-    const partial = partialHours.get(shift.staffId);
-    if (partial !== undefined && shiftHours > 0 && partial >= shiftHours) continue;
+    if (shiftHours > 0 && leaveHours >= shiftHours) continue;
     const name = nameOf(shift.staffId);
     if (!name) continue;
     notArrived.push({
@@ -494,5 +529,25 @@ export function buildRightNowModel(inputs: RightNowInputs): RightNowModel {
     decisions.total === 0 &&
     tonight.every((entry) => entry.state === "covered");
 
-  return { clockedIn, notArrived, outToday, openShiftsToday, decisions, tonight, allClear };
+  return {
+    clockedIn,
+    notArrived,
+    outToday,
+    openShiftsToday,
+    decisions,
+    scheduledToday,
+    startedSoFar,
+    tonight,
+    allClear,
+  };
+}
+
+/**
+ * T558: the "Expected, not arrived" empty state, in words that match what
+ * was actually scheduled. Only called when nobody is missing.
+ */
+export function notArrivedEmptyText(model: Pick<RightNowModel, "scheduledToday" | "startedSoFar">): string {
+  if (model.scheduledToday === 0) return "No one is scheduled today";
+  if (model.startedSoFar === 0) return "No shift has started yet today";
+  return "Everyone expected has arrived";
 }

@@ -154,6 +154,7 @@ describe("BinderBoardTab", () => {
     sites: HubSite[],
     issued: StaffBinder[],
     session: SessionUser = HM_SESSION,
+    workspace: WorkspaceView | null = null,
   ): Promise<string> {
     const act = React.act;
     const container = document.createElement("div");
@@ -164,7 +165,7 @@ describe("BinderBoardTab", () => {
         getStaffTrainingProfile: async () => null,
       } as unknown as ComplyraApi,
       session,
-      workspace: null as WorkspaceView | null,
+      workspace,
       loading: false,
       error: "",
       usingHostedBackend: true,
@@ -222,6 +223,21 @@ describe("BinderBoardTab", () => {
     assert.match(text, /0 of 3 staff fully complete/);
     // The card grid stays scoped to the passed-in list.
     assert.match(text, /Harper Lane/);
+  });
+
+  it("leaves deactivated people out of the staff total, as every other staff count does", async () => {
+    const current: HubStaffEntry = {
+      userId: "dsp-1", fullName: "Drew Ellis", email: "", roleKey: "dsp", siteId: "site-maple", siteName: "Maple House",
+    };
+    const text = await renderBoard(
+      [current],
+      [{ id: "site-maple", name: "Maple House" }],
+      [binderFor("dsp-1"), binderFor("dsp-other-house"), binderFor("dsp-left")],
+      HM_SESSION,
+      { deactivatedStaff: [{ id: "dsp-left" }] } as unknown as WorkspaceView,
+    );
+    assert.match(text, /2 staff · 2 incomplete/);
+    assert.match(text, /0 of 2 staff fully complete/);
   });
 
   it("labels homes from the person's membership home, never from the viewer's site list alone", async () => {
