@@ -68,6 +68,8 @@ test("open hours are offered from the board, listed in Open Shifts, and cancelle
   const confirm = page.getByRole("alertdialog", { name: "Cancel this posting?" });
   await expect(confirm.getByText(/these hours stay without cover/)).toBeVisible();
   await confirm.getByRole("button", { name: "Keep it open" }).click();
+  // A press is dropped while the question fades, so wait until it has gone.
+  await expect(confirm).toHaveCount(0);
   await expect(day.getByText("Posted, waiting for someone")).toBeVisible();
   await day.getByRole("button", { name: "Cancel posting" }).click();
   await confirm.getByRole("button", { name: "Yes, cancel the posting" }).click();

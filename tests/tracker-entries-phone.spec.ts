@@ -190,6 +190,8 @@ for (const width of [320, 390]) {
 
       await cancel.click();
       await ask.getByRole("button", { name: "Clear without saving" }).click();
+      // A press is dropped while the question fades, so wait until it has gone.
+      await expect(ask).toHaveCount(0);
       await expect(input).toHaveValue("");
       await expect(cancel).toBeDisabled();
       await expect(widget.getByRole("status")).toContainText("Nothing was saved");
