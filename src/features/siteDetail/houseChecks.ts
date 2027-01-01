@@ -228,8 +228,8 @@ export function houseChecks(input: {
       }).sort((a, b) => a.count - b.count);
       return {
         value: cut ? `${here.length} or more` : String(here.length),
-        sub: !individuals.length ? monthLabel(month) : without && !cut ? `${without} ${without === 1 ? "Individual has" : "Individuals have"} none` : monthLabel(month),
-        status: without && !cut ? "Needs attention" : "On track",
+        sub: !individuals.length ? monthLabel(month) : without && cut ? `${without} ${without === 1 ? "Individual is" : "Individuals are"} not seen in the newest ${NOTES_READ_LIMIT} notes` : without ? `${without} ${without === 1 ? "Individual has" : "Individuals have"} none` : monthLabel(month),
+        status: without ? "Needs attention" : "On track",
         rows,
         empty: "No one is placed at this house.",
       };
