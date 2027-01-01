@@ -31,6 +31,9 @@ describe("another tab saves", () => {
 
   before(async () => {
     mock.timers.enable({ apis: ["Date"], now: NOW });
+    // Node builds MessageEvent on first use, from the Event of that moment. Used
+    // first after Event becomes jsdom's, its BroadcastChannel refuses every message.
+    void globalThis.MessageEvent;
     dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true, url: "https://app.example.test/" });
     const win = dom.window as unknown as Record<string, unknown>;
     const setGlobal = (name: string, value: unknown) =>
