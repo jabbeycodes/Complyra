@@ -111,6 +111,41 @@ test("one person's event reports are found in a home with more than 1,000", asyn
   assert.equal((await hosted(tables).listGerReports({ siteId: "home-1" })).length, 1_303, "the home's own list is whole too");
 });
 
+test("one person's event reports are found at every home they were filed at, and only theirs", async () => {
+  const report = (id: string, over: Row) => ({ id, agency_id: AGENCY, individual_id: PERSON, site_id: "new-home", status: "submitted", resolution_status: "resolved", event_type: "Fall", event_date: "2026-11-10", linked_individual_ids: [], ...over });
+  const old = report("old", { site_id: "old-home", event_date: "2026-11-03" });
+  const now = report("now", {});
+  const linked = report("linked", { site_id: "old-home", individual_id: OTHER, linked_individual_ids: [PERSON] });
+  const draft = report("draft", { site_id: "old-home", status: "draft" });
+  const housemate = report("housemate", { site_id: "old-home", individual_id: OTHER });
+  const earlier = report("earlier", { event_date: "2026-10-31" });
+  const moved = (created_at: string) => ({ id: "move", agency_id: AGENCY, individual_id: PERSON, from_site_id: "old-home", created_at });
+  const ask = (api: HostedApi) => api.listGerReportsAbout({ siteId: "new-home", individualId: PERSON, from: "2026-11-01", to: "2026-11-30" }).then((rows) => rows.map((row) => row.id).sort());
+
+  const whole = { ger_reports: [old, now, linked, draft, housemate, earlier], individual_transfers: [moved("2026-11-05T18:00:00Z")] };
+  assert.deepEqual(await ask(hosted(whole)), ["linked", "now", "old"]);
+
+  const as = (tables: Record<string, Row[]>, over: Partial<SessionUser>, requests?: string[]) => {
+    const api = hosted(tables, requests);
+    (api as unknown as { requireSession: () => Promise<SessionUser> }).requireSession = async () => ({ ...session, ...over });
+    return ask(api);
+  };
+  const manager = { roleKey: "house_manager", siteId: "new-home" };
+  assert.deepEqual(await as(whole, { roleKey: "nurse", siteId: "other-home" }), ["linked", "now", "old"]);
+  // The new home's manager cannot read the old home's list, so the answer is an error, never a short list.
+  await assert.rejects(as({ ...whole, individual_transfers: [] }, manager), /outside your access/, "a report at the old home");
+  // The database hides "linked" from this reader, so the move is the only sign that something may be missing.
+  await assert.rejects(as({ ger_reports: [now], individual_transfers: whole.individual_transfers }, manager), /outside your access/, "a move this month");
+  // 11:30 PM Central on October 31 is November 1 in UTC; the whole of November was lived at the new home.
+  assert.deepEqual(await as({ ger_reports: [now, draft], individual_transfers: [moved("2026-11-01T04:30:00Z")] }, manager), ["now"], "moved before the month");
+
+  for (const over of [{ ...manager, siteId: "old-home" }, { roleKey: "dsp", siteId: "new-home" }, { roleKey: "hr" }, { permissions: {} }]) {
+    const requests: string[] = [];
+    await assert.rejects(as(whole, over as Partial<SessionUser>, requests), /outside your access/);
+    assert.deepEqual(requests, [], "nothing is pulled down");
+  }
+});
+
 test("one person's appointments are read whole", async () => {
   const api = hosted({ appointments: [
     ...many(1_100, (i) => ({ starts_on: day(i), start_time: "10:00:00", end_time: "11:00:00", consultant: "Test Doctor" })),
