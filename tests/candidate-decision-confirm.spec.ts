@@ -162,3 +162,39 @@ test("revoking an exception for a requirement already met does not call it outst
   await expect(page.getByRole("alertdialog")).toContainText("already met");
   await expect(page.getByRole("alertdialog")).not.toContainText("outstanding");
 });
+
+/** Another tab's save makes this one read the workspace again; the question on screen must outlive that. */
+test("a save in another tab while the question is up neither answers it nor asks twice", async ({ page }) => {
+  const sent = await openCandidates(page);
+  const dialog = page.getByRole("alertdialog");
+  const title = `Reject the application from ${LONG_NAME}?`;
+  await page.evaluate(() => {
+    new BroadcastChannel("complyrer-saved").onmessage = () => { document.documentElement.dataset.heard = "yes"; };
+  });
+  const other = await page.context().newPage();
+  await other.clock.setFixedTime(new Date("2026-09-12T17:00:00.000Z"));
+  await other.goto(`${hosted.origin}/#/plans/00000000-0000-4000-8000-000000000101`);
+  await other.getByRole("button", { name: "Edit allergies" }).click({ timeout: 30_000 });
+  const editor = other.getByRole("form", { name: "Edit allergies" });
+  await editor.getByRole("button", { name: "Add allergen" }).click();
+  await editor.getByLabel("Allergen").last().fill("Testberry");
+
+  await page.getByRole("button", { name: "Open application" }).click();
+  await page.getByRole("button", { name: "Reject application" }).click();
+  await expect(dialog.getByRole("heading", { name: title })).toBeVisible();
+  await editor.getByRole("button", { name: "Save allergies" }).click();
+  await expect(editor).toBeHidden();
+  await expect(page.locator("html")).toHaveAttribute("data-heard", "yes");
+
+  await expect(dialog).toHaveCount(1);
+  await expect(dialog.getByRole("heading", { name: title })).toBeVisible();
+  expect(sent).toEqual([]);
+  await dialog.getByRole("button", { name: "Reject application", exact: true }).click();
+  await expect(page.locator("p.candidate-status")).toContainText("Rejected");
+  await expect(page.locator(".modal-backdrop")).toHaveCount(0);
+  expect(sent).toEqual(["reject app-1"]);
+  // Nothing is half-typed here, so leaving the page does not ask.
+  await page.evaluate(() => void (location.hash = "#/individuals"));
+  await expect(page.getByRole("button", { name: "Add an individual" }).first()).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+});
