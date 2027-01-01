@@ -75,8 +75,11 @@ async function pressSignOut(page: Page, width: number) {
 }
 
 const question = (page: Page, title: string) => page.getByRole("alertdialog", { name: title });
-const answer = (page: Page, title: string, label: string) =>
-  question(page, title).getByRole("button", { name: label, exact: true }).click();
+/** The dialog swallows presses while it fades out, so the next step waits for it to go. */
+async function answer(page: Page, title: string, label: string) {
+  await question(page, title).getByRole("button", { name: label, exact: true }).click();
+  await expect(page.locator(".modal-backdrop")).toHaveCount(0);
+}
 const anyQuestion = (page: Page) => page.getByRole("alertdialog");
 
 for (const width of WIDTHS) {
