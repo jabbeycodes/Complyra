@@ -6,12 +6,23 @@
   gap: 16px;
 }
 
+.site-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 2px;
+  color: var(--color-h-4a4036);
+  font-size: 14px;
+}
+
 .site-detail-head,
 .site-hero {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 20px var(--panel-inline) 18px;
+  gap: 14px;
+  padding: 16px var(--panel-inline) 14px;
 }
 
 .site-hero-top {
@@ -24,8 +35,13 @@
 .site-hero-dash {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(220px, 0.75fr);
-  gap: 20px 40px;
+  gap: 16px 28px;
   align-items: center;
+}
+/* The mobile view is a 760px column on any window, so the window's width must
+   not open the two-column hero inside it: the legend had 180px left. */
+.app-shell.mobile-context .site-hero-dash {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .site-hero .status-mix {
@@ -36,8 +52,8 @@
 }
 
 .site-hero .status-mix-chart {
-  width: 160px;
-  max-width: 160px;
+  width: 168px;
+  max-width: 168px;
 }
 
 .site-hero .status-mix-legend {
@@ -72,7 +88,7 @@
 .site-hero-stat strong {
   font-size: 26px;
   line-height: 1;
-  color: #3f5c3b;
+  color: var(--color-h-3f5c3b);
 }
 
 .site-hero-score small {
@@ -81,8 +97,8 @@
 
 .site-hero-score span,
 .site-hero-stat span {
-  font-size: 12px;
-  color: #4a4036;
+  font-size: 13px;
+  color: var(--color-h-4a4036);
 }
 
 .site-hero-people {
@@ -98,7 +114,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  min-width: 76px;
+  min-width: 88px;
   padding: 0;
   color: inherit;
   background: none;
@@ -106,13 +122,13 @@
 }
 
 .site-hero-person .avatar {
-  width: 72px;
-  height: 72px;
-  font-size: 20px;
-  box-shadow: 0 0 0 3px #f4efe4;
+  width: 64px;
+  height: 64px;
+  font-size: 18px;
+  box-shadow: 0 0 0 3px var(--color-h-f4efe4);
 }
 
-.site-hero-person span {
+.site-hero-person > span:not(.insight-chip) {
   font-size: 13px;
   max-width: 80px;
   overflow: hidden;
@@ -120,9 +136,23 @@
   white-space: nowrap;
 }
 
+.site-hero-person {
+  min-height: var(--tap-min);
+}
+
+.site-hero-person .insight-chip {
+  font-size: 13px;
+}
+
+.site-hero-people-summary {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
 .site-hero-empty {
   margin: 0;
-  color: #4a4036;
+  color: var(--color-h-4a4036);
   font-size: 13px;
 }
 
@@ -133,68 +163,190 @@
 
 .site-detail-title h1 {
   margin: 0 0 4px;
-  font-size: 18px;
-  font-weight: 650;
-  color: #4a4036;
+  font-size: 22px;
 }
 
 .site-detail-title p {
   margin: 2px 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   flex-wrap: wrap;
 }
+.site-hero-address {
+  color: var(--color-h-6b6156);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.site-hero-address-text {
+  min-width: 0;
+  flex: 1 1 12rem;
+  overflow-wrap: anywhere;
+}
+.site-hero-phone {
+  color: var(--color-h-6b6156);
+  font-size: 14px;
+}
 
-/* Own class only — do not combine with global `.tabs` or those 13px
-   underline rules and the 720px nowrap overflow win on this strip. */
-.site-detail-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 4px;
-  overflow: visible;
-  max-width: 100%;
-  margin: 0 0 16px;
-  padding: 8px;
+.site-detail-tabstrip {
   position: sticky;
   top: 0;
-  z-index: 5;
-  background: #f4efe4;
-  border: 1px solid #c9b48a;
-  border-radius: 12px;
+  z-index: 8;
+  padding: 8px 0;
+  background: var(--color-h-e8dcc8);
+  box-shadow: 0 1px 0 var(--color-h-d2c2a8);
 }
 
-.site-detail-tabs > button {
+.tabs.site-detail-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  margin: 0;
+  /* End clearance so the last tab can scroll fully clear of the fade
+     instead of resting under it. */
+  padding: 0 40px 2px 0;
+  scroll-padding-right: 48px;
+  border-bottom: 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  mask-image: linear-gradient(to right, var(--color-h-000) 88%, transparent);
+}
+
+.tabs.site-detail-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* On desktop widths the strip wraps instead of scrolling: every tab stays
+   visible with its full label, and the fade never washes over the active
+   pill. */
+@media (min-width: 861px) {
+  .tabs.site-detail-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    mask-image: none;
+    padding-right: 0;
+  }
+}
+
+.tabs.site-detail-tabs > button {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 8px;
-  min-height: 48px;
+  min-height: 44px;
+  padding: 12px 16px;
   white-space: nowrap;
-  padding: 10px 16px;
-  font-size: 15px;
-  font-weight: 650;
-  color: #4a4036;
-  border-radius: 8px;
-  border: 0;
+  border-bottom: 0;
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--color-h-4a4036);
   background: transparent;
+  /* Global buttons fade background 160ms — that left the previous tab
+     looking selected. Selected must snap moss immediately. */
+  transition: none;
 }
 
-.site-detail-tabs > button:hover {
-  background: #efe4d4;
+.tabs.site-detail-tabs > button:hover:not([aria-selected="true"]) {
+  background: var(--color-h-f4efe4);
 }
 
-.site-detail-tabs > button.selected,
-.site-detail-tabs > button[aria-selected="true"] {
-  color: #2f4630;
-  background: #d7e2cc;
-  box-shadow: inset 0 -3px 0 #3f5c3b;
+.tabs.site-detail-tabs > button.selected,
+.tabs.site-detail-tabs > button[aria-selected="true"] {
+  color: var(--color-h-f4efe4);
+  background: var(--color-h-3f5c3b);
+  border-bottom-color: transparent;
+  font-weight: 650;
 }
 
-.site-detail-tabs > button:focus-visible {
-  outline: 2px solid #3f5c3b;
+.tabs.site-detail-tabs > button:focus-visible {
+  outline: 2px solid var(--color-h-3f5c3b);
   outline-offset: 2px;
+}
+
+.tabs.site-detail-tabs > button.selected:focus-visible,
+.tabs.site-detail-tabs > button[aria-selected="true"]:focus-visible {
+  outline-color: var(--color-h-2f4630);
+}
+
+/* Panel children already use --panel-inline. Do not pad the card again. */
+.site-detail-panel .empty-state {
+  padding: 20px var(--panel-inline) 24px;
+}
+
+.site-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px 16px;
+  margin: 8px 0 12px;
+  padding: 0 var(--panel-inline);
+}
+
+.site-kpi-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.site-kpi-grid strong {
+  font-size: 26px;
+  line-height: 1;
+  color: var(--color-h-3f5c3b);
+}
+
+.site-kpi-grid span {
+  font-size: 13px;
+  color: var(--color-h-4a4036);
+}
+
+.site-detail-panel .person-card {
+  min-height: 44px;
+  padding: 16px var(--panel-inline) 14px;
+}
+
+.site-detail-panel .person-card h2 {
+  margin-top: 12px;
+  color: var(--color-h-2f4630);
+}
+
+.site-person-open {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--color-h-6b6156);
+}
+
+.site-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 var(--panel-inline) 16px;
+}
+.site-panel-actions .button {
+  min-height: var(--tap-min);
+}
+
+.site-qa-body {
+  padding: 0 var(--panel-inline) 20px;
+}
+
+.site-qa-body .qa-filter-row {
+  align-items: flex-start;
+}
+
+.site-detail-panel .qa-badge-sections {
+  padding: 0 var(--panel-inline) 16px;
+}
+
+.site-detail-panel .panel-heading {
+  padding-inline: var(--panel-inline);
+}
+
+.site-detail-panel .panel-heading input[type="month"] {
+  min-height: 44px;
+  max-width: 100%;
 }
 
 .stat-grid {
@@ -213,12 +365,12 @@
 
 .stat-card strong {
   font-size: 26px;
-  color: #3f5c3b;
+  color: var(--color-h-3f5c3b);
 }
 
 .stat-card span {
   font-size: 13px;
-  color: #4a4036;
+  color: var(--color-h-4a4036);
 }
 
 .fact-list {
@@ -236,10 +388,10 @@
 }
 
 .fact-list dt {
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #8a7f72;
+  color: var(--color-text-quiet);
 }
 
 .fact-list dd {
@@ -268,7 +420,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 0;
-  border-bottom: 1px solid #eae8e4;
+  border-bottom: 1px solid var(--color-h-eae8e4);
 }
 
 .record-row:last-child {
@@ -280,9 +432,44 @@
   font-size: 13px;
 }
 
+.record-row {
+  flex-wrap: wrap;
+}
+
+.site-detail-note {
+  margin: 0;
+  padding: 0 var(--panel-inline) 16px;
+}
+
+/* #75 + #76: Overview due-items rows. */
+.due-item-body {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.due-item-line3 {
+  margin-top: 2px;
+}
+.due-item-why {
+  font-style: italic;
+  opacity: 0.85;
+}
+.due-item-cta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.due-item-cta .button {
+  min-height: 44px;
+}
+.due-items-empty {
+  padding: 4px var(--panel-inline) 16px;
+}
+
 .score-figure {
   font-size: 20px;
-  color: #3f5c3b;
+  color: var(--color-h-3f5c3b);
   white-space: nowrap;
 }
 
@@ -300,11 +487,18 @@
 
 .section-note {
   margin: 4px 0 0;
+  padding-inline: var(--panel-inline);
+  font-size: 13px;
+}
+
+.export-scope {
+  margin: 2px 0 0;
+  padding-inline: var(--panel-inline);
   font-size: 13px;
 }
 
 .site-detail-error {
-  border-left: 4px solid #8b5e3c;
+  border-left: 4px solid var(--color-h-8b5e3c);
 }
 
 .site-detail-panel .panel + .panel {
@@ -318,7 +512,7 @@
   align-items: center;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1190px) {
   .site-tab-icon {
     display: none;
   }
@@ -337,20 +531,29 @@
 }
 
 @media (max-width: 720px) {
-  .site-detail-tabs {
-    flex-wrap: wrap;
-    overflow: visible;
-    gap: 4px;
-    padding: 6px;
-    mask-image: none;
+  .site-detail-tabstrip {
+    top: 58px;
   }
 
-  .site-detail-tabs > button {
-    flex: 1 1 calc(33.33% - 4px);
-    min-width: 0;
-    padding: 8px 6px;
+  .tabs.site-detail-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 4px;
+    scroll-padding-inline: 8px;
+    mask-image: linear-gradient(to right, var(--color-h-000) 82%, transparent);
+  }
+
+  .tabs.site-detail-tabs > button {
+    padding: 12px 14px;
     font-size: 13px;
-    min-height: 44px;
+  }
+
+  .tabs.site-detail-tabs::after {
+    content: "";
+    flex: 0 0 16px;
   }
 }
 
@@ -393,6 +596,158 @@
 
   .site-hero-people {
     gap: 14px;
-    mask-image: linear-gradient(to right, #000 88%, transparent);
+    mask-image: linear-gradient(to right, var(--color-h-000) 88%, transparent);
   }
+}
+
+/* Issue #78: per-Individual staff highlight cards on the site Overview.
+   Solid colors, high contrast, no gradients. */
+.individual-highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+  padding: 12px var(--panel-inline) 20px;
+}
+
+/* The whole card is the click target (craft #78: tap anywhere → chart), so it
+   is a <button> with the native chrome reset. */
+.individual-highlight-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 1px solid var(--color-h-d9d2c7);
+  border-radius: 10px;
+  background: var(--color-h-fffdf9);
+  padding: 14px 14px 12px;
+}
+
+.individual-highlight-card:hover {
+  border-color: var(--color-h-b7ad9d);
+  background: var(--color-h-fffbf2);
+}
+
+.individual-highlight-card:focus-visible {
+  outline: 2px solid var(--color-h-3f5c3b);
+  outline-offset: 2px;
+}
+
+.individual-highlight-open {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-h-3f5c3b);
+  white-space: nowrap;
+}
+
+.individual-highlight-more {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-h-3f5c3b);
+}
+
+.individual-highlight-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.individual-highlight-top h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--color-h-2f4630);
+  flex: 1;
+  min-width: 0;
+}
+
+.individual-highlight-list {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.individual-highlight-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.individual-highlight-row dt {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-quiet);
+}
+
+.individual-highlight-row dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-h-2e2a24);
+}
+
+/* Safety-critical rows (allergies) get a solid banner: bold text plus a
+   left border and background so the signal is never color-only. */
+.individual-highlight-row.is-alert dd {
+  color: var(--color-h-8f1d1d);
+  font-weight: 700;
+  background: var(--color-h-fdecec);
+  border-left: 4px solid var(--color-h-8f1d1d);
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+
+/* Issue #94: Emergency Drills Schedule section (Checklists tab).
+   The schedule presentation lives in DrillScheduleVisual.css;
+   this file keeps the section toolbar shared with the section shell. */
+.drill-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drill-toolbar label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--color-h-6b5f52);
+}
+
+.drill-toolbar select {
+  min-height: 40px;
+  border-radius: 8px;
+  border: 1px solid var(--color-h-d8cfc2);
+  background: var(--color-h-fffdf9);
+  padding: 0 8px;
+  font: inherit;
+  color: inherit;
+  max-width: 100%;
+}
+
+@media (max-width: 560px) {
+  .drill-toolbar {
+    width: 100%;
+  }
+}
+
+/* Compliance scores (Agency / DMH / QA) under the hero. */
+.site-scores {
+  padding-bottom: 20px;
+}
+.site-scores .score-card-row {
+  padding: 0 var(--panel-inline);
+}
+
+/* T558: why Shift notes are (or are not) owed is said in plain, full-strength
+   text — it explains the list, so it is not greyed out as fine print. */
+.site-detail-note.due-items-no-shifts {
+  color: var(--color-ink);
+  font-size: 15px;
+  line-height: 1.5;
 }

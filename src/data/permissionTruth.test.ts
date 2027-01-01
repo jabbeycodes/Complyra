@@ -43,7 +43,7 @@ const LATEST_SEED_MIGRATION_PATH = join(
   repoRoot,
   "supabase",
   "migrations",
-  "20260915024000_integrated_permissions.sql",
+  "20261222060100_t664_deactivate_permission_seed.sql",
 );
 
 // Files whose permission guards were consolidated onto the canonical module.
@@ -56,12 +56,20 @@ const CONSOLIDATED_SOURCES = [
   "src/features/InviteMemberForm.tsx",
 ] as const;
 
-test("truth: all 9 role keys exist in ROLE_TEMPLATE_BY_KEY with full maps", () => {
+// Program Manager merge migration (2026-09-16): refreshes the canonical
+// program_manager row with the wider former-DPM permission pack and migrates
+// any lingering degreed_professional_manager memberships/agency roles.
+const MERGE_MIGRATION_PATH = join(
+  repoRoot,
+  "supabase",
+  "migrations",
+  "20260916060000_merge_dpm_program_manager.sql",
+);
+
+test("truth: all 7 role keys exist in ROLE_TEMPLATE_BY_KEY with full maps", () => {
   assert.deepEqual([...ROLE_KEYS].sort(), [
     "administrator",
     "auditor",
-    "compliance_admin",
-    "degreed_professional_manager",
     "dsp",
     "house_manager",
     "hr",
@@ -98,12 +106,11 @@ test("truth: grant-rule contract holds across layers", () => {
   assert.equal(canGrantRole("administrator", "administrator"), true);
   assert.equal(canGrantRole("hr", "administrator"), false);
   assert.equal(canGrantRole("dsp", "administrator"), false);
-  // compliance_admin -> compliance_admin allowed; hr -> compliance_admin denied
-  assert.equal(canGrantRole("compliance_admin", "compliance_admin"), true);
+  // the retired compliance_admin key is not grantable by anyone
+  assert.equal(canGrantRole("administrator", "compliance_admin"), false);
   assert.equal(canGrantRole("hr", "compliance_admin"), false);
-  // template editing stays with administrator / compliance_admin
+  // template editing stays with administrator
   assert.equal(canEditRoleTemplates("administrator"), true);
-  assert.equal(canEditRoleTemplates("compliance_admin"), true);
   assert.equal(canEditRoleTemplates("hr"), false);
   assert.equal(canEditRoleTemplates("house_manager"), false);
   assert.equal(canEditRoleTemplates("dsp"), false);
@@ -127,16 +134,20 @@ test("truth: migration seed contains every role key and every permission key", (
   }
 });
 
-test("truth: migration seed JSON matches the canonical template maps exactly", () => {
-  const sql = readFileSync(LATEST_SEED_MIGRATION_PATH, "utf8");
+test("truth: the migration seed and reset-role update match the canonical maps", () => {
+  const seedSql = readFileSync(LATEST_SEED_MIGRATION_PATH, "utf8");
+  const resetSql = readFileSync(join(repoRoot, "supabase", "migrations", "20261205100000_password_recovery.sql"), "utf8");
+  const mergeSql = readFileSync(MERGE_MIGRATION_PATH, "utf8");
+  assert.ok(mergeSql.includes("degreed_professional_manager"));
+  const resetRoles = /to_jsonb\(role_key in \(([^)]+)\)\)/.exec(resetSql)?.[1].match(/'[^']+'/g);
+  assert.deepEqual(resetRoles, ["'administrator'", "'hr'"]);
   for (const roleKey of ROLE_KEYS) {
-    const canonical = JSON.stringify(ROLE_TEMPLATE_BY_KEY[roleKey].permissions);
-    // The seed rows were generated from the canonical module, so the exact
-    // serialized map must appear verbatim in the latest seed migration text.
-    assert.ok(
-      sql.includes(canonical),
-      `latest seed row for ${roleKey} matches ROLE_TEMPLATE_BY_KEY exactly`,
-    );
+    const prefix = `('${roleKey}', '`;
+    const row = seedSql.split("\n").find((line) => line.startsWith(`${prefix}{`));
+    assert.ok(row, `latest seed row for ${roleKey}`);
+    const permissions = JSON.parse(row.slice(prefix.length, row.indexOf("'::jsonb")));
+    permissions["members.reset_password"] = resetRoles.includes(`'${roleKey}'`);
+    assert.deepEqual(permissions, ROLE_TEMPLATE_BY_KEY[roleKey].permissions, `effective permissions for ${roleKey}`);
   }
 });
 

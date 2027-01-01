@@ -172,6 +172,17 @@ test("summarizeMonthlyMileage totals miles and per-individual shares", () => {
   );
 });
 
+test("monthly columns stay on the current site roster, not stale trip riders", () => {
+  const summary = summarizeMonthlyMileage(
+    [trip({ riderIds: ["former-resident", "ellis"] })],
+    ["ellis"],
+  );
+  assert.deepEqual(
+    summary.individualTotals.map((row) => row.individualId),
+    ["ellis"],
+  );
+});
+
 test("compareMileageTrips orders by date then creation", () => {
   const a = trip({ id: "a", tripDate: "2026-09-10", createdAt: "2026-09-10T09:00:00Z" });
   const b = trip({ id: "b", tripDate: "2026-09-10", createdAt: "2026-09-10T10:00:00Z" });
@@ -186,9 +197,7 @@ test("LIFEPATH-P7: mileage.manage defaults — on for service roles, off for aud
   assert.equal(PERMISSION_LABELS["mileage.manage"], "Log vehicle mileage");
   for (const role of [
     "administrator",
-    "compliance_admin",
     "house_manager",
-    "degreed_professional_manager",
     "program_manager",
     "dsp",
     "nurse",
@@ -216,6 +225,8 @@ test("LIFEPATH-P7: hasPermission honors mileage.manage from role templates", () 
 
 async function dspClient() {
   const store = new MemoryStore(structuredClone(createEvergreenSeed()));
+  // Mileage tests build their own odometer chain. Drop the walkthrough trips.
+  store.db.mileageTrips = [];
   const client = new LocalApi(store);
   const session = await client.signIn({
     agencyCode: DEMO_AGENCY_CODE,
@@ -223,17 +234,19 @@ async function dspClient() {
     password: DEMO_PASSWORD,
   });
   const site = store.db.sites.find(
-    (s) => s.agencyId === session.agencyId && (session.siteId ? s.id === session.siteId : s.name === "Maple House"),
+    (s) => s.agencyId === session.agencyId && (session.siteId ? s.id === session.siteId : s.name === "Cedar House"),
   )!;
   const people = store.db.individuals.filter(
     (p) => p.agencyId === session.agencyId && p.siteId === site.id,
   );
-  assert.ok(people.length >= 2, "seed needs two individuals at Maple House");
+  assert.ok(people.length >= 2, "seed needs two individuals at Cedar House");
   return { client, store, session, site, people };
 }
 
 async function clientAs(username: string) {
   const store = new MemoryStore(structuredClone(createEvergreenSeed()));
+  // Mileage tests build their own odometer chain. Drop the walkthrough trips.
+  store.db.mileageTrips = [];
   const client = new LocalApi(store);
   const session = await client.signIn({
     agencyCode: DEMO_AGENCY_CODE,
@@ -241,12 +254,12 @@ async function clientAs(username: string) {
     password: DEMO_PASSWORD,
   });
   const site = store.db.sites.find(
-    (s) => s.agencyId === session.agencyId && (session.siteId ? s.id === session.siteId : s.name === "Maple House"),
+    (s) => s.agencyId === session.agencyId && (session.siteId ? s.id === session.siteId : s.name === "Cedar House"),
   )!;
   const people = store.db.individuals.filter(
     (p) => p.agencyId === session.agencyId && p.siteId === site.id,
   );
-  assert.ok(people.length >= 2, "seed needs two individuals at Maple House");
+  assert.ok(people.length >= 2, "seed needs two individuals at Cedar House");
   return { client, store, session, site, people };
 }
 
@@ -528,7 +541,7 @@ test("updateMileageTrip validates the start against the previous trip's end", as
 });
 
 test("getMileageYearlySummary rolls up per-individual months and the grand total", async () => {
-  // Yearly summary is administrator/DPM-only server-side: sign in as the admin.
+  // Yearly summary is administrator/PM-only server-side: sign in as the admin.
   const { client, site, people } = await clientAs(DEMO_ADMIN_USERNAME);
   const [first, second] = people;
   await client.addMileageTrip({
@@ -573,26 +586,27 @@ test("getMileageYearlySummary rejects DSP and house-manager sessions server-side
   const dsp = await dspClient();
   await assert.rejects(
     () => dsp.client.getMileageYearlySummary(dsp.site.id, 2026, dsp.people.map((p) => p.id)),
-    /Only administrators and degreed professional managers/,
+    /Only administrators and program managers/,
   );
   const hm = await clientAs(DEMO_HM_USERNAME);
   await assert.rejects(
     () => hm.client.getMileageYearlySummary(hm.site.id, 2026, hm.people.map((p) => p.id)),
-    /Only administrators and degreed professional managers/,
+    /Only administrators and program managers/,
   );
 });
 
 // ---------- Admin backfill override ----------
 
-test("canBackfillMileage allows administrator, compliance_admin, house_manager, and platform admins", () => {
+test("canBackfillMileage allows administrator, house_manager, and platform admins", () => {
   assert.equal(canBackfillMileage({ roleKey: "administrator", platformAdmin: false }), true);
-  assert.equal(canBackfillMileage({ roleKey: "compliance_admin", platformAdmin: false }), true);
+  // The retired compliance_admin key no longer backfills (its holders are administrators now).
+  assert.equal(canBackfillMileage({ roleKey: "compliance_admin", platformAdmin: false }), false);
   assert.equal(canBackfillMileage({ roleKey: "house_manager", platformAdmin: false }), true);
   assert.equal(canBackfillMileage({ roleKey: "dsp", platformAdmin: true }), true);
 });
 
 test("canBackfillMileage blocks DSP, nurse, HR, and auditor staff", () => {
-  for (const roleKey of ["dsp", "nurse", "hr", "auditor", "degreed_professional_manager", "program_manager"]) {
+  for (const roleKey of ["dsp", "nurse", "hr", "auditor", "program_manager"]) {
     assert.equal(canBackfillMileage({ roleKey, platformAdmin: false }), false, roleKey);
   }
   assert.equal(canBackfillMileage(null), false);
@@ -604,39 +618,40 @@ test("assertCanBackfillMileage throws for staff but not for house managers", () 
   );
   assert.throws(
     () => assertCanBackfillMileage({ roleKey: "dsp", platformAdmin: false }),
-    /Only administrators, compliance administrators, and house managers/,
+    /Only administrators and house managers/,
   );
 });
 
-// ---------- Role gates: monthly sheet for HM/DSP, yearly for administrator/DPM ----------
+// ---------- Role gates: monthly sheet for HM/DSP, yearly for administrator/PM ----------
 
-test("canViewMileageYearlySummary allows administrator, DPM, and platform admins only", () => {
+test("canViewMileageYearlySummary allows administrator, PM, and platform admins only", () => {
   assert.equal(canViewMileageYearlySummary({ roleKey: "administrator", platformAdmin: false }), true);
-  assert.equal(canViewMileageYearlySummary({ roleKey: "degreed_professional_manager", platformAdmin: false }), true);
+  assert.equal(canViewMileageYearlySummary({ roleKey: "program_manager", platformAdmin: false }), true);
   assert.equal(canViewMileageYearlySummary({ roleKey: "dsp", platformAdmin: true }), true);
 });
 
-test("canViewMileageYearlySummary blocks HM, DSP, compliance_admin, and everyone else", () => {
-  for (const roleKey of ["house_manager", "dsp", "compliance_admin", "program_manager", "nurse", "hr", "auditor"]) {
+test("canViewMileageYearlySummary blocks HM, DSP, and everyone else", () => {
+  // (merged 2026-09-16: program_manager now carries the DPM pack, so it is allowed)
+  for (const roleKey of ["house_manager", "dsp", "nurse", "hr", "auditor"]) {
     assert.equal(canViewMileageYearlySummary({ roleKey, platformAdmin: false }), false, roleKey);
   }
   assert.equal(canViewMileageYearlySummary(null), false);
 });
 
-test("assertCanViewMileageYearlySummary throws for HM/DSP but not for administrator or DPM", () => {
+test("assertCanViewMileageYearlySummary throws for HM/DSP but not for administrator or PM", () => {
   assert.doesNotThrow(() =>
     assertCanViewMileageYearlySummary({ roleKey: "administrator", platformAdmin: false }),
   );
   assert.doesNotThrow(() =>
-    assertCanViewMileageYearlySummary({ roleKey: "degreed_professional_manager", platformAdmin: false }),
+    assertCanViewMileageYearlySummary({ roleKey: "program_manager", platformAdmin: false }),
   );
   assert.throws(
     () => assertCanViewMileageYearlySummary({ roleKey: "house_manager", platformAdmin: false }),
-    /Only administrators and degreed professional managers/,
+    /Only administrators and program managers/,
   );
   assert.throws(
     () => assertCanViewMileageYearlySummary({ roleKey: "dsp", platformAdmin: false }),
-    /Only administrators and degreed professional managers/,
+    /Only administrators and program managers/,
   );
 });
 
@@ -646,8 +661,8 @@ test("canDownloadMileageMonthly allows house managers, administrators, and platf
   assert.equal(canDownloadMileageMonthly({ roleKey: "dsp", platformAdmin: true }), true);
 });
 
-test("canDownloadMileageMonthly blocks DSP, DPM, and everyone else", () => {
-  for (const roleKey of ["dsp", "degreed_professional_manager", "compliance_admin", "nurse", "hr", "auditor", "program_manager"]) {
+test("canDownloadMileageMonthly blocks DSP, PM, and everyone else", () => {
+  for (const roleKey of ["dsp", "program_manager", "nurse", "hr", "auditor", "program_manager"]) {
     assert.equal(canDownloadMileageMonthly({ roleKey, platformAdmin: false }), false, roleKey);
   }
   assert.equal(canDownloadMileageMonthly(null), false);
@@ -725,13 +740,13 @@ test("staff backfill attempts are rejected at the API level", async () => {
           odometerEnd: 44020,
           backfill: true,
         }),
-      /Only administrators, compliance administrators, and house managers/,
+      /Only administrators and house managers/,
       username,
     );
     const first = (await client.listMileageTrips(site.id, "2026-09"))[0];
     await assert.rejects(
       () => client.updateMileageTrip(first.id, { backfill: true }),
-      /Only administrators, compliance administrators, and house managers/,
+      /Only administrators and house managers/,
       username,
     );
   }
@@ -808,8 +823,8 @@ test("summarizeAgencyYearlyMileage groups by site and rolls up an agency grand t
   const result = summarizeAgencyYearlyMileage(
     tripsBySite,
     [
-      { siteId: "site-a", siteName: "Maple House", individualIds: ["a1", "a2", "a3"] },
-      { siteId: "site-b", siteName: "Oakwood House", individualIds: ["b1"] },
+      { siteId: "site-a", siteName: "Cedar House", individualIds: ["a1", "a2", "a3"] },
+      { siteId: "site-b", siteName: "Willow House", individualIds: ["b1"] },
       { siteId: "site-c", siteName: "Empty House", individualIds: [] },
     ],
     2026,
@@ -818,7 +833,7 @@ test("summarizeAgencyYearlyMileage groups by site and rolls up an agency grand t
   assert.equal(result.sites.length, 3);
 
   const maple = result.sites[0];
-  assert.equal(maple.siteName, "Maple House");
+  assert.equal(maple.siteName, "Cedar House");
   const mapleById = Object.fromEntries(maple.rows.map((r) => [r.individualId, r]));
   assert.equal(mapleById["a1"].months[0], 10); // half of 20
   assert.equal(mapleById["a1"].months[1], 30);
@@ -835,7 +850,7 @@ test("summarizeAgencyYearlyMileage groups by site and rolls up an agency grand t
 
   assert.equal(result.sites[2].rows.length, 0); // empty group still listed
 
-  // Agency grand total = Maple 50 + Oakwood 12.
+  // Agency grand total = Cedar 50 + Willow 12.
   assert.equal(result.grandTotal.months[0], 32);
   assert.equal(result.grandTotal.months[1], 30);
   assert.equal(result.grandTotal.yearlyTotal, 62);
@@ -848,7 +863,7 @@ test("summarizeAgencyYearlyMileage ignores trips for sites not in the input list
   ]);
   const result = summarizeAgencyYearlyMileage(
     tripsBySite,
-    [{ siteId: "site-a", siteName: "Maple House", individualIds: ["a1"] }],
+    [{ siteId: "site-a", siteName: "Cedar House", individualIds: ["a1"] }],
     2026,
   );
   assert.equal(result.sites.length, 1);
@@ -911,7 +926,7 @@ test("getMileageYearlySummaryAllSites rejects DSP and house-manager sessions ser
       dsp.client.getMileageYearlySummaryAllSites(2026, [
         { siteId: dsp.site.id, siteName: dsp.site.name, individualIds: [] },
       ]),
-    /Only administrators and degreed professional managers/,
+    /Only administrators and program managers/,
   );
   const hm = await clientAs(DEMO_HM_USERNAME);
   await assert.rejects(
@@ -919,7 +934,7 @@ test("getMileageYearlySummaryAllSites rejects DSP and house-manager sessions ser
       hm.client.getMileageYearlySummaryAllSites(2026, [
         { siteId: hm.site.id, siteName: hm.site.name, individualIds: [] },
       ]),
-    /Only administrators and degreed professional managers/,
+    /Only administrators and program managers/,
   );
 });
 

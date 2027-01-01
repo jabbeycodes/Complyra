@@ -49,6 +49,17 @@
       
       <p>ComplyRer is built for care-agency operations: tenant isolation, role-aware access, private document storage, and an audit trail of privileged actions. This page describes controls that exist in the hosted product and the limits of those controls. It is not a certification package, a HIPAA declaration, or a penetration-test report.</p>
 
+      <h2>HIPAA readiness</h2>
+      <p>ComplyRer is built with HIPAA-aligned security practices and supports your HIPAA readiness. These technical safeguards are implemented in the hosted product today:</p>
+      <ul>
+        <li><strong>Access control.</strong> Unique user credentials; role-based permissions scoped to assigned homes and people; deny-by-default row-level security, so an agency only ever sees its own records.</li>
+        <li><strong>Audit controls.</strong> Access to individual records is written to a PHI access log — actor, action, IP address, device — automatically at the database level. Corrections append to history; they never silently rewrite it.</li>
+        <li><strong>Re-authentication.</strong> Sensitive actions such as signing require password re-entry, verified server-side, with a short grace window for a signing session.</li>
+        <li><strong>Transmission security.</strong> Served over HTTPS. Uploaded documents are hashed and kept in private, agency-scoped storage — never in a public folder.</li>
+        <li><strong>Human review.</strong> Extracted plan details stay drafts until an authorized reviewer activates them. Signatures and delegations are named actions, not a generic checkbox.</li>
+      </ul>
+      <p><strong>What remains before real PHI goes in:</strong> signed Business Associate Agreements with our subprocessors (Supabase, Cloudflare, Resend), plus each agency's own risk assessment, policies, and workforce training. This section is a readiness statement — not a claim of HIPAA compliance, and not a certification. No vendor can truthfully claim to be "HIPAA certified": HHS does not certify products.</p>
+
       <h2>What we will not claim</h2>
       <ul>
         <li>We are <strong>not</strong> HIPAA-certified and we do not state that the product is “HIPAA compliant” until a Business Associate Agreement, the safeguards below, and the agency’s procedures are in place.</li>
@@ -61,14 +72,14 @@
         <li><strong>Transport.</strong> The marketing site and application are served over HTTPS.</li>
         <li><strong>Tenant isolation.</strong> Agency records carry an agency identifier. Postgres row-level security is deny-by-default. Application APIs resolve the caller’s membership; they must not trust a client-supplied agency id as authorization.</li>
         <li><strong>Access control.</strong> Roles (including administrator, house manager, nurse, DSP, and platform operator) combine with site and assignment scope. Staff should see only the homes and people they are assigned to.</li>
-        <li><strong>Authentication.</strong> Provider code, username, and password. New administrators must change a temporary password. Pending agencies cannot open care records until activated.</li>
+        <li><strong>Authentication.</strong> Provider code, username, and password. New agency administrators must change their password at first sign-in. Pending agencies cannot open care records until activated.</li>
         <li><strong>Documents.</strong> Uploaded source files are hashed and stored in a private bucket using agency-scoped paths. They are not placed in a public CDN folder.</li>
         <li><strong>Audit.</strong> Sensitive events are written to an append-only store. Corrections append; they do not silently rewrite history.</li>
         <li><strong>Human review.</strong> Extracted plan items stay drafts until an authorized reviewer activates them. Signatures and delegations are named actions, not a generic checkbox.</li>
       </ul>
 
       <h2>Infrastructure processors</h2>
-      <p>Production hosting runs on Vercel. Hosted authentication, database, and private storage run on Supabase. We do not send workspace contents to a public generative-AI provider unless an agency enables that pipeline and the contractual terms for that provider are acceptable to the agency.</p>
+      <p>Production hosting runs on Cloudflare. Hosted authentication, database, and private storage run on Supabase. We do not send workspace contents to a public generative-AI provider unless an agency enables that pipeline and the contractual terms for that provider are acceptable to the agency.</p>
 
       <h2>Customer responsibilities</h2>
       <ul>

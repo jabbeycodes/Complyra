@@ -12,9 +12,12 @@
  *   - Manage (recognition.manage): agency-wide current ratings/reviews
  *     with expandable history, plus an idempotent "run weekly selection".
  */
+import { agencyDay } from "../../data/agencyDay";
 import { useEffect, useState } from "react";
 import { ChevronDown, Trophy } from "lucide-react";
+import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { PageHeading } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
@@ -29,6 +32,7 @@ import type {
   WeeklyRecognitionResult,
 } from "../../recognition/recognition";
 import "./recognition.css";
+import { personLabelById } from "../../components/personLabel";
 
 const RATINGS = [1, 2, 3, 4, 5];
 
@@ -54,26 +58,28 @@ function RatingControl({
 }) {
   return (
     <div className="recognition-rating-group">
-      <div
+      <RadioGroup
         className="recognition-rating-segment"
-        role="radiogroup"
         aria-label={name}
+        value={value === null ? null : String(value)}
+        onValueChange={(v) => {
+          if (v) onChange(Number(v));
+        }}
       >
         {RATINGS.map((r) => (
-          <button
+          <Radio
             key={r}
-            type="button"
-            role="radio"
-            aria-checked={value === r}
-            className={`recognition-rating-option ${
-              value === r ? "selected" : ""
-            }`}
-            onClick={() => onChange(r)}
+            value={String(r)}
+            className={({ checked }) =>
+              checked
+                ? "recognition-rating-option selected"
+                : "recognition-rating-option"
+            }
           >
             {r}
-          </button>
+          </Radio>
         ))}
-      </div>
+      </RadioGroup>
       <p className="recognition-rating-label" aria-live="polite">
         {value !== null ? `${value} — ${ratingLabel(value)}` : "Not rated yet"}
       </p>
@@ -96,7 +102,7 @@ function HistoryList({ history }: { history: RatingHistoryEntry[] }) {
             </span>
           ) : (
             <span>
-              {formatShortDate(entry.createdAt.slice(0, 10))}:{" "}
+              {formatShortDate(agencyDay(entry.createdAt))}:{" "}
               <strong>{entry.oldRating}</strong> →{" "}
               <strong>{entry.newRating}</strong>
               {entry.changedByName ? ` by ${entry.changedByName}` : ""}
@@ -130,7 +136,7 @@ function FeedbackAboutMeRow({
 }
 
 export default function RecognitionPage() {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -162,6 +168,11 @@ export default function RecognitionPage() {
     null,
   );
   const [running, setRunning] = useState(false);
+  const [awardTo, setAwardTo] = useState("");
+  const [awardPoints, setAwardPoints] = useState("1");
+  const [awardReason, setAwardReason] = useState("");
+  const [awardNote, setAwardNote] = useState("");
+  const [awarding, setAwarding] = useState(false);
 
   const canRateHm = session ? can(session, "recognition.rate_hm") : false;
   const canReviewDsp = session
@@ -190,20 +201,25 @@ export default function RecognitionPage() {
       if (!session) return;
       try {
         await loadWinners();
-        if (ratesOrReviews) {
+        const ratingRole =
+          session.roleKey === "dsp" || session.roleKey === "house_manager";
+        if (ratingRole || canReviewDsp || canManage) {
           const list = await api.listRecognitionPartners();
           if (!alive) return;
           setPartners(list);
-          const initial: Record<string, number | null> = {};
-          for (const partner of list) {
-            const current = canRateHm
-              ? await api.getMyDspHmRating(partner.userId)
-              : await api.getMyHmDspReview(partner.userId);
-            initial[partner.userId] = current?.rating ?? null;
+          if (ratingRole) {
+            const initial: Record<string, number | null> = {};
+            for (const partner of list) {
+              const current =
+                session.roleKey === "dsp"
+                  ? await api.getMyDspHmRating(partner.userId)
+                  : await api.getMyHmDspReview(partner.userId);
+              initial[partner.userId] = current?.rating ?? null;
+            }
+            if (!alive) return;
+            setPendingRatings(initial);
+            setSavedRatings(initial);
           }
-          if (!alive) return;
-          setPendingRatings(initial);
-          setSavedRatings(initial);
         }
         if (isHm) {
           const rows = await api.listDspHmRatingsAboutMe();
@@ -259,9 +275,10 @@ export default function RecognitionPage() {
 
   async function runWeeklySelection() {
     if (
-      !window.confirm(
-        "Run the weekly winner selection now? It is idempotent — weeks that already have winners are skipped.",
-      )
+      !(await confirmDialog({
+        title: "Run the weekly winner selection now?",
+        body: "It is idempotent — weeks that already have winners are skipped.",
+      }))
     ) {
       return;
     }
@@ -368,7 +385,8 @@ export default function RecognitionPage() {
           </section>
 
           {/* ---- Rate / review: DSPs and HMs only ---- */}
-          {ratesOrReviews && (
+          {(session.roleKey === "dsp" || session.roleKey === "house_manager") &&
+            ratesOrReviews && (
             <section
               className="panel"
               aria-label={canRateHm ? "Rate your house manager" : "Review your DSPs"}
@@ -401,10 +419,10 @@ export default function RecognitionPage() {
                         className="recognition-partner-row"
                       >
                         <div className="recognition-partner-name">
-                          <strong>{partner.fullName}</strong>
+                          <strong>{personLabelById(partner.userId, partner.fullName, workspace?.staff)}</strong>
                         </div>
                         <RatingControl
-                          name={`Rating for ${partner.fullName}`}
+                          name={`Rating for ${personLabelById(partner.userId, partner.fullName, workspace?.staff)}`}
                           value={value}
                           onChange={(r) =>
                             setPendingRatings((prev) => ({
@@ -479,6 +497,81 @@ export default function RecognitionPage() {
                     history={r.history}
                   />
                 ))}
+            </section>
+          )}
+
+          {(canReviewDsp || canManage) && (
+            <section className="panel" aria-label="Award recognition points">
+              <div className="panel-heading">
+                <div>
+                  <h2>Award points</h2>
+                  <p>
+                    Points you can give this month. The weekly winner selection
+                    does not use these points.
+                  </p>
+                </div>
+              </div>
+              <form
+                className="recognition-award"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const points = Number(awardPoints);
+                  setAwarding(true);
+                  setError("");
+                  setAwardNote("");
+                  void api
+                    .awardRecognitionPoints({
+                      recipientId: awardTo,
+                      points,
+                      reason: awardReason,
+                    })
+                    .then((result) => {
+                      setAwardReason("");
+                      setAwardNote(
+                        `Awarded. ${result.usedThisMonth} of ${result.cap} points used this month.`,
+                      );
+                    })
+                    .catch((err: unknown) => setError((err as Error).message))
+                    .finally(() => setAwarding(false));
+                }}
+              >
+                <label>
+                  Staff member
+                  <select
+                    value={awardTo}
+                    onChange={(event) => setAwardTo(event.target.value)}
+                    required
+                  >
+                    <option value="">Choose someone</option>
+                    {partners.map((partner) => (
+                      <option key={partner.userId} value={partner.userId}>
+                        {personLabelById(partner.userId, partner.fullName, workspace?.staff)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Points
+                  <input
+                    inputMode="numeric"
+                    value={awardPoints}
+                    onChange={(event) => setAwardPoints(event.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Why
+                  <input
+                    value={awardReason}
+                    onChange={(event) => setAwardReason(event.target.value)}
+                    required
+                  />
+                </label>
+                <button className="button" type="submit" disabled={awarding || partners.length === 0}>
+                  {awarding ? "Awarding…" : "Award points"}
+                </button>
+                {awardNote && <p role="status">{awardNote}</p>}
+              </form>
             </section>
           )}
 
@@ -558,7 +651,7 @@ export default function RecognitionPage() {
                               {row.rating} · {ratingLabel(row.rating)}
                             </td>
                             <td>
-                              {formatShortDate(row.updatedAt.slice(0, 10))}
+                              {formatShortDate(agencyDay(row.updatedAt))}
                             </td>
                             <td>
                               <button

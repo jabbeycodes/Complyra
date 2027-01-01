@@ -14,8 +14,14 @@
  */
 import type { TrainingTopic } from "../../data/types";
 
-function checklist(id: string, section: 1 | 2 | 3 | 4 | 5 | 6, title: string): TrainingTopic {
+function checklist(
+  id: string,
+  section: 1 | 2 | 3 | 4 | 5 | 6,
+  title: string,
+  policy?: { key: string; legacyTitle: string },
+): TrainingTopic {
   return {
+    ...(policy ? { policyKey: policy.key, legacyTitle: policy.legacyTitle } : {}),
     id,
     section,
     title,
@@ -32,8 +38,14 @@ const CHECKLIST_TOPICS: TrainingTopic[] = [
   checklist("chk-1-04", 1, "Clocking in and payroll basics"),
   checklist("chk-1-10", 1, "Dress code, including closed-toe shoes"),
   checklist("chk-1-01", 1, "Reporting lines, key contacts, and staff expectations"),
-  checklist("chk-1-06", 1, "Calling in sick or late — the call-in procedure (LPMM-110)"),
-  checklist("chk-1-02", 1, "When to call nursing, and the related policy (LPMM-207)"),
+  checklist("chk-1-06", 1, "Calling in sick or late — the call-in procedure", {
+    key: "call_in",
+    legacyTitle: "Calling in sick or late — the call-in procedure (LPMM-110)",
+  }),
+  checklist("chk-1-02", 1, "When to call nursing, and the related policy", {
+    key: "nursing_contact",
+    legacyTitle: "When to call nursing, and the related policy (LPMM-207)",
+  }),
   checklist("chk-1-05", 1, "Therap documentation cut-off times"),
   checklist("chk-1-07", 1, "Probationary period (90 days), and PTO procedure where it applies"),
   checklist("chk-1-03", 1, "What your performance plan requires"),
@@ -57,7 +69,10 @@ const CHECKLIST_TOPICS: TrainingTopic[] = [
   checklist("chk-3-01", 3, "Logging mileage for every trip"),
   checklist("chk-3-04", 3, "Vehicle upkeep and fueling"),
   checklist("chk-3-03", 3, "What to do after a vehicle accident"),
-  checklist("chk-3-02", 3, "Vehicle policies (LPMM-108)"),
+  checklist("chk-3-02", 3, "Vehicle policies", {
+    key: "vehicle",
+    legacyTitle: "Vehicle policies (LPMM-108)",
+  }),
   checklist("chk-3-07", 3, "Emergency gear in the vehicle: first aid kit, CPR masks, roadside kit, fire extinguisher"),
   // ---- Section 4: emergencies ----
   checklist("chk-4-05", 4, "Severe weather response — storms, tornadoes, floods, earthquakes"),
@@ -138,7 +153,7 @@ const GTUBE_TOPICS: TrainingTopic[] = [
   supplemental(
     "gt-02",
     5,
-    "Get hands-on G-tube training from a licensed nurse or DPM before giving any medication through a G-tube.",
+    "Get hands-on G-tube training from a licensed nurse or PM before giving any medication through a G-tube.",
     "G-tube competency template",
     { perIndividual: true, reusableTemplate: true },
   ),
@@ -215,7 +230,7 @@ const GTUBE_TOPICS: TrainingTopic[] = [
   supplemental(
     "gt-13",
     4,
-    "Emergency readiness — stop the procedure at once and call the on-call nurse, house manager, or DPM if anything goes wrong.",
+    "Emergency readiness — stop the procedure at once and call the on-call nurse, house manager, or PM if anything goes wrong.",
     "G-tube competency template",
     { perIndividual: true, reusableTemplate: true },
   ),
@@ -278,7 +293,7 @@ const GTUBE_TOPICS: TrainingTopic[] = [
   supplemental(
     "gt-22",
     5,
-    "Documentation & communication — tell the house manager and DPM right away about any change at the G-tube site or any unusual reaction.",
+    "Documentation & communication — tell the house manager and PM right away about any change at the G-tube site or any unusual reaction.",
     "G-tube competency template",
     { perIndividual: true, reusableTemplate: true },
   ),
@@ -544,6 +559,9 @@ export function planUpdateRetrainingTopicIds(): string[] {
 
 /** Render an individual-specific template title with the individual's name. */
 export function renderTopicTitle(topic: TrainingTopic, individualName?: string | null): string {
-  if (!individualName) return topic.title;
-  return topic.title.replaceAll("[Individual]", individualName);
+  // Lines with no title snapshot were assigned (and maybe sealed) under the
+  // legacy wording — keep reading it so their e-initials stay valid.
+  const title = topic.legacyTitle ?? topic.title;
+  if (!individualName) return title;
+  return title.replaceAll("[Individual]", individualName);
 }

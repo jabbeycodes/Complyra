@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   mapAdaptiveEquipment,
+  mapAppointment,
   mapChartFile,
   mapClinicalRenewal,
   mapEmergencyDrill,
@@ -139,12 +140,25 @@ test("mapMedication and mapMedicationDelivery", () => {
     id: "d-1",
     medication_id: "m-1",
     counted_on: "2026-09-01",
+    created_at: "2026-09-01T13:00:00.000Z",
     remaining_pills: 28,
     pills_per_day: 1,
     recorded_by: "u-1",
   });
   assert.equal(delivery.countedOn, "2026-09-01");
+  // The row's created_at becomes the count's recorded timestamp.
+  assert.equal(delivery.countedAt, "2026-09-01T13:00:00.000Z");
   assert.equal(delivery.recordedBy, "u-1");
+  // A row without created_at maps to a legacy (timestamp-less) count.
+  const legacy = mapMedicationDelivery({
+    id: "d-2",
+    medication_id: "m-1",
+    counted_on: "2026-08-01",
+    remaining_pills: 10,
+    pills_per_day: 1,
+    recorded_by: "u-1",
+  });
+  assert.equal(legacy.countedAt, null);
 });
 
 test("mapTrainingChecklist parses jsonb items", () => {
@@ -276,4 +290,69 @@ test("profileFromRow fills person fallbacks when no profile row exists", () => {
   assert.equal(profile?.language, "Spanish");
   assert.equal(profile?.goesBy, "Jordan");
   assert.equal(profile?.enrolledOn, "");
+  assert.deepEqual(profile?.allergies, []);
+});
+
+test("mapAppointment reads date, clock, visit address, and who/when stamps", () => {
+  const row = mapAppointment({
+    id: "appt-1",
+    agency_id: "ag-1",
+    individual_id: "p-1",
+    starts_on: "2026-09-22",
+    start_time: "09:30:00",
+    end_time: "10:15:00",
+    timezone: "America/Chicago",
+    consultant: "Dr. Priya Shah",
+    specialty: "Neurology",
+    reason: "Follow-up",
+    visit_address: "3201 Pompey Drive",
+    created_by: "u-1",
+    created_by_name: "Cameron Price",
+    created_at: "2026-09-10T14:00:00Z",
+    updated_by: "",
+    updated_by_name: "",
+    updated_at: "2026-09-10T14:00:00Z",
+    deleted_by: "",
+    deleted_by_name: "",
+    deleted_at: null,
+    completed_by: "",
+    completed_by_name: "",
+    completed_at: null,
+    visit_comments: "",
+    consultation_file_id: null,
+  });
+  assert.equal(row.startTime, "09:30");
+  assert.equal(row.endTime, "10:15");
+  assert.equal(row.consultant, "Dr. Priya Shah");
+  assert.equal(row.visitAddress, "3201 Pompey Drive");
+  assert.equal(row.createdByName, "Cameron Price");
+  assert.equal(row.deletedAt, null);
+  assert.equal(row.completedAt, null);
+  assert.equal(row.consultationFileId, null);
+});
+
+test("T520/T521: profileFromRow keeps intake care details and Not-applicable records", () => {
+  const person = { id: "p-1", fullName: "Test Person", dateOfBirth: "1990-01-01" };
+  const profile = profileFromRow(person, {
+    profile: {
+      mobility: "Walks with a walker",
+      communication: "Uses short phrases",
+      risks: "Choking risk",
+      fundingSource: "Waiver",
+      medicaidNumber: "MC-123",
+      readinessExclusions: [
+        { itemKey: "setup:staff", reason: "Lives with family, no staff", recordedBy: "u-1", recordedByName: "A Manager", recordedAt: "2026-12-19T07:00:00.000Z" },
+        { itemKey: "setup:allergies", reason: "" },
+      ],
+    },
+  });
+  assert.equal(profile?.mobility, "Walks with a walker");
+  assert.equal(profile?.communication, "Uses short phrases");
+  assert.equal(profile?.risks, "Choking risk");
+  assert.equal(profile?.fundingSource, "Waiver");
+  assert.equal(profile?.medicaidNumber, "MC-123");
+  // Reasonless rows are dropped; the recorded one survives with its approver.
+  assert.equal(profile?.readinessExclusions?.length, 1);
+  assert.equal(profile?.readinessExclusions?.[0].itemKey, "setup:staff");
+  assert.equal(profile?.readinessExclusions?.[0].recordedByName, "A Manager");
 });

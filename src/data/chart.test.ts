@@ -12,12 +12,20 @@ import {
 import { DEMO_PASSWORD } from "./types";
 import {
   applyDailyMedDrop,
+  canEditDiagnoses,
+  canEditIndividualContacts,
+  canSeeChartOverview,
   countdownLabel,
   medIsLow,
+  pcspTaskSummary,
   toMedicationView,
   trainingLinesFromObligations,
 } from "./chart";
-import { applyRenewalUpload, defaultRenewals } from "./planStack";
+import {
+  applyRenewalUpload,
+  defaultRenewals,
+  type ObligationView,
+} from "./planStack";
 
 function api() {
   return new LocalApi(new MemoryStore(structuredClone(createEvergreenSeed())));
@@ -131,7 +139,7 @@ test("turning a delegation off without an order fails", async () => {
     password: DEMO_PASSWORD,
   });
   const stack = (await client.loadWorkspace(admin)).planStacks.find((item) =>
-    item.individualName.includes("Jodie"),
+    item.individualName.includes("Ellis"),
   )!;
   const delegation = stack.required.find((view) => view.item.kind === "delegation")!;
   await client.updateObligation(delegation.item.id, { enabled: true });
@@ -149,7 +157,7 @@ test("a discontinuation order turns the delegation off and stays downloadable", 
     password: DEMO_PASSWORD,
   });
   const stack = (await client.loadWorkspace(admin)).planStacks.find((item) =>
-    item.individualName.includes("Jodie"),
+    item.individualName.includes("Ellis"),
   )!;
   const delegation = stack.required.find((view) => view.item.kind === "delegation")!;
   await client.updateObligation(delegation.item.id, { enabled: true });
@@ -181,7 +189,7 @@ test("DSP cannot discontinue a delegation", async () => {
     password: DEMO_PASSWORD,
   });
   const stack = (await client.loadWorkspace(admin)).planStacks.find((item) =>
-    item.individualName.includes("Jodie"),
+    item.individualName.includes("Ellis"),
   )!;
   const delegation = stack.required.find((view) => view.item.kind === "delegation")!;
   await client.updateObligation(delegation.item.id, { enabled: true });
@@ -198,15 +206,15 @@ test("DSP cannot discontinue a delegation", async () => {
         title: "Nope",
         file: orderFile(),
       }),
-    /DPM or nurse/,
+    /PM or nurse/,
   );
 });
 
-test("chart seed includes Jodie meds and Alex training", async () => {
+test("chart seed includes Ellis meds and Alex training", async () => {
   const memory = new MemoryStore(structuredClone(createEvergreenSeed()));
   const hmProfile = memory.db.profiles.find((p) => p.username === DEMO_HM_USERNAME)!;
   memory.db.memberships.find((m) => m.userId === hmProfile.id)!.siteId =
-    memory.db.individuals.find((p) => p.fullName.includes("Jodie"))!.siteId;
+    memory.db.individuals.find((p) => p.fullName.includes("Ellis"))!.siteId;
   const client = new LocalApi(memory);
   const hm = await client.signIn({
     agencyCode: DEMO_AGENCY_CODE,
@@ -214,7 +222,7 @@ test("chart seed includes Jodie meds and Alex training", async () => {
     password: DEMO_PASSWORD,
   });
   const stack = (await client.loadWorkspace(hm)).planStacks.find((item) =>
-    item.individualName.includes("Jodie"),
+    item.individualName.includes("Ellis"),
   )!;
   assert.ok(stack.carePlan);
   assert.ok(stack.medications.some((row) => row.name === "Levetiracetam"));
@@ -241,11 +249,11 @@ test("first site assignment gives every home staff a check-off sheet", async () 
     password: DEMO_PASSWORD,
   });
   const workspace = await client.loadWorkspace(admin);
-  const jodie = workspace.individuals.find((p) => p.name.includes("Jodie"))!;
-  const outsider = workspace.staff.find((s) => s.site !== jodie.site)!;
-  await client.assignStaff(jodie.id, outsider.id);
+  const ellis = workspace.individuals.find((p) => p.name.includes("Ellis"))!;
+  const outsider = workspace.staff.find((s) => s.site !== ellis.site)!;
+  await client.assignStaff(ellis.id, outsider.id);
   const after = await client.loadWorkspace(admin);
-  const maplePeople = after.individuals.filter((p) => p.site === jodie.site);
+  const maplePeople = after.individuals.filter((p) => p.site === ellis.site);
   for (const person of maplePeople) {
     const stack = after.planStacks.find((item) => item.individualId === person.id)!;
     assert.equal(
@@ -264,7 +272,7 @@ test("staff check off each training line before they can sign", async () => {
     password: DEMO_PASSWORD,
   });
   const stack = (await client.loadWorkspace(dsp)).planStacks.find((item) =>
-    item.individualName.includes("Jodie"),
+    item.individualName.includes("Ellis"),
   )!;
   assert.ok(stack.myTraining);
   assert.equal(stack.canSubmit, false);
@@ -289,7 +297,7 @@ test("training lines come from required obligations", () => {
       individualId: "i",
       kind: "pcsp",
       mode: "required",
-      title: "PCSP for Jodie Williams",
+      title: "PCSP for Ellis Hart",
       detail: "",
       sourcePage: 1,
       documentVersionId: "v",
@@ -311,4 +319,89 @@ test("training lines come from required obligations", () => {
   ]);
   assert.ok(lines.some((line) => line.title.includes("PCSP")));
   assert.ok(lines.some((line) => line.title.includes("Emergency contacts")));
+});
+
+test("issue #81: Overview visibility and edit gates", () => {
+  for (const role of [
+    "administrator",
+    "house_manager",
+    "program_manager",
+    "nurse",
+    "dsp",
+    "auditor",
+  ]) {
+    assert.equal(canSeeChartOverview(role), true, role);
+  }
+  assert.equal(canSeeChartOverview("hr"), false);
+
+  for (const role of ["administrator", "house_manager", "program_manager"]) {
+    assert.equal(canEditIndividualContacts(role), true, role);
+  }
+  for (const role of ["nurse", "dsp", "auditor", "hr"]) {
+    assert.equal(canEditIndividualContacts(role), false, role);
+  }
+
+  for (const role of ["administrator", "program_manager", "nurse"]) {
+    assert.equal(canEditDiagnoses(role), true, role);
+  }
+  for (const role of ["house_manager", "dsp", "auditor", "hr"]) {
+    assert.equal(canEditDiagnoses(role), false, role);
+  }
+});
+
+function pcspView(id: string, title: string, mode: "required" | "checked"): ObligationView {
+  return {
+    item: {
+      id,
+      agencyId: "a",
+      individualId: "i",
+      kind: "pcsp",
+      mode,
+      title,
+      detail: "",
+      sourcePage: 1,
+      documentVersionId: "v",
+      enabled: true,
+      frequency: "Daily",
+      shiftPeriods: [],
+      expiresOn: null,
+      createdFrom: "extraction",
+      inventoryState: "present",
+      proposed: false,
+      delegatingRnUserId: null,
+      rnSignedAt: null,
+      rnSignatureName: null,
+      rnSignatureMark: null,
+      discontinuedAt: null,
+      discontinueFileId: null,
+      discontinueTitle: null,
+    },
+    mySignature: null,
+    signedCount: 0,
+    assignedCount: 0,
+  };
+}
+
+test("issue #81: PCSP summary counts active vs completed and ignores other kinds", () => {
+  const delegation = pcspView("d1", "Delegation", "required");
+  delegation.item.kind = "delegation";
+  const summary = pcspTaskSummary([
+    pcspView("1", "Morning routine", "required"),
+    pcspView("2", "Evening meds", "checked"),
+    delegation,
+  ]);
+  assert.equal(summary.active, 1);
+  assert.equal(summary.completed, 1);
+  assert.equal(summary.tasks.length, 2);
+  assert.equal(summary.tasks[0].title, "Morning routine");
+  assert.equal(summary.tasks[0].completed, false);
+  assert.equal(summary.tasks[1].title, "Evening meds");
+  assert.equal(summary.tasks[1].completed, true);
+});
+
+test("issue #81: PCSP summary is empty when there are no PCSP tasks", () => {
+  const summary = pcspTaskSummary([]);
+  assert.equal(summary.active, 0);
+  assert.equal(summary.completed, 0);
+  assert.deepEqual(summary.tasks, []);
 });

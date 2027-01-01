@@ -1,11 +1,11 @@
 /**
  * PCSP document-extraction pipeline — shared types + pure validation.
  *
- * When an administrator or DPM uploads a PCSP (or annual physician order),
+ * When an administrator or PM uploads a PCSP (or annual physician order),
  * the `extract-pcsp` edge function calls Gemini with a strict response
  * schema, records the structured result in `document_extractions`, and
  * proposes one `document_trackable_items` row per deadline / training
- * requirement / protocol / order / missing signature. A DPM/RN then
+ * requirement / protocol / order / missing signature. A PM/RN then
  * reviews, edits, approves (nothing becomes tracked before approval), and
  * activates each item. Activating a `protocol_needs_delegation` item hands
  * off into the delegation system: a delegation template is ensured,
@@ -19,6 +19,41 @@
 import { DIGITAL_RECORD_MARK } from "../delegation/delegation";
 
 export const DOCUMENT_DIGITAL_MARK = DIGITAL_RECORD_MARK;
+
+/**
+ * One page of a document as the browser read it (see
+ * src/features/documents/extractText.ts): a typed page's text, a scanned
+ * page's bounded JPEG image, or a blank / unreadable marker.
+ */
+export type ExtractionPage =
+  | { page: number; kind: "text"; text: string }
+  | {
+      page: number;
+      kind: "image";
+      mimeType: "image/jpeg";
+      dataBase64: string;
+      byteLength: number;
+      width: number;
+      height: number;
+    }
+  /** Rendered, but nothing on it (a blank separator page). */
+  | { page: number; kind: "blank" }
+  /** No text layer, and it could not be rendered as an image. */
+  | { page: number; kind: "unreadable" };
+
+/** extract-pcsp's `document_pages` wire shape, in page order. */
+export function toDocumentPagesPayload(pages: ExtractionPage[]): Array<Record<string, unknown>> {
+  return pages.map((p) => {
+    switch (p.kind) {
+      case "text":
+        return { page: p.page, kind: "text", text: p.text };
+      case "image":
+        return { page: p.page, kind: "image", mime_type: p.mimeType, data: p.dataBase64 };
+      default:
+        return { page: p.page, kind: p.kind };
+    }
+  });
+}
 
 export const DOCUMENT_TYPES = ["pcsp", "annual_physician_order"] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
@@ -41,6 +76,13 @@ export const TRACKABLE_ITEM_TYPES = [
   "physician_order",
   "missing_signature",
   "other",
+  "isp_goal",
+  "diet_order",
+  "diagnosis",
+  "allergy",
+  "medication",
+  "provider",
+  "behavior_support",
 ] as const;
 export type TrackableItemType = (typeof TRACKABLE_ITEM_TYPES)[number];
 
@@ -73,6 +115,10 @@ export interface PcspOutcome {
   title: string | null;
   description: string | null;
   support_strategies?: string[] | null;
+  /** How often staff track it ("each shift", "daily", "weekly"). */
+  tracking_frequency?: string | null;
+  /** How progress is measured. */
+  measurement?: string | null;
   confidence?: number | null;
 }
 
@@ -90,7 +136,49 @@ export interface PcspTrainingRequirement {
 
 export interface PcspPhysicianOrder {
   description: string | null;
+  category?: PhysicianOrderCategory | null;
+  frequency?: string | null;
+  quantity?: string | null;
   date: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspDiagnosis {
+  name: string | null;
+  icd_code?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspAllergy {
+  allergen: string | null;
+  allergy_type?: "medication" | "food" | "environmental" | "other" | null;
+  reaction?: string | null;
+  severity?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspMedication {
+  name: string | null;
+  dose?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  purpose?: string | null;
+  prescriber?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspProvider {
+  name: string | null;
+  role?: string | null;
+  organization?: string | null;
+  phone?: string | null;
+  confidence?: number | null;
+}
+
+export interface PcspBehavioralSupport {
+  behavior?: string | null;
+  description: string | null;
+  strategies?: string[] | null;
   confidence?: number | null;
 }
 
@@ -106,8 +194,17 @@ export interface PcspExtraction {
   plan?: PcspPlan | null;
   outcomes?: PcspOutcome[] | null;
   protocols_referenced?: PcspProtocol[] | null;
+  diagnoses?: PcspDiagnosis[] | null;
+  allergies?: PcspAllergy[] | null;
+  medications?: PcspMedication[] | null;
+  providers?: PcspProvider[] | null;
   dietary?: { description: string | null; confidence?: number | null } | null;
-  behavioral_supports?: { description: string | null; confidence?: number | null } | null;
+  /** One entry per support. Extractions recorded before the array shape
+   *  hold a single `{ description }` object. */
+  behavioral_supports?:
+    | PcspBehavioralSupport[]
+    | { description: string | null; confidence?: number | null }
+    | null;
   staff_training_requirements?: PcspTrainingRequirement[] | null;
   physician_orders?: PcspPhysicianOrder[] | null;
   signatures?: PcspSignature[] | null;
@@ -118,7 +215,13 @@ export interface AnnualPhysicianOrderExtraction {
   individual?: PcspIndividual | null;
   order_date?: string | null;
   expiry_date?: string | null;
-  orders?: { description: string | null; frequency: string | null; confidence?: number | null }[] | null;
+  orders?: {
+    description: string | null;
+    category?: PhysicianOrderCategory | null;
+    quantity?: string | null;
+    frequency: string | null;
+    confidence?: number | null;
+  }[] | null;
   physician?: { name: string | null; signature_present: boolean | null; confidence?: number | null } | null;
 }
 
@@ -242,7 +345,14 @@ function validatePcsp(data: Record<string, unknown>, errors: string[]): PcspExtr
     "staff_training_requirements",
     "physician_orders",
     "signatures",
+    "diagnoses",
+    "allergies",
+    "medications",
+    "providers",
   ];
+  // Behavioral supports: one entry per support (current schema), or the
+  // single object older extractions recorded.
+  if (Array.isArray(data.behavioral_supports)) arrayKeys.push("behavioral_supports");
   for (const key of arrayKeys) {
     const v = data[key];
     if (v === undefined || v === null) continue;
@@ -262,10 +372,10 @@ function validatePcsp(data: Record<string, unknown>, errors: string[]): PcspExtr
           if (val !== null && val !== undefined && typeof val !== "boolean") {
             errors.push(`${key}[${idx}].${k} must be a boolean or null`);
           }
-        } else if (k === "support_strategies") {
+        } else if (k === "support_strategies" || k === "strategies") {
           if (val !== null && val !== undefined) {
             if (!Array.isArray(val) || val.some((s) => typeof s !== "string")) {
-              errors.push(`${key}[${idx}].support_strategies must be an array of strings or null`);
+              errors.push(`${key}[${idx}].${k} must be an array of strings or null`);
             }
           }
         } else {
@@ -276,7 +386,7 @@ function validatePcsp(data: Record<string, unknown>, errors: string[]): PcspExtr
   }
   for (const key of ["dietary", "behavioral_supports"]) {
     const v = data[key];
-    if (v === undefined || v === null) continue;
+    if (v === undefined || v === null || (key === "behavioral_supports" && Array.isArray(v))) continue;
     if (!isObject(v)) {
       errors.push(`${key} must be an object or null`);
       continue;
@@ -357,4 +467,61 @@ export function validateExtraction(
     return { ok: false, errors, value: null };
   }
   return { ok: true, errors: [], value };
+}
+
+// ---------------------------------------------------------------------------
+// Standing physician order list (individual_physician_orders)
+// ---------------------------------------------------------------------------
+
+export const PHYSICIAN_ORDER_CATEGORIES = [
+  "supply",
+  "equipment",
+  "diet",
+  "clinical",
+  "other",
+] as const;
+export type PhysicianOrderCategory = (typeof PHYSICIAN_ORDER_CATEGORIES)[number];
+
+export const PHYSICIAN_ORDER_CATEGORY_LABELS: Record<PhysicianOrderCategory, string> = {
+  supply: "Supplies",
+  equipment: "Equipment",
+  diet: "Diet",
+  clinical: "Clinical",
+  other: "Other",
+};
+
+/** Lenient read of a category the AI or a reviewer wrote. */
+export function normalizeOrderCategory(value: unknown): PhysicianOrderCategory {
+  const v = String(value ?? "").trim().toLowerCase();
+  if (v === "supplies") return "supply";
+  if (v === "dme") return "equipment";
+  return (PHYSICIAN_ORDER_CATEGORIES as readonly string[]).includes(v)
+    ? (v as PhysicianOrderCategory)
+    : "other";
+}
+
+export interface PhysicianOrderLine {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  category: PhysicianOrderCategory;
+  description: string;
+  frequency: string | null;
+  quantity: string | null;
+  source: "pcsp" | "annual_order" | "manual";
+  sourceItemId: string | null;
+  adaptiveEquipmentId: string | null;
+  status: "active" | "discontinued";
+  lastSignedOn: string | null;
+  discontinuedOn: string | null;
+  discontinuedReason: string | null;
+  createdAt: string;
+}
+
+export interface AddPhysicianOrderInput {
+  individualId: string;
+  category: PhysicianOrderCategory;
+  description: string;
+  frequency?: string | null;
+  quantity?: string | null;
 }

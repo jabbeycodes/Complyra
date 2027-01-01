@@ -147,7 +147,7 @@ const pages = [
       <h2>Sharing and subprocessors</h2>
       <p>We share information only with processors that help us run the service, and only as needed:</p>
       <ul>
-        <li><strong>Vercel</strong> — hosts the marketing site and the web application.</li>
+        <li><strong>Cloudflare</strong> — hosts the marketing site and the web application.</li>
         <li><strong>Supabase</strong> — authentication, Postgres with row-level security, and private file storage for hosted workspaces.</li>
       </ul>
       <p>We may disclose information if required by law, to protect a person from serious harm, or to defend a legal claim. We do not sell personal information or share it for cross-context behavioral advertising.</p>
@@ -257,14 +257,14 @@ const pages = [
         <li><strong>Transport.</strong> The marketing site and application are served over HTTPS.</li>
         <li><strong>Tenant isolation.</strong> Agency records carry an agency identifier. Postgres row-level security is deny-by-default. Application APIs resolve the caller’s membership; they must not trust a client-supplied agency id as authorization.</li>
         <li><strong>Access control.</strong> Roles (including administrator, house manager, nurse, DSP, and platform operator) combine with site and assignment scope. Staff should see only the homes and people they are assigned to.</li>
-        <li><strong>Authentication.</strong> Provider code, username, and password. New administrators must change a temporary password. Pending agencies cannot open care records until activated.</li>
+        <li><strong>Authentication.</strong> Provider code, username, and password. New agency administrators must change their password at first sign-in. Pending agencies cannot open care records until activated.</li>
         <li><strong>Documents.</strong> Uploaded source files are hashed and stored in a private bucket using agency-scoped paths. They are not placed in a public CDN folder.</li>
         <li><strong>Audit.</strong> Sensitive events are written to an append-only store. Corrections append; they do not silently rewrite history.</li>
         <li><strong>Human review.</strong> Extracted plan items stay drafts until an authorized reviewer activates them. Signatures and delegations are named actions, not a generic checkbox.</li>
       </ul>
 
       <h2>Infrastructure processors</h2>
-      <p>Production hosting runs on Vercel. Hosted authentication, database, and private storage run on Supabase. We do not send workspace contents to a public generative-AI provider unless an agency enables that pipeline and the contractual terms for that provider are acceptable to the agency.</p>
+      <p>Production hosting runs on Cloudflare. Hosted authentication, database, and private storage run on Supabase. We do not send workspace contents to a public generative-AI provider unless an agency enables that pipeline and the contractual terms for that provider are acceptable to the agency.</p>
 
       <h2>Customer responsibilities</h2>
       <ul>

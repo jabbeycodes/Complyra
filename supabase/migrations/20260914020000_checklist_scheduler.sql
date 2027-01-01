@@ -117,30 +117,7 @@ begin
   end;
 end $$;
 
--- Recommended production wiring (pick ONE):
---
---   A) External cron (RECOMMENDED — Vercel Cron / GitHub Actions / any
---      scheduler), Sundays 06:00 agency-local:
---        POST https://<project-ref>.supabase.co/functions/v1/schedule-hm-checklists
---        Authorization: Bearer <service_role_key>
---      (or an admin member's JWT; the function also accepts that).
---
---   B) pg_cron — only where the extension is actually available (it also
---      needs the pg_net extension for the HTTP call):
-/*
-select cron.schedule(
-  'schedule-hm-checklists-sunday',
-  '0 6 * * 0',  -- Sundays 06:00 (database server timezone)
-  $$
-  select net.http_post(
-    url := 'https://<project-ref>.supabase.co/functions/v1/schedule-hm-checklists',
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'Authorization', 'Bearer <service_role_key>'
-    ),
-    body := '{}'::jsonb
-  );
-  $$
-);
--- To remove: select cron.unschedule('schedule-hm-checklists-sunday');
-*/
+-- Production wiring: the pg_cron job 'schedule-hm-checklists-sunday' calls the edge function.
+-- 20261204190000_weekly_jobs_key_from_vault.sql sets its command, which reads
+-- the project URL and service key from Vault when it runs. Never paste a key
+-- into a cron command: cron.job keeps commands as plain text.

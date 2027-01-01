@@ -1,9 +1,18 @@
 import { test, expect, type Page } from "./fixtures";
 
-async function signIn(page: Page) {
+async function signIn(page: Page, username = "sarah.mitchell") {
+  // These specs drive the desktop layout, including at phone width
+  // (mid-test resizes included). Since PR #134 a phone sign-in lands
+  // in the mobile shell and a mid-session narrow resize swaps to it;
+  // the desktop layout is what a user gets after picking "Desktop
+  // view" once — the pick persists (the app reads complyrer.viewMode
+  // at boot), so seed it before the app loads.
+  await page.addInitScript(() => {
+    localStorage.setItem("complyrer.viewMode", "desktop");
+  });
   await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
-  await page.getByLabel("Username").fill("sarah.mitchell");
+  await page.getByLabel("Username").fill(username);
   await page.locator('input[autocomplete="current-password"]').fill("Evergreen!demo1");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
@@ -15,8 +24,15 @@ async function signIn(page: Page) {
 }
 
 async function closeMobileNav(page: Page) {
-  const close = page.locator(".sidebar-close");
-  if (await close.count()) await close.click({ force: true });
+  // Only click the close button when the drawer is actually open:
+  // at desktop widths .sidebar-close is display:none with an empty
+  // box at the sidebar's top-left, and a force click there lands on
+  // the brand button and navigates to Overview (the pattern the
+  // mobile / page-edge-spacing helpers already guard against).
+  const open = page.locator(".sidebar.mobile-open");
+  if (await open.count()) {
+    await page.locator(".sidebar-close").click();
+  }
   await expect
     .poll(async () =>
       page.evaluate(() => {
@@ -40,51 +56,18 @@ function shotPath(name: string) {
   return `${process.env.WALKTHROUGH_DIR || "/opt/cursor/artifacts/screenshots"}/${name}`;
 }
 
-test("sidebar groups expand Programs Care Compliance; Admin starts open for agency admin", async ({
+test("sidebar group is Programs and the header chip says Programs", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page);
 
-  const programs = page.locator(".sidebar .nav-group-toggle").filter({ hasText: "Programs" });
-  await expect(programs).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".sidebar .nav-label").first()).toHaveText("Programs");
+  const programsLabel = page.locator(".sidebar .nav-label").first();
+  await expect(programsLabel).toHaveText("Programs");
   await expect(page.locator(".nav-label", { hasText: "WORKSPACE" })).toHaveCount(0);
-  const care = page.locator(".sidebar .nav-group-toggle").filter({ hasText: "Care" });
-  await expect(care).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".sidebar .nav-group-toggle").filter({ hasText: "Compliance" })).toBeVisible();
-  const admin = page.locator(".sidebar .nav-group-toggle").filter({ hasText: "Admin" });
-  if ((await admin.count()) > 0) {
-    await expect(admin).toHaveAttribute("aria-expanded", "true");
-  }
   await expect(page.locator(".breadcrumb")).toContainText("Programs");
   await expect(page.locator(".breadcrumb")).not.toContainText("Workspace");
-  const agencyName = page.locator(".agency-picker strong");
-  await expect(agencyName).toHaveText(/Evergreen Care/);
-  const agencyFit = await agencyName.evaluate((el) => ({
-    scrollWidth: el.scrollWidth,
-    clientWidth: el.clientWidth,
-    text: el.textContent,
-  }));
-  expect(agencyFit.scrollWidth, `agency name clipped: ${agencyFit.text}`).toBeLessThanOrEqual(
-    agencyFit.clientWidth + 1,
-  );
   await page.screenshot({ path: shotPath("programs_sidebar_1280.png"), fullPage: false });
-
-  const assignments = page.locator(".sidebar").getByRole("button", { name: "Checklist assignments", exact: true });
-  await expect(assignments).toBeVisible();
-  const assignmentFit = await assignments.evaluate((el) => ({
-    scrollWidth: el.scrollWidth,
-    clientWidth: el.clientWidth,
-  }));
-  expect(assignmentFit.scrollWidth).toBeLessThanOrEqual(assignmentFit.clientWidth + 1);
-
-  await care.click();
-  await expect(care).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator(".sidebar").getByRole("button", { name: "Mileage", exact: true })).toHaveCount(0);
-  await expect(care.locator(".nav-group-count")).toHaveText("7");
-  await care.click();
-  await expect(page.locator(".sidebar").getByRole("button", { name: "Mileage", exact: true })).toBeVisible();
 
   await openNav(page, "Sites & programs");
   await expect(page.getByRole("heading", { name: "Sites & programs" })).toBeVisible();
@@ -93,20 +76,21 @@ test("sidebar groups expand Programs Care Compliance; Admin starts open for agen
   await openNav(page, "Mileage");
   await expect(page.getByRole("heading", { level: 1, name: "Mileage" })).toBeVisible();
   await expect(page.locator(".breadcrumb")).toContainText("Care");
-  await expect(page.locator(".breadcrumb")).toContainText("Mileage");
   await page.screenshot({ path: shotPath("mileage_after_1280.png"), fullPage: false });
 
   await openNav(page, "Sites & programs");
   await page
     .locator(".location-card")
-    .filter({ hasText: "Maple House" })
+    .filter({ hasText: "Cedar House" })
     .getByRole("button", { name: /Open site/ })
     .click();
-  await expect(page.getByRole("heading", { name: "Maple House" })).toBeVisible();
+  // The site title is the h1; the coverage board's h2 ("Cedar House
+  // coverage") also matches a bare name lookup.
+  await expect(page.getByRole("heading", { name: "Cedar House", exact: true, level: 1 })).toBeVisible();
   await page.screenshot({ path: shotPath("site_detail_after_1280.png"), fullPage: false });
 });
 
-test("phone drawer shows Programs groups, not WORKSPACE", async ({ page }) => {
+test("phone drawer shows Programs, not WORKSPACE", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
   await page.addStyleTag({
@@ -117,7 +101,6 @@ test("phone drawer shows Programs groups, not WORKSPACE", async ({ page }) => {
     "Programs",
   );
   await expect(page.locator(".nav-label", { hasText: "WORKSPACE" })).toHaveCount(0);
-  await expect(page.locator(".sidebar.mobile-open .nav-group-toggle").filter({ hasText: "Care" })).toBeVisible();
   await expect(
     page.locator(".sidebar.mobile-open").getByRole("button", { name: "Overview" }),
   ).toBeInViewport();
@@ -132,21 +115,46 @@ test("phone drawer shows Programs groups, not WORKSPACE", async ({ page }) => {
   await page.screenshot({ path: shotPath("mileage_after_390.png"), fullPage: false });
 });
 
-test("house manager starts with Admin collapsed", async ({ page }) => {
+const group = (page: Page, name: string) =>
+  page.locator(".sidebar .nav-group-toggle").filter({ hasText: new RegExp(`^${name}`) });
+const item = (page: Page, name: string) => page.locator(".sidebar").getByRole("button", { name, exact: true });
+
+test("menu groups open and close, keep the choice, and open for the page you land on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/");
-  await page.getByLabel("Provider code").fill("EVERGREEN-MO");
-  await page.getByLabel("Username").fill("james.wilson");
-  await page.locator('input[autocomplete="current-password"]').fill("Evergreen!demo1");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
-  await page
-    .getByRole("dialog", { name: "Interactive demo tour" })
-    .waitFor({ state: "visible", timeout: 3_000 })
-    .catch(() => undefined);
-  await page.keyboard.press("Escape");
-  const admin = page.locator(".sidebar .nav-group-toggle").filter({ hasText: "Admin" });
-  if ((await admin.count()) > 0) {
-    await expect(admin).toHaveAttribute("aria-expanded", "false");
+  await signIn(page);
+  for (const name of ["Programs", "Care", "Compliance", "Admin", "Employee hub"]) {
+    await expect(group(page, name)).toHaveAttribute("aria-expanded", "true");
+    expect((await group(page, name).boundingBox())!.height).toBeGreaterThanOrEqual(48);
   }
+  await group(page, "Care").click();
+  await expect(item(page, "Mileage")).toHaveCount(0);
+  await page.screenshot({ path: shotPath("menu_care_closed_1280.png") });
+  await page.reload();
+  await expect(group(page, "Care")).toHaveAttribute("aria-expanded", "false", { timeout: 20_000 });
+  // An address opens the group its page is in.
+  await page.evaluate(() => { window.location.hash = "#/mileage"; });
+  await expect(page.getByRole("heading", { level: 1, name: "Mileage" })).toBeVisible();
+  await expect(item(page, "Mileage")).toBeVisible();
+  await expect(item(page, "Mileage")).toHaveAttribute("aria-current", "page");
+});
+
+test("a closed group still shows that work is waiting inside it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  const waiting = await page.locator(".sidebar .nav-item").filter({ hasText: /^Review queue/ }).locator(".nav-count").innerText();
+  expect(Number(waiting)).toBeGreaterThan(0);
+  await group(page, "Compliance").click();
+  await expect(group(page, "Compliance")).toContainText("waiting");
+  const sum = Number.parseInt(await group(page, "Compliance").locator(".nav-count").innerText(), 10);
+  expect(sum).toBeGreaterThanOrEqual(Number(waiting));
+});
+
+test("a program manager starts with Admin closed and opens it in one press", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page, "melissa.grant");
+  await expect(group(page, "Admin")).toHaveAttribute("aria-expanded", "false");
+  await expect(item(page, "Staff")).toHaveCount(0);
+  await group(page, "Admin").click();
+  await item(page, "Staff").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();
 });

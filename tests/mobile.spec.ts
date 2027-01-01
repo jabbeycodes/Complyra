@@ -1,11 +1,27 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, homePickerShown } from "./fixtures";
 
-async function signIn(page: Page) {
-  await page.goto("/");
+// Same allowance the other mobile specs carry: the first navigation
+// cold-starts the dev server, and these page tours are long.
+test.setTimeout(180_000);
+
+async function fillLoginForm(page: Page) {
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("sarah.mitchell");
   await page.locator('input[autocomplete="current-password"]').fill("Evergreen!demo1");
   await page.getByRole("button", { name: "Sign in" }).click();
+  // Phone width now lands in the mobile shell (home picker first for a
+  // multi-home user). This spec exercises the desktop layout at phone
+  // width, so pick the home, then take the shell's explicit Desktop view
+  // pick — an explicit pick yields the true desktop layout, which is
+  // what every assertion below targets.
+  if (await homePickerShown(page)) {
+    await page.getByRole("button", { name: /Cedar House/ }).click();
+  }
+  await expect(page.getByRole("heading", { name: /Today at/ })).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: /Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /Desktop view/ }).click();
   await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
   await page
     .getByRole("dialog", { name: "Interactive demo tour" })
@@ -21,6 +37,15 @@ async function signIn(page: Page) {
   await page.addStyleTag({
     content: ".sidebar,.mobile-backdrop{transition:none!important}",
   });
+  // The Desktop switch keeps the screen + house (batch 28, PR #206): from
+  // Cedar's shell home it lands on Cedar's Site detail. These specs start
+  // their tour from the Overview, so go there through the drawer.
+  await openPage(page, "Overview");
+}
+
+async function signIn(page: Page) {
+  await page.goto("/");
+  await fillLoginForm(page);
 }
 
 async function closeMobileNav(page: Page) {
@@ -122,7 +147,12 @@ test.describe("390 phone", () => {
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    await signIn(page);
+    // Already navigated and on the login form — fill it directly instead of
+    // signIn()'s second goto("/"). The reload re-fetches the whole dev
+    // module graph and can starve the fill past the test timeout on a
+    // loaded machine (ERR_INSUFFICIENT_RESOURCES, blank page); the product
+    // login itself renders correctly at this width on first load.
+    await fillLoginForm(page);
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
     await expect(page.getByRole("heading", { name: /Needs attention/ })).toBeVisible();
     await assertNoHorizontalOverflow(page);
@@ -143,16 +173,18 @@ test.describe("390 phone", () => {
     }
 
     await openPage(page, "Individuals");
-    await page.getByRole("button", { name: /Jodie Williams/ }).click();
+    await page.getByRole("button", { name: /Ellis Hart/ }).click();
     await expect(
-      page.getByRole("heading", { name: "Jodie Williams", exact: true }),
+      // Chart title is the h1; the Consents register section repeats
+      // the name as an h3, so pin the title by level.
+      page.getByRole("heading", { name: "Ellis Hart", exact: true, level: 1 }),
     ).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     await openPage(page, "Sites & programs");
     await page
       .locator(".location-card")
-      .filter({ hasText: "Maple House" })
+      .filter({ hasText: "Cedar House" })
       .getByRole("button", { name: "Site review pack" })
       .click();
     await expect(

@@ -1,12 +1,11 @@
 import { test, expect, type Page } from "./fixtures";
 
-async function signIn(
+async function fillLoginForm(
   page: Page,
   username: string,
   password = "Evergreen!demo1",
   agencyCode = "EVERGREEN-MO",
 ) {
-  await page.goto("/");
   await page.getByLabel("Provider code").fill(agencyCode);
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password", { exact: true }).fill(password);
@@ -16,17 +15,46 @@ async function signIn(
   });
 }
 
+// First sign-in of a test: navigate to the app, then fill the login form —
+// the same pattern as the passing specs (e.g. tests/add-people.spec.ts).
+async function signIn(
+  page: Page,
+  username: string,
+  password = "Evergreen!demo1",
+  agencyCode = "EVERGREEN-MO",
+) {
+  await page.goto("/");
+  await fillLoginForm(page, username, password, agencyCode);
+}
+
+// Re-login after signOut: signOut already leaves the login form on screen
+// (and asserts "Provider code" is visible), so do NOT page.goto("/") again.
+// The old helper reloaded the app on every re-login; each reload re-boots
+// the demo workspace, and in this four-user flow the third sign-in's
+// "Provider code" fill starved against the test timeout while the app was
+// still booting (failures pointed at signIn from the cameron.price call).
+async function signInAgain(
+  page: Page,
+  username: string,
+  password = "Evergreen!demo1",
+  agencyCode = "EVERGREEN-MO",
+) {
+  await fillLoginForm(page, username, password, agencyCode);
+}
+
 async function signOut(page: Page) {
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByLabel("Provider code")).toBeVisible();
 }
 
-async function openJodie(page: Page) {
+async function openEllis(page: Page) {
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
-  await page.getByRole("button", { name: /Jodie Williams/ }).first().click();
+  await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
   const chart = page.locator(".individual-chart");
-  await expect(chart.getByRole("heading", { name: "Jodie Williams", exact: true })).toBeVisible();
+  // Chart title is the h1; the Consents register section repeats the
+  // name as an h3, so pin the title by level.
+  await expect(chart.getByRole("heading", { name: "Ellis Hart", exact: true, level: 1 })).toBeVisible();
   return chart;
 }
 
@@ -40,14 +68,14 @@ async function drawSignature(page: Page) {
   await page.mouse.up();
 }
 
-test("RN/DPM/HM see clinical dates that reset on upload, and RN signs first", async ({
+test("RN/PM/HM see clinical dates that only an explicit renewal moves, and RN signs first", async ({
   page,
 }, testInfo) => {
   const shot = (name: string) =>
     `${process.env.WALKTHROUGH_DIR || testInfo.outputDir}/${name}`;
   await signIn(page, "sarah.mitchell");
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
-  const jodieCard = page.getByRole("button", { name: /Jodie Williams/ }).first();
+  const jodieCard = page.getByRole("button", { name: /Ellis Hart/ }).first();
   await expect(jodieCard).toContainText("Vision exam");
   await expect(jodieCard).toContainText("Annual physical");
   await expect(jodieCard).not.toContainText("Dental exam");
@@ -56,24 +84,55 @@ test("RN/DPM/HM see clinical dates that reset on upload, and RN signs first", as
     fullPage: true,
   });
 
-  const chart = await openJodie(page);
+  const chart = await openEllis(page);
   await expect(chart.getByRole("heading", { name: "Upcoming clinical renewals" })).toBeVisible();
+  // H1 Health tabs live on the same chart as the plan-stack tabs.
+  await expect(chart.locator(".health-tabs").getByRole("tab")).toHaveCount(2);
+  await expect(chart.getByRole("tab", { name: "Overview" })).toBeVisible();
+  await expect(chart.getByRole("tab", { name: "Appointments" })).toBeVisible();
+  await expect(chart.locator(".stack-tabs").getByRole("tab")).toHaveCount(2);
   await expect(chart.getByRole("tab", { name: "Must acknowledge" })).toBeVisible();
   await expect(chart.getByRole("tab", { name: "Checked in plan" })).toBeVisible();
-  await expect(chart.getByRole("tab")).toHaveCount(2);
 
   const vision = chart.locator(".renewal-card").filter({ hasText: "Vision exam" });
   const dental = chart.locator(".renewal-card").filter({ hasText: "Dental exam" });
+  const visionDates = vision.locator("p").first();
   const dentalBefore = await dental.locator("p").first().innerText();
+  // Seeded overdue: done Mar 12 last year, due Mar 12 this year.
+  await expect(vision.locator("header")).toContainText("Overdue");
+  await expect(visionDates).toContainText("Date done Mar 12");
+  await expect(visionDates).toContainText("Next due Mar 12");
+
+  // PR #258: a plain upload files evidence only — the date done, the due
+  // date and the Overdue status all stay as they were.
   await vision.getByLabel("Evidence type").selectOption("doctor_notes");
   await vision.getByLabel("Document title").fill("Optometry notes");
-  await vision.getByRole("button", { name: "Upload and reset date" }).click();
-  await expect(vision).toContainText("Optometry notes");
-  await expect(vision).toContainText("Next due Sep 12");
+  await vision.getByRole("button", { name: "Upload file", exact: true }).click();
+  await expect(visionDates).toContainText("Optometry notes");
+  await expect(visionDates).toContainText("Date done Mar 12");
+  await expect(visionDates).toContainText("Next due Mar 12");
+  await expect(vision.locator("header")).toContainText("Overdue");
   await expect(dental.locator("p").first()).toHaveText(dentalBefore);
   await vision.scrollIntoViewIfNeeded();
   await page.screenshot({
-    path: shot("vision_date_reset.png"),
+    path: shot("vision_evidence_upload.png"),
+  });
+
+  // Only the explicit renewal flow (checkbox + date completed) sets a new
+  // date done and moves the next due date 12 months after it.
+  await vision.getByLabel("Document title").fill("Optometry exam report");
+  await vision.getByRole("checkbox", { name: /renew the due date/ }).check();
+  await vision.getByLabel("Date completed").fill("2026-09-10");
+  await vision.getByRole("button", { name: "Upload and renew", exact: true }).click();
+  await expect(visionDates).toContainText("Optometry exam report");
+  await expect(visionDates).toContainText("Date done Sep 10");
+  await expect(visionDates).toContainText("Next due Sep 10");
+  await expect(vision.locator("header")).toContainText("Current");
+  await expect(vision.locator("header")).not.toContainText("Overdue");
+  await expect(dental.locator("p").first()).toHaveText(dentalBefore);
+  await vision.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: shot("vision_date_renewed.png"),
   });
 
   const delegation = chart.locator(".plan-stack .obligation-card:not(.training-card)").filter({
@@ -90,12 +149,12 @@ test("RN/DPM/HM see clinical dates that reset on upload, and RN signs first", as
   await chart.getByRole("button", { name: "Back to individuals" }).click();
 
   await signOut(page);
-  await signIn(page, "alex.morgan");
+  await signInAgain(page, "alex.morgan");
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
-  await expect(page.getByRole("button", { name: /Jodie Williams/ }).first()).not.toContainText(
+  await expect(page.getByRole("button", { name: /Ellis Hart/ }).first()).not.toContainText(
     "Annual physical",
   );
-  const dspChart = await openJodie(page);
+  const dspChart = await openEllis(page);
   await expect(dspChart.getByRole("heading", { name: "Upcoming clinical renewals" })).toHaveCount(0);
   const dspDelegation = dspChart.locator(".plan-stack .obligation-card:not(.training-card)").filter({
     hasText: "RN delegation of specified nursing task",
@@ -105,8 +164,8 @@ test("RN/DPM/HM see clinical dates that reset on upload, and RN signs first", as
   await dspChart.getByRole("button", { name: "Back to individuals" }).click();
 
   await signOut(page);
-  await signIn(page, "cameron.price");
-  const rnChart = await openJodie(page);
+  await signInAgain(page, "cameron.price");
+  const rnChart = await openEllis(page);
   await expect(rnChart.getByRole("heading", { name: "Upcoming clinical renewals" })).toBeVisible();
   const rnDelegation = rnChart.locator(".plan-stack .obligation-card:not(.training-card)").filter({
     hasText: "RN delegation of specified nursing task",
@@ -128,8 +187,8 @@ test("RN/DPM/HM see clinical dates that reset on upload, and RN signs first", as
   await rnChart.getByRole("button", { name: "Back to individuals" }).click();
 
   await signOut(page);
-  await signIn(page, "alex.morgan");
-  const after = await openJodie(page);
+  await signInAgain(page, "alex.morgan");
+  const after = await openEllis(page);
   const afterDelegation = after.locator(".plan-stack .obligation-card:not(.training-card)").filter({
     hasText: "RN delegation of specified nursing task",
   });

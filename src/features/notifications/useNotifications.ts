@@ -34,6 +34,7 @@ import {
   certExpiryStatus,
   daysRemaining,
 } from "../../data/certificates";
+import { certificateReminder } from "../../data/certificateReminders";
 
 export type { NotificationRow };
 
@@ -211,7 +212,7 @@ export interface CertificateEventInput {
   certificateId: string;
   certName: string;
   expiresOn: string; // ISO date
-  today?: string; // ISO date, default = todayIso()
+  today?: string; // ISO date, default = centralTodayIso()
 }
 
 export interface MedEventInput {
@@ -227,6 +228,8 @@ export interface ClientEvents {
   agencyId: string;
   certificates?: CertificateEventInput[];
   meds?: MedEventInput[];
+  /** When set, an unexpired certificate notifies only inside this reminder list. */
+  certificateReminderDays?: number[];
 }
 
 export interface QueueResult {
@@ -235,7 +238,7 @@ export interface QueueResult {
   errors: number;
 }
 
-async function emitOne(
+export async function emitOne(
   client: SupabaseClient,
   payload: NotificationPayload,
 ): Promise<"emitted" | "deduped" | "error"> {
@@ -282,6 +285,11 @@ export async function queueClientNotifications(
   for (const cert of events.certificates ?? []) {
     const remaining = daysRemaining(cert.expiresOn, cert.today);
     const status = certExpiryStatus(remaining);
+    if (events.certificateReminderDays) {
+      const reminder = certificateReminder(events.agencyId, cert, events.certificateReminderDays, cert.today);
+      if (reminder) payloads.push(reminder);
+      continue;
+    }
     if (status === "ok") continue;
     payloads.push(
       status === "expired"
@@ -324,4 +332,26 @@ export async function queueClientNotifications(
   }
 
   return result;
+}
+
+/* ------------------------------------------------------------------ */
+/* HR event emitter (shift swaps and other hub events)                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Fire-and-forget HR event emitter. Wraps emitOne so callers can raise a
+ * hub notification after a successful mutation without awaiting it.
+ *
+ * Never throws: failures are logged with console.warn only, so a
+ * notification hiccup can never break the underlying store mutation.
+ */
+export async function emitHrEvent(
+  client: SupabaseClient,
+  payload: NotificationPayload,
+): Promise<void> {
+  try {
+    await emitOne(client, payload);
+  } catch (err) {
+    console.warn("[notifications] emitHrEvent failed:", err);
+  }
 }

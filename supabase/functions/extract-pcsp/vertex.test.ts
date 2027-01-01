@@ -15,6 +15,9 @@ import {
   getAccessToken,
   clearCachedToken,
   vertexGenerateUrl,
+  vertexApiHost,
+  modelServing,
+  resolveModelLocation,
   callVertexGenerate,
   VertexAuthError,
   type ServiceAccount,
@@ -287,6 +290,92 @@ test("callVertexGenerate sends the body verbatim with bearer auth + JSON content
     (seen.body as { generationConfig: { responseMimeType: string } }).generationConfig
       .responseMimeType,
     "application/json",
+  );
+  clearCachedToken();
+});
+
+// ---------------------------------------------------------------------------
+// Endpoints: regional, multi-region (`us`/`eu`, .rep. hosts) and global —
+// the exact forms in Google's "Specify an endpoint" doc
+// (https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/locations).
+// ---------------------------------------------------------------------------
+
+test("vertexApiHost: regional, multi-region and global host forms", () => {
+  assert.equal(vertexApiHost("us-central1"), "us-central1-aiplatform.googleapis.com");
+  assert.equal(vertexApiHost("europe-west4"), "europe-west4-aiplatform.googleapis.com");
+  assert.equal(vertexApiHost("us"), "aiplatform.us.rep.googleapis.com");
+  assert.equal(vertexApiHost("eu"), "aiplatform.eu.rep.googleapis.com");
+  assert.equal(vertexApiHost("global"), "aiplatform.googleapis.com");
+  assert.equal(vertexApiHost(" US "), "aiplatform.us.rep.googleapis.com");
+  assert.throws(() => vertexApiHost(""), /location is empty/);
+});
+
+test("vertexGenerateUrl: multi-region and global URLs match Google's documented forms", () => {
+  assert.equal(
+    vertexGenerateUrl("complyrer-ai", "us", "gemini-3.8-flash"),
+    "https://aiplatform.us.rep.googleapis.com/v1/projects/complyrer-ai/locations/us/publishers/google/models/gemini-3.8-flash:generateContent",
+  );
+  assert.equal(
+    vertexGenerateUrl("complyrer-ai", "us", "gemini-2.5-flash"),
+    "https://aiplatform.us.rep.googleapis.com/v1/projects/complyrer-ai/locations/us/publishers/google/models/gemini-2.5-flash:generateContent",
+  );
+  assert.equal(
+    vertexGenerateUrl("complyrer-ai", "global", "gemini-3-flash-preview"),
+    "https://aiplatform.googleapis.com/v1/projects/complyrer-ai/locations/global/publishers/google/models/gemini-3-flash-preview:generateContent",
+  );
+});
+
+test("model serving table: 2.5 follows the configured location; GA 3.x multi-region; preview 3.x global-only", () => {
+  assert.equal(modelServing("gemini-2.5-flash"), "configured");
+  assert.equal(modelServing("gemini-2.5-pro"), "configured");
+  assert.equal(modelServing("gemini-3.8-flash"), "multi-region");
+  assert.equal(modelServing("gemini-3.5-flash"), "multi-region");
+  assert.equal(modelServing("gemini-3.1-flash-lite"), "multi-region");
+  assert.equal(modelServing("gemini-3-flash-preview"), "global-only");
+  assert.equal(modelServing("gemini-3.1-pro-preview"), "global-only");
+  assert.equal(modelServing("some-future-model"), "configured");
+});
+
+test("resolveModelLocation: per-model location mapping", () => {
+  const cases: Array<[string, string, string]> = [
+    // [model, configured VERTEX_LOCATION, resolved]
+    ["gemini-2.5-flash", "us", "us"], // the incumbent after the secret flip
+    ["gemini-2.5-flash", "us-central1", "us-central1"], // today, unchanged
+    ["gemini-3.8-flash", "us", "us"],
+    ["gemini-3.8-flash", "us-central1", "us"], // lifted to the US multi-region, never global
+    ["gemini-3.8-flash", "europe-west4", "eu"],
+    ["gemini-3.8-flash", "global", "global"],
+    ["gemini-3-flash-preview", "us", "global"], // Google serves it at global only
+    ["gemini-3.1-pro-preview", "us-central1", "global"],
+    ["unknown-model", "us", "us"],
+    ["gemini-2.5-flash", "", "us"],
+  ];
+  for (const [model, configured, expected] of cases) {
+    assert.equal(resolveModelLocation(model, configured), expected, `${model} @ ${configured}`);
+  }
+});
+
+test("callVertexGenerate posts to the .rep. host for the us multi-region", async () => {
+  clearCachedToken();
+  const { sa } = await makeTestServiceAccount();
+  let seenUrl = "";
+  const stubFetch = (async (url: unknown) => {
+    if (String(url) === sa.tokenUri) return jsonResponse({ access_token: "tok", expires_in: 3600 });
+    seenUrl = String(url);
+    return jsonResponse({ candidates: [] }, 200);
+  }) as typeof fetch;
+  const result = await callVertexGenerate({
+    sa,
+    projectId: "complyrer-ai",
+    location: resolveModelLocation("gemini-3.8-flash", "us"),
+    model: "gemini-3.8-flash",
+    body: { contents: [] },
+    fetchImpl: stubFetch,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(
+    seenUrl,
+    "https://aiplatform.us.rep.googleapis.com/v1/projects/complyrer-ai/locations/us/publishers/google/models/gemini-3.8-flash:generateContent",
   );
   clearCachedToken();
 });

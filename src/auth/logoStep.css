@@ -1,0 +1,24 @@
+.logo-step-preview {
+  display: grid;
+  place-items: center;
+  height: 132px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--color-h-fffdf8);
+  color: var(--color-h-4a4036);
+  font-size: 14px;
+}
+.logo-step-preview img {
+  max-width: 100%;
+  max-height: 100px;
+  object-fit: contain;
+}
+.logo-step-actions {
+  display: grid;
+  gap: 10px;
+}
+.logo-step-actions .button {
+  min-height: 44px;
+}

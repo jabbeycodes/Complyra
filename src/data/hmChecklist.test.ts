@@ -6,6 +6,7 @@ import {
   DEMO_ADMIN_USERNAME,
   DEMO_AGENCY_CODE,
   DEMO_DSP_USERNAME,
+  DEMO_HM_USERNAME,
 } from "./seed";
 import { DEMO_PASSWORD } from "./types";
 import { todayIso } from "./chart";
@@ -15,14 +16,19 @@ import {
   applyItem21,
   blankItemNumbers,
   buildChecklistItems,
+  checklistSiteOptions,
   computeItem21,
   deadlineMondayIso,
   deadlinePassed,
+  resolveChecklistSiteId,
   weekOfSundayIso,
 } from "./hmChecklist";
 
 function store() {
-  return new MemoryStore(structuredClone(createEvergreenSeed()));
+  const db = structuredClone(createEvergreenSeed());
+  // Checklist tests assign a blank week. The walkthrough seed is already filled.
+  db.weeklyChecklists = [];
+  return new MemoryStore(db);
 }
 
 function login(username: string) {
@@ -152,7 +158,7 @@ test("submit rejects blank items, naming them", async () => {
   );
 });
 
-test("only DPM/admin can assign; item 21 cannot be answered by hand", async () => {
+test("only PM/admin can assign; item 21 cannot be answered by hand", async () => {
   const api = new LocalApi(store());
   const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
   const ws = await api.loadWorkspace(admin);
@@ -172,7 +178,7 @@ test("only DPM/admin can assign; item 21 cannot be answered by hand", async () =
         hmUserId: hmStaff.id,
         weekOf: weekOfSundayIso(todayIso()),
       }),
-    /Only a DPM or agency administrator/,
+    /Only a PM or agency administrator/,
   );
 
   await api.signIn(login(hmStaff.username));
@@ -186,7 +192,7 @@ test("only DPM/admin can assign; item 21 cannot be answered by hand", async () =
       hmUserId: hmStaff.id,
       weekOf: weekOfSundayIso(todayIso()),
     }),
-    /Only a DPM or agency administrator/,
+    /Only a PM or agency administrator/,
   );
 });
 
@@ -273,4 +279,139 @@ test("assign reuses the open instance for a site/week (idempotent)", async () =>
   assert.equal(first.id, second.id);
   const rows = await api.listWeeklyChecklists({ weekOf: input.weekOf });
   assert.equal(rows.filter((c) => c.siteId === site.id).length, 1);
+});
+
+// Batch 19 mirror: the rollover runs under the signed-in user's own
+// session (the HM checklist page mounts it). Creation scope must match
+// the hosted insert policy (20261031200000): oversight roles open every
+// home's week, a house manager opens only their own row, a DSP opens
+// nothing. The stock seed has one HM (James Wilson, Willow); add a
+// second HM membership at Cedar so an over-broad rollover would create
+// a row the caller has no right to create.
+function twoHmStore() {
+  const db = structuredClone(createEvergreenSeed());
+  db.weeklyChecklists = [];
+  const cedar = db.sites.find((s) => s.name.includes("Cedar"))!;
+  const taylor = db.profiles.find((p) => p.username === "taylor.reed")!;
+  db.memberships.push({
+    id: "test-membership-hm-cedar",
+    agencyId: cedar.agencyId,
+    userId: taylor.id,
+    role: "manager",
+    roleKey: "house_manager",
+    siteId: cedar.id,
+    expiresOn: null,
+  });
+  return new MemoryStore(db);
+}
+
+test("rollover as a house manager opens only their own home's row", async () => {
+  const api = new LocalApi(twoHmStore());
+  const hm = await api.signIn(login(DEMO_HM_USERNAME));
+  const result = await api.rolloverWeeklyChecklists();
+  assert.equal(result.created, 1);
+  const mine = await api.listWeeklyChecklists();
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].assignedToUserId, hm.userId);
+  // As oversight, confirm no Cedar row was created by the HM's rollover.
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const all = await api.listWeeklyChecklists();
+  assert.equal(all.length, 1);
+});
+
+test("rollover as a DSP creates no checklist rows", async () => {
+  const api = new LocalApi(twoHmStore());
+  await api.signIn(login(DEMO_DSP_USERNAME));
+  const result = await api.rolloverWeeklyChecklists();
+  assert.equal(result.created, 0);
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const all = await api.listWeeklyChecklists();
+  assert.equal(all.length, 0);
+});
+
+test("rollover as oversight still opens every home's week", async () => {
+  const api = new LocalApi(twoHmStore());
+  await api.signIn(login(DEMO_ADMIN_USERNAME));
+  const result = await api.rolloverWeeklyChecklists();
+  assert.equal(result.created, 2);
+});
+
+test("checklistSiteOptions lists only houses that have lists, in name order (batch 55)", () => {
+  const options = checklistSiteOptions(
+    [{ siteId: "site-j" }, { siteId: "site-m" }, { siteId: "site-j" }],
+    [
+      { id: "site-m", name: "Maple House" },
+      { id: "site-j", name: "Juniper House" },
+      { id: "site-x", name: "No Lists House" },
+    ],
+  );
+  assert.deepEqual(options, [
+    { id: "site-j", name: "Juniper House" },
+    { id: "site-m", name: "Maple House" },
+  ]);
+});
+
+test("resolveChecklistSiteId honors pick, stored shell pick, then membership home — never list order (batch 55)", () => {
+  const options = [
+    { id: "site-j", name: "Juniper House" },
+    { id: "site-m", name: "Maple House" },
+  ];
+  // The viewer's explicit pick wins while that house still has lists.
+  assert.equal(
+    resolveChecklistSiteId({ options, chosenSiteId: "site-m", storedSiteId: "site-j", sessionSiteId: "site-j" }),
+    "site-m",
+  );
+  // A stale pick falls back to the phone shell's remembered home.
+  assert.equal(
+    resolveChecklistSiteId({ options, chosenSiteId: "site-gone", storedSiteId: "site-m", sessionSiteId: "site-j" }),
+    "site-m",
+  );
+  // Then the membership home.
+  assert.equal(
+    resolveChecklistSiteId({ options, chosenSiteId: null, storedSiteId: null, sessionSiteId: "site-m" }),
+    "site-m",
+  );
+  // No signals: the deterministic first option by name, not array order.
+  assert.equal(
+    resolveChecklistSiteId({ options, chosenSiteId: null, storedSiteId: null, sessionSiteId: null }),
+    "site-j",
+  );
+  assert.equal(
+    resolveChecklistSiteId({ options: [], chosenSiteId: "site-m", storedSiteId: null, sessionSiteId: null }),
+    null,
+  );
+});
+
+test("D55: item 21 never fails or cites anyone on training hours", () => {
+  // The feed carries sign-off state only — there is no hours input to fail on.
+  const feed = [
+    { staffId: "a", staffName: "Amy", fullySignedOff: true },
+    { staffId: "b", staffName: "Bob", fullySignedOff: false },
+  ];
+  for (const rows of [[], feed.slice(0, 1), feed]) {
+    const { note } = computeItem21(rows);
+    assert.doesNotMatch(note, /hour/i, note);
+  }
+  assert.equal(computeItem21(feed.slice(0, 1)).answer, "Y");
+});
+
+test("someone who oversees every house can pick every house, and opens on one that has a checklist", () => {
+  const sites = [
+    { id: "site-a", name: "Aspen House" },
+    { id: "site-j", name: "Juniper House" },
+    { id: "site-m", name: "Maple House" },
+  ];
+  const options = checklistSiteOptions([{ siteId: "site-m" }], sites, true);
+  assert.deepEqual(options.map((option) => option.id), ["site-a", "site-j", "site-m"]);
+  const pick = (chosenSiteId: string | null) =>
+    resolveChecklistSiteId({ options, chosenSiteId, storedSiteId: null, sessionSiteId: null });
+  assert.equal(pick(null), "site-m", "with no pick, a house with a checklist opens first");
+  assert.equal(pick("site-a"), "site-a", "a house without one can still be picked");
+});
+
+test("item 21 names every person it counts", () => {
+  const staff = Array.from({ length: 8 }, (_, i) => ({ staffId: `s${i}`, staffName: `Person ${i + 1}`, fullySignedOff: false }));
+  const { note } = computeItem21(staff);
+  assert.match(note, /^8 of 8 staff not fully signed off: /);
+  assert.equal(note.replace(/^.*?: /, "").split(", ").length, 8);
 });

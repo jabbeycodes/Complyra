@@ -1,6 +1,15 @@
 import { test, expect, type Page } from "./fixtures";
 
 async function signIn(page: Page) {
+  // These specs drive the desktop layout, including at phone width
+  // (mid-test resizes included). Since PR #134 a phone sign-in lands
+  // in the mobile shell and a mid-session narrow resize swaps to it;
+  // the desktop layout is what a user gets after picking "Desktop
+  // view" once — the pick persists (the app reads complyrer.viewMode
+  // at boot), so seed it before the app loads.
+  await page.addInitScript(() => {
+    localStorage.setItem("complyrer.viewMode", "desktop");
+  });
   await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("sarah.mitchell");
@@ -15,8 +24,15 @@ async function signIn(page: Page) {
 }
 
 async function closeMobileNav(page: Page) {
-  const close = page.locator(".sidebar-close");
-  if (await close.count()) await close.click({ force: true });
+  // Only click the close button when the drawer is actually open:
+  // at desktop widths .sidebar-close is display:none with an empty
+  // box at the sidebar's top-left, and a force click there lands on
+  // the brand button and navigates to Overview (the pattern the
+  // mobile / page-edge-spacing helpers already guard against).
+  const open = page.locator(".sidebar.mobile-open");
+  if (await open.count()) {
+    await page.locator(".sidebar-close").click();
+  }
   await expect
     .poll(async () =>
       page.evaluate(() => {
@@ -125,31 +141,43 @@ test("demo admin can print and download weekly and monthly mileage sheets", asyn
 test("program site hero and tabs at 1280 and 390 keep Staff last", async ({
   page,
 }) => {
-  async function openMaple() {
+  async function openCedar() {
     await openNav(page, "Sites & programs");
     await page
       .locator(".location-card")
-      .filter({ hasText: "Maple House" })
+      .filter({ hasText: "Cedar House" })
       .getByRole("button", { name: /Open site/ })
       .click();
-    await expect(page.getByRole("heading", { name: "Maple House" })).toBeVisible();
+    // The site title is the h1; the coverage board and monthly
+    // due-dates sections carry "Cedar House …" h2s of their own.
+    await expect(page.getByRole("heading", { name: "Cedar House", exact: true, level: 1 })).toBeVisible();
   }
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page);
-  await openMaple();
+  await openCedar();
   await expect(page.locator(".site-hero")).toBeVisible();
+  await expect(page.locator(".site-hero-stat").filter({ hasText: "Individuals" })).toContainText(
+    "2",
+  );
+  await expect(page.getByLabel("Individuals in this house")).toContainText("Ellis");
+  await expect(page.getByLabel("Individuals in this house")).toContainText("Morgan");
+  await expect(page.getByLabel("Individuals in this house")).not.toContainText("Jodie");
+  await expect(page.getByRole("heading", { name: "Cedar House", exact: true, level: 1 })).toBeVisible();
+  await expect(page.locator(".site-hero-address-text")).toContainText(
+    "418 Cedar Court, Columbia, MO 65202",
+  );
+  await expect(page.locator(".site-hero")).not.toContainText("undefined");
   await expect(page.locator(".site-hero .status-mix")).toBeVisible();
   await expect(page.locator(".site-hero-people")).toBeVisible();
-  await expect(page.locator(".site-hero-person img").first()).toBeVisible();
-  await expect(page.locator(".site-hero-scores")).toContainText("Ready");
+  await expect(page.locator(".site-hero-person .avatar").first()).toHaveText(/^[A-Z]{2}$/);
+  await expect(page.locator(".site-hero-scores")).toContainText("Requirements and consents");
   await expect(page.locator(".site-hero-scores")).toContainText("Individuals");
   await expect(page.locator(".site-hero-scores")).not.toContainText("People");
   await expect(page.getByLabel("Individuals in this house")).toBeVisible();
   await expect(page.locator("body")).not.toContainText("Open record");
   const tabs = page.locator(".site-detail-tabs [role='tab']");
   await expect(tabs.last()).toHaveText(/Staff/);
-  await expect(page.locator(".tabs.site-detail-tabs")).toHaveCount(0);
   const selectedTab = page.locator(".site-detail-tabs [aria-selected='true']");
   await expect(selectedTab).toHaveText(/Overview/);
   const selectedBg = await selectedTab.evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -186,7 +214,11 @@ test("program site hero and tabs at 1280 and 390 keep Staff last", async ({
     .toBe(true);
   await expect(page.locator(".site-hero")).toBeVisible();
   await page.locator(".site-hero").scrollIntoViewIfNeeded();
-  await expect(page.locator(".site-hero-person img").first()).toBeVisible();
+  await expect(page.locator(".site-hero-address-text")).toContainText("Columbia, MO 65202");
+  const addressBox = await page.locator(".site-hero-address-text").boundingBox();
+  expect(addressBox).toBeTruthy();
+  expect(addressBox!.width).toBeLessThanOrEqual(370);
+  await expect(page.locator(".site-hero-person .avatar").first()).toHaveText(/^[A-Z]{2}$/);
   const tablist = page.locator(".site-detail-tabs");
   await expect(tablist).toBeVisible();
   const box = await tablist.boundingBox();

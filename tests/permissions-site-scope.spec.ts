@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "./fixtures";
+import { confirmAdmit, fillAdmissionEssentials } from "./admission-intake";
+import { activateEmployee, shownActivationLink } from "./employee-activation";
 
 async function signIn(
   page: Page,
@@ -54,22 +56,22 @@ test("admin new-delegation dropdown is site-scoped across two homes", async ({
   await expect(site).toHaveValue("");
   await expect(page.getByLabel("Individual")).toBeDisabled();
 
-  await site.selectOption({ label: "Maple House" });
+  await site.selectOption({ label: "Cedar House" });
   const mapleLabels = await individualOptions(page).allTextContents();
-  expect(mapleLabels.join(" ")).toContain("Jodie Williams");
-  expect(mapleLabels.join(" ")).toContain("Brandon Miller");
-  expect(mapleLabels.join(" ")).not.toContain("Maya Johnson");
-  expect(mapleLabels.join(" ")).not.toContain("Sylvester Jones");
+  expect(mapleLabels.join(" ")).toContain("Ellis Hart");
+  expect(mapleLabels.join(" ")).toContain("Morgan Pruitt");
+  expect(mapleLabels.join(" ")).not.toContain("Harper Soto");
+  expect(mapleLabels.join(" ")).not.toContain("Reese Lang");
 
-  await site.selectOption({ label: "Oakwood House" });
+  await site.selectOption({ label: "Willow House" });
   const oakwoodLabels = await individualOptions(page).allTextContents();
-  expect(oakwoodLabels.join(" ")).toContain("Maya Johnson");
-  expect(oakwoodLabels.join(" ")).toContain("Sylvester Jones");
-  expect(oakwoodLabels.join(" ")).not.toContain("Jodie Williams");
-  expect(oakwoodLabels.join(" ")).not.toContain("Brandon Miller");
+  expect(oakwoodLabels.join(" ")).toContain("Harper Soto");
+  expect(oakwoodLabels.join(" ")).toContain("Reese Lang");
+  expect(oakwoodLabels.join(" ")).not.toContain("Ellis Hart");
+  expect(oakwoodLabels.join(" ")).not.toContain("Morgan Pruitt");
 });
 
-test("Oakwood HM does not see Maple people in a new-delegation dropdown", async ({
+test("Willow HM does not see Cedar people in a new-delegation dropdown", async ({
   page,
 }) => {
   await signedIn(page, "james.wilson");
@@ -86,22 +88,22 @@ test("Oakwood HM does not see Maple people in a new-delegation dropdown", async 
   await expect(page.getByLabel("Program site")).toHaveValue(/./);
   await expect(page.getByLabel("Program site")).toBeDisabled();
   const labels = await individualOptions(page).allTextContents();
-  expect(labels.join(" ")).not.toContain("Jodie Williams");
-  expect(labels.join(" ")).not.toContain("Brandon Miller");
+  expect(labels.join(" ")).not.toContain("Ellis Hart");
+  expect(labels.join(" ")).not.toContain("Morgan Pruitt");
 });
 
-test("demo nurse cameron.price signs in and only sees Maple people", async ({
+test("demo nurse cameron.price signs in and only sees Cedar people", async ({
   page,
 }) => {
   await signedIn(page, "cameron.price");
   await openNewDelegationForm(page);
   await expect(page.getByLabel("Program site")).toBeDisabled();
   const siteLabel = await page.getByLabel("Program site").locator("option:checked").innerText();
-  expect(siteLabel).toContain("Maple House");
+  expect(siteLabel).toContain("Cedar House");
   const labels = await individualOptions(page).allTextContents();
-  expect(labels.join(" ")).toContain("Jodie Williams");
-  expect(labels.join(" ")).not.toContain("Maya Johnson");
-  expect(labels.join(" ")).not.toContain("Sylvester Jones");
+  expect(labels.join(" ")).toContain("Ellis Hart");
+  expect(labels.join(" ")).not.toContain("Harper Soto");
+  expect(labels.join(" ")).not.toContain("Reese Lang");
 });
 
 test("admin staff list includes demo nurse cameron.price", async ({ page }) => {
@@ -137,11 +139,15 @@ test("a person added on a new site keeps that site on a requirement", async ({
     .locator("option:checked")
     .innerText();
   expect(selectedSite).toContain("QA Audit House");
-  expect(selectedSite).not.toContain("Maple House");
-  await personDialog.getByLabel("Legal name").fill("QA Person One");
+  expect(selectedSite).not.toContain("Cedar House");
+  await personDialog.getByLabel("Legal name").fill("Nia Brooks");
   await personDialog.getByLabel("Date of birth").fill("1990-01-15");
+  await fillAdmissionEssentials(personDialog);
   await personDialog.getByRole("button", { name: "Add Individual", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "QA Person One" })).toBeVisible();
+  await confirmAdmit(page);
+  // The chart title is the h1; the Rights packet section heading also
+  // carries the person's name ("… — Rights packet: …").
+  await expect(page.getByRole("heading", { name: "Nia Brooks", exact: true, level: 1 })).toBeVisible();
   await expect(page.locator(".individual-chart")).toContainText("QA Audit House");
 
   await openNav(page);
@@ -149,47 +155,42 @@ test("a person added on a new site keeps that site on a requirement", async ({
   await page.getByRole("button", { name: "Add requirement", exact: true }).click();
   const reqDialog = page.getByRole("dialog", { name: "Create a requirement draft" });
   await reqDialog.getByLabel("Program site").selectOption({ label: "QA Audit House" });
-  await reqDialog.getByLabel("Individual").selectOption({ label: "QA Person One" });
+  await reqDialog.getByLabel("Individual").selectOption({ label: "Nia Brooks" });
   await reqDialog.getByPlaceholder("e.g. Acknowledge the updated supervision plan").fill(
     "QA acknowledgment",
   );
-  await reqDialog.getByPlaceholder("e.g. Jodie Williams · PCSP 2026 · v2").fill(
-    "QA Person One · PCSP 2026 · v1",
+  await reqDialog.getByPlaceholder("e.g. Ellis Hart · PCSP 2026 · v2").fill(
+    "Nia Brooks · PCSP 2026 · v1",
   );
   await reqDialog.getByRole("button", { name: "Save draft for review" }).click();
   await expect(page.getByText("QA acknowledgment")).toBeVisible();
   const row = page.locator("tr").filter({ hasText: "QA acknowledgment" }).first();
   await expect(row).toContainText("QA Audit House");
-  await expect(row).not.toContainText("Maple House");
+  await expect(row).not.toContainText("Cedar House");
 });
 
-test("inviting qa.dpm then signing in is recognized", async ({ page }) => {
+test("inviting qa.pm then signing in is recognized", async ({ page }) => {
   await signedIn(page);
   await openNav(page);
   await page.getByRole("button", { name: "Staff", exact: true }).click();
   await page.getByRole("button", { name: "Add member" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a member" });
-  await dialog.getByLabel("Full name").fill("QA Degreed Manager");
-  await dialog.getByLabel("Username").fill("qa.dpm");
-  await dialog.getByLabel("Temporary password").fill("TempPass!1");
-  await dialog.getByLabel("Role").selectOption("degreed_professional_manager");
-  await dialog.getByRole("button", { name: "Create member account" }).click();
-  await expect(dialog).toContainText("qa.dpm");
+  await dialog.getByLabel("Full name").fill("QA Program Manager");
+  await dialog.getByLabel("Username").fill("qa.pm");
+  await dialog.getByLabel("Contact email").fill("manager@example.invalid");
+  await dialog.getByLabel("Role", { exact: true }).selectOption("program_manager");
+  await dialog.getByRole("button", { name: "Create activation invitation" }).click();
+  await expect(dialog).toContainText("qa.pm");
   await expect(dialog).toContainText("EVERGREEN-MO");
+  const link = await shownActivationLink(dialog);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  await activateEmployee(page, link, "DemoManager!104");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
-  await page.getByLabel("Username").fill("qa.dpm");
-  await page.locator('input[autocomplete="current-password"]').fill("TempPass!1");
+  await page.getByLabel("Username").fill("qa.pm");
+  await page.locator('input[autocomplete="current-password"]').fill("DemoManager!104");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Choose your own password" }),
-  ).toBeVisible();
-  await page.getByLabel("Temporary password").fill("TempPass!1");
-  await page.getByRole("textbox", { name: "New password", exact: true }).fill("QaDpm!own2");
-  await page.getByRole("textbox", { name: "Confirm new password" }).fill("QaDpm!own2");
-  await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.locator(".topbar")).toBeVisible({ timeout: 15_000 });
   await dismissTour(page);
   await expect(page.getByText("Loading workspace…")).toHaveCount(0);

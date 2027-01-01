@@ -53,7 +53,7 @@ test("Evergreen seed exposes a logo and branded PDFs accept it", async () => {
   assert.match(sheet.output("datauristring"), /application\/pdf/);
 });
 
-test("DPM can replace or remove the logo; a DSP cannot", async () => {
+test("PM can replace or remove the logo; a DSP cannot", async () => {
   const client = api();
   const admin = await client.signIn({
     agencyCode: DEMO_AGENCY_CODE,
@@ -83,4 +83,30 @@ test("DPM can replace or remove the logo; a DSP cannot", async () => {
   await client.removeAgencyLogo();
   const afterRemove = await client.loadWorkspace(admin);
   assert.equal(afterRemove.branding.logoUrl, null);
+});
+
+test("an agency administrator can edit optional organization details and they print in branded PDFs", async () => {
+  const client = api();
+  const admin = await client.signIn({
+    agencyCode: DEMO_AGENCY_CODE, username: DEMO_ADMIN_USERNAME, password: DEMO_PASSWORD,
+  });
+  const identity = {
+    address: "100 Example Road", phone: "555-0100", email: "office@example.com",
+    providerType: "ISL", licenseNumber: "DMH-123", timezone: "America/Chicago",
+  };
+  await client.updateAgencyIdentity(identity);
+  const saved = await client.getSession();
+  assert.deepEqual(saved?.agencyIdentity, identity);
+  assert.equal(saved?.agencyName, admin.agencyName);
+  const { doc } = startBrandedDoc("Test report", {
+    agencyName: admin.agencyName, agencyIdentity: saved?.agencyIdentity,
+  });
+  const pdf = doc.output();
+  // The zone prints by the name Settings shows, not its stored code.
+  for (const value of [...Object.values({ ...identity, timezone: "Central time" })]) assert.ok(pdf.includes(value), value);
+  assert.ok(!pdf.includes("America/Chicago"));
+  await client.signIn({
+    agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD,
+  });
+  await assert.rejects(() => client.updateAgencyIdentity(identity), /agency administrator/);
 });

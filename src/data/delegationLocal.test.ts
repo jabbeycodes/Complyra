@@ -33,11 +33,11 @@ function userIdFor(s: MemoryStore, fullName: string): string {
 }
 
 function mapleSiteId(s: MemoryStore): string {
-  return s.db.sites.find((row) => row.name === "Maple House")!.id;
+  return s.db.sites.find((row) => row.name === "Cedar House")!.id;
 }
 
-/** Fresh store, admin signed in, one template activated at Maple House and
- *  assigned to Jodie Williams (Maple). Material is still a draft. */
+/** Fresh store, admin signed in, one template activated at Cedar House and
+ *  assigned to Ellis Hart (Maple). Material is still a draft. */
 async function setupAssignedFlow() {
   const s = store();
   const api = new LocalApi(s);
@@ -48,7 +48,7 @@ async function setupAssignedFlow() {
     mapleSiteId(s),
   );
   const individual = s.db.individuals.find(
-    (p) => p.fullName === "Jodie Williams",
+    (p) => p.fullName === "Ellis Hart",
   )!;
   const assignment = await api.assignDelegationToIndividual(
     activation.id,
@@ -125,7 +125,7 @@ test("DSP cannot activate, assign, or approve", async () => {
     api.activateDelegationTemplate(templates[0].id, mapleSiteId(s)),
   );
   const individual = s.db.individuals.find(
-    (p) => p.fullName === "Jodie Williams",
+    (p) => p.fullName === "Ellis Hart",
   )!;
   await assert.rejects(() =>
     api.assignDelegationToIndividual(activation.id, individual.id),
@@ -144,7 +144,7 @@ test("assignment instantiates a draft and notifies reviewers, not all staff", as
     (m) => m.assignmentId === assignment.id,
   )!;
   assert.equal(material.status, "draft");
-  assert.equal(material.draftContent.individualName, "Jodie Williams");
+  assert.equal(material.draftContent.individualName, "Ellis Hart");
   assert.equal(material.draftContent.templateName, assignment.templateName);
   assert.equal(material.draftContent.generatedMark, DIGITAL_RECORD_MARK);
   assert.equal(material.draftContent.individualNotes, "");
@@ -152,14 +152,18 @@ test("assignment instantiates a draft and notifies reviewers, not all staff", as
     (n) => n.type === "delegation.review_ready",
   );
   const notified = new Set(reviewNotes.map((n) => n.userId));
-  // Reviewers: the Maple nurse and the agency admin (agency-scoped).
+  // Reviewers: everyone whose role template holds delegation.training.review
+  // and has an Evergreen account — the Maple nurse, the agency admin, the
+  // program manager, and the administrator (agency-scoped).
   assert.ok(notified.has(userIdFor(s, "Cameron Price")));
   assert.ok(notified.has(userIdFor(s, "Sarah Mitchell")));
+  assert.ok(notified.has(userIdFor(s, "Melissa Grant")));
+  assert.ok(notified.has(userIdFor(s, "Omar Haddad")));
   // DSPs are staff, not reviewers: no review_ready for them.
   assert.ok(!notified.has(userIdFor(s, "Alex Morgan")));
   assert.ok(!notified.has(userIdFor(s, "Taylor Reed")));
   assert.ok(!notified.has(userIdFor(s, "James Wilson")));
-  assert.equal(reviewNotes.length, 2);
+  assert.equal(reviewNotes.length, 4);
 });
 
 test("draft content stays hidden from site staff until published", async () => {
@@ -257,7 +261,7 @@ test("staff cannot sign another staff member's acknowledgment", async () => {
   assert.ok(alexRow.signedAt);
 });
 
-test("HM/DPM sees per-staff acknowledgment status with overdue flags", async () => {
+test("HM/PM sees per-staff acknowledgment status with overdue flags", async () => {
   const { s, api, assignment } = await setupPublishedFlow();
   // Backdate publication past the 7-day due window.
   s.db.delegationTrainingMaterials.find(
@@ -286,12 +290,13 @@ test("overdue sweep notifies staff and managers idempotently", async () => {
   )!.approvedAt = daysAgo(8.5);
   await api.signIn(login(DEMO_NURSE_USERNAME)); // holds delegation.training.review
   const first = await api.sweepDelegationAckOverdue();
-  // 3 unsigned Maple staff (Alex, Taylor, Cameron) + 1 manager with
-  // delegation.activate (Sarah Mitchell, agency-scoped admin).
-  assert.equal(first, 4);
+  // 3 unsigned Maple staff (Alex, Taylor, Cameron) + the 3 agency-scoped
+  // holders of delegation.activate (Sarah Mitchell, admin; Melissa Grant,
+  // program manager; Omar Haddad, administrator).
+  assert.equal(first, 6);
   const overdueNotes = () =>
     s.db.notifications.filter((n) => n.type === "delegation.ack_overdue");
-  assert.equal(overdueNotes().length, 4);
+  assert.equal(overdueNotes().length, 6);
   assert.ok(
     overdueNotes().some((n) => /overdue/.test(n.body)),
     "expected the overdue body copy",
@@ -317,8 +322,9 @@ test("sweep skips fresh publications and signed staff", async () => {
   await api.signDelegationAcknowledgment(assignment.id, "Alex Morgan", "Alex Morgan");
   await api.signIn(login(DEMO_NURSE_USERNAME));
   const inserted = await api.sweepDelegationAckOverdue();
-  // Taylor + Cameron (unsigned staff) + Sarah (manager); Alex skipped.
-  assert.equal(inserted, 3);
+  // Taylor + Cameron (unsigned staff) + Sarah, Melissa, and Omar (the
+  // agency-scoped delegation.activate holders); Alex skipped.
+  assert.equal(inserted, 5);
   const notified = s.db.notifications
     .filter((n) => n.type === "delegation.ack_overdue")
     .map((n) => n.userId);

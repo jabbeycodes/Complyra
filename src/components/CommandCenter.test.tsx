@@ -8,6 +8,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CommandCenterView, type CommandCenterData } from "./CommandCenter";
 import { DMH_SOURCE_CAVEAT } from "../data/dmhRequirements";
+import type { MedInventoryView } from "../data/types";
 
 const noopAsync = async () => {};
 
@@ -24,6 +25,8 @@ const baseData: CommandCenterData = {
       storedStatus: "open",
       linkedRiskId: null,
       linkedRiskSource: null,
+      siteId: null,
+      qaAuditId: null,
       createdByUserId: "admin-1",
       createdAt: "2026-09-05T00:00:00Z",
       resolvedAt: null,
@@ -49,7 +52,7 @@ const baseData: CommandCenterData = {
     {
       userId: "u2",
       fullName: "Sam Reed",
-      siteName: "Maple House",
+      siteName: "Cedar House",
       clearedForInRatio: false,
       gateReasons: ["Training incomplete"],
       pendingCount: 3,
@@ -86,31 +89,35 @@ const baseData: CommandCenterData = {
       id: "u1",
       name: "Dana House",
       role: "House manager",
-      site: "Maple House",
+      site: "Cedar House",
       siteId: "site-1",
+      siteName: "Cedar House",
       email: "dana@example.com",
       username: "dana",
       appRole: "manager",
       roleKey: "house_manager",
       expiresOn: null,
+      hiredOn: null,
     },
     {
       id: "u2",
       name: "Sam Reed",
       role: "DSP",
-      site: "Maple House",
+      site: "Cedar House",
       siteId: "site-1",
+      siteName: "Cedar House",
       email: "sam@example.com",
       username: "sam",
       appRole: "dsp",
       roleKey: "dsp",
       expiresOn: null,
+      hiredOn: null,
     },
   ],
   sites: [
     {
       id: "site-1",
-      name: "Maple House",
+      name: "Cedar House",
       address: "1 Maple St",
       program: "ISL",
       manager: "Dana House",
@@ -123,7 +130,7 @@ const baseData: CommandCenterData = {
       id: "r1",
       title: "Fire drill log",
       person: "All",
-      site: "Maple House",
+      site: "Cedar House",
       category: "Emergency drills",
       owner: "Dana House",
       role: "house_manager",
@@ -140,7 +147,7 @@ const baseData: CommandCenterData = {
       id: "i1",
       siteId: "s1",
       name: "Alex Doe",
-      site: "Maple House",
+      site: "Cedar House",
       dateOfBirth: "1990-01-01",
       manager: "Dana House",
       initials: "AD",
@@ -190,6 +197,17 @@ describe("CommandCenterView", () => {
     assert.ok(/Compliant|At risk|Non-compliant/.test(html), "band label text");
   });
 
+  it("draws the agency score as the shared donut with a counted legend", () => {
+    const html = render();
+    const card = html.slice(html.indexOf("cc-score-card"), html.indexOf("View score source records"));
+    const score = /aria-label="Agency score (\d+) of 100 status mix/.exec(card)?.[1];
+    assert.ok(score, "the donut names the score");
+    assert.ok(card.includes(`class="status-mix-total">${score}<`), "the centre figure is the same score");
+    for (const label of ["In place", "Due or in progress", "Overdue or missing"]) {
+      assert.match(card, new RegExp(`meter-mark[^>]*>.*?</i><span>${label}</span><strong>\\d+</strong>`), label);
+    }
+  });
+
   it("renders the DMH regulatory caveat verbatim", () => {
     const html = render();
     assert.ok(
@@ -198,13 +216,33 @@ describe("CommandCenterView", () => {
     );
   });
 
-  it("marks unevidenced DMH items Unknown instead of guessing", () => {
+  it("marks unevidenced DMH items Not evaluated instead of guessing", () => {
     const html = render();
-    assert.ok(html.includes("Unknown"), "unknown status label present");
-    assert.ok(
-      html.includes("cc-status-unknown"),
-      "unknown status has its own solid-color class",
-    );
+    assert.ok(html.includes("Not evaluated"), "status label present");
+    assert.ok(html.includes("cc-status-unknown"), "status has its own solid-color class");
+  });
+
+  it("shows coverage and no percentage when one action is all there is (C1)", () => {
+    const html = render({ ...baseData, actions: [{ ...baseData.actions[0], dueOn: "2099-01-01" }] });
+    assert.ok(html.includes("1 of 16 checks evaluated"), "coverage shown");
+    assert.ok(html.includes("Not enough evidence"), "no score wording");
+    assert.ok(!/% ready|%<\/strong> ready/.test(html), "no readiness percentage");
+  });
+
+  it("scores the real staff records it is given (C1)", () => {
+    const html = render({
+      ...baseData,
+      readinessSources: {
+        staff: [{ userId: "u1", name: "Dana House", roleKey: "dsp" }],
+        requirements: [{ id: "r1", label: "CPR", kind: "certificate", key: "CPR", recordKeys: [], dmhRequirementId: "first-aid-cpr-biennial", dueEveryDays: null, requiredRoleKeys: [] }],
+        certificates: { state: "ok", records: [{ userId: "u1", recordKey: "CPR", recordedOn: "2020-01-01", expiresOn: "2022-01-01" }] },
+        trainings: { state: "not_permitted", records: [] },
+        eventReports: { state: "ok", count: 2 },
+      },
+    });
+    assert.ok(html.includes("Lapsed for Dana House."), "the lapsed certificate is the evidence");
+    assert.ok(html.includes("You don&#x27;t have permission to read these records."), "denied source explained");
+    assert.ok(html.includes("2 event reports on file"), "event count shown");
   });
 
   it("shows the corrective-action form to managers with 16px inputs", () => {
@@ -268,6 +306,64 @@ describe("CommandCenterView", () => {
     assert.ok(
       html.includes("No corrective actions on record."),
       "honest empty actions state",
+    );
+  });
+
+  it("never calls a never-counted med out of stock, and names the person on stock claims", () => {
+    const medView = (overrides: Partial<MedInventoryView>): MedInventoryView => ({
+      id: "inv-1",
+      agencyId: "agency-1",
+      individualId: "i1",
+      medicationId: "med-1",
+      lowThresholdDays: 7,
+      doseTimes: ["08:00"],
+      reorderAcknowledgedOn: null,
+      updatedAt: null,
+      medicationName: "Testoprofen",
+      strength: "10 mg",
+      kind: "scheduled",
+      dosesPerDay: 2,
+      quantityOnDelivery: 0,
+      deliveredOn: null,
+      currentCount: 0,
+      daysRemaining: 0,
+      reorderPointPills: 14,
+      status: "out",
+      alertActive: true,
+      prnDosesSinceDelivery: 0,
+      deliveries: [],
+      doseExceptions: [],
+      lastCountedOn: null,
+      ...overrides,
+    });
+    const html = render({
+      ...baseData,
+      medications: [
+        // Never counted: the projection behind status "out" is a
+        // fabricated zero — Audit Me must make no stock claim for it
+        // (batch 86), even beside a counted med with the same profile.
+        medView({ medicationId: "med-never", medicationName: "Testoprofen" }),
+        medView({
+          id: "inv-2",
+          medicationId: "med-counted",
+          medicationName: "Placebocet",
+          quantityOnDelivery: 20,
+          deliveredOn: "2026-09-01",
+          lastCountedOn: "2026-09-01",
+        }),
+      ],
+    });
+    assert.ok(
+      !html.includes("Testoprofen — out of stock"),
+      "no out-of-stock claim for a never-counted med",
+    );
+    assert.ok(
+      html.includes("Testoprofen — needs a count (Alex Doe · Cedar House)"),
+      "it is listed as needing a count instead of being left out",
+    );
+    assert.ok(
+      html.includes("Placebocet — out of stock (Alex Doe · Cedar House)"),
+      "counted med's claim names the Individual and the home",
     );
   });
 

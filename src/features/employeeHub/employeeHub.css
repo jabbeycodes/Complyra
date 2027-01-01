@@ -1,0 +1,2434 @@
+/* HR / Employee Hub page styles. Earthy solids only — no gradients or glow. */
+
+.hub-page .tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  gap: 18px;
+}
+
+.hub-tabs-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+/* T754: the tabs' phone form (SectionPicker). */
+.hub-section-nav {
+  display: flex;
+  margin-bottom: 20px;
+  padding: 4px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card-lg);
+  background: var(--color-sheet);
+}
+
+.hub-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--tap-min);
+  padding: 12px 18px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hub-tab:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.hub-tab svg {
+  flex: none;
+}
+
+.hub-tab {
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.hub-tab:active {
+  transform: scale(0.98);
+}
+
+.hub-tab.selected {
+  background: var(--band-bg);
+  border-color: var(--band-bg);
+  color: var(--band-ink);
+}
+
+.hub-tab .hub-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-h-b56a4e);
+  color: var(--color-h-fff);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.hub-tab.selected .hub-badge {
+  background: var(--band-ink);
+  color: var(--band-bg);
+}
+
+.hub-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.hub-card {
+  /* Data surface: always solid (no glass, no gradient, no colored edge). */
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  padding: 22px var(--panel-inline);
+  /* Cards are grid items of .hub-panel: without min-width: 0 a card
+     sizes itself to a wide table inside it and the table's own
+     .hub-table-scroll never engages (the ≤860px block below already
+     carries this guard for phone widths; it is needed at every width). */
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hub-card > h2 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  font-weight: var(--display-weight-strong);
+}
+
+/* Card headings (top-level and the h2/h3 nested in a card's head row)
+   speak in the display face. */
+.hub-card :is(h2, h3) {
+  font-family: var(--font-display);
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+}
+
+.hub-card > p.hub-sub {
+  margin: 0 0 16px;
+}
+
+/* My Compliance: the readiness donut (the shared ReadinessDonut, same
+   grammar as the Dashboard's My compliance card) sits in the column to
+   the right of the verdict and the requirement list on desktop. Phone
+   widths stack it under the verdict, above the list, in normal flow. */
+.hub-compliance-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "verdict"
+    "donut"
+    "body";
+  column-gap: 24px;
+}
+.hub-compliance-verdict {
+  grid-area: verdict;
+}
+.hub-compliance-body {
+  grid-area: body;
+  min-width: 0;
+}
+.hub-compliance-donut {
+  grid-area: donut;
+  align-self: start;
+  margin: 8px 0 16px;
+  padding: 20px;
+  background: var(--color-sheet-soft);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+.hub-compliance-donut .status-mix {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  padding: 0;
+}
+.hub-compliance-donut .status-mix-chart {
+  width: 180px;
+  max-width: 100%;
+  margin-inline: auto;
+}
+@media (min-width: 861px) {
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut {
+    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "verdict donut"
+      "body donut";
+  }
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut .hub-compliance-donut {
+    margin-bottom: 0;
+  }
+  /* The list column is narrower beside the donut: keep each status
+     pill on one line so it still reads as one badge. */
+  .app-shell:not(.mobile-context) .hub-compliance-layout.has-donut .hub-list-item > .hub-status {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
+/* Every descriptive paragraph on the hub reads at the app-standard 14px,
+   including the ones nested inside rows/cards — those used to miss the
+   size rule above (it only matched direct children of .hub-card) and
+   rendered at the 18px root size. */
+.hub-page p.hub-sub {
+  color: var(--color-muted);
+  font-size: 14px;
+}
+
+.hub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Back, this week, on: one line at any width. */
+.hub-week-nav {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 8px;
+}
+.hub-week-nav .hub-btn {
+  justify-content: center;
+  min-width: var(--tap-min);
+  padding-inline: 14px;
+  white-space: nowrap;
+}
+
+.hub-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.hub-list-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-chip);
+  background: var(--color-h-fff);
+}
+
+.hub-list-item .hub-item-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hub-list-item .hub-item-title {
+  font-weight: 600;
+}
+
+.hub-list-item .hub-item-sub {
+  color: var(--color-muted);
+  font-size: 0.88rem;
+}
+
+/* Sub-lines inside hub tables (shift labels, punch attribution) get the
+   same secondary treatment as list sub-lines, so they read as supporting
+   detail next to the primary cell value instead of competing with it. */
+.hub-table .hub-item-sub {
+  color: var(--muted, var(--color-h-4a4036));
+  font-size: 0.88rem;
+}
+
+/* Who changed a punch: its own quiet line under the time, on every width
+   (a stacked phone row prints the time as the card's bold title). */
+.hub-table .hub-punch-edit {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.hub-clock-btn {
+  width: 100%;
+  min-height: 72px;
+  border-radius: var(--radius-card-lg);
+  border: none;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-size: 1.3rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* A plain note after a punch that worked (not an error). */
+.hub-clock-note {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.hub-clock-btn.clock-out {
+  background: var(--color-clay);
+}
+
+.hub-clock-btn:disabled {
+  opacity: 1;
+  background: var(--color-h-e6ddd0);
+  color: var(--color-muted);
+  cursor: not-allowed;
+}
+
+.hub-btn {
+  min-height: var(--tap-min);
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-rule);
+  background: var(--color-h-f6f1e6);
+  color: var(--color-ink);
+  font-weight: 600;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hub-btn.primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-size: 16px;
+}
+
+.hub-btn.danger {
+  background: var(--color-h-b56a4e);
+  border-color: var(--color-h-b56a4e);
+  color: var(--color-h-fff);
+}
+
+.hub-btn:disabled {
+  opacity: 1;
+  background: var(--color-h-e6ddd0);
+  color: var(--color-muted);
+  cursor: not-allowed;
+}
+
+/* Refresh slice 5: press give on the hub's buttons and the clock button. */
+.hub-btn,
+.hub-clock-btn {
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color var(--dur-quick) var(--ease-out);
+}
+.hub-btn:not(:disabled):active,
+.hub-clock-btn:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+/* The hub heading sits in the deep-moss header band (same as Today and
+ * the Individual chart): one solid, calm band — the only dark surface on
+ * the page. Paper ink on deep moss. */
+.hub-page .hub-head-band {
+  background: var(--band-bg);
+  color: var(--band-ink);
+  border-radius: var(--radius-card-lg);
+  padding: 20px var(--panel-inline);
+  margin: 5px 0 24px;
+}
+.hub-page .hub-head-band > .page-heading {
+  margin: 0;
+}
+.hub-page .hub-head-band .eyebrow {
+  color: var(--band-accent);
+}
+.hub-page .hub-head-band h1 {
+  color: var(--band-ink);
+  font-family: var(--font-display);
+  font-weight: var(--display-weight-strong);
+  letter-spacing: var(--tracking-display);
+}
+.hub-page .hub-head-band p {
+  color: var(--band-muted);
+}
+/* T188/T475: the link's own moss disappeared into the band. */
+.hub-page .hub-head-band .how-scored-link {
+  color: var(--band-ink);
+}
+.hub-page .hub-head-band .how-scored-link:focus-visible {
+  outline-color: var(--band-ink);
+}
+
+/* Switching sections fades the new one in; nothing moves on first paint
+ * (.is-switching is set only after a tab tap). */
+.hub-panel.is-switching > [data-slot="tabs-panel"]:not([hidden]) {
+  animation: cr-open var(--dur-open) var(--ease-out) both;
+}
+/* A punch just saved: its row shows one soft moss ring. */
+.hub-list-item.cr-confirmed {
+  animation: cr-confirm var(--dur-confirm) var(--ease-out);
+}
+
+.hub-form {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+
+.hub-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.hub-form input,
+.hub-form select,
+.hub-form textarea {
+  /* Rule (not line) border so the field edge holds 3:1 against the sheet. */
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 16px;
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  min-height: var(--tap-min);
+}
+
+.hub-page :is(input, select, textarea):focus-visible,
+.hub-btn:focus-visible,
+.hub-chip:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+  border-color: var(--color-accent);
+}
+
+.hub-form-wide {
+  grid-column: 1 / -1;
+}
+
+.hub-form-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+}
+
+.hub-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.hub-status.complete {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+
+.hub-status.due_soon,
+.hub-status.changed,
+.hub-status.resubmitted {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+/* T136: a timecard changed since its approval. */
+.hub-amendment {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  margin: 8px 0;
+}
+
+.hub-status.missing,
+.hub-status.missing_or_expired,
+.hub-status.overdue {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+
+.hub-status.pending,
+.hub-status.submitted {
+  background: var(--color-h-e4ddcf);
+  color: var(--color-muted);
+}
+
+.hub-status.info {
+  background: var(--color-h-d9e4d6);
+  color: var(--color-h-33502f);
+}
+
+.hub-status.approved,
+.hub-status.published {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+
+.hub-status.denied,
+.hub-status.changes_requested,
+.hub-status.draft {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+
+.hub-status.open,
+.hub-status.locked,
+.hub-status.exported {
+  background: var(--color-h-e4ddcf);
+  color: var(--color-muted);
+}
+
+.hub-record-mark {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--color-rule);
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+.hub-error {
+  background: var(--color-h-f7e3d6);
+  border: 1px solid var(--color-h-b56a4e);
+  color: var(--color-status-missing);
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-weight: 600;
+}
+
+/* Batch 59: scheduling clearance warning — a caution, not an error. */
+.hub-clearance-warning {
+  background: var(--color-h-f6f8f4);
+  border: 1px solid var(--color-h-c9b48a);
+  color: var(--color-muted);
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.hub-table-scroll {
+  overflow-x: auto;
+}
+
+.hub-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+  /* Data surface: solid sheet, never glass. */
+  background: var(--color-sheet);
+}
+
+.hub-table th,
+.hub-table td {
+  text-align: left;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-line);
+  vertical-align: top;
+}
+
+/* Plain sentence-case header labels (no all-caps tracking). */
+.hub-table th {
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.hub-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+.hub-dot.complete { background: var(--color-h-4d6b42); }
+.hub-dot.due_soon { background: var(--color-h-c99a2e); }
+.hub-dot.missing { background: var(--color-h-b56a4e); }
+.hub-dot.missing_or_expired { background: var(--color-h-b56a4e); }
+.hub-dot.overdue { background: var(--color-h-8a3d1f); }
+
+.hub-day-group {
+  display: grid;
+  gap: 8px;
+}
+
+.hub-day-group > h3 {
+  margin: 8px 0 0;
+  font-size: 1rem;
+  color: var(--color-muted);
+}
+
+.hub-inline-form {
+  border: 1px dashed var(--color-rule);
+  border-radius: 10px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  background: var(--color-h-f6f1e6);
+}
+
+@media (max-width: 640px) {
+  .hub-card {
+    padding-block: 18px;
+    padding-inline: var(--panel-inline);
+  }
+  .hub-page .hub-head-band {
+    padding: 18px var(--panel-inline);
+  }
+  .hub-list-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .hub-list-item > .hub-status {
+    align-self: flex-start;
+  }
+  .hub-week-nav .hub-btn {
+    padding-inline: 8px;
+  }
+}
+
+/* ------------------------- staffing board ------------------------------- */
+
+.hub-staffing-board {
+  display: grid;
+  gap: 16px;
+}
+
+.hub-totals-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.hub-totals-label {
+  font-weight: 600;
+  color: var(--color-muted);
+  font-size: 0.92rem;
+}
+
+.hub-totals-chip {
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.88rem;
+}
+
+.hub-staff-block {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--color-h-e4ddcf);
+  padding-top: 12px;
+}
+
+.hub-staff-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hub-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-weight: 700;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.hub-staff-name {
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.hub-hours-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hub-staff-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.hub-day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hub-day-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--color-h-efe8d8);
+  color: var(--color-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.hub-day-chip.on {
+  background: var(--color-h-6f815c);
+  color: var(--color-accent-ink);
+}
+
+.hub-day-chips.interactive .hub-day-chip {
+  min-height: 44px;
+  cursor: pointer;
+  border: 1px solid var(--color-rule);
+}
+
+.hub-window-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hub-window-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--color-h-e4ddcf);
+  color: var(--color-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hub-tag-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hub-tag-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--color-h-dfe6da);
+  color: var(--color-moss-deep);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.hub-tag-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.hub-flag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.hub-flag-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.hub-flag-badge.isd {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+
+.hub-flag-badge.oncall {
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+}
+
+.hub-list-item.hub-inactive {
+  opacity: 0.65;
+}
+
+/* staffing config form */
+
+.hub-fieldset {
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.hub-fieldset legend {
+  font-weight: 700;
+  font-size: 0.92rem;
+  padding: 0 6px;
+}
+
+.hub-window-row {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+
+.hub-window-row label {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.hub-window-row input {
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 16px;
+  background: var(--color-h-fff);
+  min-height: 44px;
+  width: 100%;
+}
+
+.hub-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  background: var(--color-h-fff);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hub-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--color-accent);
+}
+
+.hub-tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.hub-tag-custom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.hub-tag-custom input {
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 16px;
+  background: var(--color-h-fff);
+  min-height: 44px;
+  flex: 1;
+  min-width: 140px;
+}
+
+/* recurring coverage strip (team schedule) */
+
+.hub-recurring-strip {
+  display: grid;
+  /* T724: a day never shrinks below its own min-width. It used to, and the
+     seven days were drawn over each other on a phone. */
+  grid-template-columns: repeat(7, minmax(120px, 1fr));
+  gap: 8px;
+  overflow-x: auto;
+}
+/* In the phone view the week reads down the page, one day under another. */
+.app-shell.mobile-context .hub-recurring-strip {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.hub-recurring-day {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  background: var(--color-h-f6f1e6);
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  padding: 10px;
+  min-width: 120px;
+  font-size: 0.85rem;
+}
+
+.hub-recurring-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.hub-recurring-list li {
+  display: grid;
+  gap: 4px;
+}
+
+.hub-recurring-staff {
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .hub-staff-actions {
+    width: 100%;
+  }
+  .hub-window-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* ----------------- phase-2: balances, pay settings, swaps -------------- */
+
+.hub-balance-cards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  margin-bottom: 20px;
+}
+
+.hub-balance-card {
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.hub-balance-label {
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--color-muted);
+}
+
+.hub-balance-value {
+  font-family: var(--font-display);
+  font-size: var(--text-figure);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  /* Figures never truncate. */
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.hub-balance-line {
+  font-size: 0.95rem;
+  color: var(--color-ink);
+}
+
+.hub-balance-warn {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: var(--color-status-missing);
+  font-weight: 700;
+}
+.hub-balance-warn svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.hub-leave-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--color-status-good-bg);
+  color: var(--color-status-good);
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hub-pay-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  /* Cards size to their own content — the default stretch left the
+     shorter pay card (Accrual policies) with a ~376px bottom void. */
+  align-items: start;
+}
+
+.hub-pay-card > .hub-row > h3,
+.hub-pay-card > h3 {
+  margin: 0 0 8px;
+}
+/* On phones the button wraps under the heading and sat right on this text. */
+.hub-carryover > .hub-row + .hub-sub {
+  margin-top: 12px;
+}
+
+.hub-summary-box {
+  background: var(--color-h-f6f1e6);
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.hub-band-row {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.hub-band-row label {
+  flex: 1;
+  min-width: 120px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.hub-band-row input {
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 16px;
+  background: var(--color-h-fff);
+  color: var(--color-ink);
+  min-height: 44px;
+  width: 100%;
+}
+
+.hub-band-row .hub-btn {
+  min-width: 44px;
+  justify-content: center;
+}
+
+.hub-status.claimed,
+.hub-status.expired {
+  background: var(--color-h-e4ddcf);
+  color: var(--color-muted);
+}
+
+.hub-status.cancelled {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+
+@media (max-width: 640px) {
+  .hub-balance-cards {
+    grid-template-columns: 1fr;
+  }
+  .hub-pay-grid {
+    grid-template-columns: 1fr;
+  }
+  .hub-band-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .hub-band-row label {
+    min-width: 0;
+  }
+}
+
+/* ----------------- kiosk time clock (worker 4) ------------------------ */
+
+.hub-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hub-chip {
+  min-height: var(--tap-min);
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--color-rule);
+  background: var(--color-h-f6f1e6);
+  color: var(--color-muted);
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.hub-chip.selected {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.hub-token-box {
+  font-family: var(--font-mono);
+  background: var(--color-h-fff);
+  border: 1px dashed var(--color-h-b56a4e);
+  border-radius: 10px;
+  padding: 14px 16px;
+  word-break: break-all;
+  font-size: 15px;
+  color: var(--color-ink);
+}
+
+.hub-elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hub-variance-over {
+  color: var(--color-status-missing);
+  font-weight: 700;
+}
+
+.hub-variance-under {
+  color: var(--color-status-due);
+  font-weight: 700;
+}
+
+/* Phone width (mobile-shell deep link via the Time Clock tile). The
+   global `table { white-space: nowrap }` rule sizes hub tables to their
+   longest line; tables that sit outside a .hub-table-scroll (the payroll
+   settings editors are the visible case) stretched their card past the
+   phone screen and the shell clipped the overflow. Let hub tables wrap
+   and keep cards/forms shrinkable; tables inside .hub-table-scroll stay
+   in their containers. Form text is 16px so iOS does not focus-zoom.
+   Desktop above 860px is untouched. */
+@media (max-width: 860px) {
+  .hub-page table {
+    white-space: normal;
+  }
+  .hub-page .hub-table th,
+  .hub-page .hub-table td {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+  .hub-page .hub-card,
+  .hub-page .hub-inline-form,
+  .hub-page .hub-form {
+    min-width: 0;
+  }
+  .hub-page input,
+  .hub-page select,
+  .hub-page textarea {
+    font-size: 16px;
+  }
+  /* A select sizes to its longest option unless capped; one in the pay
+     settings editors ran ~100px past its card. */
+  .hub-page select,
+  .hub-page input {
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+
+/* --------------------------- New Hire Binder --------------------------- */
+
+.binder-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin: 4px 0 18px;
+}
+
+.binder-head .binder-donut {
+  flex: 0 0 auto;
+}
+
+.binder-percent {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.binder-percent strong {
+  font-family: var(--font-display);
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: var(--tracking-display);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+
+.binder-percent span {
+  font-size: 14px;
+  opacity: 0.85;
+}
+
+.binder-awaiting {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.binder-subject {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.binder-subject select {
+  min-height: 38px;
+  font-size: 15px;
+}
+
+.binder-section {
+  margin-bottom: 22px;
+}
+
+.binder-section h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.binder-section-count {
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.binder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.binder-upload {
+  cursor: pointer;
+}
+
+.binder-obtained {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.binder-obtained input {
+  min-height: 34px;
+}
+
+.binder-return-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.binder-return-form input {
+  flex: 1;
+  min-height: 36px;
+}
+
+@media (max-width: 860px) {
+  .binder-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .binder-section .hub-list-item {
+    flex-wrap: wrap;
+  }
+}
+
+.binder-optional-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+/* --------------------- Binder board + template editor --------------------- */
+
+.binder-board-views {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.binder-board-summary {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 4px 0 12px;
+}
+
+.binder-board-filters {
+  margin-bottom: 14px;
+}
+
+.binder-board-empty {
+  font-size: 14px;
+  margin: 4px 0 0;
+}
+
+.binder-board-name {
+  display: block;
+  font-weight: 700;
+}
+
+.binder-board-meta {
+  display: block;
+  font-size: 13px;
+  opacity: 0.75;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.binder-board-urgent {
+  display: block;
+  font-weight: 600;
+}
+
+.binder-board-chase {
+  background: var(--color-h-f6f1e6);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.binder-board-chase-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* ------- Binder board visuals (compliance-first restyle, 2026-10-30) ------- */
+
+/* The platform donut figure (styles.css .status-mix) carries panel
+   padding for its Overview home; binder contexts lay it out themselves. */
+.status-mix.binder-donut {
+  padding: 0;
+}
+
+.binder-dash {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 36px;
+  margin: 2px 0 20px;
+}
+
+.binder-dash-side {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+.binder-dash-caption {
+  font-size: 15px;
+  margin: 0 0 14px;
+}
+
+.binder-dash-caption strong {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.binder-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.binder-stat {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet);
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.binder-stat strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: var(--text-figure);
+  line-height: 1.1;
+  letter-spacing: var(--tracking-display);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.binder-stat span {
+  display: block;
+  font-size: 14px;
+  color: var(--color-muted);
+  margin-top: 3px;
+}
+
+.binder-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 40px;
+  margin-bottom: 22px;
+}
+
+.binder-chart-block h3 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+
+.binder-chart-note {
+  font-size: 14px;
+  margin: 0;
+}
+
+.binder-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.binder-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 170px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.binder-bar-label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.binder-bar-count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.binder-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
+  gap: 14px;
+}
+
+.binder-person-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  background: var(--color-h-fff);
+  padding: 16px;
+}
+
+.binder-person-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.binder-person-main .binder-donut {
+  flex: 0 0 auto;
+}
+
+.binder-person-facts {
+  min-width: 0;
+}
+
+.binder-person-score {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.binder-person-score strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.binder-person-line {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+}
+
+.binder-person-line:last-child {
+  margin-bottom: 0;
+}
+
+.binder-person-urgent {
+  border-top: 1px solid var(--color-h-f0ebe3);
+  padding-top: 9px;
+  font-size: 14px;
+}
+
+.binder-person-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+@media (max-width: 720px) {
+  /* The global phone rule for .status-mix-chart forces every donut to
+     180px; binder minis (cards, binder header) must stay mini or they
+     crush the facts beside them. The full board donut keeps 180px. */
+  .binder-donut.status-mix-mini .status-mix-chart {
+    width: 76px;
+    max-width: 76px;
+    margin-inline: 0;
+  }
+  .binder-dash {
+    flex-direction: column;
+    align-items: center;
+  }
+  .binder-dash .status-mix {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .binder-dash-side {
+    flex: none;
+    width: 100%;
+  }
+  .binder-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .binder-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .binder-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .binder-bar-row {
+    grid-template-columns: minmax(0, 118px) minmax(0, 1fr) auto;
+  }
+}
+
+.binder-editor-note {
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-size: 14px;
+  margin: 0 0 16px;
+}
+
+.binder-editor-picker {
+  margin-bottom: 16px;
+}
+
+.binder-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.binder-editor-head h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.binder-editor-saved {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.binder-editor-section {
+  border: 1px solid var(--color-h-e4ddcf);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.binder-editor-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.binder-editor-title {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  font-size: 16px;
+  font-weight: 700;
+  padding: 6px 10px;
+}
+
+.binder-editor-section-note {
+  font-size: 13px;
+  opacity: 0.7;
+  margin: 6px 0 10px;
+}
+
+.binder-editor-controls {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.binder-editor-item {
+  border-top: 1px solid var(--color-h-e4ddcf);
+  padding: 10px 0;
+}
+
+.binder-editor-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+}
+
+.binder-editor-item-row:last-child {
+  margin-bottom: 0;
+}
+
+.binder-editor-label {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 10px;
+}
+
+.binder-editor-required {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.binder-editor-required input {
+  width: 18px;
+  height: 18px;
+}
+
+.binder-editor-kind,
+.binder-editor-match {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.binder-editor-kind select,
+.binder-editor-match input {
+  min-height: 38px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+
+.binder-editor-add-item,
+.binder-editor-add-section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.binder-editor-add-item input,
+.binder-editor-add-section input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 10px;
+}
+
+.binder-editor-add-item select {
+  min-height: 38px;
+  max-width: 100%;
+}
+
+.binder-editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+/* ---------------- Performance records (build 3) ---------------- */
+
+.performance-file-actions {
+  margin: 4px 0 14px;
+}
+
+.performance-entry .hub-item-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.performance-fields {
+  margin-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.performance-fields p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.performance-response {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: 8px;
+}
+
+.performance-response p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+.performance-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.performance-textareas {
+  grid-template-columns: 1fr;
+  margin-top: 12px;
+}
+
+.performance-print {
+  display: none;
+}
+
+@media print {
+  body[data-performance-print="1"] .sidebar,
+  body[data-performance-print="1"] .topbar,
+  body[data-performance-print="1"] .demo-banner,
+  body[data-performance-print="1"] .page-heading,
+  body[data-performance-print="1"] :is(.hub-tabs-wrap, .hub-section-nav),
+  body[data-performance-print="1"] .performance-screen {
+    display: none !important;
+  }
+
+  body[data-performance-print="1"] .main-shell,
+  body[data-performance-print="1"] .page-shell {
+    margin-left: 0 !important;
+    padding-inline: 0.4in !important;
+    background: #fff !important;
+  }
+
+  body[data-performance-print="1"] main {
+    padding: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+  }
+
+  body[data-performance-print="1"] .performance-print {
+    display: block !important;
+    color: #000;
+    background: #fff;
+    font-size: 11pt;
+    line-height: 1.5;
+  }
+
+  body[data-performance-print="1"] .performance-print h1 {
+    font-size: 17pt;
+    margin: 0 0 12px;
+  }
+
+  body[data-performance-print="1"] .performance-print h2 {
+    font-size: 12pt;
+    margin: 16px 0 4px;
+  }
+
+  body[data-performance-print="1"] .performance-print p {
+    margin: 0 0 8px;
+    white-space: pre-wrap;
+  }
+
+  body[data-performance-print="1"] .performance-print-mark {
+    margin-top: 28px;
+    font-size: 9.5pt;
+  }
+
+  /* Print contract: hub surfaces print on pure white with black text —
+     no band fill, no glass, no tinted header/stat/table backgrounds. */
+  .hub-page .hub-head-band {
+    background: #fff !important;
+    color: #000;
+    padding-inline: 0;
+  }
+  .hub-page .hub-head-band :is(.eyebrow, h1, p, .how-scored-link) {
+    color: #000;
+  }
+  .hub-page :is(.hub-card, .hub-list-item, .hub-summary-box, .binder-stat, .binder-person-card, .hub-table, .hub-table th, .hub-table td) {
+    background: #fff !important;
+    color: #000;
+  }
+  .hub-page :is(.hub-balance-value, .hub-balance-label, .binder-stat span, .hub-card :is(h2, h3)) {
+    color: #000;
+  }
+}
+
+/* UI SDK slice 8: the Collapsible root wrapping a binder card's actions +
+   chase panel reproduces the card's own flex rhythm, so the actions row
+   and the chase panel keep the article's 10px gap. */
+.binder-person-collapsible {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* A select sizes to its longest option; keep it inside its grid column. */
+.hub-requirement-form label {
+  min-width: 0;
+}
+
+.hub-requirement-form .app-select-trigger {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hub-requirement-form .app-select-value-stack {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Design sample (2026-12-06): the Team Schedule person filter row. */
+.hub-person-filter {
+  margin-bottom: 16px;
+}
+
+/* ===================== Component standard (2026-12-05) =====================
+ * One predictable treatment for the hub's existing filters, edit panels and
+ * pop-ups. Presentation only: no behaviour, no new controls. Every duration
+ * is a token, so prefers-reduced-motion collapses all of it to zero.
+ * Result lists never transition: a filter tap repaints instantly.
+ * ------------------------------------------------------------------------ */
+
+/* FILTERS — chip toggles (Binder Board, Punch exceptions, Open-shift presets).
+ * Scoped to button chips; the read-only status chips in Who's Here stay put.
+ * Large plain labels, a 48px target, a solid moss fill + check when chosen
+ * (never colour alone). */
+.hub-chip-row {
+  gap: 10px;
+  align-items: center;
+}
+
+button.hub-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--tap-min);
+  padding: 10px 18px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+button.hub-chip:hover {
+  background: var(--color-sheet-soft);
+  filter: none;
+}
+
+button.hub-chip:active {
+  transform: scale(0.98);
+}
+
+button.hub-chip:is(.selected, [data-pressed]) {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+/* The chosen chip says so in shape as well as colour. */
+button.hub-chip:is(.selected, [data-pressed])::before {
+  content: "\2713";
+  font-weight: 700;
+  line-height: 1;
+}
+
+button.hub-chip:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* The "All …" chip is the row's reset: it leads the row and reads as the
+ * way back. On rows that are filters (not form presets) it keeps a firmer
+ * edge while another chip is chosen, so "show everything" is easy to find. */
+:is(.binder-board-filters, [aria-label="Filter by exception kind"])
+  > button.hub-chip:first-child:not(.selected):not([data-pressed]) {
+  border-color: var(--color-ink-2);
+  border-style: dashed;
+}
+
+.binder-board-filters {
+  margin-bottom: 16px;
+}
+
+/* Staffing pattern day picker: the interactive day chips meet 48px and read
+ * at a full 16px; the static summary chips elsewhere are untouched. */
+.hub-day-chips.interactive {
+  gap: 8px;
+}
+
+.hub-day-chips.interactive .hub-day-chip {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: 8px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-size: 16px;
+  transition:
+    background-color var(--dur-quick) var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out);
+}
+
+.hub-day-chips.interactive .hub-day-chip:is(.on, [data-pressed]) {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.hub-day-chips.interactive .hub-day-chip:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* FILTERS — dropdowns (site / pay period / staff pickers). The trigger in a
+ * hub form row meets 48px, shows a clear focus ring and the warm field edge. */
+.hub-page .hub-form .app-select-trigger {
+  min-height: var(--tap-min);
+  border-color: var(--color-rule);
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  transition: border-color var(--dur-quick) var(--ease-out);
+}
+
+.hub-page .app-select-trigger:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+  border-color: var(--color-accent);
+}
+
+/* POP-UPS — the dropdown list (UI SDK Select, rendered in place, no portal).
+ * Solid warm sheet, rounded, 16px options on 48px rows. */
+.hub-page .app-select-popup {
+  --app-select-surface: var(--color-sheet);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card-lg);
+  padding: 6px;
+}
+
+.hub-page .app-select-option {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: 10px 14px;
+  border-radius: var(--radius-chip);
+  color: var(--color-ink);
+  font-size: 16px;
+  /* Long names take two lines, as on the phone's forms. */
+  white-space: normal;
+}
+
+.hub-page .app-select-option[data-highlighted] {
+  background: var(--color-h-a571261a);
+}
+
+.hub-page .app-select-option[data-selected] {
+  font-weight: 700;
+}
+
+/* SHEETS — the hub's add/edit panels (document editor, new shift, new
+ * time-off request, readiness requirement, kiosk/pay editors). They open in
+ * place: a solid sheet surface, the large card radius, and the shared calm
+ * rise on the open tokens. Their Cancel / Close buttons are .hub-btn (48px). */
+.hub-inline-form {
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card-lg);
+  background: var(--color-sheet);
+  padding: 18px;
+  animation: cr-open var(--dur-open) var(--ease-out) both;
+}
+
+.hub-inline-form > h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.hub-shift-form {
+  margin-bottom: 16px;
+}
+/* The chosen person or "Open shift (unassigned)" wraps on a narrow phone
+   instead of being cut short; the hidden sizer stays on one line. So do a
+   timecard's pay period, which ends with whether it is open, and its person. */
+:is(.hub-shift-form, .hub-timecard-filters, .hub-exc-filters) .app-select-value-stack > :not(.app-select-sizer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Focus brings the form's title and first label into view with the field. */
+.hub-shift-form input {
+  scroll-margin-top: 88px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Time exception system (2026-12-18): tiles, queue rows, score help, the
+ * approval warning and the missed-punch kind picker. Paper surfaces and the
+ * shared status tokens; every target is at least --tap-min tall; status is
+ * always an icon plus words; figures never truncate (no ellipsis anywhere).
+ * ------------------------------------------------------------------------- */
+.hub-exc-tiles {
+  list-style: none;
+  margin: 12px 0 16px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.hub-exc-tile {
+  min-height: calc(var(--tap-min) * 2);
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  text-align: left;
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hub-exc-tile:hover {
+  border-color: var(--color-rule);
+}
+
+.hub-exc-tile:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.hub-exc-tile-icon {
+  grid-row: 1 / span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--color-sheet-soft);
+}
+
+.hub-exc-tile-icon.overdue {
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+}
+
+.hub-exc-tile-icon.due_soon {
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
+}
+
+.hub-exc-tile-icon.pending {
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+}
+
+.hub-exc-tile-value {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight-strong);
+  font-size: var(--text-figure);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hub-exc-tile-label {
+  font-size: 0.95rem;
+  color: var(--color-ink-2);
+}
+
+.hub-exc-anchor {
+  display: block;
+  height: 0;
+}
+
+.hub-exc-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.hub-exc-badge svg {
+  flex: none;
+}
+
+.hub-exc-detail {
+  font-size: 1rem;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.hub-exc-row {
+  align-items: flex-start;
+}
+
+.hub-exc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.hub-exc-history {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.hub-exc-score {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.hub-exc-score-btn {
+  background: transparent;
+  border-color: var(--color-line);
+}
+
+.hub-exc-score-help {
+  max-width: 36rem;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  font-size: 0.95rem;
+  color: var(--color-ink);
+  text-align: left;
+}
+
+.hub-exc-warning {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  border: 2px solid var(--color-status-missing);
+  background: var(--color-status-missing-bg);
+  color: var(--color-ink);
+  display: grid;
+  gap: 8px;
+}
+
+.hub-exc-warning-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-status-missing);
+}
+
+.hub-exc-warning-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.hub-exc-warning textarea {
+  width: 100%;
+}
+
+.hub-punch-kind {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.hub-punch-kind legend {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.hub-punch-kind .hub-chip {
+  min-height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* A pay period: its dates and buttons share the first line; the lock / export
+   step, the reopen form and the timecards each get a full line under it. */
+@media (min-width: 641px) {
+  .payroll-period {
+    flex-wrap: wrap;
+  }
+  .payroll-period > .hub-item-main {
+    flex: 1 1 320px;
+  }
+  .payroll-period > :not(.hub-item-main, .hub-row) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+/* T638: the pay-period lock / export step. */
+.payroll-close {
+  margin-top: 12px;
+  border-style: solid;
+  background: var(--color-sheet);
+}
+.payroll-close h3 {
+  margin: 0;
+}
+.payroll-close-ok,
+.payroll-close-warn,
+.payroll-close-blockers li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  line-height: 1.45;
+}
+.payroll-close-ok {
+  color: var(--color-status-good);
+  background: var(--color-status-good-bg);
+  border-radius: var(--radius-chip);
+  padding: 12px 14px;
+}
+.payroll-close-ok svg,
+.payroll-close-warn svg,
+.payroll-close-blockers li svg {
+  flex: none;
+  margin-top: 2px;
+}
+.payroll-close-blockers {
+  display: grid;
+  gap: 10px;
+  background: var(--color-status-due-bg);
+  border-radius: var(--radius-chip);
+  padding: 12px 14px;
+}
+.payroll-close-blockers p {
+  margin: 0;
+}
+.payroll-close-blockers ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-ink);
+}
+.payroll-close-blockers li svg,
+.payroll-close-warn svg {
+  color: var(--color-status-due);
+}
+.payroll-close-blockers textarea {
+  width: 100%;
+  min-height: 72px;
+}
+.payroll-close-summary {
+  display: grid;
+  gap: 8px;
+}
+.payroll-close-summary p {
+  margin: 0;
+}
+.payroll-close-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.payroll-close-leftout {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.payroll-rules {
+  margin: 0 0 16px;
+}
+.payroll-close summary,
+.payroll-rules summary {
+  min-height: var(--tap-min);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.payroll-rules ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+@media (max-width: 480px) {
+  .payroll-close .hub-form-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .payroll-close .hub-form-actions .hub-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* T650: why an open shift can or cannot be taken. Icon + words. */
+.open-shift-why,
+.open-shift-pointer,
+.open-shift-candidates li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--color-ink);
+  line-height: 1.45;
+}
+.open-shift-why svg,
+.open-shift-pointer svg,
+.open-shift-candidates svg {
+  flex: none;
+  margin-top: 2px;
+}
+.open-shift-pointer {
+  margin-top: 24px;
+}
+.open-shift-pointer a {
+  display: inline-block;
+  padding: 12px 0;
+  color: var(--color-moss-deep);
+  font-weight: 700;
+}
+.open-shift-candidates {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+/* T670: the mobile view is a phone column at every window width, so the
+   hub keeps its phone form there, with 16px fields. */
+.app-shell.mobile-context .hub-page :is(input, select, textarea) {
+  font-size: 16px;
+}

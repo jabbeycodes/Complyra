@@ -1,0 +1,134 @@
+/* T746: the check before a dose. Theme tokens only. */
+.allergy-line {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-missing-bg);
+  color: var(--color-status-missing);
+  font-weight: 700;
+  font-size: 1rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.allergy-line svg {
+  flex: none;
+  margin-top: 1px;
+}
+.allergy-line.is-none {
+  background: var(--color-sheet-soft);
+  color: var(--color-ink-2);
+  font-weight: 600;
+}
+/* On the dark person band. */
+.msh-person-band .allergy-line.is-none {
+  background: var(--band-chip-bg);
+  color: var(--band-muted);
+}
+
+.med-facts {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+/* The value sits beside its label while its longest word fits there, and on
+   the line below when it does not, so "capsule" is never split. */
+.med-facts > :is(div, .med-fact) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+}
+.med-facts :is(dt, .med-fact-label) {
+  flex: none;
+  width: var(--med-fact-label, 7.5em);
+  color: var(--color-muted);
+}
+.med-facts :is(dd, .med-fact-value) {
+  flex: 1 1 min-content;
+  min-width: 0;
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-ink);
+  /* Not "anywhere": that counts a word as one letter wide, and it is split
+     before the line wraps. This splits only a word wider than the card. */
+  overflow-wrap: break-word;
+}
+.med-facts .is-missing {
+  color: var(--color-status-missing);
+}
+
+/* Phone dose forms: person, allergy and medication in one panel. */
+.med-verify {
+  display: grid;
+  gap: 10px;
+}
+/* T758: the panel and the pass heading stop between the header and the
+   navigation. Up to 720px the page's own scroll padding already clears the
+   header; adding to it would waste a short phone (as T733). */
+.med-verify,
+.msh-mar .msh-pass-title {
+  scroll-margin-block: calc(var(--msh-header-height) + 12px) calc(var(--nav-clear) + 12px);
+}
+@media (max-width: 720px) {
+  .med-verify,
+  .msh-mar .msh-pass-title {
+    scroll-margin-top: 0;
+  }
+}
+/* The held row's own padding sits in the space the form already has, so the
+   form is no longer than before and its heading is not pushed off. */
+.msh-main .msh-form > .msh-form-actions.clear-of-nav {
+  margin-block: -10px;
+}
+/* A field reached by keyboard stops above the held Back and Save row. Set on
+   the page: a text box ignores its own scroll margin when it takes focus. */
+html:has(.msh-main.with-nav .msh-form > .clear-of-nav) {
+  scroll-padding-bottom: calc(var(--nav-clear) + 84px);
+}
+.med-verify-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.med-verify-person strong,
+.med-verify-person small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.med-verify-person strong {
+  font: 800 1.1rem var(--font-display);
+}
+.med-verify-person small {
+  color: var(--color-muted);
+}
+.med-verify .msh-form-title {
+  overflow-wrap: anywhere;
+}
+.med-verify .msh-form-title:focus {
+  outline: none;
+}
+
+/* Chart MAR: the person and allergy stay in view while the doses scroll. */
+.mar-card .mar-person {
+  flex-wrap: wrap;
+  padding: 8px 0;
+  background: var(--color-sheet);
+}
+/* A short window (a phone on its side) keeps the room for the dose itself. */
+@media (min-height: 640px) {
+  .mar-card .mar-person {
+    position: sticky;
+    /* Under the page header and the chart's section bar (ChartSectionNav). */
+    top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px));
+    z-index: 2;
+    border-bottom: 1px solid var(--color-line);
+  }
+}
+.mar-card .mar-person .allergy-line {
+  flex: 1 1 260px;
+}
+.mar-card .med-facts {
+  margin: 6px 0;
+}

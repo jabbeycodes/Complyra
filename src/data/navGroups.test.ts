@@ -1,97 +1,52 @@
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import {
-  NAV_GROUPS,
-  defaultNavGroupOpen,
-  emptyNavGroupOpen,
-  isNavAdminSession,
-  navBreadcrumbGroup,
-  navGroupContainsPage,
-  navGroupIdForPage,
-  readNavGroupOpen,
-  writeNavGroupOpen,
-} from "./navGroups";
+import { NAV_GROUPS, navGroupStartsOpen, readNavGroupOpen, writeNavGroupOpen } from "./navGroups";
+import { CANONICAL_PAGE_ORDER } from "./status";
 
-test("sidebar groups match Programs / Care / Compliance / Admin and Staff is not in Programs", () => {
-  assert.deepEqual(
-    NAV_GROUPS.map((group) => group.id),
-    ["programs", "care", "compliance", "admin"],
-  );
-  assert.deepEqual(NAV_GROUPS[0]?.pages, [
-    "Overview",
-    "Sites & programs",
-    "Individuals",
-    "Intake",
-    "Appointments",
-  ]);
-  assert.equal(navGroupContainsPage(NAV_GROUPS[0]!, "Staff"), false);
-  assert.equal(navGroupContainsPage(NAV_GROUPS[3]!, "Staff"), true);
-  assert.equal(navGroupContainsPage(NAV_GROUPS[3]!, "AI settings"), true);
-  assert.equal(navGroupContainsPage(NAV_GROUPS[1]!, "Mileage"), true);
-  assert.equal(navGroupContainsPage(NAV_GROUPS[2]!, "QA Review"), true);
-});
+const pages = NAV_GROUPS.flatMap((group): string[] => [...group.pages]);
 
-test("page names resolve to the expected sidebar group", () => {
-  assert.equal(navGroupIdForPage("Overview"), "programs");
-  assert.equal(navGroupIdForPage("Mileage"), "care");
-  assert.equal(navGroupIdForPage("QA Review"), "compliance");
-  assert.equal(navGroupIdForPage("Staff"), "admin");
-  assert.equal(navGroupIdForPage("Individual chart"), null);
-});
-
-test("breadcrumb group follows Programs / Care / Compliance / Admin, never Workspace", () => {
-  assert.equal(navBreadcrumbGroup("Overview"), "Programs");
-  assert.equal(navBreadcrumbGroup("Mileage"), "Care");
-  assert.equal(navBreadcrumbGroup("QA Review"), "Compliance");
-  assert.equal(navBreadcrumbGroup("Staff"), "Admin");
-  assert.equal(navBreadcrumbGroup("Site detail"), "Programs");
-  assert.equal(navBreadcrumbGroup("PCSP acknowledgments", true), "Compliance");
-});
-
-test("Admin is collapsed for non-admins and open for agency admins", () => {
-  assert.equal(isNavAdminSession({ roleKey: "house_manager" }), false);
-  assert.equal(isNavAdminSession({ roleKey: "dsp" }), false);
-  assert.equal(isNavAdminSession({ roleKey: "administrator" }), true);
-  assert.equal(isNavAdminSession({ roleKey: "compliance_admin" }), true);
-  assert.equal(isNavAdminSession({ roleKey: "dsp", platformAdmin: true }), true);
-  assert.equal(defaultNavGroupOpen("admin", false), false);
-  assert.equal(defaultNavGroupOpen("admin", true), true);
-  assert.equal(defaultNavGroupOpen("programs", false), true);
-  assert.equal(emptyNavGroupOpen(false).admin, false);
-  assert.equal(emptyNavGroupOpen(true).admin, true);
-});
-
-test("nav open state persists in sessionStorage", () => {
-  const memory = new Map<string, string>();
-  const stub = {
-    getItem: (key: string) => memory.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      memory.set(key, value);
-    },
-    clear: () => memory.clear(),
-    removeItem: (key: string) => {
-      memory.delete(key);
-    },
-    key: () => null,
-    length: 0,
-  };
-  const previous = globalThis.sessionStorage;
+beforeEach(() => {
+  const kept = new Map<string, string>();
   Object.defineProperty(globalThis, "sessionStorage", {
     configurable: true,
-    value: stub,
+    value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) },
   });
-  try {
-    const initial = readNavGroupOpen(false);
-    assert.equal(initial.admin, false);
-    assert.equal(initial.care, true);
-    writeNavGroupOpen({ ...initial, care: false, admin: true });
-    const next = readNavGroupOpen(false);
-    assert.equal(next.care, false);
-    assert.equal(next.admin, true);
-  } finally {
-    Object.defineProperty(globalThis, "sessionStorage", {
-      configurable: true,
-      value: previous,
-    });
+});
+
+test("the groups are Programs, Care, Compliance, Admin and the Employee hub, and each page is in one", () => {
+  assert.deepEqual(NAV_GROUPS.map((g) => g.title), ["Programs", "Care", "Compliance", "Admin", "Employee hub"]);
+  assert.equal(new Set(pages).size, pages.length);
+  const holds = (title: string, page: string) =>
+    (NAV_GROUPS.find((g) => g.title === title)!.pages as readonly string[]).includes(page);
+  assert.ok(holds("Care", "Mileage") && holds("Care", "Controlled counts"));
+  assert.ok(holds("Compliance", "QA Review") && holds("Compliance", "Report Library"));
+  assert.ok(holds("Admin", "Staff") && !holds("Programs", "Staff"));
+});
+
+test("no page main has is left out of the menu", () => {
+  // Platform and Agencies are the operator's; Settings sits under the menu.
+  const elsewhere = ["Platform", "Agencies", "Settings"];
+  assert.deepEqual(CANONICAL_PAGE_ORDER.filter((p) => !elsewhere.includes(p) && !pages.includes(p)), []);
+});
+
+test("Admin starts open for those who run it and closed for everyone else", () => {
+  for (const roleKey of ["administrator", "compliance_admin", "hr"]) assert.equal(navGroupStartsOpen("Admin", { roleKey }), true);
+  for (const roleKey of ["program_manager", "house_manager", "auditor", "dsp"]) assert.equal(navGroupStartsOpen("Admin", { roleKey }), false);
+  assert.equal(navGroupStartsOpen("Care", { roleKey: "dsp" }), true);
+});
+
+test("a pick is remembered for the person who made it, not the next one to sign in", () => {
+  writeNavGroupOpen("one", "Care", false);
+  writeNavGroupOpen("one", "Admin", true);
+  assert.equal(readNavGroupOpen("one", "Care", true), false);
+  assert.equal(readNavGroupOpen("one", "Admin", false), true);
+  assert.equal(readNavGroupOpen("two", "Care", true), true);
+  assert.equal(readNavGroupOpen("two", "Admin", false), false);
+});
+
+test("a damaged saved value falls back to the start", () => {
+  for (const bad of ["{", "null", '{"Care":"no"}']) {
+    sessionStorage.setItem("complyrer.navGroups.one", bad);
+    assert.equal(readNavGroupOpen("one", "Care", true), true);
   }
 });

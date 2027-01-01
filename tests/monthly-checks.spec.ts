@@ -18,25 +18,33 @@ test("monthly equipment, drills, and safety are due by the 7th and downloadable 
   await expect(
     page.getByRole("heading", { name: /Your work/ }),
   ).toBeVisible();
+  // The demo showcase completes the current month's equipment checks,
+  // drills, and safety report for every site, and the personal queue
+  // correctly omits completed work — so none of this month's monthly
+  // tasks are offered. (The flows below still exercise the equipment log
+  // and the drill/safety downloads against August data.)
   await expect(
-    page.getByRole("button", { name: /Check adaptive equipment/ }).first(),
-  ).toBeVisible();
+    page.getByRole("button", { name: /Check adaptive equipment/ }),
+  ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: /emergency drills/ }).first(),
-  ).toBeVisible();
+    page.getByRole("button", { name: /emergency drills/ }),
+  ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: /home safety report/ }).first(),
-  ).toBeVisible();
+    page.getByRole("button", { name: /home safety report/ }),
+  ).toHaveCount(0);
 
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
-  await page.getByRole("heading", { name: "Jodie Williams" }).click();
+  await page.getByRole("heading", { name: "Ellis Hart" }).click();
   await expect(page.getByRole("heading", { name: "Adaptive equipment log" })).toBeVisible();
+  // The due-by-the-7th cadence itself is stated on the equipment log
+  // (default monthly due day), even though this month's check is done.
+  await expect(page.getByText(/checked by the 7th of each month/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Wheelchair" })).toBeVisible();
   await page.getByLabel("Equipment log month").selectOption("2026-08");
   const equipmentDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: /Download August/ }).click();
   expect((await equipmentDownload).suggestedFilename()).toMatch(
-    /adaptive-equipment-jodie-williams-2026-08/,
+    /adaptive-equipment-ellis-hart-2026-08/,
   );
 
   await page.getByRole("button", { name: "Sites & programs", exact: true }).click();
@@ -49,16 +57,16 @@ test("monthly equipment, drills, and safety are due by the 7th and downloadable 
   const drillDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download drills" }).click();
   expect((await drillDownload).suggestedFilename()).toMatch(
-    /emergency-drills-maple-house-2026-08/,
+    /emergency-drills-cedar-house-2026-08/,
   );
   const safetyDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download safety" }).click();
   expect((await safetyDownload).suggestedFilename()).toMatch(
-    /home-safety-maple-house-2026-08/,
+    /home-safety-cedar-house-2026-08/,
   );
 });
 
-test("DPM can change monthly due days in settings", async ({ page }) => {
+test("PM can change monthly due days in settings", async ({ page }) => {
   await signIn(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
@@ -68,18 +76,18 @@ test("DPM can change monthly due days in settings", async ({ page }) => {
   await page.getByLabel("Emergency drills due day").fill("10");
   await page.getByLabel("Home safety report due day").fill("5");
   await page.getByRole("button", { name: "Save due dates" }).click();
-  await expect(page.getByRole("status")).toContainText("Monthly due dates saved");
+  await expect(page.getByRole("status").filter({ hasText: "Monthly due dates saved" })).toBeVisible();
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
-  await page.getByRole("heading", { name: "Jodie Williams" }).click();
+  await page.getByRole("heading", { name: "Ellis Hart" }).click();
   await expect(page.getByText(/checked by the 15th of each month/)).toBeVisible();
 });
 
-test("people without equipment do not get an equipment log unless DPM adds one", async ({
+test("people without equipment do not get an equipment log unless PM adds one", async ({
   page,
 }) => {
   await signIn(page);
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
-  await page.getByRole("heading", { name: "Sylvester Jones" }).click();
+  await page.getByRole("heading", { name: "Reese Lang" }).click();
   await expect(page.getByRole("heading", { name: "Adaptive equipment log" })).toBeVisible();
   await expect(page.getByText("No adaptive equipment on this chart yet.")).toBeVisible();
   await page.getByLabel("Adaptive equipment name").fill("Walker");

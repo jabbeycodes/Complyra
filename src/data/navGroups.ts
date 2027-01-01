@@ -1,119 +1,62 @@
-export const NAV_STORAGE_KEY = "complyrer.navGroups.open";
-
-export type NavGroupId = "programs" | "care" | "compliance" | "admin";
-
-export type NavGroupDef = {
-  id: NavGroupId;
-  title: string;
-  pages: readonly string[];
-};
-
 /**
- * Sidebar groups from #53. Appointments is listed so it appears when H1
- * ships; `pageVisible` still hides it until that page exists.
+ * The care team's menu groups (#53). Each page sits in one group; `pageVisible`
+ * still decides who sees it, and a group with no visible page is not shown.
+ * The operator has two short groups of its own (operatorNav.ts).
  */
-export const NAV_GROUPS: readonly NavGroupDef[] = [
+export const NAV_GROUPS = [
   {
-    id: "programs",
     title: "Programs",
-    pages: ["Overview", "Sites & programs", "Individuals", "Intake", "Appointments"],
+    pages: [
+      "Overview", "Dashboard", "Scheduling", "Sites & programs",
+      "Individuals", "Intake", "Appointments", "Consents",
+    ],
   },
   {
-    id: "care",
     title: "Care",
     pages: [
-      "Training",
-      "Delegations",
-      "Certificates",
-      "Weekly checklist",
-      "Checklist assignments",
-      "Supply forecast",
-      "Mileage",
+      "Training", "Delegations", "Certificates", "Weekly checklist",
+      "Checklist assignments", "Supply forecast", "Controlled counts",
+      "Medication orders", "Mileage",
     ],
   },
   {
-    id: "compliance",
     title: "Compliance",
     pages: [
-      "Requirements",
-      "Documents",
-      "Review queue",
-      "Audit center",
-      "Audit Me",
-      "QA Review",
-      "Acknowledgments",
-      "Activity log",
+      "Requirements", "Documents", "Document upload", "Review queue",
+      "Extraction review", "Audit center", "Audit Me", "QA Review",
+      "Report Library", "Acknowledgments", "Activity log",
     ],
   },
-  {
-    id: "admin",
-    title: "Admin",
-    pages: ["Staff", "Roles & access", "Platform", "AI settings"],
-  },
+  { title: "Admin", pages: ["Staff", "Roles & access", "AI settings"] },
+  { title: "Employee hub", pages: ["Employee Hub", "Messages", "Recognition"] },
 ] as const;
 
-export function isNavAdminSession(session: {
-  roleKey: string;
-  platformAdmin?: boolean;
-}) {
-  return (
-    session.roleKey === "administrator" ||
-    session.roleKey === "compliance_admin" ||
-    Boolean(session.platformAdmin)
-  );
+/** Everything starts open except Admin, which opens for the people whose job it is. */
+export function navGroupStartsOpen(title: string, session: { roleKey: string }): boolean {
+  return title !== "Admin" || ["administrator", "compliance_admin", "hr"].includes(session.roleKey);
 }
 
-export function defaultNavGroupOpen(id: NavGroupId, adminSession: boolean) {
-  if (id === "admin") return adminSession;
-  return true;
-}
+/** What this person last picked, in this browser tab. People can share a tab. */
+const storageKey = (userId: string) => `complyrer.navGroups.${userId}`;
 
-export function emptyNavGroupOpen(adminSession: boolean): Record<NavGroupId, boolean> {
-  return {
-    programs: defaultNavGroupOpen("programs", adminSession),
-    care: defaultNavGroupOpen("care", adminSession),
-    compliance: defaultNavGroupOpen("compliance", adminSession),
-    admin: defaultNavGroupOpen("admin", adminSession),
-  };
-}
-
-export function readNavGroupOpen(adminSession: boolean): Record<NavGroupId, boolean> {
-  const defaults = emptyNavGroupOpen(adminSession);
+function picks(userId: string): Record<string, unknown> {
   try {
-    const raw = sessionStorage.getItem(NAV_STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<Record<NavGroupId, boolean>>;
-    return {
-      programs: typeof parsed.programs === "boolean" ? parsed.programs : defaults.programs,
-      care: typeof parsed.care === "boolean" ? parsed.care : defaults.care,
-      compliance:
-        typeof parsed.compliance === "boolean" ? parsed.compliance : defaults.compliance,
-      admin: typeof parsed.admin === "boolean" ? parsed.admin : defaults.admin,
-    };
+    const saved: unknown = JSON.parse(sessionStorage.getItem(storageKey(userId)) ?? "{}");
+    return saved && typeof saved === "object" ? (saved as Record<string, unknown>) : {};
   } catch {
-    return defaults;
+    return {};
   }
 }
 
-export function writeNavGroupOpen(state: Record<NavGroupId, boolean>) {
+export function readNavGroupOpen(userId: string, title: string, startsOpen: boolean): boolean {
+  const pick = picks(userId)[title];
+  return typeof pick === "boolean" ? pick : startsOpen;
+}
+
+export function writeNavGroupOpen(userId: string, title: string, open: boolean): void {
   try {
-    sessionStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(state));
+    sessionStorage.setItem(storageKey(userId), JSON.stringify({ ...picks(userId), [title]: open }));
   } catch {
-    /* private mode / SSR */
+    // Storage unavailable: the group still opens and closes on this page.
   }
-}
-
-export function navGroupContainsPage(group: NavGroupDef, page: string) {
-  return group.pages.includes(page);
-}
-
-export function navGroupIdForPage(page: string): NavGroupId | null {
-  return NAV_GROUPS.find((group) => group.pages.includes(page))?.id ?? null;
-}
-
-/** Topbar section label. Site/chart drill-ins live under Programs, not a "Workspace" stack. */
-export function navBreadcrumbGroup(page: string, isCategory = false) {
-  if (isCategory) return "Compliance";
-  if (page === "Site detail" || page === "Individual chart") return "Programs";
-  return NAV_GROUPS.find((group) => group.pages.includes(page))?.title ?? "Programs";
 }
