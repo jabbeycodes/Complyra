@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ComplyraApi } from "../data";
+import { pollWhileVisible } from "../data/visiblePolling";
 import { isNativeApp } from "../mobile/native";
 import { readLastActivity, writeLastActivity } from "../mobile/nativeShell";
 import BrandLoader from "../components/BrandLoader";
@@ -43,16 +44,11 @@ export default function IdleSession({
         if (request === revision.current) setPolicy((current) => current ?? { minutes: DEFAULT_IDLE_TIMEOUT_MINUTES });
       }
     }
-    function onVisible() {
-      if (document.visibilityState === "visible") void load();
-    }
     void load();
-    const timer = window.setInterval(load, POLICY_REFRESH_MS);
-    document.addEventListener("visibilitychange", onVisible);
+    const stopPolling = pollWhileVisible(() => void load(), POLICY_REFRESH_MS);
     return () => {
       ++revision.current;
-      document.removeEventListener("visibilitychange", onVisible);
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [api, agencyId]);
 

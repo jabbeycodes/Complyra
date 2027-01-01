@@ -41,7 +41,7 @@ test("one failed read leaves the rest of the packet standing", async () => {
 
 /** Every read either gives all its rows or fails (hostedApi.printReads.test.ts); a failed one must be named on paper. */
 for (const [read, section] of [
-  ["getMedDoseMarksInRange", "Medicines this month"], ["listGerReports", "Event reports"], ["getIspData", "Shift notes"], ["listAppointments", "Appointments this month"],
+  ["getMedDoseMarksInRange", "Medicines this month"], ["listGerReportsAbout", "Event reports"], ["getIspData", "Shift notes"], ["listAppointments", "Appointments this month"],
 ] as const) {
   test(`when ${read} cannot give every row, "${section}" says it could not be read`, async () => {
     const ctx = await demoContext("administrator");
@@ -93,7 +93,7 @@ test("without permission to view Individuals, no part of the packet says there w
     const ctx = await demoContext(role);
     const session = { ...ctx.session, permissions: { ...ctx.session.permissions, "individuals.view": false } };
     // The hosted database hides the rows instead of refusing (private.can_read_individual), so these answer with empty lists.
-    const hidden = new Set<PropertyKey>(["listGerReports", "listHealthTrackEntries", "listMedicationOrders", "listAppointments", "getMedDoseMarksInRange"]);
+    const hidden = new Set<PropertyKey>(["listGerReportsAbout", "listHealthTrackEntries", "listMedicationOrders", "listAppointments", "getMedDoseMarksInRange"]);
     const refused = new Set<PropertyKey>(["getMedInventory", "listPrnDoses", "getIspData"]);
     const api = new Proxy(ctx.api, {
       get: (target, key) => (hidden.has(key) ? async () => []
@@ -133,6 +133,60 @@ test("a reader with both permissions sees the month's event reports, and a month
   }
 });
 
+/** Moves someone to a new house today, the way the app does it, after a report about them was filed at the old one. */
+async function movedThisMonth(filed: "about them" | "naming them as also involved" | "nothing") {
+  const ctx = await storeContext("administrator");
+  const { store, api } = ctx;
+  const person = ctx.workspace.individuals[0];
+  const oldHome = person.siteId;
+  onlyReportAbout(store, { id: person.id, siteId: oldHome });
+  if (filed === "nothing") store.db.gerReports = [];
+  if (filed === "naming them as also involved") {
+    const housemate = ctx.workspace.individuals.find((row) => row.siteId === oldHome && row.id !== person.id)!;
+    Object.assign(store.db.gerReports![0], { individualId: housemate.id, linkedIndividualIds: [person.id] });
+  }
+  const newHome = await api.createSite({ name: "Birch House", address: "4 Birch Street", programName: "Residential services" });
+  await api.transferIndividual({ individualId: person.id, toSiteId: newHome.id, reason: "Closer to family" });
+  const packetFor = async (role: string) => {
+    const member = store.db.memberships.find((row) => row.roleKey === role)!;
+    // The house manager runs the new house; the nurse is assigned to the person.
+    if (role === "house_manager") member.siteId = newHome.id;
+    if (role === "nurse") store.db.assignments.push({ ...store.db.assignments[0], id: "nurse-person", userId: member.userId, individualId: person.id, startsOn: "2026-01-01", endsOn: null });
+    const { username } = store.db.profiles.find((row) => row.id === member.userId)!;
+    const session = await api.signIn({ agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD });
+    return textOf(await loadMonthlyPacket({ api, session, workspace: await api.loadWorkspace(session), individualId: person.id, month }));
+  };
+  return { store, packetFor };
+}
+
+test("after a house move, the month's packet still lists the event reports filed at the old house", async () => {
+  for (const filed of ["about them", "naming them as also involved"] as const) {
+    const { packetFor } = await movedThisMonth(filed);
+    for (const role of filed === "about them" ? ["administrator", "program_manager", "nurse", "auditor"] : ["administrator"]) {
+      const text = await packetFor(role);
+      assert.ok(text.includes("Elopement/Wandering"), `${role}, report ${filed}`);
+      assert.ok(!text.includes("No event reports were sent in"), role);
+    }
+  }
+});
+
+test("the new house's manager is not shown the old house's reports, and is not told there were none", async () => {
+  // With nothing on file the answer is the same: this reader cannot see the old house, so cannot know.
+  for (const filed of ["about them", "naming them as also involved", "nothing"] as const) {
+    const { packetFor } = await movedThisMonth(filed);
+    const text = await packetFor("house_manager");
+    assert.ok(!text.includes("Elopement/Wandering"), filed);
+    assert.ok(!text.includes("No event reports were sent in"), filed);
+    assert.ok(text.slice(text.indexOf("(Event reports)")).includes("(Could not be read"), filed);
+  }
+});
+
+test("a move before the month began does not hide the new house's own list from its manager", async () => {
+  const { store, packetFor } = await movedThisMonth("nothing");
+  store.db.audit.find((row) => row.action === "individual.transferred")!.createdAt = "2026-01-05T18:00:00.000Z";
+  assert.ok((await packetFor("house_manager")).includes("No event reports were sent in"));
+});
+
 test("the packet asks for one person's month of event reports, and a housemate's number never prints", async () => {
   const ctx = await demoContext("administrator");
   const [person, housemate] = ctx.workspace.individuals;
@@ -141,7 +195,7 @@ test("the packet asks for one person's month of event reports, and a housemate's
   stackOf(person.id).diagnosis = "Shares a room; card 5566-778 is not theirs";
   const asked: unknown[] = [];
   const api = new Proxy(ctx.api, {
-    get: (target, key) => (key === "listGerReports"
+    get: (target, key) => (key === "listGerReportsAbout"
       ? async (input: unknown) => { asked.push(input); return []; }
       : Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key)),
   }) as ComplyraApi;

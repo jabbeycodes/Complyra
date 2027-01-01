@@ -43,6 +43,8 @@ import AiDraftPanel from "./AiDraftPanel";
 import FallPromptList from "../ger/FallPromptList";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import { useAiDraftLink } from "./useAiDraftLink";
+import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
+import { noteQuestion, noteValues } from "./noteLeave";
 
 /**
  * Issue #80 — staff shift-note entry against the active approved ISP program.
@@ -135,6 +137,18 @@ function NoteForm({
       { name: staffName, role: "staff" },
     ],
   });
+  const entered = noteValues(
+    { noteDate, shift, beginTime, endTime, location, waiverService, summary, scores },
+    Boolean(initial),
+  );
+  const [opened] = useState(entered);
+  const [spoken, setSpoken] = useState("");
+  const [saving, setSaving] = useState(false);
+  const { leave, closeSaved, onFocus } = useLeaveCheck({
+    question:
+      sameValues(opened, entered) && spoken.trim() === "" ? null : noteQuestion(Boolean(initial), "shift note"),
+    busy: saving,
+  });
   const aiDraftId = aiLink.aiDraftId;
   const namesInNote = aiLink.namesInNote;
   const duration = shiftDurationMinutes(beginTime, endTime);
@@ -173,9 +187,11 @@ function NoteForm({
   return (
     <form
       className="overview-editor"
+      onFocus={onFocus}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!canSave) return;
+        if (!canSave || saving) return;
+        setSaving(true);
         void runIsp(() =>
           api
             .saveShiftNote({
@@ -200,7 +216,8 @@ function NoteForm({
           // failed (the error shows in the chart banner and the form must
           // stay open with the note intact — simulation batch 9, Finding 1).
         ).then((saved) => {
-          if (saved) onDone?.();
+          if (saved && onDone) closeSaved(onDone);
+          setSaving(false);
         });
       }}
     >
@@ -320,6 +337,7 @@ function NoteForm({
           onDraftUsed={aiLink.onDraftUsed}
           onDiscardInserted={aiLink.discardInserted}
           inserted={aiLink.hasInserted}
+          onWords={setSpoken}
         />
       )}
       {program.tasks.map((task) => {
@@ -400,11 +418,11 @@ function NoteForm({
       </p>
       <div className="overview-editor-actions clear-of-nav">
         {onDone && (
-          <button type="button" className="button" onClick={onDone}>
+          <button type="button" className="button" disabled={saving} onClick={() => leave(onDone)}>
             Cancel
           </button>
         )}
-        <button type="submit" className="button primary" disabled={!canSave}>
+        <button type="submit" className="button primary" disabled={!canSave || saving}>
           {initial ? "Save changes" : "Save note"}
         </button>
       </div>

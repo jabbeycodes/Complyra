@@ -121,6 +121,7 @@ import { rememberShiftFocus, shiftIdFromLink } from "../../data/shiftSafeguards"
 import MobileOpenPriorities, { openPrioritiesForHome } from "./MobileOpenPriorities";
 import type { Requirement } from "../../domain";
 import "./mobile.css";
+import { leavePage } from "../../navigation/leaveGuard";
 import { roleDashboardKind } from "../../data/dashboard";
 import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements, individualsInScope } from "../../data/siteCapacity";
 import { useOperatingRules } from "../employeeHub/useOvertimeLines";
@@ -363,7 +364,7 @@ export default function MobileShell({
   // by a reload or Back, asks for its home itself like a linked one does.
   const startAsks =
     startView && homeAskFor(startView) && phoneViewOffered(startView, viewer) ? startView : null;
-  const [view, setView] = useState<ShellView>(() =>
+  const [view, showView] = useState<ShellView>(() =>
     // Asked for by a full page's bar or More, a reload or Back, with no
     // address naming another screen: one that is not about a home opens
     // as it is, and the home picker does not stand in front of it.
@@ -379,6 +380,12 @@ export default function MobileShell({
             ? "sites"
             : (startView ?? "home"))),
   );
+  // A tap that changes the screen asks before a half-written form on it goes.
+  // History moves use showView: the leave guard has already asked (main.tsx).
+  const setView = (next: ShellView) => {
+    if (next === view) showView(next);
+    else leavePage(() => showView(next));
+  };
   const [ispPersonId, setIspPersonId] = useState<string | null>(null);
   // The person whose Personal spending, Care plans, Consents or Life events
   // are open: set from their row, or read from the address (T795).
@@ -527,7 +534,7 @@ export default function MobileShell({
       // anyway would swallow the NEXT real screen change's history entry.
       if (next === viewRef.current) return;
       viewFromHistory.current = true;
-      setView(next);
+      showView(next);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -547,7 +554,7 @@ export default function MobileShell({
       if (next === viewRef.current) {
         const address = next === "home" ? homeHashRef.current : hash;
         window.history.replaceState({ mobileView: next }, "", address);
-      } else setView(next);
+      } else showView(next);
     };
     window.addEventListener("hashchange", onHash);
     // An address followed between the first drawing and this line has had its
@@ -569,7 +576,7 @@ export default function MobileShell({
   // T592: a message link pasted or followed while the shell is up (App
   // reads the address and names the Messages page) opens the inbox.
   useEffect(() => {
-    if (messagesRouted && viewRef.current !== "messages") setView("messages");
+    if (messagesRouted && viewRef.current !== "messages") showView("messages");
   }, [messagesRouted]);
   // T592/T618: open (id) or close (null) a conversation in the inbox. The
   // address changes with it, so the URL never names another thread than
@@ -627,7 +634,7 @@ export default function MobileShell({
   }, [view]);
   // A schedule link followed while the shell is already up.
   useEffect(() => {
-    if (openOnSchedule) setView("scheduling");
+    if (openOnSchedule) showView("scheduling");
   }, [openOnSchedule]);
   const [homeRefreshKey, setHomeRefreshKey] = useState(0);
   const previousView = useRef(view);
@@ -740,7 +747,8 @@ export default function MobileShell({
   };
   const homeAsk = scopedSite ? null : homeAskFor(view);
 
-  const openTile = (id: MobileTileId) => {
+  const openTile = (id: MobileTileId) => leavePage(() => showTile(id));
+  const showTile = (id: MobileTileId) => {
     switch (id) {
       case "ispData":
         // Tapped while already there, it starts over: not at the open note.

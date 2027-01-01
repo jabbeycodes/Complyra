@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { NAV_GROUPS, navGroupStartsOpen, readNavGroupOpen, writeNavGroupOpen } from "./navGroups";
+import { NAV_GROUPS, menuPageFor, navGroupStartsOpen, readNavGroupOpen, writeNavGroupOpen } from "./navGroups";
 import { CANONICAL_PAGE_ORDER } from "./status";
 
 const pages = NAV_GROUPS.flatMap((group): string[] => [...group.pages]);
@@ -49,4 +49,13 @@ test("a damaged saved value falls back to the start", () => {
     sessionStorage.setItem("complyrer.navGroups.one", bad);
     assert.equal(readNavGroupOpen("one", "Care", true), true);
   }
+});
+
+test("a page opened from a list belongs to that list's menu item", () => {
+  assert.equal(menuPageFor("Site detail"), "Sites & programs");
+  assert.equal(menuPageFor("Event report"), "Sites & programs");
+  assert.equal(menuPageFor("Individual chart"), "Individuals");
+  assert.equal(menuPageFor("Nursing delegations"), "Requirements", "a requirement category");
+  assert.equal(menuPageFor("Mileage"), "Mileage");
+  assert.equal(menuPageFor("Settings"), "Settings");
 });

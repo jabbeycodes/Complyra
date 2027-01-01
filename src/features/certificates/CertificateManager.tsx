@@ -1,5 +1,7 @@
 import { openExternal } from "../../mobile/native";
 import { useEffect, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Download, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { Modal, PageHeading } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -125,31 +127,40 @@ export default function CertificateManager() {
     ? staffId
     : (staff[0]?.id ?? "");
 
-  async function reload() {
+  const reads = useNewestRead();
+  async function reload(quiet = false) {
+    const newest = reads.start();
     if (!activeStaffId) {
       setCerts([]);
       setExpiring([]);
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError("");
+    if (!quiet) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const [list, soon] = await Promise.all([
         api.listCertificates(activeStaffId),
         api.certificatesExpiringSoon(furthestReminderDay(operating.certificationReminderDays)),
       ]);
+      if (!newest()) return;
       setCerts(list);
       setExpiring(soon);
     } catch (err) {
+      if (quiet || !newest()) return;
       setError((err as Error).message);
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }
+  useOnSavedElsewhere((kind) => {
+    if (kind === "certificates") void reload(true);
+  });
 
   useEffect(() => {
     void reload();
+    return reads.drop;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStaffId, operating.certificationReminderDays]);
 

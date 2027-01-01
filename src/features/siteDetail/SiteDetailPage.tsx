@@ -33,8 +33,8 @@ import { shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteD
 import { QA_SECTIONS, type QaAudit } from "../../data/qaAudit";
 import {
   SERVICE_TYPE_LABELS,
-  isSiteReviewInPlace,
   normalizeSiteFacts,
+  siteReviewGaps,
 } from "../../data/siteReview";
 import { agencyStateCode, siteHeroAddressLine } from "../../data/siteAddress";
 import { SERVICE_LOG_KIND_LABELS } from "../../data/hmChecklist";
@@ -82,6 +82,7 @@ import {
 import { siteOperationalDue } from "./siteOperationalDue";
 import { latestSiteQaReviews, siteQaProgress } from "./siteQaSummary";
 import SiteDrillsSchedule from "./SiteDrillsSchedule";
+import { leavePage } from "../../navigation/leaveGuard";
 import GerTab from "../ger/GerTab";
 import SiteQaReview from "../qa/SiteQaReview";
 import SiteCoverageBoard from "../coverage/SiteCoverageBoard";
@@ -93,6 +94,10 @@ import {
   personInsight,
   siteDueWorkItems,
 } from "../dashboards/workItems";
+import HouseDetailPanel, { HouseCheckTiles } from "./HouseDetailPanel";
+import type { HouseCheckKind, HouseDetail } from "./houseChecks";
+import { useHouseChecks } from "./useHouseChecks";
+import { personLabel } from "../../components/personLabel";
 import "./siteDetail.css";
 import { useScoreSet } from "../scores/useScoreSet";
 import { ScoreCardRow } from "../scores/ScoreCards";
@@ -174,6 +179,9 @@ const TAB_ICONS: Record<SiteDetailTabId, typeof Building2> = {
   reporting: FileText,
   staff: Users,
 };
+
+/** The summary tiles at the top of the page. */
+type HeroTile = "open" | "individuals" | "consents" | "staff" | "due" | "review" | "qa";
 
 interface TrainingRow {
   userId: string;
@@ -318,6 +326,10 @@ export default function SiteDetailPage({
     (canAccessSite(session, siteId) ||
       (session.roleKey === "dsp" && workspace.assignmentSiteIds.includes(siteId)));
   const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id ?? "overview";
+  // Issue #98: the tile that is open. Kept by name, so what it shows follows the page's own refresh.
+  const [openTile, setOpenTile] = useState<HeroTile | HouseCheckKind | null>(null);
+  const { checks, again: readChecksAgain } = useHouseChecks(siteScoreIds, { enabled: hasAccess });
+  const houseTiles = hasAccess ? checks.get(siteId) ?? [] : [];
 
   const loadTab = useCallback(
     async (tabId: SiteDetailTabId, monthKey: string) => {
@@ -546,19 +558,93 @@ export default function SiteDetailPage({
     : null;
   // The same monthly site-review status the Overview site card summarizes as
   // "Review in place / Review open", carried here inside the home itself.
-  const reviewInPlace = site
-    ? isSiteReviewInPlace(
-        workspace?.siteReviews.find((row) => row.siteId === site.id),
-        normalizeSiteFacts(site),
-        todayIso(),
-      )
-    : false;
+  const reviewGaps = siteReviewGaps(
+    workspace.siteReviews.find((row) => row.siteId === site.id),
+    normalizeSiteFacts(site),
+    todayIso(),
+  );
+  const reviewInPlace = reviewGaps.length === 0;
+
+  const requirementRow = (item: (typeof openRequirements)[number]) => ({
+    id: item.id,
+    title: item.title,
+    detail: [item.person, item.due ? `due ${formatDate(item.due)}` : ""].filter(Boolean).join(" · "),
+    status: item.status,
+  });
+  const heroDetails: Record<HeroTile, () => HouseDetail> = {
+    open: () => ({
+      title: "Open requirements",
+      rows: sortOpenRequirements(openRequirements).map(requirementRow),
+      note: consentUnknown ? "Consents are not in this list yet." : undefined,
+      empty: consentUnknown ? "No other requirement is open." : "Every requirement at this house is current.",
+    }),
+    individuals: () => ({
+      title: "Individuals at this house",
+      rows: siteIndividuals.map((p) => ({ id: p.id, title: personLabel(p, siteIndividuals), individualId: p.id })),
+      empty: placementsReadable ? "No one is placed at this home yet." : `${PLACEMENTS_NOT_IN_ACCESS}.`,
+      tab: "individuals",
+    }),
+    consents: () => ({
+      title: "Consents not current",
+      rows: consentScore.kind === "ready"
+        ? consentScore.items.filter((r) => r.site === siteName && r.status !== "Compliant").map(requirementRow)
+        : [],
+      empty: "Every consent at this house is current.",
+    }),
+    staff: () => ({
+      title: "Staff at this house",
+      rows: siteStaff.map((member) => ({ id: member.id, title: personLabel(member, siteStaff, ["role"]), detail: member.role })),
+      empty: "No staff are assigned to this house.",
+      tab: "staff",
+    }),
+    due: () => ({
+      title: "Due items",
+      note: [dueItemsError, overviewError, qaError ? "QA review status is unavailable." : "", loadingDue ? "Still loading." : ""].filter(Boolean).join(" ") || undefined,
+      rows: [
+        ...operationalDue.map((item) => ({ id: item.id, title: item.title, detail: item.detail, status: item.overdue ? "Overdue" : "Open" })),
+        ...(dueItems?.items ?? []).map((item) => ({
+          id: item.id,
+          title: plainText(item.title),
+          detail: [item.line2, item.line3].filter(Boolean).map((line) => plainText(line)).join(" · "),
+          status: item.severity === "overdue" ? "Needs attention" : "Due soon",
+        })),
+      ],
+      empty: loadingDue || dueItemsError || overviewError || qaError ? "The list is not complete yet." : "Nothing is due at this house.",
+      tab: "overview",
+    }),
+    review: () => ({
+      title: "Site review",
+      rows: reviewGaps.map((gap, index) => ({ id: String(index), title: gap, status: "Open" })),
+      empty: "The site review is in place.",
+    }),
+    qa: () => ({
+      title: latestQa ? `QA score · ${auditPeriodLabel(latestQa)}` : "QA review",
+      note: [
+        latestQaPct != null ? `${latestQaPct}% overall` : "",
+        latestQaScore?.criticalFails.length ? `${latestQaScore.criticalFails.length} critical failed` : "",
+        openQa ? `${auditPeriodLabel(openQa)} review: ${heroQaStatus}` : "",
+      ].filter(Boolean).join(" · ") || undefined,
+      rows: latestQaScore
+        ? QA_SECTIONS.flatMap((section) => {
+            const pct = latestQaScore.sections[section.id]?.pct;
+            return pct == null ? [] : [{ id: section.id, title: section.title, detail: `${pct}%` }];
+          })
+        : [],
+      empty: qaError ? "The QA review could not be loaded." : qaReviews ? "No finished QA review for this house yet." : "Still loading.",
+      tab: "audits",
+    }),
+  };
+  const openCheck = houseTiles.find((check) => check.kind === openTile);
+  const openDetail = openCheck ?? (openTile && openTile in heroDetails ? heroDetails[openTile as HeroTile]() : null);
 
   const selectTab = (id: SiteDetailTabId) => {
-    setTab(id);
-    document
-      .getElementById(`sited-tab-${id}`)
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // A half-written event report goes with its tab.
+    leavePage(() => {
+      setTab(id);
+      document
+        .getElementById(`sited-tab-${id}`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
   };
 
   const serviceLogs: Array<ServiceLogEntry & { weekOf: string }> = (checklists ?? [])
@@ -691,40 +777,41 @@ export default function SiteDetailPage({
                 <p className="stack-help">{sitePopulation.basis}</p>
               )}
               <HowScoredLink section="house" />
+              <button type="button" className="button" onClick={() => setOpenTile("open")}>See what is open</button>
             </div>
-            <div className="site-hero-stat">
+            <button type="button" className="site-hero-stat" onClick={() => setOpenTile("individuals")}>
               <strong>{placementsReadable ? siteIndividuals.length : "Not in your access"}</strong>
               <span>Individuals</span>
-            </div>
+            </button>
             {siteConsentTallies.total > 0 && (
-              <div className="site-hero-stat">
+              <button type="button" className="site-hero-stat" onClick={() => setOpenTile("consents")}>
                 <strong>
                   {siteConsentTallies.current} of {siteConsentTallies.total}
                 </strong>
                 <span>Consents current</span>
-              </div>
+              </button>
             )}
-            <div className="site-hero-stat">
+            <button type="button" className="site-hero-stat" onClick={() => setOpenTile("staff")}>
               <strong>{siteStaff.length}</strong>
               <span>Staff</span>
-            </div>
-            <div className="site-hero-stat">
+            </button>
+            <button type="button" className="site-hero-stat" onClick={() => setOpenTile("open")}>
               <strong>{consentUnknown ? sitePopulation.scoreText : openRequirements.length}</strong>
               <span>Open</span>
-            </div>
-            <div className="site-hero-stat">
+            </button>
+            <button type="button" className="site-hero-stat" onClick={() => setOpenTile("due")}>
               <strong>{dueCount || (loadingDue ? "Loading…" : dueItemsError || overviewError || qaError ? "Unavailable" : 0)}</strong>
               <span>Due items</span>
-            </div>
-            <div className="site-hero-stat">
+            </button>
+            <button type="button" className="site-hero-stat" onClick={() => setOpenTile("review")}>
               <strong>{reviewInPlace ? "In place" : "Open"}</strong>
               <span>Site review</span>
-            </div>
+            </button>
             {showQa && (
-              <div className="site-hero-stat">
+              <button type="button" className="site-hero-stat" onClick={() => setOpenTile("qa")}>
                 <strong>{heroQaStatus}</strong>
                 <span>{openQa ? `QA review · ${auditPeriodLabel(openQa)}` : latestQa ? `QA score · ${auditPeriodLabel(latestQa)}` : "QA review"}</span>
-              </div>
+              </button>
             )}
           </div>
         </div>
@@ -768,6 +855,30 @@ export default function SiteDetailPage({
           )}
         </div>
       </header>
+      {houseTiles.length > 0 && (
+        <section className="panel" aria-labelledby="house-checks-heading">
+          <h2 id="house-checks-heading">House checks</h2>
+          <p className="cell-sub">Open any check to see what is missing or due.</p>
+          <HouseCheckTiles checks={houseTiles} houseName={site.name} onOpen={(check) => setOpenTile(check.kind)} />
+        </section>
+      )}
+      {openDetail && (
+        <HouseDetailPanel
+          detail={openDetail}
+          houseName={site.name}
+          failed={openCheck?.status === "Unavailable"}
+          onAgain={readChecksAgain}
+          onClose={() => setOpenTile(null)}
+          onOpenIndividual={onOpenIndividual}
+          onOpenTab={openDetail.tab && tabs.some((t) => t.id === openDetail.tab)
+            ? () => {
+                setOpenTile(null);
+                selectTab(openDetail.tab!);
+                document.getElementById(`sited-tab-${openDetail.tab}`)?.scrollIntoView({ block: "start" });
+              }
+            : undefined}
+        />
+      )}
       {scoreSet && (
         <section className="panel site-scores" aria-label={`${site.name} compliance scores`}>
           <div className="panel-heading">

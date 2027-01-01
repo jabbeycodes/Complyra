@@ -47,6 +47,8 @@ export interface AiDraftPanelProps {
   onDiscardInserted(): void;
   /** The form holds text from an AI draft (and so stays linked to it). */
   inserted: boolean;
+  /** "Your words" as they are typed or spoken; they go with the form. */
+  onWords?(words: string): void;
   variant?: "desktop" | "mobile";
 }
 
@@ -100,6 +102,7 @@ export default function AiDraftPanel({
   onDraftUsed,
   onDiscardInserted,
   inserted,
+  onWords,
   variant = "desktop",
 }: AiDraftPanelProps) {
   const mobile = variant === "mobile";
@@ -115,6 +118,7 @@ export default function AiDraftPanel({
   const changeWords = (next: string) => {
     wordsNow.current = next;
     setWords(next);
+    onWords?.(next);
   };
   const inputMode = useRef<"voice" | "typed">("typed");
   const [support, setSupport] = useState<DictationSupport | null>(null);

@@ -145,7 +145,7 @@ test("a closed group still shows that work is waiting inside it", async ({ page 
   expect(Number(waiting)).toBeGreaterThan(0);
   await group(page, "Compliance").click();
   await expect(group(page, "Compliance")).toContainText("waiting");
-  const sum = Number.parseInt(await group(page, "Compliance").locator(".nav-count").innerText(), 10);
+  const sum = Number.parseInt(await group(page, "Compliance").locator(".nav-group-note").innerText(), 10);
   expect(sum).toBeGreaterThanOrEqual(Number(waiting));
 });
 
@@ -157,4 +157,97 @@ test("a program manager starts with Admin closed and opens it in one press", asy
   await group(page, "Admin").click();
   await item(page, "Staff").click();
   await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();
+});
+
+/** How far the menu and the page scroll sideways, and every target in the menu under 48px. */
+const menuFit = (page: Page) =>
+  page.evaluate(() => {
+    const menu = document.querySelector(".sidebar")!;
+    return {
+      menu: menu.scrollWidth - menu.clientWidth,
+      page: document.documentElement.scrollWidth - innerWidth,
+      small: [...menu.querySelectorAll("button")]
+        .filter((el) => el.getClientRects().length && Math.min(el.offsetWidth, el.offsetHeight) < 48)
+        .map((el) => el.textContent),
+    };
+  });
+const fits = { menu: 0, page: 0, small: [] };
+
+for (const width of [390, 320]) {
+  test(`the phone menu keeps its groups at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page);
+    const openMenu = page.getByRole("button", { name: "Open navigation" });
+    await openMenu.click();
+    expect(await menuFit(page)).toEqual(fits);
+    await group(page, "Care").click();
+    await group(page, "Compliance").click();
+    await expect(item(page, "Mileage")).toHaveCount(0);
+    expect(await menuFit(page)).toEqual(fits);
+    // The words are on screen, so a count of work is never read as a count of pages.
+    for (const [name, words] of [["Compliance", /^\d+ waiting$/], ["Care", /^\d+ pages$/]] as const) {
+      const note = group(page, name).getByText(words);
+      const box = (await note.boundingBox())!;
+      expect(box.width, `${name} says what its number counts`).toBeGreaterThan(40);
+      expect(await note.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    }
+    await page.screenshot({ path: shotPath(`menu_closed_${width}.png`) });
+
+    // Kept after the drawer closes and after a reload, and only in this tab.
+    await closeMobileNav(page);
+    await page.reload();
+    await openMenu.click({ timeout: 20_000 });
+    await expect(group(page, "Care")).toHaveAttribute("aria-expanded", "false");
+    await expect(group(page, "Programs")).toHaveAttribute("aria-expanded", "true");
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("navGroups")))).toEqual([]);
+
+    // Going to a page inside a closed group opens it.
+    await closeMobileNav(page);
+    await page.evaluate(() => { window.location.hash = "#/mileage"; });
+    await expect(page.getByRole("heading", { level: 1, name: "Mileage" })).toBeVisible();
+    await openMenu.click();
+    await expect(group(page, "Care")).toHaveAttribute("aria-expanded", "true");
+    await expect(item(page, "Mileage")).toHaveAttribute("aria-current", "page");
+    await expect(group(page, "Compliance")).toHaveAttribute("aria-expanded", "false");
+  });
+}
+
+test("opening a house from the Overview opens its closed group and no other (#98)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await group(page, "Programs").click();
+  await group(page, "Care").click();
+  await page.getByRole("button", { name: "Compare houses this month" }).click();
+  const compare = page.getByRole("region", { name: "Compare houses" });
+  await expect(compare.getByText("Houses that need attention are first.")).toBeVisible({ timeout: 15_000 });
+  await expect(group(page, "Programs")).toHaveAttribute("aria-expanded", "false");
+  await compare.locator(".house-compare-head .text-button").first().click();
+  await expect(page.getByRole("region", { name: "House checks" })).toBeVisible();
+  await expect(group(page, "Programs")).toHaveAttribute("aria-expanded", "true");
+  await expect(item(page, "Sites & programs")).toBeVisible();
+  await expect(group(page, "Care")).toHaveAttribute("aria-expanded", "false");
+  // Closing a check hands focus back to its tile; the menu does not take it.
+  const drills = page.getByRole("region", { name: "House checks" }).getByRole("button", { name: /drills/i });
+  await drills.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drills).toBeFocused();
+  await page.goBack();
+  await expect(item(page, "Overview")).toHaveAttribute("aria-current", "page");
+});
+
+test("the keyboard opens and closes a group, and Tab skips what is closed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await group(page, "Care").focus();
+  await page.keyboard.press("Enter");
+  await expect(group(page, "Care")).toHaveAttribute("aria-expanded", "false");
+  await expect(group(page, "Care")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(group(page, "Compliance")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Space");
+  await expect(group(page, "Care")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await expect(item(page, "Training")).toBeFocused();
 });

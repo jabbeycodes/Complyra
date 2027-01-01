@@ -174,6 +174,8 @@ async function deactivateWorker(page: Page) {
   await panel.getByRole("textbox", { name: "Reason" }).fill("Moved away");
   await panel.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Deactivate account" }).click();
+  // A press is dropped while the question fades, so wait until it has gone.
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(panel.getByText("Sign-in is off")).toBeVisible();
   await page.getByRole("button", { name: "Close dialog" }).click();
   const menu = page.getByRole("button", { name: "Open navigation" });

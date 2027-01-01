@@ -205,6 +205,57 @@ describe("a save in another tab", () => {
     assert.equal(onScreen(), null);
   });
 
+  test("kept roles, rules and settings are dropped before the other tab's save is read", async () => {
+    const order: string[] = [];
+    const load = proto.loadWorkspace as () => unknown;
+    proto.forgetReferenceData = () => { order.push("forget"); };
+    proto.loadWorkspace = () => { order.push("read"); return load(); };
+    try {
+      await savedInOtherTab("role saved");
+      assert.deepEqual(order, ["forget", "read"]);
+    } finally {
+      delete proto.forgetReferenceData;
+      proto.loadWorkspace = load;
+    }
+  });
+
+  test("signature methods saved here are told, though the workspace is not reloaded here", async () => {
+    const save = proto.updateSignatureSettings;
+    proto.updateSignatureSettings = async () => ({});
+    try {
+      await act(async () => { await ctx.api.updateSignatureSettings({} as never); });
+      await settle();
+      assert.deepEqual(heard, [SAVED]);
+      assert.equal(reads.length, 0);
+    } finally {
+      proto.updateSignatureSettings = save;
+    }
+  });
+
+  test("a rule or setting found changed elsewhere is read and shown, and told to nobody", async () => {
+    let changed = () => {};
+    let stopped = false;
+    await act(async () => root.unmount());
+    proto.watchReferenceData = (onChange: () => void) => { changed = onChange; return () => { stopped = true; }; };
+    try {
+      await mount();
+      await reads[0].answer();
+      reads = [];
+      server = "changed elsewhere";
+      await act(async () => { changed(); });
+      await settle();
+      assert.equal(reads.length, 1);
+      await reads[0].answer();
+      assert.equal(onScreen(), "changed elsewhere");
+      assert.deepEqual(heard, []);
+      await act(async () => root.unmount());
+      assert.equal(stopped, true);
+      await mount();
+    } finally {
+      delete proto.watchReferenceData;
+    }
+  });
+
   test("a save heard while hidden is forgotten at sign-out", async () => {
     await show("hidden");
     await savedInOtherTab("heard");
@@ -220,6 +271,39 @@ describe("a save in another tab", () => {
     await reads[0].fail();
     assert.equal(onScreen(), "opened");
     assert.equal(ctx.error, "");
+  });
+
+  test("in the demo, a message that overtakes the saved records is followed by one that cannot", async () => {
+    const proto = dom.window.Storage.prototype;
+    const setItem = proto.setItem;
+    const written: string[] = [];
+    proto.setItem = function (key, value) {
+      if (key === CHANNEL) written.push(value);
+      setItem.call(this, key, value);
+    };
+    try {
+      void ctx.refresh();
+      await settle();
+      await reads[0].answer();
+      assert.deepEqual(heard, [SAVED]);
+      assert.deepEqual(written.map((message) => JSON.parse(message)), [SAVED], "told behind the records too");
+      assert.equal(dom.window.localStorage.getItem(CHANNEL), null, "nothing is left behind");
+    } finally {
+      proto.setItem = setItem;
+    }
+    // The message first, while this tab still holds the old records.
+    reads = [];
+    await savedInOtherTab("opened");
+    await reads[0].answer();
+    assert.equal(onScreen(), "opened");
+    server = "saved";
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.StorageEvent("storage", { key: CHANNEL, newValue: written[0] }));
+    });
+    await settle();
+    assert.equal(reads.length, 2);
+    await reads[1].answer();
+    assert.equal(onScreen(), "saved");
   });
 
   test("without BroadcastChannel, the storage event carries it", async () => {

@@ -42,11 +42,13 @@ test("the heading opens and closes its pages, and says how many are inside", () 
   assert.equal(heading().getAttribute("aria-expanded"), "false");
   assert.equal(shown(), false);
   assert.match(heading().textContent!, /2 pages/);
+  assert.equal(heading().querySelectorAll(".sr-only").length, 0, "the word is there to see, not only to hear");
 });
 
 test("a closed group still says work is waiting inside", () => {
   rtl.render(group({ startsOpen: false, waiting: 3 }));
   assert.match(heading().textContent!, /3 waiting/);
+  assert.equal(heading().querySelectorAll(".sr-only").length, 0, "a bare 3 reads as three pages");
 });
 
 test("a closed group stays closed the next time the menu is drawn", () => {

@@ -65,6 +65,8 @@ async function scheduleTwoAtOnce(page: Page, name: string) {
 
   await form.getByRole("button", { name: "Save appointment" }).click();
   await ask.getByRole("button", { name: "Save anyway" }).click();
+  // A press is dropped while the question fades, so wait until it has gone.
+  await expect(ask).toHaveCount(0);
   await expect(page.getByText(/Saved: Dr\. Second/)).toBeVisible();
 }
 
