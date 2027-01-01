@@ -116,6 +116,8 @@ export const useDosesSavedElsewhere = () => useSavesElsewhere("doses");
 
 /** Saves to records the workspace does not carry, so no workspace reload tells of them. */
 const OWN_SAVES: Partial<Record<SavedKind, (keyof ComplyraApi)[]>> = {
+  // The settings page saves these without reloading the workspace.
+  workspace: ["updateSignatureSettings"],
   doses: [
     "markMedDose", "addMedDoseException", "logPrnDose", "recordPrnFollowup", "recordMedDelivery", "markMedCountUnknown",
     "adjustMedInventory",
