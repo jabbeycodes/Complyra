@@ -10,7 +10,7 @@ import type { ComplyraApi } from "./localApi";
  * record did (doses, PRN, counts), which the workspace does not carry. The
  * others name the records that only some screens read for themselves.
  */
-const KINDS = ["workspace", "doses", "health", "behavior", "consents", "houseCard", "spending", "orderLetters", "certificates"] as const;
+const KINDS = ["workspace", "doses", "health", "behavior", "consents", "houseCard", "spending", "orderLetters", "certificates", "shiftNotes"] as const;
 export type SavedKind = (typeof KINDS)[number];
 
 const CHANNEL = "complyrer-saved";
@@ -29,10 +29,21 @@ const listeners = new Set<(kind: SavedKind) => void>();
 const unsent = new Set<SavedKind>();
 /** Saved elsewhere while nobody was looking at this tab. */
 const unread = new Set<SavedKind>();
+/** Goes up with every save this tab makes or hears about. */
+let saves = 0;
+
+/**
+ * How many saves this tab has made or been told of. Compare two readings to
+ * know whether anything was saved in between.
+ */
+export function savesSoFar() {
+  return saves;
+}
 
 function receive(message: unknown) {
   const saved = message as { kind?: SavedKind; who?: string } | null;
   if (!who || saved?.who !== who || !saved.kind || !KINDS.includes(saved.kind)) return;
+  saves++;
   unread.add(saved.kind);
   readUnread();
 }
@@ -72,6 +83,7 @@ export function shareSavesAs(next: string | null, demo = false) {
 
 /** Call once a save has succeeded. Saves made together are told together. */
 export function tellOtherTabs(kind: SavedKind) {
+  saves++;
   if (!who) return;
   if (unsent.size === 0) setTimeout(send);
   unsent.add(kind);
@@ -137,6 +149,8 @@ const OWN_SAVES: Partial<Record<SavedKind, (keyof ComplyraApi)[]>> = {
     "addCertificate", "uploadCertificateFile", "updateCertificate", "deleteCertificate", "submitCertificate",
     "decideCertificateSubmission",
   ],
+  // The phone saves these without reloading the workspace; the bell counts it.
+  shiftNotes: ["saveShiftNote"],
 };
 const KIND_OF = new Map<PropertyKey, SavedKind>(
   KINDS.flatMap((kind) => (OWN_SAVES[kind] ?? []).map((method) => [method, kind] as const)),
