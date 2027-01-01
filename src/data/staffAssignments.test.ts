@@ -938,7 +938,8 @@ describe("D68 retest: Change history wording", () => {
       id: "ev-1", agency_id: "agency-1", action: "staff_assignment.added", target_type: "profile", target_id: "u-1",
       actor_id: "admin-1", created_at: "2026-12-18T15:00:00Z",
       detail: 'Dana Admin added an assignment for Sam Staff: one person at house "Willow House", starting 2026-12-01, no end date.',
-      metadata: { kind: "person", individual_id: "ind-1" },
+      // The list asks for metadata->individual_id only, not the whole metadata.
+      individual_id: "ind-1",
     }];
     const individualsAsked: unknown[] = [];
     function builder(table: string) {

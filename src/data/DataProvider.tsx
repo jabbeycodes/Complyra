@@ -193,10 +193,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Another tab saved: read again, without telling it back. A failed read
   // keeps what is on screen.
   useOnSavedElsewhere((kind) => {
-    if (kind === "workspace") void reload().catch(() => {});
+    if (kind === "workspace") {
+      api.forgetReferenceData?.();
+      void reload().catch(() => {});
+    }
     // A certificate moves the readiness verdicts, as it did in the tab that saved it.
     if (kind === "certificates") notifyReadinessChanged();
   });
+  // A background check found a role, rule or setting changed on another device.
+  const readChanged = useRef(() => {});
+  readChanged.current = () => { void reload().catch(() => {}); };
+  useEffect(() => api.watchReferenceData?.(() => readChanged.current()), [api]);
   const sharesAs = session ? `${session.agencyId}:${session.userId}` : null;
   useEffect(() => {
     shareSavesAs(sharesAs, !usingHostedBackend);

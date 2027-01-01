@@ -230,6 +230,8 @@ import OperatorAgencies from "./features/operator/OperatorAgencies";
 import OperatorSettings from "./features/operator/OperatorSettings";
 import OperatorBottomNav from "./features/operator/OperatorBottomNav";
 import { OPERATOR_NAV } from "./features/operator/operatorNav";
+import { menuPageFor, NAV_GROUPS, navGroupStartsOpen } from "./data/navGroups";
+import NavGroup from "./navigation/NavGroup";
 import ResetPasswordControl from "./features/ResetPasswordControl";
 import SignInLockControl from "./features/SignInLockControl";
 import StaffAccountControl from "./features/StaffAccountControl";
@@ -1871,88 +1873,63 @@ function WorkspaceApp() {
           },
     );
   }
-  const agencyNavItems = [
-    {
-      title: "Programs",
-      items: [
-        ["Overview", LayoutDashboard],
-        // Role dashboards (2026-12-07): a separate page beside the Overview.
-        ["Dashboard", ChartColumn],
-        ["Scheduling", CalendarClock],
-        ["Individuals", Users],
-        ["Appointments", CalendarDays],
-        ["Consents", FileText],
-        ["Sites & programs", Building2],
-        ["Intake", UserPlus],
-        ["Staff", Users],
-        ["Roles & access", KeyRound],
-      ],
-    },
-    {
-      title: "Compliance",
-      items: [
-        ["Requirements", ListChecks],
-        ["Documents", FolderOpen],
-        // PCSP-DOCUMENTS-MOUNT (2026-11-12): AI document ingestion —
-        // pageVisible gates on documents.upload / documents.review.
-        ["Document upload", FileUp],
-        ["Review queue", ClipboardCheck],
-        ["Extraction review", FileSearch],
-        ["Audit center", ShieldCheck],
-        ["Audit Me", ClipboardCheck],
-        // QA-AUDIT-NAV (2026-09-14): quarterly site QA audits with
-        // system-verified items, auditor scoring, and photo disputes.
-        ["QA Review", BadgeCheck],
-        ["Report Library", LibraryBig],
-        ["Acknowledgments", PenLine],
-        ["Activity log", History],
-        ["AI settings", ServerCog],
-      ],
-    },
-    {
-      // Section header shows the current agency's display name — never a hardcoded name.
-      title: session.agencyName,
-      items: [
-        // LIFEPATH-P2-NAV (training engine)
-        ["Training", BookOpen],
-        // LIFEPATH-P3-NAV (delegation forms)
-        ["Delegations", FileText],
-        // LIFEPATH-P4-NAV (certificates)
-        ["Certificates", Award],
-        // LIFEPATH-P5-NAV (HM weekly checklist)
-        ["Weekly checklist", ClipboardCheck],
-        ["Checklist assignments", ClipboardList],
-        // LIFEPATH-P6-NAV (med supply forecast)
-        ["Supply forecast", MedInventoryNavIcon],
-        ["Controlled counts", ControlledCountNavIcon],
-        // Medication orders worklist + expiring review report
-        ["Medication orders", MedOrdersNavIcon],
-        // LIFEPATH-P7-NAV (mileage tracking)
-        ["Mileage", MileageNavIcon],
-      ],
-    },
-    {
-      title: "Employee hub",
-      items: [
-        ["Employee Hub", Briefcase],
-        ["Messages", MessageSquare],
-        ["Recognition", Trophy],
-      ],
-    },
-  ] as const;
-  const operatorIcons: Record<string, typeof ShieldCheck> = {
-    Platform: ShieldCheck, Agencies: Building2, "AI settings": ServerCog,
-    Staff: Users, "Roles & access": KeyRound, "Activity log": History,
+  const navIcons: Record<string, typeof ShieldCheck | typeof MedInventoryNavIcon> = {
+    Overview: LayoutDashboard,
+    // Role dashboards (2026-12-07): a separate page beside the Overview.
+    Dashboard: ChartColumn,
+    Scheduling: CalendarClock,
+    Individuals: Users,
+    Appointments: CalendarDays,
+    Consents: FileText,
+    "Sites & programs": Building2,
+    Intake: UserPlus,
+    Training: BookOpen,
+    Delegations: FileText,
+    Certificates: Award,
+    "Weekly checklist": ClipboardCheck,
+    "Checklist assignments": ClipboardList,
+    "Supply forecast": MedInventoryNavIcon,
+    "Controlled counts": ControlledCountNavIcon,
+    "Medication orders": MedOrdersNavIcon,
+    Mileage: MileageNavIcon,
+    Requirements: ListChecks,
+    Documents: FolderOpen,
+    "Document upload": FileUp,
+    "Review queue": ClipboardCheck,
+    "Extraction review": FileSearch,
+    "Audit center": ShieldCheck,
+    "Audit Me": ClipboardCheck,
+    "QA Review": BadgeCheck,
+    "Report Library": LibraryBig,
+    Acknowledgments: PenLine,
+    "Activity log": History,
+    Staff: Users,
+    "Roles & access": KeyRound,
+    "AI settings": ServerCog,
+    "Employee Hub": Briefcase,
+    Messages: MessageSquare,
+    Recognition: Trophy,
+    Platform: ShieldCheck,
+    Agencies: Building2,
   };
-  const navItems: ReadonlyArray<{
-    title: string;
-    items: ReadonlyArray<readonly [string, typeof ShieldCheck | typeof MedInventoryNavIcon]>;
-  }> = session.platformAdmin
-    ? OPERATOR_NAV.map((group) => ({
-        title: group.title,
-        items: group.pages.map((name) => [name, operatorIcons[name]] as const),
-      }))
-    : agencyNavItems;
+  // The operator's own two short groups, or the care team's (#53).
+  const navItems = (session.platformAdmin ? OPERATOR_NAV : NAV_GROUPS).map((group) => ({
+    title: group.title,
+    items: group.pages.map((name) => [name, navIcons[name]] as const),
+  }));
+  const reviewWaiting = metrics(visibleRequirements).review;
+  const sheetsWaiting = visiblePackets.some((p) =>
+    p.rows.some((row) => !row.signedAt && p.packet.status === "open"),
+  )
+    ? visiblePackets.filter((p) => p.rows.some((row) => !row.signedAt)).length
+    : 0;
+  // What a page's own badge shows. A closed group carries the sum, so
+  // closing one never hides waiting work.
+  const navWaiting = (name: string) =>
+    name === "Review queue" ? reviewWaiting
+      : name === "Messages" ? messageUnread
+        : name === "Acknowledgments" ? sheetsWaiting
+          : 0;
   if (mobileActive) {
     return (
       <>
@@ -2098,50 +2075,53 @@ function WorkspaceApp() {
               pageVisible(session, name),
             );
             if (!items.length) return null;
-            return (
-            <div className="nav-group" key={group.title}>
-              <div className="nav-label">{group.title}</div>
-              {items.map(([name, Icon]) => (
-                <button
-                  key={name}
-                  onClick={() => {
-                    navigate(name);
-                  }}
-                  aria-current={page === name ? "page" : undefined}
-                  className={`nav-item ${page === name || (name === "Requirements" && isCategory) ? "active" : ""}`}
-                >
-                  <Icon size={18} />
-                  <span>{name}</span>
-                  {name === "Review queue" &&
-                    metrics(visibleRequirements).review > 0 && (
-                      // T629: the badge counts the same scope the queue
-                      // lists (the viewer's visible requirements), never
-                      // the whole agency's.
-                      <span className="nav-count">
-                        {metrics(visibleRequirements).review}
-                      </span>
-                    )}
-                  {name === "Messages" && messageUnread > 0 && (
-                    <span className="nav-count nav-count-unread">
-                      {unreadBadgeText(messageUnread)}
-                      <span className="sr-only"> unread</span>
-                    </span>
-                  )}
-                  {name === "Acknowledgments" &&
-                    visiblePackets.some((p) =>
-                      p.rows.some((row) => !row.signedAt && p.packet.status === "open"),
-                    ) && (
-                      <span className="nav-count">
-                        {
-                          visiblePackets.filter((p) =>
-                            p.rows.some((row) => !row.signedAt),
-                          ).length
-                        }
-                      </span>
-                    )}
-                </button>
-              ))}
-            </div>
+            const rows = items.map(([name, Icon]) => (
+              <button
+                key={name}
+                onClick={() => {
+                  navigate(name);
+                }}
+                aria-current={page === name ? "page" : undefined}
+                className={`nav-item ${page === name || (name === "Requirements" && isCategory) ? "active" : ""}`}
+              >
+                <Icon size={18} />
+                <span>{name}</span>
+                {name === "Review queue" && reviewWaiting > 0 && (
+                  // T629: the badge counts the same scope the queue
+                  // lists (the viewer's visible requirements), never
+                  // the whole agency's.
+                  <span className="nav-count">{reviewWaiting}</span>
+                )}
+                {name === "Messages" && messageUnread > 0 && (
+                  <span className="nav-count nav-count-unread">
+                    {unreadBadgeText(messageUnread)}
+                    <span className="sr-only"> unread</span>
+                  </span>
+                )}
+                {name === "Acknowledgments" && sheetsWaiting > 0 && (
+                  <span className="nav-count">{sheetsWaiting}</span>
+                )}
+              </button>
+            ));
+            return session.platformAdmin ? (
+              // Six pages in two short groups: nothing to fold away.
+              <div className="nav-group" key={group.title}>
+                <div className="nav-label">{group.title}</div>
+                {rows}
+              </div>
+            ) : (
+              <NavGroup
+                key={`${session.userId}:${group.title}`}
+                title={group.title}
+                userId={session.userId}
+                startsOpen={navGroupStartsOpen(group.title, session)}
+                page={page}
+                holdsPage={items.some(([name]) => name === menuPageFor(page))}
+                pages={items.length}
+                waiting={items.reduce((sum, [name]) => sum + navWaiting(name), 0)}
+              >
+                {rows}
+              </NavGroup>
             );
           })}
         </nav>

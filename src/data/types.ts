@@ -505,7 +505,12 @@ export interface AssignTrainingInput {
   topicIds?: string[];
   dueOn?: string | null;
 }
-export interface TrainingRequirementView extends TrainingRequirement {
+/** A training line as screens, prints and seals read it (the hosted read leaves the rest behind). */
+export type TrainingLine = Omit<
+  TrainingRequirement,
+  "agencyId" | "planVersionId" | "delegationId" | "createdAt" | "templateVersion"
+>;
+export interface TrainingRequirementView extends TrainingLine {
   topicTitle: string;
   section: TrainingSectionNumber;
   perIndividual: boolean;
