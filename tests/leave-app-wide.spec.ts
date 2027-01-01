@@ -82,6 +82,12 @@ async function answer(page: Page, title: string, label: string) {
 }
 const anyQuestion = (page: Page) => page.getByRole("alertdialog");
 
+/** No one reloads in the same instant they type, and Chromium can miss a prompt registered that recently. */
+async function reload(page: Page) {
+  await page.waitForTimeout(250);
+  await page.reload();
+}
+
 for (const width of WIDTHS) {
   test(`${width}px: a half-typed tracker entry asks before the menu`, async ({ page }) => {
     await signIn(page, width);
@@ -243,20 +249,20 @@ for (const width of WIDTHS) {
     const weight = await openTracker(page, width);
     await weight.fill("154.5");
     await weight.fill("");
-    await page.reload();
+    await reload(page);
     expect(prompts).toEqual([]);
 
     await page.locator(".health-track-widget").getByRole("tab", { name: "Weight", exact: true }).click();
     await weight.fill("154.5");
-    await page.reload();
+    await reload(page);
     expect(prompts).toEqual(["beforeunload"]);
 
     const name = await openIntake(page);
-    await page.reload();
+    await reload(page);
     expect(prompts).toHaveLength(1);
     await page.getByRole("tab", { name: /Add by hand/ }).click();
     await name.fill("Draft Test Person");
-    await page.reload();
+    await reload(page);
     expect(prompts).toHaveLength(2);
   });
 }

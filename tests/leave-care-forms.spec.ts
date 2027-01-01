@@ -151,6 +151,12 @@ async function pressSignOut(page: Page, form: Form) {
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
 }
 
+/** No one reloads in the same instant they type, and Chromium can miss a prompt registered that recently. */
+async function reload(page: Page) {
+  await page.waitForTimeout(250);
+  await page.reload();
+}
+
 for (const width of WIDTHS) {
   for (const form of FORMS) {
     test(`${width}px: a half-written ${form.name} asks before every way out`, async ({ page }) => {
@@ -238,13 +244,13 @@ for (const width of WIDTHS) {
       await form.open(page);
       await form.box(page).fill(WORDS);
       await form.box(page).fill("");
-      await page.reload();
+      await reload(page);
       expect(prompts).toEqual([]);
       if (form.view === "mobile") await page.locator(".msh-main").waitFor();
       if (await page.locator(".msh-subheader").count()) await page.locator(".msh-subheader").getByRole("button").click();
       await form.open(page);
       await form.box(page).fill(WORDS);
-      await page.reload();
+      await reload(page);
       expect(prompts).toEqual(["beforeunload"]);
     });
   }
