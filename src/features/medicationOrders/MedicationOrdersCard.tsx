@@ -28,6 +28,7 @@ import { useEffect, useState } from "react";
 import { FileWarning, Pill, PlusCircle, ShieldAlert, Trash2, Upload } from "lucide-react";
 import { Badge, Empty, formatDateLong } from "../../components";
 import { useData } from "../../data/DataProvider";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import {
   canManageMedicationOrders,
   canViewMedicationOrders,
@@ -206,6 +207,9 @@ export default function MedicationOrdersCard({
   async function reload() {
     setOrders(await api.listMedicationOrders(individualId));
   }
+  useOnSavedElsewhere((kind) => {
+    if (kind === "workspace") void reload().catch(() => {});
+  });
 
   useEffect(() => {
     let live = true;

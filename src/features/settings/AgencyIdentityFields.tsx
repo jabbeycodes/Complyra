@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
+import { useFollowSaved } from "../../components/useFollowSaved";
 import { useData } from "../../data/DataProvider";
 import { DEFAULT_APPOINTMENT_TIMEZONE } from "../../data/appointments";
 import { AGENCY_TIMEZONES, agencyIdentityFields, normalizeAgencyIdentity, type AgencyIdentity } from "../../data/agencyIdentity";
@@ -59,9 +60,7 @@ export default function AgencyIdentitySettings({ onSaved }: { onSaved: (message:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const agencyId = session?.agencyId;
-  useEffect(() => {
-    setIdentity(normalizeAgencyIdentity(session?.agencyIdentity));
-  }, [agencyId, session?.agencyIdentity]);
+  useFollowSaved(agencyId, normalizeAgencyIdentity(session?.agencyIdentity), identity, setIdentity);
 
   if (!session || (session.role !== "administrator" && session.roleKey !== "compliance_admin")) return null;
   return (

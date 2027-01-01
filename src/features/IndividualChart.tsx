@@ -124,6 +124,7 @@ import MonthlyEquipmentCard from "./MonthlyEquipmentCard";
 import AloneTimeCard from "./AloneTimeCard";
 import MarCard from "./MarCard";
 import MedicationOrdersCard from "./medicationOrders/MedicationOrdersCard";
+import { useDosesSavedElsewhere } from "../data/savedElsewhere";
 import { MedAllergyFlag, confirmGiven, saveCheckingMedications } from "./medAllergy";
 import { medicationAllergyAlert, mustNotGive, orderAllergyReview } from "../data/medicationAllergy";
 import MedicationScriptLink from "./medicationOrders/MedicationScriptLink";
@@ -324,6 +325,7 @@ export default function IndividualChart({
   // a slow, superseded load (another Individual, a newer reload) from
   // writing stale rows.
   const medLoadSeq = useRef(0);
+  const dosesElsewhere = useDosesSavedElsewhere();
   const loadMedData = useCallback(async () => {
     if (!medsEnabled) return;
     const seq = ++medLoadSeq.current;
@@ -373,7 +375,7 @@ export default function IndividualChart({
       // Unmount or a new Individual: any in-flight load is now stale.
       medLoadSeq.current += 1;
     };
-  }, [loadMedData, workspace]);
+  }, [loadMedData, workspace, dosesElsewhere]);
 
   // Wave 6 item 2: honor the section deep-link. The chart's cards load one by
   // one, some of them above the section, so it is kept in view until they are
