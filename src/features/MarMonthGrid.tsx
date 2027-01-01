@@ -20,6 +20,7 @@ import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../components";
 import PrintBrandHeader from "../components/PrintBrandHeader";
 import { useData } from "../data/DataProvider";
+import { useDosesSavedElsewhere } from "../data/savedElsewhere";
 import {
   MAR_CELL_LABEL,
   MAR_LEGEND,
@@ -75,7 +76,8 @@ export default function MarMonthGrid({
   initialMonth?: string;
   variant?: "desktop" | "phone";
 }) {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
+  const dosesElsewhere = useDosesSavedElsewhere();
   const rules = useOperatingRules(session);
   const todayIso = centralTodayIso();
   const [month, setMonth] = useState(initialMonth ?? todayIso.slice(0, 7));
@@ -84,11 +86,18 @@ export default function MarMonthGrid({
   const [filter, setFilter] = useState<RowFilter>("all");
   const [selected, setSelected] = useState<{ rowKey: string; date: string } | null>(null);
 
+  // Another person or month starts afresh; a change saved here or in another
+  // tab is read again in place.
+  const page = `${individualId}|${month}`;
+  const shownPage = useRef("");
   useEffect(() => {
     let live = true;
-    setData(null);
-    setError("");
-    setSelected(null);
+    if (shownPage.current !== page) {
+      shownPage.current = page;
+      setData(null);
+      setError("");
+      setSelected(null);
+    }
     const days = monthDays(month);
     Promise.all([
       api.getMedInventory(individualId),
@@ -105,7 +114,8 @@ export default function MarMonthGrid({
     return () => {
       live = false;
     };
-  }, [api, individualId, month]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, page, workspace, dosesElsewhere]);
 
   const grid = useMemo(
     () =>

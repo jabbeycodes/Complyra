@@ -7,6 +7,7 @@ import {
   medSupplyStatusFromInventory,
 } from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
+import { useDosesSavedElsewhere } from "../../data/savedElsewhere";
 import {
   CORRECT_UNKNOWN_COUNT_MESSAGE,
   canLogDoseException,
@@ -112,6 +113,7 @@ export default function MedInventoryCard({
   // range read mirrors MobileMar: from the earliest baseline through
   // today. A failed read names the on-hand count unavailable — never
   // substitute an empty range and invent a count.
+  const dosesElsewhere = useDosesSavedElsewhere();
   const readForecast = useCallback(async () => {
     const rows = await api.getMedInventory(individualId);
     const today = todayIso();
@@ -140,7 +142,7 @@ export default function MedInventoryCard({
     return () => {
       live = false;
     };
-  }, [readForecast, workspace]);
+  }, [readForecast, workspace, dosesElsewhere]);
 
   // Clearance gate: an uncleared DSP keeps the forecast but loses the
   // dose-exception action (the API refuses it too).

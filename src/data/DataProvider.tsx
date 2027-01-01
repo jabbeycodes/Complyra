@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
 import { plainReads } from "./plainReads";
 import { plainWorkspace } from "./plainWorkspace";
+import { shareSavesAs, tellingDoseSaves, tellOtherTabs, useOnSavedElsewhere } from "./savedElsewhere";
 import { settleWithin } from "./settleWithin";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import { clearRememberedUnread } from "./bellMemory";
@@ -68,7 +69,7 @@ function asErrorMessage(err: unknown, fallback: string) {
 }
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const api = useMemo(() => plainReads(createApi()), []);
+  const api = useMemo(() => tellingDoseSaves(plainReads(createApi())), []);
   const usingHostedBackend = isSupabaseConfigured();
   const [session, setSession] = useState<SessionUser | null>(null);
   const [viewer, setViewer] = useState<ViewerHome | null>(null);
@@ -103,6 +104,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const clearSession = useCallback(() => {
     ended.current = true;
     requestId.current++;
+    shareSavesAs(null);
     // T596 follow-up: message drafts outlive a reload, never a session.
     clearAllMessageDrafts();
     clearAllPrintChoices();
@@ -154,10 +156,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
    * for one at once. A refresh asked for while a read is running waits for it
    * and shares one follow-up read with everyone else who asks meanwhile. It
    * never joins the running read, which may have started before the save.
+   * Screens ask after a save, so the other tabs are told to read it too.
    */
   const runningRead = useRef<Promise<void> | null>(null);
   const waitingRead = useRef<{ request: number; done: Promise<void> } | null>(null);
   function refresh(): Promise<void> {
+    if (!ended.current) tellOtherTabs("workspace");
+    return reload();
+  }
+
+  // Another tab saved: read again, without telling it back. A failed read
+  // keeps what is on screen.
+  useOnSavedElsewhere((kind) => {
+    if (kind === "workspace") void reload().catch(() => {});
+  });
+  const sharesAs = session ? `${session.agencyId}:${session.userId}` : null;
+  useEffect(() => {
+    shareSavesAs(sharesAs);
+    return () => shareSavesAs(null);
+  }, [sharesAs]);
+
+  function reload(): Promise<void> {
     if (ended.current) return Promise.resolve();
     // A sign-in or sign-out since then has dropped the waiting read.
     if (waitingRead.current?.request === requestId.current) return waitingRead.current.done;

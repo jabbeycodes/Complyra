@@ -2,7 +2,7 @@ import { AppointmentReminderFields } from "./appointments/AppointmentReminders";
 import { AppointmentOverlapWarning } from "./appointments/AppointmentOverlapWarning";
 import type { PrintOutcome } from "../data/openFile";
 import type { AppointmentOverlaps } from "../data/appointmentSafeguards";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CalendarPlus, Link2, Pencil, Plus } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
@@ -468,6 +468,21 @@ export function AllergyForm({
 }) {
   const [rows, setRows] = useState<Allergy[]>(() => allergyEditorRows(initial));
   const [busy, setBusy] = useState(false);
+  // Another tab can save this list while the editor is open. Saving the older
+  // rows would take that allergy off again, so it joins what is typed here; an
+  // editor nobody typed in just shows the new list.
+  const listed = useRef(initial);
+  useEffect(() => {
+    const before = listed.current;
+    if (allergiesUnchanged(before, initial)) return;
+    listed.current = initial;
+    setRows((typed) => {
+      if (typed.length === before.length && allergiesUnchanged(before, typed)) return allergyEditorRows(initial);
+      const named = (list: Allergy[], row: Allergy) =>
+        list.some((item) => item.allergen.trim().toLowerCase() === row.allergen.trim().toLowerCase());
+      return [...typed, ...allergyEditorRows(initial).filter((row) => !named(before, row) && !named(typed, row))];
+    });
+  }, [initial]);
 
   return (
     <form

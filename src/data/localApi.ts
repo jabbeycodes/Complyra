@@ -3259,6 +3259,16 @@ export function normalizeLocalAssignments(
   return changed;
 }
 
+// The demo keeps its records in this browser, so another tab's save lands here
+// as a storage event. Who is signed in stays as it is in this tab.
+globalThis.window?.addEventListener?.("storage", (event) => {
+  if (event.key !== META_KEY || !event.newValue || !hydrated) return;
+  const { sessionUserId } = browserStore;
+  hydrated = false;
+  void hydrate();
+  browserStore.sessionUserId = sessionUserId;
+});
+
 async function hydrate() {
   if (hydrated) return;
   hydrated = true;
