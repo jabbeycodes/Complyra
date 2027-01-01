@@ -96,7 +96,8 @@ test("notes: a person with none this month is named, last month's do not count",
 test("notes: when the read stops at its limit, no one is said to have none", () => {
   const cut = check("notes", { reads: { notes: notes(NOTES_READ_LIMIT, "2026-09-09") } });
   assert.equal(cut.value, "100 or more");
-  assert.equal(cut.status, "On track");
+  assert.equal(cut.status, "Needs attention");
+  assert.match(cut.sub, /not seen in the newest 100 notes/);
   assert.match(cut.rows[0].detail!, /newest 100/);
 });
 
