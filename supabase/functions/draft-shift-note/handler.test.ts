@@ -159,6 +159,15 @@ const settleRow = (log: LogEntry[]) => log.find((l) => l.table === "ai_note_draf
 const insertRow = (log: LogEntry[]) => log.find((l) => l.table === "ai_note_drafts" && l.op === "insert:admin")?.row as Record<string, unknown> | undefined;
 const reserveCall = (log: LogEntry[]) => log.find((l) => l.table === "rpc:ai_reserve_note_draft");
 
+test("the shared demo cannot spend on a draft or leave a row", async () => {
+  const { response, log } = run({ caller: { "rpc:demo_writes_locked": [true] } });
+  const answer = await response;
+  assert.equal(answer.status, 403);
+  assert.match((await answer.json()).error, /shared demo/);
+  assert.equal(reserveCall(log), undefined);
+  assert.deepEqual(log.filter((l) => /^(insert|update)/.test(l.op)), []);
+});
+
 test("drafts, reserves before the call, settles at the metered cost — and the model never sees a name", async () => {
   const { response, log, bodies } = run();
   const res = await response;
