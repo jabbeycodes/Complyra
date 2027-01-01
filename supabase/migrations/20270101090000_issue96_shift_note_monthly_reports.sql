@@ -165,4 +165,14 @@ create trigger shift_note_monthly_report_guard
 before insert or update on public.shift_note_monthly_reports
 for each row execute function private.shift_note_monthly_report_guard();
 
+-- Match the existing chart protections for every new Individual table.
+-- Family viewers use a separate read-only face sheet, not direct table access.
+select private.apply_viewer_guard_all();
+
+-- A discharged Individual's chart is read-only, including monthly summaries.
+drop trigger if exists zz_discharged_read_only on public.shift_note_monthly_reports;
+create trigger zz_discharged_read_only
+before insert or update or delete on public.shift_note_monthly_reports
+for each row execute function private.guard_discharged_care_write();
+
 commit;
