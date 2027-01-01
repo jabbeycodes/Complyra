@@ -4273,8 +4273,9 @@ export class HostedApi implements ComplyraApi {
       if (person) individualProfiles.set(person.id, normalizeProfile(person, profileFromRow(person, row)));
     }
     // Idempotent per-load collection setup (monthly cycles, renewal rows,
-    // training rosters), then re-read the tables it may have added rows to.
-    if (canViewPeople) {
+    // training rosters), then re-read the tables it may have added rows to,
+    // unless the reads above already held every row setup looks for.
+    const mayHaveAddedRows = canViewPeople &&
       await this.ensureHostedCollections(session, {
         sites,
         individuals,
@@ -4285,7 +4286,16 @@ export class HostedApi implements ComplyraApi {
         equipment: (equipmentRes.data ?? [])
           .map(mapAdaptiveEquipment)
           .filter((item) => !dischargedIds.has(item.individualId)),
+        firstRead: {
+          clinical_renewals: renewalsRes.data ?? [],
+          training_checklists: checklistsRes.data ?? [],
+          equipment_month_logs: equipmentLogsRes.data ?? [],
+          emergency_drills: drillsRes.data ?? [],
+          home_safety_reports: safetyRes.data ?? [],
+          site_reviews: reviewsRes.data ?? [],
+        },
       });
+    if (mayHaveAddedRows) {
       const [renewalsFresh, checklistsFresh, equipmentLogsFresh, drillsFresh, safetyFresh, reviewsFresh] =
         await Promise.all([
           this.client.from("clinical_renewals").select("*").eq("agency_id", agencyId),
@@ -9550,6 +9560,10 @@ export class HostedApi implements ComplyraApi {
    * Failures are swallowed: a PM/nurse can often SELECT every home but fail
    * WITH CHECK on a bulk upsert. That must not strand sign-in on
    * "Loading workspace…".
+   *
+   * Returns whether `firstRead` may now be out of date: it lacked a row setup
+   * wants (added here, or by another load running at the same time), or setup
+   * failed unexpectedly.
    */
   private async ensureHostedCollections(
     session: SessionUser,
@@ -9558,12 +9572,14 @@ export class HostedApi implements ComplyraApi {
       individuals: IndividualRecord[];
       individualProfiles: Map<string, IndividualProfile>;
       equipment: AdaptiveEquipment[];
+      firstRead: SetupRows;
     },
-  ) {
+  ): Promise<boolean> {
     try {
-      await this.writeHostedCollections(session, input);
+      return await this.writeHostedCollections(session, input);
     } catch {
       /* best-effort — workspace reads already succeeded */
+      return true;
     }
   }
 
@@ -9574,8 +9590,13 @@ export class HostedApi implements ComplyraApi {
       individuals: IndividualRecord[];
       individualProfiles: Map<string, IndividualProfile>;
       equipment: AdaptiveEquipment[];
+      firstRead: SetupRows;
     },
-  ) {
+  ): Promise<boolean> {
+    let firstReadMissedRows = false;
+    const expect = (table: keyof SetupRows, wanted: Record<string, unknown>[]) => {
+      if (!holdsEvery(input.firstRead[table], wanted, SETUP_KEYS[table])) firstReadMissedRows = true;
+    };
     // Monthly cycles open on the agency's Central date, never the UTC
     // date — a UTC-month cycle created at 7 p.m. Central would displace
     // the still-open previous month in the personal task queue.
@@ -9596,11 +9617,12 @@ export class HostedApi implements ComplyraApi {
           awake_or_sleep: "",
         })),
       );
+      expect("emergency_drills", drillsPayload);
       if (drillsPayload.length) {
         const { error } = await this.client
           .from("emergency_drills")
-          .upsert(drillsPayload, { onConflict: "site_id,month_key,drill_type", ignoreDuplicates: true });
-        if (error) return;
+          .upsert(drillsPayload, { onConflict: SETUP_KEYS.emergency_drills, ignoreDuplicates: true });
+        if (error) return firstReadMissedRows;
       }
       const safetyPayload = writableSites.map((site) => ({
         agency_id: session.agencyId,
@@ -9608,11 +9630,12 @@ export class HostedApi implements ComplyraApi {
         month_key: monthKey,
         lines: blankSafetyLines(),
       }));
+      expect("home_safety_reports", safetyPayload);
       if (safetyPayload.length) {
         const { error } = await this.client
           .from("home_safety_reports")
-          .upsert(safetyPayload, { onConflict: "site_id,month_key", ignoreDuplicates: true });
-        if (error) return;
+          .upsert(safetyPayload, { onConflict: SETUP_KEYS.home_safety_reports, ignoreDuplicates: true });
+        if (error) return firstReadMissedRows;
       }
       const logsPayload = input.equipment
         .filter((item) => item.active)
@@ -9625,11 +9648,12 @@ export class HostedApi implements ComplyraApi {
           checked_by_user_id: null,
           comments: "",
         }));
+      expect("equipment_month_logs", logsPayload);
       if (logsPayload.length) {
         const { error } = await this.client
           .from("equipment_month_logs")
-          .upsert(logsPayload, { onConflict: "equipment_id,month_key", ignoreDuplicates: true });
-        if (error) return;
+          .upsert(logsPayload, { onConflict: SETUP_KEYS.equipment_month_logs, ignoreDuplicates: true });
+        if (error) return firstReadMissedRows;
       }
     }
     if (canEditSiteReview(session.roleKey)) {
@@ -9649,11 +9673,12 @@ export class HostedApi implements ComplyraApi {
           lines: blank.lines,
         };
       });
+      expect("site_reviews", reviewsPayload);
       if (reviewsPayload.length) {
         const { error } = await this.client
           .from("site_reviews")
-          .upsert(reviewsPayload, { onConflict: "site_id", ignoreDuplicates: true });
-        if (error) return;
+          .upsert(reviewsPayload, { onConflict: SETUP_KEYS.site_reviews, ignoreDuplicates: true });
+        if (error) return firstReadMissedRows;
       }
     }
     if (this.canSetupChartRows(session.roleKey)) {
@@ -9661,11 +9686,13 @@ export class HostedApi implements ComplyraApi {
       // after another (four Individuals took ~4 seconds serially).
       await Promise.all(
         input.individuals.map(async (person) => {
-          await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn);
-          await this.ensureTrainingChecklists(session, person.id);
+          expect("clinical_renewals",
+            await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn));
+          expect("training_checklists", await this.ensureTrainingChecklists(session, person.id));
         }),
       );
     }
+    return firstReadMissedRows;
   }
 
   /** Hosted equivalent of the local mapPlanStack. */
@@ -9972,14 +9999,17 @@ export class HostedApi implements ComplyraApi {
     return allLinesInitialed(checklist) && Boolean(checklist.staffSignedAt);
   }
 
+  /** Returns the key of every renewal this person should have. */
   private async ensureClinicalRenewals(session: SessionUser, individualId: string, enrolledOn?: string) {
     const { data: existing } = await this.client
       .from("clinical_renewals")
       .select("kind")
       .eq("individual_id", individualId);
     const have = new Set((existing ?? []).map((row) => String(row.kind)));
-    const missing = defaultRenewals(session.agencyId, individualId, enrolledOn || centralTodayIso()).filter((row) => !have.has(row.kind));
-    if (!missing.length) return;
+    const defaults = defaultRenewals(session.agencyId, individualId, enrolledOn || centralTodayIso());
+    const wanted = defaults.map((row) => ({ individual_id: individualId, kind: row.kind }));
+    const missing = defaults.filter((row) => !have.has(row.kind));
+    if (!missing.length) return wanted;
     const { error } = await this.client.from("clinical_renewals").upsert(
       missing.map((row) => ({
         agency_id: row.agencyId,
@@ -9993,16 +10023,18 @@ export class HostedApi implements ComplyraApi {
         last_evidence_kind: row.lastEvidenceKind,
         file_id: row.fileId,
       })),
-      { onConflict: "individual_id,kind", ignoreDuplicates: true },
+      { onConflict: SETUP_KEYS.clinical_renewals, ignoreDuplicates: true },
     );
     throwIf(error, "Could not set up clinical renewals.");
+    return wanted;
   }
 
+  /** Returns the key of every training checklist this person should have. */
   private async ensureTrainingChecklists(session: SessionUser, individualId: string) {
     const person = await this.individualRecord(individualId);
-    if (!person) return;
+    if (!person) return [];
     const userIds = await this.trainingRosterUserIds(session, individualId, person.siteId);
-    if (!userIds.length) return;
+    if (!userIds.length) return [];
     const { data: obligationRows } = await this.client
       .from("obligations")
       .select("*")
@@ -10015,8 +10047,10 @@ export class HostedApi implements ComplyraApi {
     const have = new Set((existing ?? []).map((row) => row.staff_user_id as string));
     const { data: profiles } = await this.client.from("profiles").select("id, full_name").in("id", userIds);
     const nameById = new Map((profiles ?? []).map((entry) => [entry.id as string, String(entry.full_name)]));
-    const toInsert = userIds
-      .filter((userId) => !have.has(userId) && nameById.has(userId))
+    const roster = userIds.filter((userId) => nameById.has(userId));
+    const wanted = roster.map((userId) => ({ individual_id: individualId, staff_user_id: userId }));
+    const toInsert = roster
+      .filter((userId) => !have.has(userId))
       .map((userId) => ({
         agency_id: session.agencyId,
         individual_id: individualId,
@@ -10025,9 +10059,10 @@ export class HostedApi implements ComplyraApi {
         document_version_id: null,
         items: lines,
       }));
-    if (!toInsert.length) return;
+    if (!toInsert.length) return wanted;
     const { error } = await this.client.from("training_checklists").insert(toInsert);
     throwIf(error, "Could not set up training checklists.");
+    return wanted;
   }
 
   async resetWorkspace() {
@@ -20487,6 +20522,24 @@ function mapHmDspReview(
     rating: Number(row.rating) as 1 | 2 | 3 | 4 | 5,
     updatedAt: row.updated_at as string,
   };
+}
+
+/** The unique key of each table per-load setup can add rows to. */
+const SETUP_KEYS = {
+  clinical_renewals: "individual_id,kind",
+  training_checklists: "individual_id,staff_user_id",
+  equipment_month_logs: "equipment_id,month_key",
+  emergency_drills: "site_id,month_key,drill_type",
+  home_safety_reports: "site_id,month_key",
+  site_reviews: "site_id",
+} as const;
+type SetupRows = Record<keyof typeof SETUP_KEYS, Record<string, unknown>[]>;
+
+/** Whether `rows` already has a row for each one in `wanted`, matched on `key`. */
+function holdsEvery(rows: Record<string, unknown>[], wanted: Record<string, unknown>[], key: string) {
+  const keyOf = (row: Record<string, unknown>) => key.split(",").map((column) => String(row[column])).join("|");
+  const held = new Set(rows.map(keyOf));
+  return wanted.every((row) => held.has(keyOf(row)));
 }
 
 /** D71: one row of public.list_site_gps_pins. */
