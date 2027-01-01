@@ -13,10 +13,14 @@ import { waitForFunctions } from '../src/testSupport/functionReadiness';
 
 interface Backend { API_URL: string; ANON_KEY: string; SERVICE_ROLE_KEY: string; DB_URL: string }
 
-/** Every function that writes with the service key for a signed-in caller. */
+/**
+ * Every function that writes with the service key for a signed-in caller, but
+ * sweep-operating-reminders: it starts only from its deploy bundle
+ * (demo-lock.test.ts reads its source instead).
+ */
 const FUNCTIONS = [
   'invite-member', 'reset-member-password', 'apply-signature', 'notify-event', 'extract-pcsp', 'draft-shift-note',
-  'schedule-hm-checklists', 'select-weekly-winners', 'delegation-ack-sweep', 'sweep-operating-reminders',
+  'schedule-hm-checklists', 'select-weekly-winners', 'delegation-ack-sweep',
 ];
 const DEMO_LOGIN = { agencyCode: 'EVERGREEN-MO', username: 'sarah.mitchell', password: DEMO_PASSWORD };
 const PLAIN = /shared demo/i;
