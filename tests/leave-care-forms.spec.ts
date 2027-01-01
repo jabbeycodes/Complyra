@@ -246,7 +246,8 @@ for (const width of WIDTHS) {
       await form.box(page).fill("");
       await reload(page);
       expect(prompts).toEqual([]);
-      if (form.view === "mobile") await page.locator(".msh-main").waitFor();
+      // The loading screen has a main area too, so wait for the heading or greeting of the real one.
+      if (form.view === "mobile") await page.locator(".msh-subheader, .msh-greeting").first().waitFor();
       if (await page.locator(".msh-subheader").count()) await page.locator(".msh-subheader").getByRole("button").click();
       await form.open(page);
       await form.box(page).fill(WORDS);
