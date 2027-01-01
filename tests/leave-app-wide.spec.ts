@@ -64,7 +64,9 @@ async function pressSignOut(page: Page, width: number) {
     await page.getByRole("button", { name: "Your profile" }).click();
     await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
   } else {
-    // Scrolling down to the tracker folds the bottom navigation to a strip.
+    // The bottom navigation steps aside while a field is being typed in, so the
+    // person puts the keyboard away first. Scrolled down, it is a strip.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const more = page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More", exact: true });
     const strip = page.getByRole("button", { name: "Show navigation" });
     await more.or(strip).first().waitFor();
