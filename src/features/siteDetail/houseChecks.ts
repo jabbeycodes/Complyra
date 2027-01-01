@@ -192,9 +192,10 @@ export function houseChecks(input: {
       const rows = [...supply.alerts, ...supply.needsCount];
       const urgent = supply.criticalCount + supply.outCount > 0;
       return {
-        value: rows.length ? `${rows.length} to check` : supply.totalMeds ? "Stocked" : "No medications",
-        sub: supply.needsCount.length ? `${supply.needsCount.length} need a count` : `Checked ${formatDate(supply.checkedOn)}`,
-        status: urgent ? "Overdue" : rows.length ? "Needs attention" : "On track",
+        value: rows.length ? `${rows.length} to check` : !supply.allClear ? "Needs review" : supply.totalMeds ? "Stocked" : "No medications",
+        sub: supply.needsCount.length ? `${supply.needsCount.length} need a count` : !supply.allClear ? "Counts unavailable" : `Checked ${formatDate(supply.checkedOn)}`,
+        status: urgent ? "Overdue" : rows.length || !supply.allClear ? "Needs attention" : "On track",
+        note: !supply.allClear ? supply.summary : undefined,
         rows: rows.map((row) => ({
           id: row.id,
           title: `${person(row.individualId, individuals.find((one) => one.id === row.individualId)?.name ?? "Individual")} · ${row.medicationName}`,
@@ -202,7 +203,7 @@ export function houseChecks(input: {
           status: row.status === "low" ? "Due soon" : "Needs attention",
           individualId: row.individualId,
         })),
-        empty: supply.totalMeds ? "Every medication at this house is counted and in stock." : "No medications are recorded at this house.",
+        empty: !supply.allClear ? "Some medication counts could not be verified. Open the medication record." : supply.totalMeds ? "Every medication at this house is counted and in stock." : "No medications are recorded at this house.",
       };
     },
     notes: () => {
