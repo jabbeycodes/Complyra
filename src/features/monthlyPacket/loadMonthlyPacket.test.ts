@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { demoContext } from "../../testSupport/reportRuns";
 import { loadMonthlyPacket, reachesBackTo } from "./loadMonthlyPacket";
 import { centralTodayIso } from "../../data/menuRecords";
-import type { ComplyraApi } from "../../data/localApi";
+import { LocalApi, MemoryStore, type ComplyraApi } from "../../data/localApi";
+import { createEvergreenSeed, DEMO_AGENCY_CODE } from "../../data/seed";
+import { DEMO_PASSWORD } from "../../data/types";
 
 const month = centralTodayIso().slice(0, 7);
 const textOf = async (file: { blob: Blob }) => Buffer.from(await file.blob.arrayBuffer()).toString("latin1");
@@ -58,6 +60,77 @@ test("someone who may not open event or health records is not told there were no
   const text = await textOf(await loadMonthlyPacket({ ...ctx, session, individualId: ctx.workspace.individuals[0].id, month }));
   assert.ok(!text.includes("No event reports were sent in"));
   assert.ok(!text.includes("No health records were written"));
+});
+
+/** A demo sign-in with its store in hand, so a test decides which event reports the month holds. */
+async function storeContext(role: string, prepare: (store: MemoryStore, userId: string) => void = () => {}) {
+  const store = new MemoryStore(structuredClone(createEvergreenSeed()));
+  const userId = store.db.memberships.find((row) => row.roleKey === role)!.userId;
+  prepare(store, userId);
+  const api = new LocalApi(store);
+  const { username } = store.db.profiles.find((row) => row.id === userId)!;
+  const session = await api.signIn({ agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD });
+  return { store, api, session, workspace: await api.loadWorkspace(session) };
+}
+
+/** Leaves exactly one sent-in event report, about this person, dated the first of the month. */
+function onlyReportAbout(store: MemoryStore, person: { id: string; siteId: string }) {
+  const sample = store.db.gerReports!.find((row) => row.status === "submitted" || row.status === "approved");
+  assert.ok(sample, "the demo agency has a sent-in event report");
+  store.db.gerReports = [{
+    ...sample, siteId: person.siteId, individualId: person.id, linkedIndividualIds: [], eventDate: `${month}-01`, eventType: "Elopement/Wandering",
+  }];
+}
+
+const NONE = [
+  "No event reports were sent in", "No health records were written", "No medicine orders started or stopped", "No medicines were on the MAR",
+  "No scheduled doses were due", "No as-needed doses were recorded", "No appointments this month", "None scheduled in the next 90 days",
+  "No shift notes were written", "No goals were scored",
+];
+
+test("without permission to view Individuals, no part of the packet says there was nothing", async () => {
+  for (const role of ["administrator", "program_manager", "house_manager", "nurse", "auditor"]) {
+    const ctx = await demoContext(role);
+    const session = { ...ctx.session, permissions: { ...ctx.session.permissions, "individuals.view": false } };
+    // The hosted database hides the rows instead of refusing (private.can_read_individual), so these answer with empty lists.
+    const hidden = new Set<PropertyKey>(["listGerReports", "listHealthTrackEntries", "listMedicationOrders", "listAppointments", "getMedDoseMarksInRange"]);
+    const refused = new Set<PropertyKey>(["getMedInventory", "listPrnDoses", "getIspData"]);
+    const api = new Proxy(ctx.api, {
+      get: (target, key) => (hidden.has(key) ? async () => []
+        : refused.has(key) ? async () => { throw new Error("Individual not found."); }
+          : Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key)),
+    }) as ComplyraApi;
+    const text = await textOf(await loadMonthlyPacket({ ...ctx, api, session, individualId: ctx.workspace.individuals[0].id, month }));
+    for (const words of NONE) assert.ok(!text.includes(words), `${role}: "${words}"`);
+    assert.ok(text.includes("(Could not be read"), role);
+  }
+});
+
+test("a house manager covering a second house is not told its event reports were none", async () => {
+  const ctx = await storeContext("house_manager", (store, userId) => {
+    const home = store.db.memberships.find((row) => row.userId === userId)!.siteId;
+    const away = store.db.individuals.find((row) => row.siteId !== home)!;
+    store.db.assignments.push({ ...store.db.assignments[0], id: "covers-away", userId, individualId: null, siteId: away.siteId, startsOn: "2026-01-01", endsOn: null });
+  });
+  const person = ctx.workspace.individuals.find((row) => row.siteId !== ctx.session.siteId);
+  assert.ok(person, "the covered house is in the workspace, so its packet can be made");
+  onlyReportAbout(ctx.store, person);
+  const text = await textOf(await loadMonthlyPacket({ ...ctx, individualId: person.id, month }));
+  assert.ok(!text.includes("No event reports were sent in"));
+});
+
+test("a reader with both permissions sees the month's event reports, and a month with none still says so", async () => {
+  for (const role of ["administrator", "program_manager", "house_manager", "nurse", "auditor"]) {
+    const ctx = await storeContext(role);
+    const person = ctx.workspace.individuals[0];
+    onlyReportAbout(ctx.store, person);
+    const listed = await textOf(await loadMonthlyPacket({ ...ctx, individualId: person.id, month }));
+    assert.ok(listed.includes("Elopement/Wandering"), `${role} sees the report`);
+    assert.ok(!listed.includes("No event reports were sent in"), role);
+    ctx.store.db.gerReports = [];
+    const empty = await textOf(await loadMonthlyPacket({ ...ctx, individualId: person.id, month }));
+    assert.ok(empty.includes("No event reports were sent in"), `${role} is told a true none`);
+  }
 });
 
 test("the packet asks for one person's month of event reports, and a housemate's number never prints", async () => {

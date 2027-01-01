@@ -3,14 +3,14 @@
  * chart and the Report Library both come through here, so the two can never
  * print different packets.
  */
-import { canReadAllGerReports } from "../../data/ger";
+import { canReadWholeGerListAt } from "../../data/ger";
 import { canViewHealthTrack } from "../../data/healthTrack";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import { buildMarMonth, monthDays, type MarMonth } from "../../data/marMonth";
 import { centralTodayIso } from "../../data/menuRecords";
 import { buildMonthlyPacket, monthlyPacketProblem } from "../../data/monthlyPacket";
 import { imageDataUrlForPdf } from "../../data/pdfImage";
-import { canViewMedicationOrders } from "../../data/permissions";
+import { canViewMedicationOrders, hasPermission } from "../../data/permissions";
 import { emptyProfile } from "../../data/planStack";
 import { DEFAULT_OPERATING_RULES, operatingRulesFrom } from "../../data/rules";
 import { createRulesStore } from "../../data/rulesStore";
@@ -46,19 +46,22 @@ export async function loadMonthlyPacket({ api, session, workspace, individualId,
   const days = monthDays(month);
   const [from, to] = [days[0], days[days.length - 1]];
   const orNull = <T,>(read: Promise<T>): Promise<T | null> => read.catch(() => null);
+  // Without this permission the database hides the person's rows and some reads answer with an empty list,
+  // which would print as "none". So nothing is asked for, and every part says it could not be read.
+  const canViewPerson = hasPermission(session, "individuals.view");
+  const readPerson = <T,>(read: () => Promise<T>): Promise<T | null> => (canViewPerson ? orNull(read()) : Promise.resolve(null));
 
   const [inventory, marks, prnLogs, orders, isp, health, events, appointments, windowAfterMinutes, photoDataUrl, logoDataUrl] = await Promise.all([
-    orNull(api.getMedInventory(individualId)),
+    readPerson(() => api.getMedInventory(individualId)),
     // Reads given these dates return every row or fail (readAllRows). PRN doses are read newest first, so they are checked here.
-    orNull(api.getMedDoseMarksInRange(individualId, from, to)),
-    orNull(api.listPrnDoses(individualId).then((rows) => reachesBackTo(rows, from, (row) => row.givenOn))),
-    canViewMedicationOrders(session.roleKey) ? orNull(api.listMedicationOrders(individualId)) : Promise.resolve("hidden" as const),
-    orNull(api.getIspData(individualId, { from, to })),
-    // Someone who may not open these gets an empty list from the read, which would print as "none".
-    // A DSP reads only the event reports they filed, which would print as the whole month's list.
-    !canViewHealthTrack(session) ? null : orNull(api.listHealthTrackEntries({ individualId, range: { from, to } })),
-    !canReadAllGerReports(session) ? null : orNull(api.listGerReports({ siteId: person.siteId, individualId, from, to })),
-    orNull(api.listAppointments(individualId)),
+    readPerson(() => api.getMedDoseMarksInRange(individualId, from, to)),
+    readPerson(() => api.listPrnDoses(individualId).then((rows) => reachesBackTo(rows, from, (row) => row.givenOn))),
+    canViewMedicationOrders(session.roleKey) ? readPerson(() => api.listMedicationOrders(individualId)) : Promise.resolve("hidden" as const),
+    readPerson(() => api.getIspData(individualId, { from, to })),
+    // These two also answer with an empty or shortened list for some seats, so the same rules are asked first.
+    canViewHealthTrack(session) ? readPerson(() => api.listHealthTrackEntries({ individualId, range: { from, to } })) : null,
+    canReadWholeGerListAt(session, person.siteId) ? readPerson(() => api.listGerReports({ siteId: person.siteId, individualId, from, to })) : null,
+    readPerson(() => api.listAppointments(individualId)),
     medWindow(session),
     imageDataUrlForPdf(person.photoUrl),
     imageDataUrlForPdf(workspace.branding.logoUrl),
