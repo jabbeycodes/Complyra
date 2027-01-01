@@ -14,12 +14,13 @@ const SHARED = "Same Name";
 const item = (id: string, kind: WorkItem["subject"]["kind"], subjectId: string, name: string) =>
   ({ id, type: "requirement", title: `Task ${id}`, detail: "", subject: { kind, id: subjectId, name }, siteId: "a",
     siteName: "Home A", status: "overdue", dueOn: null, drill: { kind: "requirement", requirementId: id } }) as WorkItem;
-const rows = peopleRanking([
+const items = [
   item("1", "individual", "first", SHARED), item("2", "individual", "first", SHARED),
   item("3", "individual", "second", SHARED),
   item("4", "individual", "alone", "Only One"),
   item("5", "staff", "worker", "Staff One"),
-]);
+];
+const rows = peopleRanking(items);
 const individuals = [
   { id: "first", name: SHARED, dateOfBirth: "1990-05-05" },
   { id: "second", name: SHARED, dateOfBirth: "1971-02-03" },
@@ -58,4 +59,16 @@ test("a shared name carries the birth date; each card opens and narrows to its o
     { label: "Staff One", individualId: null },
   ]);
   await React.act(async () => root.unmount());
+});
+
+test("the work lists say which of them each item belongs to", async () => {
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { WorkList } = await import("./DashboardParts");
+  const html = renderToStaticMarkup(React.createElement(WorkList, {
+    id: "x", title: "Overdue", description: "", items, individuals, today: "2026-12-05", loading: false, emptyText: "", onOpen: () => {},
+  }));
+  assert.deepEqual([...html.matchAll(/<strong>(.*?)<\/strong>/g)].map(([, name]) => name), [
+    `${SHARED} · born May 5, 1990`, `${SHARED} · born May 5, 1990`, `${SHARED} · born Feb 3, 1971`, "Only One", "Staff One",
+  ]);
 });

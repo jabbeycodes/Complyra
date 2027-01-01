@@ -163,6 +163,8 @@ export default function RoleDashboardPage({
     ? sites.filter((s) => managerHouses.get(filters.managerId as string)?.has(s.id))
     : sites;
 
+  const inView = workspace.individuals.filter((p) => focusSites.some((s) => s.id === p.siteId));
+
   const scrollToLists = () =>
     document.getElementById("dash-lists")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const pickStatuses = (statuses: WorkStatus[]) => {
@@ -363,6 +365,7 @@ export default function RoleDashboardPage({
           title="Overdue or missing"
           description="Oldest first — who is missing what, by name."
           items={lists.overdue}
+          individuals={inView}
           today={today}
           loading={loading}
           emptyText="Nothing overdue or missing in this view."
@@ -373,6 +376,7 @@ export default function RoleDashboardPage({
           title="Due soon"
           description="Soonest first."
           items={lists.dueSoon}
+          individuals={inView}
           today={today}
           loading={loading}
           emptyText="Nothing due soon in this view."
@@ -383,6 +387,7 @@ export default function RoleDashboardPage({
           title="Coming up"
           description="Scheduled later, soonest first."
           items={lists.upcoming}
+          individuals={inView}
           today={today}
           loading={loading}
           emptyText="Nothing scheduled later in this view."
@@ -390,7 +395,7 @@ export default function RoleDashboardPage({
         />
         <PeopleList
           rows={people}
-          individuals={workspace.individuals.filter((p) => focusSites.some((s) => s.id === p.siteId))}
+          individuals={inView}
           loading={loading}
           onOpen={openPerson}
           onFocus={({ label, individualId }) => {

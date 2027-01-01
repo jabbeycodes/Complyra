@@ -3,7 +3,7 @@ import { test, expect, reloadWithDemoEdit, type Page } from "./fixtures";
 /**
  * Two Individuals share a name. On the Dashboard's "People to follow up" their
  * cards must say which is which, and "Show items" must narrow to that card's
- * person. The Audit center's line about the filters that are on must too.
+ * person, in lists that say who it is. The Audit center's line about the filters that are on must too.
  */
 test.setTimeout(60_000);
 const NAME = "Same Name";
@@ -76,6 +76,10 @@ for (const view of ["desktop", "phone"] as const) {
         await expect(open).toHaveText(`1 filter on · ${total} open item${total === 1 ? "" : "s"} shown`);
         const label = (await cards.locator("strong").textContent())!;
         seen.push(label);
+        // The tap scrolls to the lists, so their rows have to say who it is too.
+        const named = await page.locator("#dash-overdue, #dash-duesoon, #dash-upcoming").locator(".dash-row strong").allTextContents();
+        expect(named.length).toBeGreaterThan(0);
+        expect([...new Set(named)]).toEqual([label]);
         await expect(panel).toContainText(`${label} at Cedar House: only items that belong to this person.`);
         await expect(page.getByLabel("Filter by person")).toHaveValue(label);
         expect(await sideways(page)).toBeLessThanOrEqual(0);

@@ -36,6 +36,7 @@ import {
   WORK_TYPE_LABELS,
   type WorkItem,
   type WorkStatus,
+  type WorkSubject,
   type WorkType,
 } from "./workItems";
 import { formatIsoDate } from "../roleHome/roleHome";
@@ -263,11 +264,18 @@ const SUBJECT_KIND: Record<WorkItem["subject"]["kind"], string> = {
   house: "House",
 };
 
+/** Who a row is about. An Individual who shares a name with another in view carries their birth date. */
+function subjectLabel(subject: WorkSubject, individuals: readonly LabelPerson[]): string {
+  const person = subject.kind === "individual" ? individuals.find((p) => p.id === subject.id) : undefined;
+  return person ? personLabel(person, individuals) : subject.name;
+}
+
 export function WorkList({
   id,
   title,
   description,
   items,
+  individuals,
   today,
   loading,
   emptyText,
@@ -277,6 +285,8 @@ export function WorkList({
   title: string;
   description: string;
   items: WorkItem[];
+  /** The Individuals in view. */
+  individuals: readonly LabelPerson[];
   today: string;
   loading: boolean;
   emptyText: string;
@@ -306,7 +316,7 @@ export function WorkList({
             <li key={item.id}>
               <button type="button" className="dash-row" onClick={() => onOpen(item)}>
                 <span className="dash-row-main">
-                  <strong>{item.subject.name}</strong>
+                  <strong>{subjectLabel(item.subject, individuals)}</strong>
                   <span className="dash-row-title">{item.title}</span>
                   <small>
                     {SUBJECT_KIND[item.subject.kind]} · {WORK_TYPE_LABELS[item.type]} · {whenText(item, today)}
@@ -337,7 +347,7 @@ export function PeopleList({
   onFocus,
 }: {
   rows: PersonRow[];
-  /** The Individuals in view: two who share a name are told apart by birth date. */
+  /** The Individuals in view. */
   individuals: readonly LabelPerson[];
   loading: boolean;
   onOpen: (row: PersonRow) => void;
@@ -345,10 +355,11 @@ export function PeopleList({
   onFocus: (person: { label: string; individualId: string | null }) => void;
 }) {
   const [all, setAll] = useState(false);
-  const shown = (all ? rows : rows.slice(0, LIST_PREVIEW)).map((row) => {
-    const person = row.kind === "individual" ? individuals.find((p) => p.id === row.top.subject.id) : undefined;
-    return { row, label: person ? personLabel(person, individuals) : row.name, individualId: person?.id ?? null };
-  });
+  const shown = (all ? rows : rows.slice(0, LIST_PREVIEW)).map((row) => ({
+    row,
+    label: subjectLabel(row.top.subject, individuals),
+    individualId: row.kind === "individual" ? row.top.subject.id : null,
+  }));
   return (
     <section className="panel dash-list" aria-labelledby="dash-people-title" id="dash-people">
       <div className="panel-heading">
