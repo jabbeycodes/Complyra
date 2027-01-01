@@ -56,6 +56,7 @@ import PersonalComplianceOverviewCard, {
   PersonalComplianceStrip,
 } from "./features/personalCompliance/PersonalComplianceCard";
 import GerDashboardSections from "./features/ger/GerDashboardSections";
+import { HealthReviewList } from "./features/healthTrack/HealthReview";
 import HouseRoster, { rosterInsights } from "./features/dashboards/HouseRoster";
 import "./features/overview/dashboard.css";
 import { AGENCY_TIME_ZONE } from "./data/agencyDay";
@@ -182,7 +183,7 @@ export default function Dashboard({
   // pool with no assessed records, is reported as such — never as a
   // passing score. (The API `scorecard` prop is still accepted for
   // compatibility but no longer drives this scoped Overview.)
-  const { session, workspace } = useData();
+  const { api, session, workspace } = useData();
   const canReadRequirements = Boolean(session && hasPermission(session, "individuals.view"));
   const scopedConsentItems =
     consentScore.kind === "ready"
@@ -814,6 +815,15 @@ export default function Dashboard({
         <ConsentsAttentionSummary siteId={focusedSite?.id ?? null} onOpen={() => onNavigate("Consents")} />
         <CareScreeningAttention siteId={focusedSite?.id ?? null} onOpenPerson={onOpenPerson} />
         <MonthlyCheckAttention site={site} onOpenSite={(name) => { onSite(name); onNavigate("Sites & programs"); }} onOpenPerson={onOpenPerson} />
+        <HealthReviewList
+          className="panel"
+          api={api}
+          session={session}
+          siteId={focusedSite?.id ?? null}
+          people={workspace?.individuals ?? []}
+          onOpenPerson={(individualId) => onOpenPerson({ individualId })}
+          refreshKey={workspace}
+        />
         {/* THERAP-CORE-GAPS-1: event reports awaiting review + open follow-up. */}
         <GerDashboardSections onOpenPerson={onOpenPerson} onOpenReport={onOpenEventReport} siteId={focusedSite?.id ?? null} />
         {showCoverageBoard && (

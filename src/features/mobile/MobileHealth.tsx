@@ -46,6 +46,7 @@ import {
   initialHealthDetails,
 } from "./health";
 import MobilePeopleList from "./MobilePeopleList";
+import { HealthReviewList } from "../healthTrack/HealthReview";
 import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
 import { useRecordChartView } from "../useRecordChartView";
@@ -288,6 +289,7 @@ export default function MobileHealth({
             onOpen={onOpenSupplyForecast}
           />
         )}
+        <HealthReviewList className="is-phone" api={api} session={session} people={people} />
         <h3 className="msh-health-heading">Individuals</h3>
         <p className="msh-section-note">
           Pick the Individual whose health you are logging or checking.
@@ -322,6 +324,17 @@ export default function MobileHealth({
       {/* Medications come first on a person's Health page, ahead of every
           log (founder direction, 2026-12-01). */}
       {medsVisible && <MedicationsEntry band onOpen={onOpenMedications} />}
+
+      <HealthReviewList
+        key={person.id}
+        className="is-phone"
+        api={api}
+        session={session}
+        individualId={person.id}
+        people={people}
+        onReviewed={() => void load(true)}
+        refreshKey={entries}
+      />
 
       <div className="msh-health-head">
         <h3 className="msh-health-heading">Today&rsquo;s health</h3>

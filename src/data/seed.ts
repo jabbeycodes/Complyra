@@ -204,6 +204,8 @@ export interface LocalDatabase {
   behaviorPlans: BehaviorPlan[];
   healthTrackEntries: HealthTrackEntry[];
   healthTrackEntryHistory: HealthTrackEntryHistory[];
+  /** PR #105. Absent in demo data saved before it. */
+  healthTrackReviews?: import("./healthReview").HealthTrackReview[];
   // AUDIT-READINESS: compliance score snapshots for the trend chart.
   complianceSnapshots: ScoreSnapshot[];
   // LIFEPATH-P7 (mileage): vehicle mileage trip rows, one per house trip.

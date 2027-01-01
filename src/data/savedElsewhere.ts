@@ -120,7 +120,7 @@ const OWN_SAVES: Partial<Record<SavedKind, (keyof ComplyraApi)[]>> = {
     "markMedDose", "addMedDoseException", "logPrnDose", "recordPrnFollowup", "recordMedDelivery", "markMedCountUnknown",
     "adjustMedInventory",
   ],
-  health: ["addHealthTrackEntry", "correctHealthTrackEntry", "voidHealthTrackEntry"],
+  health: ["addHealthTrackEntry", "correctHealthTrackEntry", "voidHealthTrackEntry", "reviewHealthTrackEntry"],
   behavior: ["saveBehaviorPlan"],
   consents: [
     "saveConsent", "activateConsent", "revokeConsent", "saveConsentTypes", "createRightsPacket", "signRightsPacket",

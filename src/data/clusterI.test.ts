@@ -385,7 +385,9 @@ test("T555 (local): create, edit and void each write an Activity row by the acto
   await api.voidHealthTrackEntry(saved.id, "Recorded for the wrong time.");
   const rows = store.db.audit.filter((row) => row.targetId === saved.id);
   const byAction = Object.fromEntries(rows.map((row) => [row.action, row]));
-  for (const action of Object.values(HEALTH_TRACK_ACTIVITY_ACTIONS)) {
+  // The fourth action, "reviewed", is a manager's or nurse's: healthReview.test.ts.
+  const { recorded, edited, voided } = HEALTH_TRACK_ACTIVITY_ACTIONS;
+  for (const action of [recorded, edited, voided]) {
     assert.ok(byAction[action], `${action} is in Activity`);
     assert.equal(byAction[action].actorId, dsp.userId);
     assert.ok(byAction[action].createdAt, "the row carries its time");
