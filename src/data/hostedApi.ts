@@ -131,6 +131,7 @@ import type {
   StaffTrainingProfile,
   TrainingCountersignature,
   TrainingRequirement,
+  TrainingLine,
   TrainingRequirementView,
   TrainingSignoff,
   TrainingTopic,
@@ -1106,6 +1107,17 @@ function asRole(value: string): AppRole {
   return "dsp";
 }
 
+/**
+ * What the busiest reads download. Name a column here when a screen starts to
+ * use it; the types (NotificationRow, TrainingLine) leave out the rest.
+ */
+const NOTIFICATION_COLUMNS =
+  "id, user_id, type, title, body, deep_link, entity_type, entity_id, read_at, created_at";
+const TRAINING_LINE_COLUMNS =
+  "id, user_id, topic_id, individual_id, site_id, source, status, due_on, title_snapshot";
+/** metadata stays behind: a role change stores two whole permission maps there. */
+const ACTIVITY_COLUMNS = "id, action, detail, created_at, individual_id:metadata->individual_id";
+
 function hostedActivity(
   event: Record<string, unknown>,
   nameOf: (individualId: string) => string | null = () => null,
@@ -1118,7 +1130,7 @@ function hostedActivity(
     detail: staffAssignmentActivityDetail(
       String(event.action),
       (event.detail as string) ?? "",
-      event.metadata as Record<string, unknown> | null | undefined,
+      { individual_id: event.individual_id },
       nameOf,
     ),
     time: event.created_at as string,
@@ -2603,7 +2615,7 @@ export class HostedApi implements ComplyraApi {
    * alerts ranked ~367, so they never loaded. Two passes now:
    *   1. the newest NOTIFICATION_RECENT_WINDOW rows of any state (the old
    *      fetch, so recent history reads the same), and
-   *   2. rows whose own read_at is null, newest first, paged. For
+   *   2. older rows whose own read_at is null, newest first, paged. For
    *      role-addressed rows the per-reader read lives in
    *      notification_reads, so a row can be null here yet read by this
    *      user; those are dropped after mapping and only truly unread rows
@@ -2615,7 +2627,7 @@ export class HostedApi implements ComplyraApi {
   private async fetchNotificationWindow(
     session: SessionUser,
   ): Promise<import("../features/notifications/notify").NotificationRow[]> {
-    const select = "*, notification_reads!left(read_at)";
+    const select = `${NOTIFICATION_COLUMNS}, notification_reads!left(read_at)`;
     const mapRow = (row: Record<string, any>) => ({ ...row,
       read_at: row.read_at ?? row.notification_reads?.[0]?.read_at ?? null,
     }) as import("../features/notifications/notify").NotificationRow;
@@ -2627,9 +2639,13 @@ export class HostedApi implements ComplyraApi {
     // A short recent page holds every visible row already.
     if ((recent.data ?? []).length >= NOTIFICATION_RECENT_WINDOW) {
       const size = HostedApi.UNREAD_PAGE_SIZE;
+      // The first pass holds everything newer than its oldest row, so this one
+      // starts there ("or equal": notices of one sweep share an instant).
+      const oldestLoaded = String(recent.data![recent.data!.length - 1].created_at);
       for (let page = 0; page < HostedApi.UNREAD_PAGE_CAP; page++) {
         const { data, error } = await this.client.from("notifications")
           .select(select).eq("agency_id", session.agencyId).is("read_at", null)
+          .lte("created_at", oldestLoaded)
           .order("created_at", { ascending: false }).order("id", { ascending: false })
           .range(page * size, page * size + size - 1);
         throwIf(error, "Could not load notifications.");
@@ -3954,7 +3970,9 @@ export class HostedApi implements ComplyraApi {
   private async activityIndividualNames(
     rows: readonly Record<string, unknown>[],
   ): Promise<Map<string, string>> {
-    const ids = staffAssignmentActivityIndividualIds(rows);
+    const ids = staffAssignmentActivityIndividualIds(
+      rows.map((row) => ({ action: row.action, metadata: { individual_id: row.individual_id } })),
+    );
     if (ids.length === 0) return new Map();
     const { data, error } = await this.client.from("individuals").select("id, full_name").in("id", ids);
     if (error) return new Map();
@@ -3973,7 +3991,7 @@ export class HostedApi implements ComplyraApi {
     terms: readonly string[],
     withholdPeople = false,
   ) {
-    let rows = this.client.from("audit_events").select("*").eq("agency_id", agencyId);
+    let rows = this.client.from("audit_events").select(ACTIVITY_COLUMNS).eq("agency_id", agencyId);
     if (query.actions) rows = rows.in("action", [...query.actions]);
     if (query.targetType !== undefined) rows = rows.eq("target_type", query.targetType);
     if (query.targetId !== undefined) rows = rows.eq("target_id", query.targetId);
@@ -7461,7 +7479,10 @@ export class HostedApi implements ComplyraApi {
       .select("detail, created_at")
       .eq("agency_id", session.agencyId)
       .eq("actor_id", session.userId)
-      .eq("action", "recognition.award");
+      .eq("action", "recognition.award")
+      // Midnight UTC falls before midnight Central, so no award of this month
+      // is missed; the Central month is still checked below.
+      .gte("created_at", `${month}-01T00:00:00Z`);
     throwIf(error, "Could not check this month's recognition points.");
     const used = ((data ?? []) as Array<{ detail?: string; created_at?: string }>)
       // created_at is a UTC instant; compare its Central calendar month so the
@@ -10303,21 +10324,28 @@ export class HostedApi implements ComplyraApi {
   }
 
   // ===== LIFEPATH-P2 HOSTED (training engine) =====
-  private mapTrainingRequirement(row: Record<string, unknown>): TrainingRequirement {
+  private mapTrainingLine(row: Record<string, unknown>): TrainingLine {
     return {
       id: String(row.id),
-      agencyId: String(row.agency_id),
       userId: String(row.user_id),
       topicId: String(row.topic_id),
       individualId: (row.individual_id as string | null) ?? null,
       siteId: (row.site_id as string | null) ?? null,
-      source: row.source as TrainingRequirement["source"],
+      source: row.source as TrainingLine["source"],
+      status: row.status as TrainingLine["status"],
+      dueOn: row.due_on ? String(row.due_on).slice(0, 10) : null,
+      titleSnapshot: (row.title_snapshot as string | null) ?? null,
+    };
+  }
+
+  /** The whole stored row (assignTraining returns it). */
+  private mapTrainingRequirement(row: Record<string, unknown>): TrainingRequirement {
+    return {
+      ...this.mapTrainingLine(row),
+      agencyId: String(row.agency_id),
       planVersionId: (row.plan_version_id as string | null) ?? null,
       delegationId: (row.delegation_id as string | null) ?? null,
-      status: row.status as TrainingRequirement["status"],
-      dueOn: row.due_on ? String(row.due_on).slice(0, 10) : null,
       createdAt: String(row.created_at),
-      titleSnapshot: (row.title_snapshot as string | null) ?? null,
       templateVersion: row.template_version == null ? null : Number(row.template_version),
     };
   }
@@ -10539,7 +10567,12 @@ export class HostedApi implements ComplyraApi {
     }
   }
 
-  /** Internal generator — no permission check; callers gate access. */
+  /**
+   * Internal generator — no permission check; callers gate access. Returns the
+   * saved rows: their ids, or every column when `columns` asks for them. The
+   * ids are still read back (not return=minimal) because the database refuses
+   * an insert whose rows the caller may not read, and that must not change.
+   */
   private async p2GenerateTraining(input: {
     agencyId: string;
     userId: string;
@@ -10550,7 +10583,7 @@ export class HostedApi implements ComplyraApi {
     delegationId?: string | null;
     topicIds: string[];
     dueOn?: string | null;
-  }): Promise<TrainingRequirement[]> {
+  }, columns: "id" | "*" = "id"): Promise<Record<string, unknown>[]> {
     const { data: existing } = await this.client
       .from("training_requirements")
       .select("topic_id, site_id, individual_id")
@@ -10600,9 +10633,9 @@ export class HostedApi implements ComplyraApi {
     const { data, error } = await this.client
       .from("training_requirements")
       .insert(rows)
-      .select("*");
+      .select(columns);
     throwIf(error, "Could not generate training lines.");
-    return (data ?? []).map((row) => this.mapTrainingRequirement(row));
+    return (data ?? []) as unknown as Record<string, unknown>[];
   }
 
   /** LIFEPATH-P2 hook target: full checklist when a staff member is assigned. */
@@ -10696,7 +10729,7 @@ export class HostedApi implements ComplyraApi {
     if (!membership) throw new Error("That staff member is not in this agency.");
     const siteId = input.siteId ?? null;
     const individualId = input.individualId ?? null;
-    let created: TrainingRequirement[];
+    let created: Record<string, unknown>[];
     if (input.source === "checklist" && !input.topicIds) {
       // The agency's completion window sets the due date unless one was given.
       input = { ...input, dueOn: input.dueOn ?? (await this.p2ChecklistDueOn(session)) };
@@ -10709,7 +10742,7 @@ export class HostedApi implements ComplyraApi {
         source: "checklist",
         topicIds: siteChecklistTopics().map((topic) => topic.id),
         dueOn: input.dueOn ?? null,
-      });
+      }, "*");
       if (individualId) {
         created = created.concat(
           await this.p2GenerateTraining({
@@ -10720,7 +10753,7 @@ export class HostedApi implements ComplyraApi {
             source: "checklist",
             topicIds: individualChecklistTopics().map((topic) => topic.id),
             dueOn: input.dueOn ?? null,
-          }),
+          }, "*"),
         );
       }
     } else {
@@ -10736,7 +10769,7 @@ export class HostedApi implements ComplyraApi {
         delegationId: input.delegationId ?? null,
         topicIds,
         dueOn: input.dueOn ?? null,
-      });
+      }, "*");
     }
     await this.audit(
       session,
@@ -10744,11 +10777,11 @@ export class HostedApi implements ComplyraApi {
       `${created.length} training lines assigned to ${await this.profileName(input.userId)} (${input.source})`,
       "training_requirement",
     );
-    return created;
+    return created.map((row) => this.mapTrainingRequirement(row));
   }
 
   private async p2RequirementView(
-    requirement: TrainingRequirement,
+    requirement: TrainingLine,
     signoffsByRequirement: Map<string, TrainingSignoff>,
     individualNames: Map<string, string>,
     today: string,
@@ -10828,12 +10861,12 @@ export class HostedApi implements ComplyraApi {
     const today = centralTodayIso();
     const { data: reqRows, error: reqError } = await this.client
       .from("training_requirements")
-      .select("*")
+      .select(TRAINING_LINE_COLUMNS)
       .eq("agency_id", session.agencyId)
       .eq("user_id", userId)
       .order("created_at", { ascending: true });
     throwIf(reqError, "Could not load training lines.");
-    const requirements = (reqRows ?? []).map((row) => this.mapTrainingRequirement(row));
+    const requirements = (reqRows ?? []).map((row) => this.mapTrainingLine(row));
     const requirementIds = requirements.map((row) => row.id);
     const { data: signoffRows } = requirementIds.length
       ? await this.client.from("training_signoffs").select("*").in("requirement_id", requirementIds)
@@ -11067,13 +11100,13 @@ export class HostedApi implements ComplyraApi {
     const session = await this.requireSession();
     const { data: requirement, error } = await this.client
       .from("training_requirements")
-      .select("*")
+      .select(TRAINING_LINE_COLUMNS)
       .eq("id", requirementId)
       .eq("agency_id", session.agencyId)
       .maybeSingle();
     throwIf(error, "Training line not found.");
     if (!requirement) throw new Error("Training line not found.");
-    const mapped = this.mapTrainingRequirement(requirement);
+    const mapped = this.mapTrainingLine(requirement);
     if (session.userId !== mapped.userId) this.requirePermission(session, "hr.view_staff");
     await this.assertTrainingUnlocked(mapped);
     await this.assertDocumentUnlocked(
@@ -11170,13 +11203,13 @@ export class HostedApi implements ComplyraApi {
     const session = await this.requireSession();
     const { data: requirement, error } = await this.client
       .from("training_requirements")
-      .select("*")
+      .select(TRAINING_LINE_COLUMNS)
       .eq("id", requirementId)
       .eq("agency_id", session.agencyId)
       .maybeSingle();
     throwIf(error, "Training line not found.");
     if (!requirement) throw new Error("Training line not found.");
-    const mapped = this.mapTrainingRequirement(requirement);
+    const mapped = this.mapTrainingLine(requirement);
     // The staff member may mark their own line N/A with a reason; the House
     // Manager reviews it before countersigning.
     const ownLine = mapped.userId === session.userId;
