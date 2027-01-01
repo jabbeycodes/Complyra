@@ -87,7 +87,7 @@ const notes = (count: number, noteDate: string, individualId = "i1") =>
 
 test("supply: unavailable on-hand counts cannot look stocked", () => {
   const supply = check("supply", {
-    reads: { supply: { totalMeds: 2, alerts: [], needsCount: [], allClear: false, summary: "On-hand counts unavailable.", checkedOn: "2026-09-10", criticalCount: 0, outCount: 0 } as MedSupplyStatus },
+    reads: { supply: { siteId: "s1", siteName: "Home", totalMeds: 2, okCount: 0, lowCount: 0, alerts: [], needsCount: [], allClear: false, summary: "On-hand counts unavailable.", checkedOn: "2026-09-10", criticalCount: 0, outCount: 0 } as MedSupplyStatus },
   });
   assert.equal(supply.value, "Needs review");
   assert.equal(supply.status, "Needs attention");
