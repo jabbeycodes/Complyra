@@ -6,6 +6,7 @@
  * counts the bytes it sends. Every row carries the full column set of its
  * hosted table on Jan 1, 2027, so a column the app needs but no longer asks
  * for shows up as a changed screen, and one it does not need as waste.
+ * Rows that checklist setup adds are kept, under the hosted unique keys.
  *
  * Run: node --import tsx --import ./src/testSupport/cssStub.mts --test src/data/workspaceLoadPayload.test.ts
  */
@@ -155,16 +156,54 @@ function hostedTables(): Record<string, Row[]> {
   };
 }
 
+/** The tables checklist setup can add to, with the key each keeps unique. */
+const SETUP_TABLES: Record<string, string[]> = {
+  clinical_renewals: ["individual_id", "kind"],
+  training_checklists: ["individual_id", "staff_user_id"],
+  equipment_month_logs: ["equipment_id", "month_key"],
+  emergency_drills: ["site_id", "month_key", "drill_type"],
+  home_safety_reports: ["site_id", "month_key"],
+  site_reviews: ["site_id"],
+};
+
+/** A sign-in saved in the browser, which lets reference data be kept between loads. */
+const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const EXPIRES = Math.floor(Date.now() / 1000) + 24 * 3600;
+const USER = { id: ADMIN, email: "10@example.invalid", aud: "authenticated" };
+const SAVED_SIGN_IN = JSON.stringify({
+  access_token: `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: ADMIN, exp: EXPIRES })}.c2ln`,
+  refresh_token: "refresh", token_type: "bearer", expires_in: 24 * 3600, expires_at: EXPIRES, user: USER,
+});
+// The sign-in client opens one and never closes it, which would keep this process running.
+Object.defineProperty(globalThis, "BroadcastChannel", { value: undefined, configurable: true, writable: true });
+
 /** `everyColumn` answers as if each request had asked for `*`. */
-function backend({ everyColumn = false } = {}) {
-  const tables = hostedTables();
+let tabs = 0;
+function backend({ everyColumn = false, signedIn = false, tables = hostedTables() } = {}) {
   const sent: Sent[] = [];
+  let nextId = 1000;
+  /** An added row has every column of its table, like the rows already there. */
+  const add = (table: string, added: Row[]) => {
+    const rows = (tables[table] ??= []);
+    const empty = Object.fromEntries(Object.keys(hostedTables()[table]?.[0] ?? {}).map((column) => [column, null]));
+    for (const row of added) {
+      if (rows.some((kept) => SETUP_TABLES[table].every((column) => kept[column] === row[column]))) continue;
+      rows.push({ ...empty, ...stamps, ...row, id: uuid(nextId++) });
+    }
+  };
   const fetchStub = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const table = url.pathname.replace(/^\/rest\/v1\//, "");
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    if (url.pathname === "/auth/v1/user") return json(USER);
+    if (table === "rpc/login_context") return json({
+      profile: { id: ADMIN, full_name: "Admin Person", email: USER.email, must_change_password: false },
+      membership: { agency_id: AGENCY, role: "administrator", role_key: "administrator", site_id: null, expires_on: null },
+      agency: { id: AGENCY, name: "Agency", status: "active" },
+    });
     if (table === "rpc/agency_scorecard") return json({ score: 100, total: 0, done: 0, overdue: 0, dueSoon: 0, review: 0 });
     if (table === "rpc/medication_mar_status") return json([]);
+    if (init?.method === "POST" && table in SETUP_TABLES) add(table, JSON.parse(String(init.body)) as Row[]);
     if ((init?.method ?? "GET") !== "GET") return json(null);
     const headers = new Headers(init?.headers);
     let rows = tables[table] ?? [];
@@ -190,9 +229,17 @@ function backend({ everyColumn = false } = {}) {
   };
   const api = new HostedApi(createClient("http://backend.test", "anon", {
     global: { fetch: fetchStub as typeof fetch },
-    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    auth: {
+      autoRefreshToken: false, persistSession: signedIn, detectSessionInUrl: false, storageKey: `sb-load-${++tabs}`,
+      storage: { getItem: () => (signedIn ? SAVED_SIGN_IN : null), setItem: () => {}, removeItem: () => {} },
+    },
   }));
-  return { api, sent };
+  /** What opening the app does before it loads the workspace. */
+  const open = async () => {
+    assert.equal((await api.getSession())?.userId, ADMIN);
+    return api.loadWorkspace(session);
+  };
+  return { api, open, sent, tables };
 }
 
 const session = {
@@ -256,7 +303,86 @@ test("the workspace is the same as when every column is downloaded", async (t) =
   assert.equal(workspace.packets[0].rows.length, 1);
   assert.equal(workspace.planStacks[0].required.length, 2);
   assert.equal(workspace.planStacks[0].medications.length, 1);
-  assert.equal(workspace.planStacks[0].staffTraining.length, 2);
+  // The two already there, and one for each other member, which setup adds.
+  assert.equal(workspace.planStacks[0].staffTraining.length, 5);
   const bytes = (sent: Sent[]) => sent.reduce((sum, request) => sum + request.bytes, 0);
   t.diagnostic(`one load: ${bytes(full.sent)} bytes with every column, ${bytes(trimmed.sent)} as requested`);
 });
+
+// Together with kept reference data (#716), the Activity columns (#717) and the
+// skipped second read (#719), which all change the same load.
+
+const REFERENCE_TABLES = ["programs", "requirement_definitions", "agency_roles", "agency_monthly_due", "agency_branding"];
+/** The signed-in person's own permissions (one role, by template_key) are always read, never kept. */
+const asked = (sent: Sent[], tables: string[]) => tables.filter((table) =>
+  sent.some((request) => request.table === table && !request.url.searchParams.has("template_key")));
+const agencyReads = (sent: Sent[]) => Object.fromEntries(Object.keys(SETUP_TABLES).map((table) => [table,
+  sent.filter((request) => request.table === table && request.url.searchParams.has("agency_id")).length]));
+const readsOfEach = (count: number) => Object.fromEntries(Object.keys(SETUP_TABLES).map((table) => [table, count]));
+/** Every unread column a load downloaded, as "table.column". */
+const waste = (sent: Sent[]) => Object.entries(UNREAD).flatMap(([table, unread]) => unread.filter((column) =>
+  sent.some((request) => request.table === table && request.rows.some((row) => column in row))).map((column) => `${table}.${column}`));
+
+test("a repeat load keeps reference data, reads setup tables once, and downloads only used columns", async (t) => {
+  const { open, sent, tables } = backend({ signedIn: true });
+  const first = await open();
+  assert.deepEqual(asked(sent, REFERENCE_TABLES), REFERENCE_TABLES, "the first load asks for reference data");
+  const firstLoad = sent.splice(0);
+  const again = await open();
+
+  assert.deepEqual(asked(sent, REFERENCE_TABLES), []);
+  assert.deepEqual(agencyReads(sent), readsOfEach(1));
+  assert.deepEqual(waste(sent), []);
+  assert.deepEqual(asked(sent, Object.keys(UNREAD)), Object.keys(UNREAD), "records are still read every time");
+  const activity = sent.filter((request) => request.table === "audit_events");
+  assert.ok(activity.length && activity.every((request) => !(request.url.searchParams.get("select") ?? "*").includes("*")));
+
+  assert.deepEqual(again, first);
+  const everything = backend({ everyColumn: true, tables });
+  assert.deepEqual(again, await everything.api.loadWorkspace(session));
+  assert.equal(again.monthlyDue.drillDay, 10);
+  assert.equal(again.requirements.length, 1);
+  const size = (requests: Sent[]) => `${requests.length} reads, ${requests.reduce((sum, request) => sum + request.bytes, 0)} bytes`;
+  t.diagnostic(`first load ${size(firstLoad)}; repeat load ${size(sent)}; same load, every column, nothing kept ${size(everything.sent)}`);
+});
+
+for (const table of Object.keys(SETUP_TABLES)) {
+  test(`when setup adds a ${table} row, the second read is trimmed too and reference data stays kept`, async () => {
+    const { open, sent, tables } = backend({ signedIn: true });
+    await open();
+    tables[table].pop();
+    sent.length = 0;
+    const workspace = await open();
+    assert.deepEqual(agencyReads(sent), readsOfEach(2));
+    assert.deepEqual(waste(sent), []);
+    assert.deepEqual(asked(sent, REFERENCE_TABLES), []);
+    assert.deepEqual(workspace, await backend({ everyColumn: true, tables }).api.loadWorkspace(session));
+  });
+}
+
+test("a record someone else changed shows on a repeat load that keeps reference data", async () => {
+  const { open, sent, tables } = backend({ signedIn: true });
+  await open();
+  sent.length = 0;
+  tables.individuals[0].full_name = "Person Renamed";
+  tables.medications[0].remaining_pills = 12;
+  const workspace = await open();
+  assert.deepEqual(asked(sent, REFERENCE_TABLES), []);
+  assert.equal(workspace.individuals[0].name, "Person Renamed");
+  assert.equal(workspace.planStacks[0].medications[0].remainingPills, 12);
+});
+
+for (const [what, change] of [
+  ["moves house", { site_id: uuid(22) }],
+  ["is discharged", { status: "discharged" }],
+] as [string, Row][]) {
+  test(`when a person ${what}, the trimmed load still notices and asks for requirements again`, async () => {
+    const { open, sent, tables } = backend({ signedIn: true });
+    await open();
+    sent.length = 0;
+    Object.assign(tables.individuals[0], change);
+    await open();
+    assert.deepEqual(asked(sent, REFERENCE_TABLES), ["requirement_definitions"]);
+    assert.deepEqual(waste(sent), []);
+  });
+}
