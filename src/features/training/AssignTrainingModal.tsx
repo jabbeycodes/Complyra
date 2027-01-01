@@ -18,6 +18,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Modal } from "../../components";
+import { personLabel } from "../../components/personLabel";
 
 export interface AssignTrainingSelection {
   userId: string;
@@ -141,7 +142,7 @@ export default function AssignTrainingModal({
               <option value="">Select a staff member…</option>
               {staff.map((person) => (
                 <option key={person.id} value={person.id}>
-                  {person.name}
+                  {personLabel(person, staff)}
                 </option>
               ))}
             </select>
@@ -170,7 +171,7 @@ export default function AssignTrainingModal({
               <option value="">— none —</option>
               {individuals.map((person) => (
                 <option key={person.id} value={person.id}>
-                  {person.name}
+                  {personLabel(person, individuals)}
                 </option>
               ))}
             </select>

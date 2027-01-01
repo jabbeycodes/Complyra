@@ -1340,7 +1340,10 @@ function WorkspaceApp() {
       sites: sites.map((s) => ({ id: s.id, name: s.name })),
     },
     globalQuery,
-  );
+  ).map((hit) => {
+    const person = hit.kind === "individual" && individuals.find((p) => p.id === hit.id);
+    return person ? { ...hit, label: personLabel(person, individuals, ["site"]) } : hit;
+  });
   const alertItems = scoped.filter((r) =>
     ["Overdue", "Expired", "Pending review"].includes(r.status),
   );
@@ -1396,7 +1399,7 @@ function WorkspaceApp() {
     (r) =>
       (auditCategory === "All categories" || r.category === auditCategory) &&
       (auditPerson === "All individuals" || r.individualId === auditPerson) &&
-      (auditOwner === "All staff" || r.owner === auditOwner) &&
+      (auditOwner === "All staff" || r.ownerUserId === auditOwner) &&
       r.due >= auditFrom &&
       r.due <= auditTo,
   );
@@ -1407,7 +1410,7 @@ function WorkspaceApp() {
     filters: [
       site !== "All sites" ? site : null,
       ...individuals.filter((p) => p.id === auditPerson).map((p) => personLabel(p, individuals)),
-      auditOwner !== "All staff" ? auditOwner : null,
+      ...staff.filter((s) => s.id === auditOwner).map((s) => personLabel(s, staff)),
       auditCategory !== "All categories" ? auditCategory : null,
       auditFrom && auditTo ? `due ${formatDate(auditFrom)} to ${formatDate(auditTo)}` : null,
     ].filter((label): label is string => Boolean(label)),
@@ -1777,7 +1780,7 @@ function WorkspaceApp() {
     setFormError("");
     setEditDraft({
       title: selected.title,
-      ownerUserId: staff.find((s) => s.name === selected.owner)?.id ?? "",
+      ownerUserId: staff.find((s) => s.id === selected.ownerUserId)?.id ?? "",
       due: selected.due.slice(0, 10),
       frequency: selected.frequency,
     });
@@ -3391,7 +3394,7 @@ function WorkspaceApp() {
                       >
                         <option>All staff</option>
                         {staff.map((s) => (
-                          <option key={s.name}>{s.name}</option>
+                          <option key={s.id} value={s.id}>{personLabel(s, staff)}</option>
                         ))}
                       </select>
                     </label>
@@ -3972,7 +3975,7 @@ function WorkspaceApp() {
                     Assign responsibility
                     <select
                       value={
-                        staff.find((s) => s.name === selected.owner)?.id ?? ""
+                        staff.find((s) => s.id === selected.ownerUserId)?.id ?? ""
                       }
                       onChange={async (e) => {
                         try {
@@ -3993,7 +3996,7 @@ function WorkspaceApp() {
                         )
                         .map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.name}
+                            {personLabel(s, staff)}
                           </option>
                         ))}
                     </select>
@@ -4120,7 +4123,7 @@ function WorkspaceApp() {
                   )
                   .map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name}
+                      {personLabel(s, staff)}
                     </option>
                   ))}
               </select>
@@ -4953,7 +4956,7 @@ function CreateForm({
                 )
                 .map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {personLabel(s, staff)}
                   </option>
                 ))}
             </select>

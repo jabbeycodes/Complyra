@@ -53,10 +53,10 @@ test("a shared name carries the birth date; each card opens and narrows to its o
   }
   assert.deepEqual(opened, ["first", "alone", "second", "worker"]);
   assert.deepEqual(focused, [
-    { label: labels[0], individualId: "first" },
-    { label: "Only One", individualId: "alone" },
-    { label: labels[2], individualId: "second" },
-    { label: "Staff One", individualId: null },
+    { label: labels[0], individualId: "first", staffId: null },
+    { label: "Only One", individualId: "alone", staffId: null },
+    { label: labels[2], individualId: "second", staffId: null },
+    { label: "Staff One", individualId: null, staffId: "worker" },
   ]);
   await React.act(async () => root.unmount());
 });

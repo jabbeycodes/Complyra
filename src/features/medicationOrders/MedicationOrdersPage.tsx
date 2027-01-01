@@ -38,6 +38,7 @@ import {
   medicationOrdersReportFileName,
 } from "../../pdf/medicationOrdersReportPdf";
 import type { MedicationOrderExpiry, MedicationOrderView } from "../../data/types";
+import { personLabel } from "../../components/personLabel";
 
 const EXPIRY_LABEL: Record<MedicationOrderExpiry, string> = {
   expired: "Past review date",
@@ -59,6 +60,7 @@ interface OrderPerson {
   id: string;
   name: string;
   site?: string;
+  dateOfBirth?: string;
 }
 
 /** Which Individual the new order is for. */
@@ -90,7 +92,7 @@ function NewOrderPicker({
           <option value="">Choose an Individual</option>
           {people.map((person) => (
             <option key={person.id} value={person.id}>
-              {person.site ? `${person.name} · ${person.site}` : person.name}
+              {personLabel(person, people, ["site"])}{person.site ? ` · ${person.site}` : ""}
             </option>
           ))}
         </select>

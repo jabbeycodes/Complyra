@@ -42,6 +42,7 @@ import {
   threadUnreadText,
   totalUnreadText,
 } from "./messages";
+import { personLabel, personLabelById, type LabelPerson } from "../../components/personLabel";
 
 type Mode = "list" | "thread" | "new";
 
@@ -78,6 +79,7 @@ export default function MobileMessages({
   api,
   session,
   individuals,
+  staff,
   onOpenIndividual,
   onThreadOpenChange,
   threadId = null,
@@ -86,7 +88,9 @@ export default function MobileMessages({
 }: {
   api: ComplyraApi;
   session: SessionUser;
-  individuals: { id: string; name: string }[];
+  individuals: LabelPerson[];
+  /** Tells apart two contacts who share a name. */
+  staff?: readonly LabelPerson[];
   onOpenIndividual?: (individualId: string) => void;
   /** Lets the shell hide the bottom pill while a conversation is open,
    * so the reply composer owns the bottom of the screen. */
@@ -609,7 +613,7 @@ export default function MobileMessages({
                   { value: "", label: "Choose a staff member…" },
                   ...addable.map((contact) => ({
                     value: contact.userId,
-                    label: `${contact.fullName} — ${contact.roleLabel}`,
+                    label: `${personLabelById(contact.userId, contact.fullName, staff)} — ${contact.roleLabel}`,
                   })),
                 ]}
               />
@@ -693,7 +697,7 @@ export default function MobileMessages({
                   className="msh-row"
                 >
                   <span className="msh-row-main">
-                    <strong>{contact.fullName}</strong>
+                    <strong>{personLabelById(contact.userId, contact.fullName, staff)}</strong>
                     <small>{contact.roleLabel}</small>
                   </span>
                   {selected && (
@@ -731,7 +735,7 @@ export default function MobileMessages({
                 { value: "", label: "Not linked to an Individual" },
                 ...individuals.map((person) => ({
                   value: person.id,
-                  label: person.name,
+                  label: personLabel(person, individuals),
                 })),
               ]}
             />

@@ -35,6 +35,7 @@ import { individualsAtSite } from "../../data/dashboard";
 import { centralTodayIso } from "../../data/menuRecords";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import "./mileage.css";
+import { personLabel } from "../../components/personLabel";
 
 interface FormState {
   tripDate: string;
@@ -879,7 +880,7 @@ export default function MileagePage() {
                       checked={form.riderIds.includes(person.id)}
                       onChange={() => toggleRider(person.id)}
                     />
-                    {person.name}
+                    {personLabel(person, people)}
                   </label>
                 ))}
               </fieldset>

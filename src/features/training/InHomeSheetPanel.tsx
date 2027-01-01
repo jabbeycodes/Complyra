@@ -38,6 +38,7 @@ import {
   individualResources,
 } from "./inHomeTemplate";
 import ChartChecklistList from "./ChartChecklistList";
+import { personLabel, type LabelPerson } from "../../components/personLabel";
 
 const SESSION_TYPES: { value: TrainingSessionType; label: string }[] = [
   { value: "orientation", label: "Orientation" },
@@ -403,7 +404,7 @@ function SessionModal({
   onClose,
   onSubmit,
 }: {
-  roster: { id: string; name: string }[];
+  roster: LabelPerson[];
   defaultTrainer: string;
   busy: boolean;
   onClose: () => void;
@@ -474,7 +475,7 @@ function SessionModal({
             <option value="">Select a trainer…</option>
             {roster.map((member) => (
               <option key={member.id} value={member.id}>
-                {member.name}
+                {personLabel(member, roster)}
               </option>
             ))}
           </select>

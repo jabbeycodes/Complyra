@@ -62,6 +62,7 @@ import { ROLE_TYPES, useDashboardData } from "./useDashboardData";
 import type { DrillTarget, WorkItem, WorkStatus } from "./workItems";
 import type { ChartPerson } from "../../navigation/routes";
 import "./dashboards.css";
+import { personLabel, personLabelById } from "../../components/personLabel";
 
 export interface RoleDashboardProps {
   /** The viewer's visible sites (sitesVisibleTo). */
@@ -148,17 +149,24 @@ export default function RoleDashboardPage({
   const managers = showManagers
     ? [...houseManagerHouses(sites, staffRows).values()]
         .filter((m) => m.siteIds.size)
-        .map((m) => ({ id: m.manager.id, name: m.manager.name }))
+        .map((m) => ({ id: m.manager.id, name: personLabelById(m.manager.id, m.manager.name, workspace.staff) }))
         .sort((a, b) => a.name.localeCompare(b.name))
     : undefined;
-  const peopleNames = [
-    ...new Set([
-      ...data.people.map((p) => p.name),
-      ...(ROLE_TYPES[kind].includes("training")
-        ? data.staff.filter((s) => s.siteId && sites.some((x) => x.id === s.siteId)).map((s) => s.name)
-        : []),
-    ]),
-  ].sort();
+  // The people offered by the Person box: one line each, so two who share a
+  // name (Individuals, staff, or one of each) can be told apart and picked.
+  const siteIds = new Set(sites.map((s) => s.id));
+  const birthDates = new Map(workspace.individuals.map((p) => [p.id, p.dateOfBirth] as const));
+  const searchable = [
+    ...data.people.map((p) => ({ kind: "individual" as const, id: p.id, name: p.name, site: p.site, dateOfBirth: birthDates.get(p.id) })),
+    ...(ROLE_TYPES[kind].includes("training")
+      ? workspace.staff
+          .filter((s) => s.siteId && siteIds.has(s.siteId))
+          .map((s) => ({ kind: "staff" as const, id: s.id, name: s.name, site: s.site, role: s.role, email: s.email }))
+      : []),
+  ];
+  const personChoices = searchable
+    .map((p) => ({ kind: p.kind, id: p.id, name: p.name, label: personLabel(p, searchable) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   const focusSites = filters.houseId ? sites.filter((s) => s.id === filters.houseId) : filters.managerId
     ? sites.filter((s) => managerHouses.get(filters.managerId as string)?.has(s.id))
     : sites;
@@ -221,7 +229,7 @@ export default function RoleDashboardPage({
         onChange={setFilters}
         houses={sites}
         managers={managers}
-        people={peopleNames}
+        people={personChoices}
         types={ROLE_TYPES[kind]}
         shown={loading ? null : counts.open}
       />
@@ -246,9 +254,9 @@ export default function RoleDashboardPage({
         focusSiteIds={focusSites.map((s) => s.id)}
         person={filters}
         onFocusHouse={(siteId) =>
-          setFilters({ ...filters, houseId: siteId, person: "", individualId: null, ...(siteId ? {} : { managerId: null }) })
+          setFilters({ ...filters, houseId: siteId, person: "", individualId: null, staffId: null, ...(siteId ? {} : { managerId: null }) })
         }
-        onFocusPerson={(p) => setFilters({ ...filters, person: p?.name ?? "", individualId: p?.id ?? null })}
+        onFocusPerson={(p) => setFilters({ ...filters, person: p?.label ?? "", individualId: p?.id ?? null, staffId: null })}
         onOpenHouse={onOpenHouse}
         onOpenPerson={onOpenPerson}
         team={{ bySite: data.teamBySite, state: data.teamState }}
@@ -398,8 +406,10 @@ export default function RoleDashboardPage({
           individuals={inView}
           loading={loading}
           onOpen={openPerson}
-          onFocus={({ label, individualId }) => {
-            setFilters({ ...filters, person: label, individualId });
+          onFocus={({ label, individualId, staffId }) => {
+            // The Person box then says the same as when a staff member is picked there.
+            const picked = staffId && personChoices.find((p) => p.kind === "staff" && p.id === staffId);
+            setFilters({ ...filters, person: picked ? picked.label : label, individualId, staffId });
             scrollToLists();
           }}
         />

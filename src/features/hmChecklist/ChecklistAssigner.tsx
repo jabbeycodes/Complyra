@@ -23,6 +23,7 @@ import {
 } from "../../data/hmChecklist";
 import ChecklistAnswersView from "./ChecklistAnswersView";
 import { formatRolloverNotice } from "./rolloverNotice";
+import { personLabel } from "../../components/personLabel";
 
 function statusBadge(status: HmWeeklyChecklist["status"]) {
   if (status === "open") return "Open";
@@ -166,7 +167,7 @@ export default function ChecklistAssigner() {
               <option value="">Select an HM…</option>
               {hms.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {personLabel(s, hms, ["site"])}
                   {s.site ? ` · ${s.site}` : ""}
                 </option>
               ))}

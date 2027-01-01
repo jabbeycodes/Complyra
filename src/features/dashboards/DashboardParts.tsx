@@ -7,7 +7,7 @@
  * Every row and tile is a ≥48px button that drills into the real record
  * or narrows the worklist below.
  */
-import { useId, useState } from "react";
+import { useState } from "react";
 import {
   ArrowRight,
   Building2,
@@ -40,6 +40,8 @@ import {
   type WorkType,
 } from "./workItems";
 import { formatIsoDate } from "../roleHome/roleHome";
+import { SuggestionInput } from "../../components/SuggestionInput";
+import { pickedPerson, type PersonChoice } from "../../components/personLabel";
 
 const STATUS_ICON: Record<WorkStatus, typeof CircleAlert> = {
   overdue: CircleAlert,
@@ -74,13 +76,12 @@ export function FilterBar({
   houses: { id: string; name: string }[];
   /** Program manager / administrator: filter by house manager. */
   managers?: { id: string; name: string }[];
-  /** Names in scope, offered as the person search suggestions. */
-  people: string[];
+  /** Who the Person box offers. */
+  people: (PersonChoice & { kind: "individual" | "staff" })[];
   types: WorkType[];
   /** Live count of open items the lists show; null while sources load (no figure). */
   shown: number | null;
 }) {
-  const listId = useId();
   const set = (patch: Partial<DashboardFilterState>) => onChange({ ...filters, ...patch });
   const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
   const active = filtersActive(filters);
@@ -123,19 +124,23 @@ export function FilterBar({
         )}
         <label className="dash-filter-search">
           <Search size={16} aria-hidden="true" />
-          <input
+          <SuggestionInput
             type="search"
-            aria-label="Filter by person"
+            ariaLabel="Filter by person"
             placeholder="Person"
-            list={listId}
+            autoComplete="off"
             value={filters.person}
-            onChange={(e) => set({ person: e.target.value, individualId: null })}
+            onChange={(next) => {
+              const { text, id } = pickedPerson(people, next);
+              const kind = people.find((p) => p.id === id)?.kind;
+              set({
+                person: text,
+                individualId: kind === "individual" ? id : null,
+                staffId: kind === "staff" ? id : null,
+              });
+            }}
+            suggestions={people.map((p) => p.label)}
           />
-          <datalist id={listId}>
-            {people.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
         </label>
         <label className="select-shell dash-filter-select">
           <CalendarClock size={16} aria-hidden="true" />
@@ -193,7 +198,7 @@ export function FilterBar({
           className="button dash-clear"
           disabled={!active}
           onClick={() =>
-            onChange({ houseId: null, managerId: null, person: "", individualId: null, types: [], statuses: [], window: "any" })
+            onChange({ houseId: null, managerId: null, person: "", individualId: null, staffId: null, types: [], statuses: [], window: "any" })
           }
         >
           <RotateCcw size={15} aria-hidden="true" /> Clear filters
@@ -351,14 +356,15 @@ export function PeopleList({
   individuals: readonly LabelPerson[];
   loading: boolean;
   onOpen: (row: PersonRow) => void;
-  /** Narrow to this row: an Individual by ID, staff and houses by name. */
-  onFocus: (person: { label: string; individualId: string | null }) => void;
+  /** Narrow to this row: an Individual or staff member by ID, a house by name. */
+  onFocus: (person: { label: string; individualId: string | null; staffId: string | null }) => void;
 }) {
   const [all, setAll] = useState(false);
   const shown = (all ? rows : rows.slice(0, LIST_PREVIEW)).map((row) => ({
     row,
     label: subjectLabel(row.top.subject, individuals),
     individualId: row.kind === "individual" ? row.top.subject.id : null,
+    staffId: row.kind === "staff" ? row.top.subject.id : null,
   }));
   return (
     <section className="panel dash-list" aria-labelledby="dash-people-title" id="dash-people">
@@ -378,7 +384,7 @@ export function PeopleList({
         <p className="dash-empty">No one has open work in this view.</p>
       ) : (
         <ul className="dash-rows">
-          {shown.map(({ row, label, individualId }) => (
+          {shown.map(({ row, label, individualId, staffId }) => (
             <li key={row.key} className="dash-person">
               <button type="button" className="dash-row" onClick={() => onOpen(row)}>
                 <span className="dash-row-main">
@@ -409,7 +415,7 @@ export function PeopleList({
               <button
                 type="button"
                 className="text-button dash-person-focus"
-                onClick={() => onFocus({ label, individualId })}
+                onClick={() => onFocus({ label, individualId, staffId })}
                 aria-label={label === row.name ? `Show only ${row.name}'s items` : `Show only items for ${label}`}
               >
                 Show items

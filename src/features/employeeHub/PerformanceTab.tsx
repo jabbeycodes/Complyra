@@ -38,6 +38,7 @@ import {
 } from "../../data/performanceRecords";
 import type { SessionUser } from "../../data/types";
 import type { HubStaffEntry } from "./EmployeeHubPage";
+import { hubStaffLabel } from "./staffRoster";
 
 function errMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
@@ -679,7 +680,7 @@ export function PerformanceTab({
                 onChange={setSubjectId}
                 options={viewableStaff.map((s) => ({
                   value: s.userId,
-                  label: `${s.fullName}${s.userId === session.userId ? " (you)" : ""}`,
+                  label: `${hubStaffLabel(s, viewableStaff)}${s.userId === session.userId ? " (you)" : ""}`,
                 }))}
               />
             </label>

@@ -1832,7 +1832,7 @@ function SwapBoard({
                   { value: "", label: "My own shift" },
                   ...targetChoices
                     .filter((s) => s.userId !== session.userId)
-                    .map((s) => ({ value: s.userId, label: s.fullName })),
+                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s, targetChoices) })),
                 ]}
               />
             </label>
@@ -1871,7 +1871,7 @@ function SwapBoard({
                 { value: "", label: "Open to everyone" },
                 ...targetChoices
                   .filter((s) => s.userId !== posterId)
-                  .map((s) => ({ value: s.userId, label: s.fullName })),
+                  .map((s) => ({ value: s.userId, label: hubStaffLabel(s, targetChoices) })),
               ]}
             />
           </label>
@@ -4059,7 +4059,7 @@ function TimeOffTab({
                 onChange={setAdjStaffId}
                 options={[
                   { value: "", label: "Choose an employee…" },
-                  ...staffList.map((s) => ({ value: s.userId, label: s.fullName })),
+                  ...staffList.map((s) => ({ value: s.userId, label: hubStaffLabel(s, staffList) })),
                 ]}
               />
             </label>
@@ -5704,7 +5704,7 @@ function TimecardsTab({
             onChange={setStaffId}
             options={staffList.map((s) => ({
               value: s.userId,
-              label: hubStaffLabel(s),
+              label: hubStaffLabel(s, staffList),
             }))}
           />
         </label>
@@ -7246,7 +7246,7 @@ export function SitePayRatesCard({
                   ...staffList
                     .slice()
                     .sort((a, b) => a.fullName.localeCompare(b.fullName))
-                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s) })),
+                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s, staffList) })),
                 ]}
               />
             </label>
@@ -7418,7 +7418,7 @@ export function EmployeeNumbersCard({
                   ...staffList
                     .slice()
                     .sort((a, b) => a.fullName.localeCompare(b.fullName))
-                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s) })),
+                    .map((s) => ({ value: s.userId, label: hubStaffLabel(s, staffList) })),
                 ]}
               />
             </label>

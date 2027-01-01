@@ -8,6 +8,14 @@ import {
   formatRevealedValue, money, shortDate, type CoverSheetDocument as Doc, type CoverSheetManagerOption,
   type CoverSheetRevealField, type CoverSheetState,
 } from "./coverSheet";
+import { personLabel } from "../../components/personLabel";
+import { roleLabel } from "../../data/status";
+
+/** Two managers with one name also show their role. */
+function managerLabel(manager: CoverSheetManagerOption, managers: readonly CoverSheetManagerOption[]): string {
+  const row = (m: CoverSheetManagerOption) => ({ id: m.id, name: m.name ?? "Unnamed manager", role: roleLabel(m.roleKey) });
+  return personLabel(row(manager), managers.map(row));
+}
 
 export type CoverSheetAudience = "hr" | "manager" | "candidate";
 export type CoverSheetDraft = Record<string, string>;
@@ -264,7 +272,7 @@ export default function CoverSheetDocumentView({
               <label htmlFor="cover-managerId">Hiring manager (completes Section 2)<span className="cover-required"> Required</span></label>
               <select id="cover-managerId" value={draft.managerId ?? ""} onChange={(event) => onDraft("managerId", event.target.value)}>
                 <option value="">Choose a house manager or program manager</option>
-                {managers.map((m) => <option key={m.id} value={m.id}>{m.name ?? "Unnamed manager"}</option>)}
+                {managers.map((m) => <option key={m.id} value={m.id}>{managerLabel(m, managers)}</option>)}
               </select>
             </div>
           </div>

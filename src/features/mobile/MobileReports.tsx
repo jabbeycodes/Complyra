@@ -20,6 +20,7 @@ import {
   type ReportRunContext,
 } from "../reports/reportRunners";
 import { useReportRun, type ReportRunMode } from "../reports/useReportRun";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Mobile Report Library — the desktop Report Library catalog as a
@@ -300,7 +301,7 @@ function ReportScopeForm({
                 : []),
               ...individuals.map((person) => ({
                 value: person.id,
-                label: person.name,
+                label: personLabel(person, individuals),
               })),
             ]}
           />
@@ -316,7 +317,7 @@ function ReportScopeForm({
               { value: "", label: "Choose a staff member" },
               ...reportStaff(ctx).map((member) => ({
                 value: member.id,
-                label: `${member.name} · ${member.role}`,
+                label: `${personLabel(member, reportStaff(ctx), ["role"])} · ${member.role}`,
               })),
             ]}
           />

@@ -49,6 +49,7 @@ import {
   shiftTouchesDate,
 } from "../coverage/coverageWeek";
 import { formatDoseTime } from "./mar";
+import { personLabel } from "../../components/personLabel";
 
 /** The board's staff-choice shape; workspace staff rows satisfy it. */
 export interface SchedStaffChoice {
@@ -157,7 +158,7 @@ export function staffPicksForShift(input: {
     const where = person.siteId === input.shift.siteId ? "" : person.siteId ? ", other house" : ", agency";
     return {
       ...row,
-      label: `${person.name}, ${person.role}${where}`,
+      label: `${personLabel(person, input.staff, ["role"])}, ${person.role}${where}`,
       overlapWarning: row.group === "unavailable" ? row.note : null,
     };
   });

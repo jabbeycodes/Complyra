@@ -46,6 +46,7 @@ import GerTypeQuestions, { GerBlankCount } from "./GerTypeQuestions";
 import ReportChartLink from "./ReportChartLink";
 import { useGerOverdueNotices } from "./useGerOverdueNotices";
 import "../ownership/ownership.css";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Reporting tab (program site): event reports for the people at this home.
@@ -363,7 +364,7 @@ export default function GerTab({
           <>
             <FallPromptList api={api} session={session} people={individuals} refreshKey={reports} />
             {reports !== null && reports.length > 0 && (
-              <GerReportFilters reports={reports} shown={visible.length} filters={find} onChange={setFind} nameOf={knownName} />
+              <GerReportFilters reports={reports} shown={visible.length} filters={find} onChange={setFind} nameOf={knownName} personOf={personOf} />
             )}
             <ToggleGroup
               className="ger-filters"
@@ -469,7 +470,7 @@ export default function GerTab({
               >
                 {individuals.map((person) => (
                   <option key={person.id} value={person.id}>
-                    {person.name}
+                    {personLabel(person, individuals)}
                   </option>
                 ))}
               </select>
@@ -490,7 +491,7 @@ export default function GerTab({
                   .filter((p) => p.id !== draft.individualId)
                   .map((person) => (
                     <option key={person.id} value={person.id}>
-                      {person.name}
+                      {personLabel(person, individuals)}
                     </option>
                   ))}
               </select>

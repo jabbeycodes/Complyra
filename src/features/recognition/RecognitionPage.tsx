@@ -32,6 +32,7 @@ import type {
   WeeklyRecognitionResult,
 } from "../../recognition/recognition";
 import "./recognition.css";
+import { personLabelById } from "../../components/personLabel";
 
 const RATINGS = [1, 2, 3, 4, 5];
 
@@ -135,7 +136,7 @@ function FeedbackAboutMeRow({
 }
 
 export default function RecognitionPage() {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -418,10 +419,10 @@ export default function RecognitionPage() {
                         className="recognition-partner-row"
                       >
                         <div className="recognition-partner-name">
-                          <strong>{partner.fullName}</strong>
+                          <strong>{personLabelById(partner.userId, partner.fullName, workspace?.staff)}</strong>
                         </div>
                         <RatingControl
-                          name={`Rating for ${partner.fullName}`}
+                          name={`Rating for ${personLabelById(partner.userId, partner.fullName, workspace?.staff)}`}
                           value={value}
                           onChange={(r) =>
                             setPendingRatings((prev) => ({
@@ -544,7 +545,7 @@ export default function RecognitionPage() {
                     <option value="">Choose someone</option>
                     {partners.map((partner) => (
                       <option key={partner.userId} value={partner.userId}>
-                        {partner.fullName}
+                        {personLabelById(partner.userId, partner.fullName, workspace?.staff)}
                       </option>
                     ))}
                   </select>

@@ -66,6 +66,7 @@ import {
 } from "./coverageWeek";
 import { refreshScheduleActivity } from "./scheduleActivityLog";
 import { draftShiftsToPublish, publishGatedDrafts, publishWeekNotice } from "./publishWeek";
+import { personLabelById } from "../../components/personLabel";
 
 type StaffChoice = {
   id: string;
@@ -1246,7 +1247,7 @@ export default function SiteCoverageBoard({ siteId }: { siteId: string | null })
                         <optgroup key={group} label={label(site.name)}>
                           {rows.map((row) => (
                             <option key={row.id} value={row.id} disabled={group === "unavailable"}>
-                              {row.name}, {people.find((person) => person.id === row.id)?.role}
+                              {personLabelById(row.id, row.name, people)}, {people.find((person) => person.id === row.id)?.role}
                               {row.note ? `. ${row.note}` : ""}
                             </option>
                           ))}

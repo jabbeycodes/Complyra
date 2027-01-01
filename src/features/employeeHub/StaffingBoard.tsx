@@ -25,6 +25,7 @@ import type { HrStaffingPatternInput } from "../../data/hrStore";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
 import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
 import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
+import { hubStaffLabel } from "./staffRoster";
 
 const SERVICE_TAG_SUGGESTIONS = ["In-Home Respite", "Community Networking", "Residential"];
 
@@ -362,7 +363,7 @@ export function StaffingConfigForm({
           onChange={setStaffId}
           options={[
             { value: "", label: "Choose staff…" },
-            ...staffList.map((s) => ({ value: s.userId, label: s.fullName })),
+            ...staffList.map((s) => ({ value: s.userId, label: hubStaffLabel(s, staffList) })),
           ]}
         />
       </label>
