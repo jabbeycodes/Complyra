@@ -7206,28 +7206,15 @@ export class HostedApi implements ComplyraApi {
     });
   }
 
-  async recordPrnFollowup(
-    medicationId: string,
-    input: { indication: string; result: string },
-  ) {
+  /** The database checks who may record it, stamps who and when, and refuses a second result. */
+  async recordPrnFollowup(doseId: string, input: { result: string }) {
     const session = await this.requireSession();
     if (!canLogPrnDose(session.roleKey)) throw new Error("You cannot log a PRN dose.");
     await this.assertMedAdministrationCleared(session);
-    const { data: row, error } = await this.client.from("medications").select("*").eq("id", medicationId).single();
-    throwIf(error, "PRN medication not found.");
-    const med = mapMedication(row!);
-    if (med.agencyId !== session.agencyId || med.kind !== "prn") throw new Error("PRN medication not found.");
-    const indication = input.indication.trim();
     const result = input.result.trim();
-    if (!indication) throw new Error("Say why the PRN was given.");
-    if (!result) throw new Error("Record what you saw at follow-up.");
-    await this.audit(
-      session,
-      "medication.prn_effectiveness",
-      `Indication: ${indication.slice(0, 240)}. Result: ${result.slice(0, 240)}.`,
-      "medication",
-      med.id,
-    );
+    if (!result) throw new Error("Record what you saw after the dose.");
+    const { error } = await this.client.rpc("record_prn_result", { p_dose_id: doseId, p_result: result });
+    throwIf(error, "Could not save the result.");
   }
 
   async listPrnDoses(
@@ -7274,6 +7261,9 @@ export class HostedApi implements ComplyraApi {
       pills: Number(logRow.pills_used ?? 0),
       reason: String(logRow.reason ?? ""),
       followUp: logRow.follow_up ? String(logRow.follow_up) : null,
+      result: logRow.result ? String(logRow.result) : null,
+      resultAt: logRow.result_at ? String(logRow.result_at) : null,
+      resultByName: logRow.result_by_name ? String(logRow.result_by_name) : null,
       givenByName: String(logRow.logged_by ?? ""),
       givenByUserId: logRow.logged_by_user_id
         ? String(logRow.logged_by_user_id)

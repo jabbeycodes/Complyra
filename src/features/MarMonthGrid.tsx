@@ -29,12 +29,13 @@ import {
   buildMarMonth,
   monthDays,
   monthLabel,
+  prnDoseLines,
   shiftMonth,
   type MarCell,
   type MarMonthRow,
 } from "../data/marMonth";
 import { useOperatingRules } from "./employeeHub/useOvertimeLines";
-import { centralNowHhmm, centralTodayIso, formatDoseTime, formatIsoDay } from "./mobile/mar";
+import { centralNowHhmm, centralTodayIso, formatCentralTime, formatDoseTime, formatIsoDay } from "./mobile/mar";
 import type {
   MedDoseMark,
   MedInventoryView,
@@ -144,6 +145,8 @@ export default function MarMonthGrid({
     if (filter === "prn") return grid.rows.filter((row) => row.kind === "prn");
     return grid.rows;
   }, [grid, filter]);
+
+  const prnDoses = useMemo(() => prnDoseLines(month, data?.prnLogs ?? []), [data, month]);
 
   const selectedRow = selected ? grid?.rows.find((row) => row.key === selected.rowKey) : undefined;
   const selectedCell = selectedRow?.cells.find((cell) => cell.date === selected?.date);
@@ -411,6 +414,55 @@ export default function MarMonthGrid({
           </p>
         )}
       </div>
+
+      {/* Issue #100: a code in a cell cannot carry why a PRN was given and what
+          happened after, so each dose is written out. Phone cards already list
+          them by day; there this table is for the printed copy. */}
+      {grid && prnDoses.length > 0 && filter !== "gaps" && (
+        <div
+          className={variant === "phone" ? "mar-month-prn mar-month-print-only" : "mar-month-prn"}
+          role="region"
+          aria-label={`PRN doses, ${monthLabel(month)}`}
+          tabIndex={0}
+        >
+          <table>
+            <caption>PRN (as needed) doses</caption>
+            <thead>
+              <tr>
+                <th scope="col">Given</th>
+                <th scope="col">Medication</th>
+                <th scope="col">By</th>
+                <th scope="col">Why</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {prnDoses.map((log) => {
+                const row = grid.rows.find((item) => item.medicationId === log.medicationId);
+                return (
+                  <tr key={log.id}>
+                    <td>
+                      {formatIsoDay(log.givenOn)}, {formatCentralTime(log.givenAt)}
+                    </td>
+                    <td>{row ? rowLabel(row) : "Medicine no longer on the MAR"}</td>
+                    <td>{log.givenByName || "staff"}</td>
+                    <td>{log.reason || "No reason recorded"}</td>
+                    <td>
+                      {log.result ? (
+                        <>
+                          {log.result} <small>· {log.resultByName || "staff"}</small>
+                        </>
+                      ) : (
+                        "Not recorded"
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {grid && grid.rows.length > 0 && (
         <div className={variant === "phone" ? "mar-month-keys is-phone" : "mar-month-keys"}>

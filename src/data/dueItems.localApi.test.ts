@@ -428,7 +428,8 @@ test("a recorded PRN follow-up is what stops the repeat", async () => {
   const { ellis } = await cedar(api);
   const medId = `${ellis.id}-med-lorazepam`;
   await api.logPrnDose(medId, { pills: 1, reason: "Anxiety" });
-  await api.recordPrnFollowup(medId, { indication: "Anxiety", result: "Calmer after 20 minutes" });
+  const [dose] = await api.listPrnDoses(ellis.id);
+  await api.recordPrnFollowup(dose.id, { result: "Calmer after 20 minutes" });
   const notes = await api.listNotifications();
   assert.equal(notes.filter((row) => row.type === "med.prn_repeat").length, 0);
 });

@@ -161,9 +161,9 @@ describe("MAR month grid (rendered)", () => {
     const { api, rangeCalls } = stubApi();
     const { container, root } = await mount(api);
     assert.deepEqual(rangeCalls[0], ["ind-1", "2020-03-01", "2020-03-31"]);
-    const rows = container.querySelectorAll("tbody tr");
+    const rows = container.querySelectorAll(".mar-month-table tbody tr");
     assert.equal(rows.length, 3);
-    const headers = [...container.querySelectorAll("tbody th")].map((th) => th.textContent);
+    const headers = [...container.querySelectorAll(".mar-month-table tbody th")].map((th) => th.textContent);
     assert.ok(headers[0]?.includes("Simulamine 10 mg") && headers[0]?.includes("8:00 AM"));
     assert.ok(headers[2]?.includes("As needed (PRN)"));
     const first = rows[0].querySelectorAll("td")[0];
@@ -193,7 +193,7 @@ describe("MAR month grid (rendered)", () => {
     const { container, root } = await mount(api);
     const prn = [...container.querySelectorAll("button")].find((b) => b.textContent === "PRN")!;
     await React.act(async () => prn.click());
-    const rows = container.querySelectorAll("tbody tr");
+    const rows = container.querySelectorAll(".mar-month-table tbody tr");
     assert.equal(rows.length, 1);
     assert.ok(rows[0].textContent?.includes("Acetaminophen"));
     root.unmount();
@@ -216,6 +216,33 @@ describe("MAR month grid (rendered)", () => {
     assert.match(cards[2].textContent ?? "", /Given.*Headache/);
     // The grid is still in the page for printing, but marked print-only.
     assert.ok(container.querySelector(".mar-month-scroll.mar-month-print-only"));
+    root.unmount();
+  });
+
+  it("#100: lists each PRN dose with its reason and result, on screen and in print", async () => {
+    const { api } = stubApi();
+    const withResult = new Proxy(api, {
+      get: (target, prop: string) => prop === "listPrnDoses"
+        ? async () => [
+            { ...LOGS[0], result: "Headache gone", resultByName: "Dee Staff", resultAt: "2020-03-02T16:00:00.000Z" },
+            { ...LOGS[0], id: "p2", givenOn: "2020-03-03", givenAt: "2020-03-03T15:00:00.000Z", reason: "Sore back" },
+          ]
+        : Reflect.get(target, prop),
+    });
+    for (const variant of ["desktop", "phone"] as const) {
+      const { container, root } = await mount(withResult, variant);
+      const list = container.querySelector(".mar-month-prn")!;
+      assert.ok(list, `${variant}: the list is there`);
+      const rows = [...list.querySelectorAll("tbody tr")].map((row) => row.textContent ?? "");
+      assert.equal(rows.length, 2);
+      assert.match(rows[0], /Acetaminophen 500 mg.*Pat Lee.*Headache.*Headache gone.*Dee Staff/);
+      assert.match(rows[1], /Sore back.*Not recorded/);
+      React.act(() => root.unmount());
+    }
+    const { container, root } = await mount(api);
+    const cell = [...container.querySelectorAll("tbody tr.is-prn td button")].find((b) => /Headache/.test(b.getAttribute("aria-label") ?? ""))!;
+    await React.act(async () => (cell as HTMLButtonElement).click());
+    assert.match(container.querySelector(".mar-month-detail")?.textContent ?? "", /Headache\. Result: not recorded/);
     root.unmount();
   });
 });

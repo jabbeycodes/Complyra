@@ -21,7 +21,7 @@ import {
   type HealthTrackEntry, type HealthTrackKind,
 } from "./healthTrack";
 import { centralTodayIso } from "./menuRecords";
-import { MAR_CELL_LABEL, monthDays, type MarCellStatus, type MarMonth, type MarMonthRow } from "./marMonth";
+import { MAR_CELL_LABEL, monthDays, prnAfterText, type MarCellStatus, type MarMonth, type MarMonthRow } from "./marMonth";
 import type { IndividualProfile } from "./planStack";
 import type { ShiftNoteView } from "./shiftNotes";
 import type { MedicationOrder, PrnDoseLog } from "./types";
@@ -229,7 +229,7 @@ export function buildMonthlyPacket(input: MonthlyPacketInput): MonthlyPacket {
     ]),
     missedDoses: listing,
     prn: part("As-needed (PRN) doses", "No as-needed doses were recorded this month.", prn, (dose) => [
-      dose.givenOn, clean(dose.medicationName), dose.reason, dose.followUp?.trim() || "Not recorded", dose.givenByName,
+      dose.givenOn, clean(dose.medicationName), dose.reason, prnAfterText(dose) ?? "Not recorded", dose.givenByName,
     ]),
     orderChanges: part("Medicine changes", input.orders === "hidden" ? "Medicine orders are not open to the person who made this packet." : "No medicine orders started or stopped this month.", changes, (row) => row),
     health: part("Health records", health?.length ? "Only everyday records were written this month." : "No health records were written this month.", listedHealth && HEALTH_TRACK_KINDS.flatMap((kind) => listedHealth.filter((entry) => entry.kind === kind)), (entry) => [

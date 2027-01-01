@@ -137,7 +137,8 @@ test("LocalApi: sweeps across slots keep one row; reading it re-arms that row, n
     assert.equal(rearmed[0].id, first[0].id);
     assert.equal(rearmed[0].read_at, null);
 
-    await api.recordPrnFollowup(medId, { indication: "Anxiety", result: "Calmer after 20 minutes" });
+    const [dose] = await api.listPrnDoses(ellis.id);
+    await api.recordPrnFollowup(dose.id, { result: "Calmer after 20 minutes" });
     await api.markNotificationsRead([first[0].id]);
     clock.tick(60 * 60_000);
     const closed = await prnRows();

@@ -1587,6 +1587,10 @@ export interface PrnDoseLog {
   reason: string;
   /** Optional follow-up note captured at log time. */
   followUp: string | null;
+  /** Issue #100: what staff saw after the dose; empty until someone records it. */
+  result?: string | null;
+  resultAt?: string | null;
+  resultByName?: string | null;
   givenByName: string;
   givenByUserId: string | null;
   /** Stock remaining immediately after this dose. */

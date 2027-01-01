@@ -21,6 +21,7 @@ import { canCorrectDoseMark, canLogDoseException, canLogPrnDose } from "../data/
 import { MED_ADMIN_CLEARANCE_MESSAGE } from "../data/medClearance";
 import { useMedAdminLockState } from "./medAdminLock";
 import MarMonthGrid from "./MarMonthGrid";
+import PrnDoseResult from "./PrnDoseResult";
 import { pairMarksWithExceptions } from "../data/marMonth";
 import { MarViewSwitch, type MarView } from "./MarViewSwitch";
 import "./marMonth.css";
@@ -813,10 +814,21 @@ export default function MarCard({
                       <p className="muted mar-status">No PRN dose logged this day</p>
                     ) : (
                       dayLogs.map((log) => (
-                        <p key={log.id} className="muted mar-status">
+                        <div key={log.id}>
+                        <p className="muted mar-status">
                           Given {formatCentralTime(log.givenAt)} Central · {log.givenByName || "staff"} ·{" "}
                           {log.reason}
                         </p>
+                        <PrnDoseResult
+                          log={log}
+                          medicationName={view.medicationName}
+                          canRecord={canLogPrn}
+                          onSaved={async () => {
+                            await reloadAll();
+                            onMarksChanged?.();
+                          }}
+                        />
+                        </div>
                       ))
                     )}
                     <MedicationScriptLink

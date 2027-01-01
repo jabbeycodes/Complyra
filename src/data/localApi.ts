@@ -1619,10 +1619,13 @@ export interface ComplyraApi {
   listPrnDoses(
     individualId: string,
   ): Promise<import("./types").PrnDoseLog[]>;
-  /** Closes the open PRN follow-up so the repeat reminder stops. */
+  /**
+   * Records what staff saw after one PRN dose, once. The newest dose's result
+   * also stops the repeat reminder.
+   */
   recordPrnFollowup(
-    medicationId: string,
-    input: { indication: string; result: string },
+    doseId: string,
+    input: { result: string },
   ): Promise<void>;
   /**
    * Adds a lateness point when this clock-in is past the saved minutes.
@@ -11175,29 +11178,34 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async recordPrnFollowup(
-    medicationId: string,
-    input: { indication: string; result: string },
-  ) {
+  async recordPrnFollowup(doseId: string, input: { result: string }) {
     const session = assertSession(this.store);
     if (!canLogPrnDose(session.roleKey)) {
       throw new Error("You cannot log a PRN dose.");
     }
     await this.assertMedAdministrationCleared(session);
-    const med = this.store.db.medications.find((row) => row.id === medicationId);
-    if (!med || med.kind !== "prn") throw new Error("PRN medication not found.");
-    accessibleIndividual(this.store, session, med.individualId);
-    const indication = input.indication.trim();
+    const dose = this.prnDoseLogRows().find((row) => row.id === doseId && row.agencyId === session.agencyId);
+    if (!dose) throw new Error("PRN dose not found.");
+    accessibleIndividual(this.store, session, dose.individualId);
     const result = input.result.trim();
-    if (!indication) throw new Error("Say why the PRN was given.");
-    if (!result) throw new Error("Record what you saw at follow-up.");
+    if (!result) throw new Error("Record what you saw after the dose.");
+    if (result.length > 500) throw new Error("Keep the result to 500 characters.");
+    if (dose.result) throw new Error("A result is already on record for this dose.");
+    dose.result = result;
+    dose.resultAt = new Date().toISOString();
+    dose.resultByName = session.fullName;
+    // The repeat reminder follows the newest dose, so an older dose's result
+    // gets its own action and leaves that reminder running.
+    const newest = !this.prnDoseLogRows().some(
+      (row) => row.medicationId === dose.medicationId && row.givenAt > dose.givenAt,
+    );
     log(
       this.store,
       session,
-      "medication.prn_effectiveness",
-      `Indication: ${indication.slice(0, 240)}. Result: ${result.slice(0, 240)}.`,
+      newest ? "medication.prn_effectiveness" : "medication.prn_effectiveness_earlier",
+      `Indication: ${dose.reason.slice(0, 240)}. Result: ${result.slice(0, 240)}.`,
       "medication",
-      med.id,
+      dose.medicationId,
     );
     await persistMeta(this.store);
   }

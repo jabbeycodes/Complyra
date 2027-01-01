@@ -65,6 +65,15 @@ test("only this month and this person reach the packet", () => {
   assert.ok(packet.prn.rows[0].join(" ").includes("Better in an hour"));
 });
 
+test("#100: a recorded PRN result is printed, never \"Not recorded\"", () => {
+  const dose = { medicationId: "p", medicationName: "Medicine P", givenOn: "2026-11-05", givenAt: "2026-11-05T15:00:00Z", reason: "Headache", followUp: null, givenByName: "Test Staff" };
+  const packet = buildMonthlyPacket(input({
+    prnDoses: [{ ...dose, result: "Headache gone" }, { ...dose, givenOn: "2026-11-06" }] as unknown as MonthlyPacketInput["prnDoses"],
+  }));
+  assert.equal(packet.prn.rows[0][3], "Headache gone");
+  assert.equal(packet.prn.rows[1][3], "Not recorded");
+});
+
 test("appointments in the month are listed with what came of them, and the next ones are shown", () => {
   const visit = (startsOn: string, over: Partial<Appointment> = {}) => ({ id: startsOn, startsOn, startTime: "10:00", consultant: "Test Doctor", specialty: "Neurology", reason: "Check up", visitComments: "", completedAt: null, deletedAt: null, ...over }) as unknown as Appointment;
   const packet = buildMonthlyPacket(input({ appointments: [
