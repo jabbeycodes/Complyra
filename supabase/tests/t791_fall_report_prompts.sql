@@ -84,9 +84,9 @@ create function pg_temp.note(p_id int, p_person int, p_author int, p_day date, p
     ('d7910000-0000-0000-0000-00000000000' || p_author)::uuid);
 $$;
 create function pg_temp.report(p_id int, p_person int, p_author int, p_day date, p_type text) returns void language sql as $$
-  insert into public.ger_reports (id,agency_id,site_id,individual_id,event_date,event_type,severity,description,created_by_user_id)
+  insert into public.ger_reports (id,agency_id,site_id,individual_id,event_date,event_type,severity,description,reporter_name,reporter_signature,reporter_date,created_by_user_id)
   values (('57910000-0000-0000-0000-' || lpad(p_id::text, 12, '0'))::uuid, 'a7910000-0000-0000-0000-000000000001', 'c7910000-0000-0000-0000-000000000001',
-    ('e7910000-0000-0000-0000-00000000000' || p_person)::uuid, p_day, p_type, 'Moderate', 'What happened.', ('d7910000-0000-0000-0000-00000000000' || p_author)::uuid);
+    ('e7910000-0000-0000-0000-00000000000' || p_person)::uuid, p_day, p_type, 'Moderate', 'What happened.', 'Test Staff', 'Test Staff', p_day, ('d7910000-0000-0000-0000-00000000000' || p_author)::uuid);
 $$;
 create function pg_temp.told(p_note int, p_kind text) returns text language sql security definer as $$
   select string_agg(right(x.user_id::text, 1), ',' order by x.user_id) from public.notifications x

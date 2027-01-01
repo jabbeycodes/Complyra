@@ -64,8 +64,8 @@ end $$;
 -- 1. The administrator reports, submits, and cannot decide their own ---------
 select pg_temp.act_as('d7860000-0000-0000-0000-000000000001');
 set local role authenticated;
-insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,immediate_actions,witnesses,created_by_user_id) values
- ('f7860000-0000-0000-0000-000000000001','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Medication issue','Critical','Wrong dose.',' ','','d7860000-0000-0000-0000-000000000001');
+insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,immediate_actions,witnesses,reporter_name,reporter_signature,reporter_date,created_by_user_id) values
+ ('f7860000-0000-0000-0000-000000000001','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Medication issue','Critical','Wrong dose.',' ','','Test Staff','Test Staff','2026-12-20','d7860000-0000-0000-0000-000000000001');
 update ger_reports set status='submitted' where id='f7860000-0000-0000-0000-000000000001';
 select throws_ok($$update ger_reports set status='approved', review_note='ok', reviewed_by_user_id='d7860000-0000-0000-0000-000000000001', reviewed_at=now() where id='f7860000-0000-0000-0000-000000000001'$$,
   '23514', 'You reported this event, so someone else has to approve it.', 'the reporter cannot approve, even as an administrator');
@@ -97,10 +97,10 @@ rollback to savepoint reasoned;
 
 -- Another severity, or details present: no reason asked.
 select pg_temp.act_as('d7860000-0000-0000-0000-000000000004');
-insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,created_by_user_id) values
- ('f7860000-0000-0000-0000-000000000002','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Fall','Low','Slipped.','d7860000-0000-0000-0000-000000000004');
-insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,immediate_actions,witnesses,created_by_user_id) values
- ('f7860000-0000-0000-0000-000000000003','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Fall','Critical','Slipped.','First aid.','None','d7860000-0000-0000-0000-000000000004');
+insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,reporter_name,reporter_signature,reporter_date,created_by_user_id) values
+ ('f7860000-0000-0000-0000-000000000002','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Fall','Low','Slipped.','Test Staff','Test Staff','2026-12-20','d7860000-0000-0000-0000-000000000004');
+insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,immediate_actions,witnesses,reporter_name,reporter_signature,reporter_date,created_by_user_id) values
+ ('f7860000-0000-0000-0000-000000000003','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Fall','Critical','Slipped.','First aid.','None','Test Staff','Test Staff','2026-12-20','d7860000-0000-0000-0000-000000000004');
 update ger_reports set status='submitted' where id in ('f7860000-0000-0000-0000-000000000002','f7860000-0000-0000-0000-000000000003');
 select pg_temp.act_as('d7860000-0000-0000-0000-000000000001');
 select lives_ok($$update ger_reports set status='approved', reviewed_by_user_id='d7860000-0000-0000-0000-000000000001', reviewed_at=now() where id='f7860000-0000-0000-0000-000000000002'$$,
@@ -136,8 +136,8 @@ select is((select count(*)::int from notifications where entity_id='f7860000-000
 -- The sweep alone reaches an owner whose own home is another house.
 select pg_temp.act_as('d7860000-0000-0000-0000-000000000004');
 set local role authenticated;
-insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,created_by_user_id) values
- ('f7860000-0000-0000-0000-000000000004','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Fall','High','Slipped.','d7860000-0000-0000-0000-000000000004');
+insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,reporter_name,reporter_signature,reporter_date,created_by_user_id) values
+ ('f7860000-0000-0000-0000-000000000004','a7860000-0000-0000-0000-000000000001','c7860000-0000-0000-0000-000000000001','e7860000-0000-0000-0000-000000000001','2026-12-20','Fall','High','Slipped.','Test Staff','Test Staff','2026-12-20','d7860000-0000-0000-0000-000000000004');
 update ger_reports set status='submitted' where id='f7860000-0000-0000-0000-000000000004';
 select throws_ok($$select notify_ger_overdue('f7860000-0000-0000-0000-000000000004')$$, '42501', null, 'a DSP cannot send overdue notices');
 select is(ger_overdue_notices(array['f7860000-0000-0000-0000-000000000001']::uuid[]), '[]'::jsonb, 'or read who was told about someone else''s report');
@@ -161,8 +161,8 @@ select is((select count(*)::int from notifications where entity_id='f7860000-000
 -- 4. One administrator, nobody else ------------------------------------------
 select pg_temp.act_as('d7860000-0000-0000-0000-000000000006');
 set local role authenticated;
-insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,immediate_actions,witnesses,created_by_user_id) values
- ('f7860000-0000-0000-0000-000000000005','a7860000-0000-0000-0000-000000000002','c7860000-0000-0000-0000-000000000003','e7860000-0000-0000-0000-000000000002','2026-12-20','Fall','Critical','Slipped.','First aid.','None','d7860000-0000-0000-0000-000000000006');
+insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,immediate_actions,witnesses,reporter_name,reporter_signature,reporter_date,created_by_user_id) values
+ ('f7860000-0000-0000-0000-000000000005','a7860000-0000-0000-0000-000000000002','c7860000-0000-0000-0000-000000000003','e7860000-0000-0000-0000-000000000002','2026-12-20','Fall','Critical','Slipped.','First aid.','None','Test Staff','Test Staff','2026-12-20','d7860000-0000-0000-0000-000000000006');
 update ger_reports set status='submitted' where id='f7860000-0000-0000-0000-000000000005';
 select throws_ok($$update ger_reports set status='approved', reviewed_by_user_id='d7860000-0000-0000-0000-000000000006', reviewed_at=now() where id='f7860000-0000-0000-0000-000000000005'$$,
   '23514', 'You reported this event, so someone else has to approve it.', 'a sole administrator is refused too');

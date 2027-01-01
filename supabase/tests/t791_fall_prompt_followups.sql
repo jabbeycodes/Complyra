@@ -175,8 +175,8 @@ select pg_temp.save(6, 2, 3, '2026-12-11', 'She fell on the ramp and cut her lip
 select is(pg_temp.prompts(2), '5:dismissed,6:open', 'the next day''s note asks about its own fall');
 select pg_temp.save(5, 2, 3, '2026-12-10', 'She fell and has a sore hip.', 'Fell on the ramp and cut her lip');
 select is(pg_temp.prompts(2), '5:dismissed,6:open', 'a comment about a fall already being asked about does not ask twice');
-insert into ger_reports (id,agency_id,site_id,individual_id,event_date,event_type,severity,description,created_by_user_id) values
- ('57920000-0000-0000-0000-000000000001','a7920000-0000-0000-0000-000000000001','c7920000-0000-0000-0000-000000000001','e7920000-0000-0000-0000-000000000002','2026-12-11','Fall','Moderate','What happened.','d7920000-0000-0000-0000-000000000003');
+insert into ger_reports (id,agency_id,site_id,individual_id,event_date,event_type,severity,description,reporter_name,reporter_signature,reporter_date,created_by_user_id) values
+ ('57920000-0000-0000-0000-000000000001','a7920000-0000-0000-0000-000000000001','c7920000-0000-0000-0000-000000000001','e7920000-0000-0000-0000-000000000002','2026-12-11','Fall','Moderate','What happened.','Test Staff','Test Staff','2026-12-20','d7920000-0000-0000-0000-000000000003');
 update ger_reports set status = 'submitted' where id = '57920000-0000-0000-0000-000000000001';
 select pg_temp.save(5, 2, 3, '2026-12-10', 'She fell and has a sore hip.', 'Fell on the ramp and cut her lip', 'Bruise from the fall on her chin');
 select is(pg_temp.prompts(2), '5:dismissed,6:reported', 'nor one that has its report');
