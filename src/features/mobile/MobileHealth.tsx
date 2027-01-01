@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere, useSavesElsewhere } from "../../data/savedElsewhere";
 import {
   CheckCircle2,
   ChevronRight,
@@ -196,6 +198,7 @@ export default function MobileHealth({
   const canRecord = session.permissions["health.record"] === true;
   const spendingVisible = canViewPersonalSpending(session.roleKey);
 
+  const spentElsewhere = useSavesElsewhere("spending");
   // The person's current personal-funds balance, for the spending row
   // below. Best-effort: a failed load just shows the plain row.
   useEffect(() => {
@@ -217,25 +220,33 @@ export default function MobileHealth({
     return () => {
       cancelled = true;
     };
-  }, [api, personId, spendingVisible, onOpenSpending]);
+  }, [api, personId, spendingVisible, onOpenSpending, spentElsewhere]);
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
     if (!personId || !visible) return;
+    const newest = reads.start();
     try {
-      setEntries(await api.listHealthTrackEntries({ individualId: personId }));
+      const rows = await api.listHealthTrackEntries({ individualId: personId });
+      if (!newest()) return;
+      setEntries(rows);
       setError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setError(
         err instanceof Error ? err.message : "Could not load health records.",
       );
-    } finally {
-      setLoaded(true);
     }
-  }, [api, personId, visible]);
+    setLoaded(true);
+  }, [api, personId, visible, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "health") void load(true);
+  });
 
   const hasDoors =
     (spendingVisible && Boolean(onOpenSpending)) ||

@@ -829,6 +829,7 @@ import {
   gerNeedsFollowUp,
   gerSubmitNotificationTargets,
   sortGerReports,
+  wholeGerListAbout,
   validateGerDraft,
   validateGerResolution,
   GER_OWN_REPORT,
@@ -2085,6 +2086,12 @@ export interface ComplyraApi {
   // ===== THERAP-CORE-GAPS-1 API (event reports / GER) =====
   /** Reports at one site the session may read (site scope enforced). Every match, or an error. */
   listGerReports(input: GerReportFilter): Promise<GerReport[]>;
+  /**
+   * Sent-in reports about one Individual in a range of dates, from every home
+   * they were filed at. siteId is the Individual's home now. Every one, or an
+   * error when any may lie outside the session's access.
+   */
+  listGerReportsAbout(input: Required<GerReportFilter>): Promise<GerReport[]>;
   /** Submitted/approved reports across the session's sites (dashboard). */
   listAgencyGerReports(): Promise<GerReport[]>;
   getGerReport(id: string): Promise<GerReport | null>;
@@ -16757,6 +16764,18 @@ export class LocalApi implements ComplyraApi {
     );
     if (!input.individualId) for (const row of rows) this.queueGerOverdueNotifications(session, row);
     return sortGerReports(rows);
+  }
+
+  async listGerReportsAbout(input: Required<GerReportFilter>): Promise<GerReport[]> {
+    const session = assertSession(this.store);
+    const { siteId, individualId, from, to } = input;
+    const homesLeft = this.store.db.audit
+      .filter((row) => row.agencyId === session.agencyId && row.action === "individual.transferred" &&
+        row.targetId === individualId && centralTodayIso(new Date(row.createdAt)) >= from)
+      .map((row) => (row.metadata?.from_site_id as string | null | undefined) ?? null);
+    return wholeGerListAbout(session, siteId, homesLeft, this.gerReportsOf().filter((row) =>
+      row.agencyId === session.agencyId && row.eventDate >= from && row.eventDate <= to &&
+      (row.individualId === individualId || row.linkedIndividualIds.includes(individualId))));
   }
 
   /** T663: one report by id; null when it is gone or outside this person's access. */

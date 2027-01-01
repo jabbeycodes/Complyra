@@ -336,6 +336,8 @@ for (const width of [320, 390]) {
     await expect(booking).toHaveCount(1);
     await booking.getByRole("button", { name: "Remove", exact: true }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "OK", exact: true }).click();
+    // A press is dropped while the question fades, so wait until it has gone.
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await tab("Overview");
     await expect(card).toContainText(DETAILS);
 

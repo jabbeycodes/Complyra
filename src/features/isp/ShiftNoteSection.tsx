@@ -43,6 +43,8 @@ import AiDraftPanel from "./AiDraftPanel";
 import FallPromptList from "../ger/FallPromptList";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import { useAiDraftLink } from "./useAiDraftLink";
+import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
+import { noteQuestion, noteValues } from "./noteLeave";
 import type { ReportBrand } from "../../pdf/brandHeader";
 
 // Issue #96: read only by those who open it.
@@ -139,6 +141,18 @@ function NoteForm({
       { name: staffName, role: "staff" },
     ],
   });
+  const entered = noteValues(
+    { noteDate, shift, beginTime, endTime, location, waiverService, summary, scores },
+    Boolean(initial),
+  );
+  const [opened] = useState(entered);
+  const [spoken, setSpoken] = useState("");
+  const [saving, setSaving] = useState(false);
+  const { leave, closeSaved, onFocus } = useLeaveCheck({
+    question:
+      sameValues(opened, entered) && spoken.trim() === "" ? null : noteQuestion(Boolean(initial), "shift note"),
+    busy: saving,
+  });
   const aiDraftId = aiLink.aiDraftId;
   const namesInNote = aiLink.namesInNote;
   const duration = shiftDurationMinutes(beginTime, endTime);
@@ -177,9 +191,11 @@ function NoteForm({
   return (
     <form
       className="overview-editor"
+      onFocus={onFocus}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!canSave) return;
+        if (!canSave || saving) return;
+        setSaving(true);
         void runIsp(() =>
           api
             .saveShiftNote({
@@ -204,7 +220,8 @@ function NoteForm({
           // failed (the error shows in the chart banner and the form must
           // stay open with the note intact — simulation batch 9, Finding 1).
         ).then((saved) => {
-          if (saved) onDone?.();
+          if (saved && onDone) closeSaved(onDone);
+          setSaving(false);
         });
       }}
     >
@@ -324,6 +341,7 @@ function NoteForm({
           onDraftUsed={aiLink.onDraftUsed}
           onDiscardInserted={aiLink.discardInserted}
           inserted={aiLink.hasInserted}
+          onWords={setSpoken}
         />
       )}
       {program.tasks.map((task) => {
@@ -404,11 +422,11 @@ function NoteForm({
       </p>
       <div className="overview-editor-actions clear-of-nav">
         {onDone && (
-          <button type="button" className="button" onClick={onDone}>
+          <button type="button" className="button" disabled={saving} onClick={() => leave(onDone)}>
             Cancel
           </button>
         )}
-        <button type="submit" className="button primary" disabled={!canSave}>
+        <button type="submit" className="button primary" disabled={!canSave || saving}>
           {initial ? "Save changes" : "Save note"}
         </button>
       </div>
@@ -432,9 +450,14 @@ function NoteCard({
   dateOfBirth,
   defaultWaiverService,
   methods = [],
+  editing,
+  setEditing,
 }: {
   note: ShiftNoteView;
   canEdit: boolean;
+  /** Held by the list, which never takes a note off the screen while it is being edited. */
+  editing: boolean;
+  setEditing: (on: boolean) => void;
   api: ComplyraApi;
   individualId: string;
   program: IspProgramView | null;
@@ -449,7 +472,6 @@ function NoteCard({
   defaultWaiverService: string;
   methods?: IspScoringMethod[];
 }) {
-  const [editing, setEditing] = useState(false);
   const times = clinicianTimes(note);
   const shown = {
     ...note,
@@ -710,7 +732,10 @@ export default function ShiftNoteSection({
   const shifts = [...new Set(recent.map((note) => note.shift).filter(Boolean))];
   const shiftShown = shifts.includes(pickedShift) ? pickedShift : "";
   const listed = shiftShown ? recent.filter((note) => note.shift === shiftShown) : recent;
-  const { shown: shownNotes } = visibleShiftNotes(listed, showAllNotes);
+  const picked = new Set(visibleShiftNotes(listed, showAllNotes).shown);
+  // A note being edited stays, whatever shift, month or length is picked: its words may not be saved.
+  const [editingIds, setEditingIds] = useState<string[]>([]);
+  const shownNotes = data.notes.filter((note) => picked.has(note) || editingIds.includes(note.id));
   const [reportOpen, setReportOpen] = useState(false);
 
   return (
@@ -861,6 +886,8 @@ export default function ShiftNoteSection({
               key={note.id}
               note={note}
               canEdit={canEnter && canEditShiftNoteRow(roleKey, sessionUserId, note)}
+              editing={editingIds.includes(note.id)}
+              setEditing={(on) => setEditingIds((ids) => (on ? [...ids, note.id] : ids.filter((id) => id !== note.id)))}
               api={api}
               individualId={individualId}
               program={data.programs.find((p) => p.id === note.programId) ?? program}

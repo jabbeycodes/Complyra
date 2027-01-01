@@ -60,7 +60,8 @@ export async function loadMonthlyPacket({ api, session, workspace, individualId,
     readPerson(() => api.getIspData(individualId, { from, to })),
     // These two also answer with an empty or shortened list for some seats, so the same rules are asked first.
     canViewHealthTrack(session) ? readPerson(() => api.listHealthTrackEntries({ individualId, range: { from, to } })) : null,
-    canReadWholeGerListAt(session, person.siteId) ? readPerson(() => api.listGerReports({ siteId: person.siteId, individualId, from, to })) : null,
+    // Event reports stay with the home they were filed at, so they are asked for by person, not by home.
+    canReadWholeGerListAt(session, person.siteId) ? readPerson(() => api.listGerReportsAbout({ siteId: person.siteId, individualId, from, to })) : null,
     readPerson(() => api.listAppointments(individualId)),
     medWindow(session),
     imageDataUrlForPdf(person.photoUrl),

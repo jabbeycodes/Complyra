@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { createApi, isSupabaseConfigured, type ComplyraApi, type WorkspaceView } from "./index";
 import { plainReads } from "./plainReads";
 import { plainWorkspace } from "./plainWorkspace";
-import { shareSavesAs, tellingDoseSaves, tellOtherTabs, useOnSavedElsewhere } from "./savedElsewhere";
+import { shareSavesAs, tellingSaves, tellOtherTabs, useOnSavedElsewhere } from "./savedElsewhere";
+import { notifyReadinessChanged } from "./readinessSignal";
 import { settleWithin } from "./settleWithin";
 import { LoadStallWatchdog, workspaceLoadPending } from "./loadWatchdog";
 import { clearRememberedUnread } from "./bellMemory";
@@ -93,7 +94,7 @@ function asErrorMessage(err: unknown, fallback: string) {
 }
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const api = useMemo(() => tellingDoseSaves(plainReads(createApi())), []);
+  const api = useMemo(() => tellingSaves(plainReads(createApi())), []);
   const usingHostedBackend = isSupabaseConfigured();
   const [session, setSession] = useState<SessionUser | null>(null);
   const [viewer, setViewer] = useState<ViewerHome | null>(null);
@@ -193,12 +194,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // keeps what is on screen.
   useOnSavedElsewhere((kind) => {
     if (kind === "workspace") void reload().catch(() => {});
+    // A certificate moves the readiness verdicts, as it did in the tab that saved it.
+    if (kind === "certificates") notifyReadinessChanged();
   });
   const sharesAs = session ? `${session.agencyId}:${session.userId}` : null;
   useEffect(() => {
-    shareSavesAs(sharesAs);
+    shareSavesAs(sharesAs, !usingHostedBackend);
     return () => shareSavesAs(null);
-  }, [sharesAs]);
+  }, [sharesAs, usingHostedBackend]);
 
   function reload(): Promise<void> {
     if (ended.current) return Promise.resolve();

@@ -4,6 +4,8 @@ import Packets from "./Packets";
 import { refreshAfterSave } from './refreshAfterSave';
 import RightsPackets from "./RightsPackets";
 import { useEffect, useRef, useState } from 'react';
+import { useNewestRead } from '../../data/newestRead';
+import { useOnSavedElsewhere } from '../../data/savedElsewhere';
 import { useData } from '../../data/DataProvider';
 import { canConfigureConsentTypes, canManageConsents, canSeeConsents, consentDisplayText, consentOutcomeLabel, consentGaps, consentRegisterPerson, consentStatus, consentStatusFor, scopeConsentRegister, type ConsentDraft, type ConsentRegister, type ConsentType } from '../../data/consents';
 import { individualConsentStanding } from '../overview/consentCompliance';
@@ -123,16 +125,18 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
     const applyScope = (register: ConsentRegister) => role === 'dsp'
         ? scopeConsentRegister(register, new Set((workspace?.individuals ?? []).map(p => p.id)))
         : register;
+    const reads = useNewestRead();
     useEffect(() => {
         if (!canSeeConsents(role))
             return;
         let live = true;
         setData(null);
         setError('');
-        api.getConsents().then(r => { if (live)
+        const newest = reads.start();
+        api.getConsents().then(r => { if (newest())
             setData(applyScope(r)); }).catch(e => { if (live)
             setError(e.message); });
-        return () => { live = false; };
+        return () => { live = false; reads.drop(); };
     }, [api, role, session?.userId, individualId]);
     /**
      * X10: tell every other reader that a consent or rights packet changed.
@@ -145,14 +149,17 @@ export default function Consents({ individualId, attentionOnly = false, siteId, 
         void onChanged?.();
         refreshAfterSave(refresh);
     }
-    async function reread() {
+    async function reread(quiet = false) {
+        const newest = reads.start();
         try {
-            setData(applyScope(await api.getConsents()));
+            const register = await api.getConsents();
+            if (newest()) setData(applyScope(register));
         }
         catch {
-            setError('Your change is saved, but this list could not be updated. Reload the page to see it.');
+            if (!quiet) setError('Your change is saved, but this list could not be updated. Reload the page to see it.');
         }
     }
+    useOnSavedElsewhere((kind) => { if (kind === 'consents' && canSeeConsents(role)) void reread(true); });
     async function run(action: () => Promise<unknown>) {
         setBusy(true);
         setError('');

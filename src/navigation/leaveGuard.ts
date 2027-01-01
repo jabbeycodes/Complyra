@@ -5,6 +5,7 @@
  * Forward and followed addresses (installLeaveGuard). The idle sign-out never
  * asks: records must leave an unattended screen.
  */
+import { PAGE_OVER_SHELL } from "../features/mobile/desktopSwitch";
 import { isStandaloneHash, parseRouteHash } from "./routes";
 
 export interface PageGuard {
@@ -17,7 +18,25 @@ export interface PageGuard {
 /** One entry per form on the page; its content is renewed at each render. */
 export const pageGuards = new Set<{ current: PageGuard }>();
 
-const holding = () => [...pageGuards].find((guard) => guard.current.holds)?.current;
+const holding = () => [...pageGuards].some((guard) => guard.current.holds);
+
+/**
+ * Asks each form on the page that holds something, one after the other, then
+ * runs `go`. A chart can hold a shift note and a tracker entry at once, and
+ * giving up one is no answer for the other. False when nothing is held.
+ */
+function askEach(go: () => void): boolean {
+  const passed = new Set<object>();
+  const next = () => {
+    const guard = [...pageGuards].find((each) => each.current.holds && !passed.has(each));
+    if (!guard) return withoutAsking(go);
+    passed.add(guard);
+    guard.current.leave(next);
+  };
+  if (!holding()) return false;
+  next();
+  return true;
+}
 
 let answered = false;
 
@@ -37,14 +56,18 @@ export function withoutAsking(go: () => void): void {
  * the person is being asked, and `again` runs if they choose to leave.
  */
 export function askFirst(again: () => void): boolean {
-  const guard = answered ? undefined : holding();
-  guard?.leave(again);
-  return guard !== undefined;
+  return !answered && askEach(again);
 }
 
 /** Runs `go` at once when nothing would be lost, or once the person agrees. */
 export function leavePage(go: () => void): void {
   if (!askFirst(go)) go();
+}
+
+/** The phone's own screens share addresses; their history entries name them. */
+function screenOf(state: unknown): unknown {
+  const entry = state as { mobileView?: string; [PAGE_OVER_SHELL]?: boolean } | null;
+  return entry?.mobileView ?? (entry?.[PAGE_OVER_SHELL] ? PAGE_OVER_SHELL : undefined);
 }
 
 /** Whether an address takes away the page that `pageHash` names. */
@@ -57,7 +80,7 @@ function changesPage(pageHash: string, hash: string): boolean {
     return raw !== "" && (isStandaloneHash(hash) || !document.getElementById(raw));
   }
   const now = parseRouteHash(pageHash);
-  return now?.page !== next.page || now.individualId !== next.individualId;
+  return (["page", "shellView", "individualId", "siteId", "reportId"] as const).some((key) => now?.[key] !== next[key]);
 }
 
 /**
@@ -91,16 +114,17 @@ export function installLeaveGuard(): void {
       event.stopImmediatePropagation();
       return;
     }
-    const guard = agreed || !changesPage(pageHash, location.hash) ? undefined : holding();
-    agreed = false;
-    if (!guard) {
+    const screen = screenOf(history.state);
+    const leaves = changesPage(pageHash, location.hash) || (screen !== undefined && screen !== screenOf(here.state));
+    if (agreed || !leaves || !holding()) {
+      agreed = false;
       note();
       return;
     }
     event.stopImmediatePropagation();
     held = event.type === "popstate" ? location.href : null;
     history.pushState(here.state, "", here.href);
-    guard.leave(() => {
+    askEach(() => {
       agreed = true;
       history.back();
     });

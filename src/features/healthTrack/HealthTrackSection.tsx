@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -39,7 +41,7 @@ import {
   healthTrackDetailLines,
   shownHealthDetails,
 } from "./kindFields";
-import { sameValues, useLeaveCheck, type LeaveCheck } from "./leaveCheck";
+import { sameValues, useLeaveCheck } from "./leaveCheck";
 
 /**
  * Health trackers on the Individual chart: immunizations, lab results,
@@ -177,12 +179,9 @@ function VersionLine({ version }: { version: HealthTrackVersionView }) {
 export default function HealthTrackSection({
   individualId,
   individualName,
-  leaveRef,
 }: {
   individualId: string;
   individualName: string;
-  /** Lets the chart ask before its own buttons take an unsaved entry away. */
-  leaveRef?: { current: LeaveCheck | null };
 }) {
   const { api, session, workspace } = useData();
   const [kind, setKind] = useState<HealthTrackKind>("immunization");
@@ -223,8 +222,11 @@ export default function HealthTrackSection({
   const visible = canViewHealthTrack(session);
   const canRecord = session?.permissions["health.record"] === true;
 
-  const load = useCallback(async () => {
+  // Another tab's save reads quietly: a read that fails keeps what is on screen.
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
     if (!visible) return;
+    const newest = reads.start();
     try {
       const [rows, vitalsRows] = await Promise.all([
         api.listHealthTrackEntries({ individualId, kind }),
@@ -232,32 +234,39 @@ export default function HealthTrackSection({
           ? api.listHealthTrackEntries({ individualId, kind: "vitals" })
           : [],
       ]);
+      if (!newest()) return;
       setEntries(rows);
       setVitals(vitalsRows);
     } catch (err) {
+      if (quiet || !newest()) return;
       setError(err instanceof Error ? err.message : "Could not load health records.");
-    } finally {
-      setLoaded(true);
     }
+    setLoaded(true);
     // The audit trail (History + Voided) is read separately: if it cannot
     // load, the entries still show and the failure is said in words.
     try {
       const trail = await api.getHealthTrackAudit({ individualId, kind });
+      if (!newest()) return;
       setAudit({
         versions: Array.isArray(trail?.versions) ? trail.versions : [],
         voided: Array.isArray(trail?.voided) ? trail.voided : [],
       });
     } catch (err) {
+      if (quiet || !newest()) return;
       setAudit({ versions: [], voided: [] });
       setError(
         `History could not load. ${err instanceof Error ? err.message : ""}`.trim(),
       );
     }
-  }, [api, individualId, kind, visible]);
+  }, [api, individualId, kind, visible, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "health") void load(true);
+  });
 
   const enterDetails = (next: Record<string, string>) => {
     setTyped({ from: typed.to === details ? typed.from : details, to: next });
@@ -298,7 +307,6 @@ export default function HealthTrackSection({
         }
       : openFormQuestion,
     busy,
-    leaveRef,
   });
 
   if (!visible) return null;

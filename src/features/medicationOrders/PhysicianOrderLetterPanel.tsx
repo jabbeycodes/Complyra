@@ -11,7 +11,7 @@
  * letter is closed and every printed line joins the order list with its
  * signed date.
  */
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { FileSignature, Plus, Printer, Trash2, Upload } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
@@ -20,6 +20,8 @@ import { centralTodayIso } from "../../data/menuRecords";
 import { openPrintable, runPrintable } from "../../data/openFile";
 import { formatDate } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import {
   PHYSICIAN_ORDER_CATEGORIES,
   PHYSICIAN_ORDER_CATEGORY_LABELS,
@@ -47,6 +49,13 @@ interface Draft {
   letter: LetterText;
   items: LetterItem[];
 }
+
+const draftOf = (request: PhysicianOrderRequest): Draft => ({
+  requestId: request.id,
+  physician: { ...request.physician },
+  letter: { ...request.letter },
+  items: request.items.map((item) => ({ ...item })),
+});
 
 export default function PhysicianOrderLetterPanel({
   individualId,
@@ -86,17 +95,32 @@ export default function PhysicianOrderLetterPanel({
     setDraft(null);
   }
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const editor = useRef({ draft, savedDraft });
+  editor.current = { draft, savedDraft };
+  /** `quiet`: another tab saved. A letter open here follows it until someone types. */
+  const load = useCallback(async (quiet = false) => {
+    const newest = reads.start();
     try {
-      setRequests(await api.listPhysicianOrderRequests(individualId));
+      const rows = await api.listPhysicianOrderRequests(individualId);
+      if (!newest()) return;
+      setRequests(rows);
+      const { draft: shown, savedDraft: opened } = editor.current;
+      const saved = quiet && shown ? rows.find((row) => row.id === shown.requestId) : undefined;
+      if (saved && JSON.stringify(shown) === JSON.stringify(opened)) openEditor(draftOf(saved));
     } catch (err) {
+      if (quiet || !newest()) return;
       setError((err as Error).message || "Could not load letters.");
     }
-  }, [api, individualId]);
+  }, [api, individualId, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "orderLetters") void load(true);
+  });
 
   const current = useMemo(() => currentRequest(requests ?? []), [requests]);
   const open = current && (current.status === "draft" || current.status === "awaiting_signature") ? current : null;
@@ -138,12 +162,7 @@ export default function PhysicianOrderLetterPanel({
 
   function editOpen() {
     if (!open) return;
-    openEditor({
-      requestId: open.id,
-      physician: { ...open.physician },
-      letter: { ...open.letter },
-      items: open.items.map((item) => ({ ...item })),
-    });
+    openEditor(draftOf(open));
   }
 
   async function save(): Promise<PhysicianOrderRequest | undefined> {

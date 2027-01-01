@@ -55,3 +55,60 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+for (const width of [1280, 390]) {
+  test(`a half-written shift note and summary are both kept at ${width}px`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width, height: 900 });
+    const report = await openReport(page);
+    const notes = page.locator("#chart-shift-notes");
+    const ask = page.getByRole("alertdialog");
+    const answer = async (title: string, name: string) => {
+      await page.getByRole("alertdialog", { name: title }).getByRole("button", { name, exact: true }).click();
+      await expect(page.locator(".modal-backdrop")).toHaveCount(0);
+    };
+    await notes.getByRole("button", { name: "New shift note" }).click();
+    const note = page.getByLabel("Progress note", { exact: true });
+    const summary = report.getByLabel(/Describe the Individual/);
+    await note.fill("Made breakfast with one reminder");
+    await summary.fill("Practised the community goal each week.");
+    const bothKept = async () => {
+      await expect(note).toHaveValue("Made breakfast with one reminder");
+      await expect(summary).toHaveValue("Practised the community goal each week.");
+    };
+
+    // Each way out of the page asks about each of them, and keeping one keeps both.
+    for (const leave of [
+      () => page.locator(".individual-chart").getByRole("button", { name: /^Back to / }).click(),
+      () => page.goBack(),
+    ]) {
+      await leave();
+      // The next question follows at once, so wait on it and not on the one before it.
+      await expect(ask).toBeVisible();
+      const noteFirst = (await ask.textContent())!.includes("Discard this shift note?");
+      await ask.getByRole("button", { name: noteFirst ? "Discard note" : "Leave without saving", exact: true }).click();
+      await answer(noteFirst ? "Leave without saving the summary?" : "Discard this shift note?", "Keep editing");
+      await expect(page.locator(".individual-chart")).toBeVisible();
+      await bothKept();
+    }
+
+    // Closing the report asks about the summary only.
+    await report.getByRole("button", { name: "Close report" }).click();
+    await answer("Leave without saving the summary?", "Leave without saving");
+    await expect(report).toHaveCount(0);
+    await expect(note).toHaveValue("Made breakfast with one reminder");
+    await notes.getByRole("button", { name: "Cancel", exact: true }).click();
+    await answer("Discard this shift note?", "Discard note");
+
+    // Picking another shift does not take away a note being edited.
+    await notes.getByRole("button", { name: "Edit", exact: true }).first().click();
+    await note.fill("Corrected words, not saved");
+    const shift = notes.locator(".isp-shift-filter select");
+    for (const option of (await shift.locator("option").allTextContents()).slice(1)) {
+      await shift.selectOption(option);
+      await expect(note, option).toHaveValue("Corrected words, not saved");
+    }
+    if (process.env.WALKTHROUGH_DIR) await notes.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/note-kept-${width}.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  });
+}
