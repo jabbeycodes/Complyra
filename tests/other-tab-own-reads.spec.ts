@@ -49,5 +49,26 @@ test("a health record and a behavior plan saved in one tab show in the other, an
   await expect(trackers(other)).toContainText("Left arm, no reaction");
 
   await expect(typing).toHaveValue("Typing a note");
+
+  // Leaving still asks about that note, once, and a save elsewhere meanwhile does not answer it.
+  const ask = other.getByRole("alertdialog", { name: "Discard this entry?" });
+  const requirements = other.locator(".sidebar").getByRole("button", { name: "Requirements", exact: true });
+  await requirements.click();
+  await expect(ask).toBeVisible();
+  await trackers(page).getByLabel(/^Vaccine/).first().fill("Hepatitis B");
+  await trackers(page).getByLabel("Note", { exact: true }).fill("Second record, no reaction");
+  await trackers(page).getByRole("button", { name: "Add record" }).click();
+  await expect(trackers(other)).toContainText("Second record, no reaction");
+  await expect(ask).toHaveCount(1);
+  await ask.getByRole("button", { name: "Keep editing" }).click();
+  // The dialog swallows presses while it fades out, so the next step waits for it to go.
+  await expect(other.locator(".modal-backdrop")).toHaveCount(0);
+  await expect(typing).toHaveValue("Typing a note");
+  await expect(other).toHaveURL(/#\/plans\//);
   expect(await other.evaluate(() => (window as unknown as { kept?: boolean }).kept === true)).toBe(true);
+
+  await requirements.click();
+  await ask.getByRole("button", { name: "Discard entry" }).click();
+  await expect(other).toHaveURL(/#\/requirements$/);
+  await expect(ask).toHaveCount(0);
 });

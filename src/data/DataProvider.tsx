@@ -199,9 +199,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   });
   const sharesAs = session ? `${session.agencyId}:${session.userId}` : null;
   useEffect(() => {
-    shareSavesAs(sharesAs);
+    shareSavesAs(sharesAs, !usingHostedBackend);
     return () => shareSavesAs(null);
-  }, [sharesAs]);
+  }, [sharesAs, usingHostedBackend]);
 
   function reload(): Promise<void> {
     if (ended.current) return Promise.resolve();

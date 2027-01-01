@@ -18,6 +18,12 @@ const CHANNEL = "complyrer-saved";
 /** Whose saves this tab sends and listens for. Null when signed out. */
 let who: string | null = null;
 let channel: BroadcastChannel | null = null;
+/**
+ * The demo keeps its records in localStorage, and a channel message can reach
+ * the other tab before they do: it would read the old ones and stay there. So
+ * the demo also tells through localStorage, where events keep their order.
+ */
+let recordsInStorage = false;
 const listeners = new Set<(kind: SavedKind) => void>();
 /** Saved here, not sent yet. */
 const unsent = new Set<SavedKind>();
@@ -43,10 +49,11 @@ function onStorage(event: StorageEvent) {
   if (event.key === CHANNEL && event.newValue) receive(JSON.parse(event.newValue));
 }
 
-/** Listen and send as this account (`agency:user`); null stops both. */
-export function shareSavesAs(next: string | null) {
+/** Listen and send as this account (`agency:user`); null stops both. `demo`: see recordsInStorage. */
+export function shareSavesAs(next: string | null, demo = false) {
   if (next === who) return;
   who = next;
+  recordsInStorage = demo;
   unsent.clear();
   unread.clear();
   channel?.close();
@@ -55,9 +62,9 @@ export function shareSavesAs(next: string | null) {
   document.removeEventListener("visibilitychange", readUnread);
   if (!who) return;
   document.addEventListener("visibilitychange", readUnread);
-  if (typeof BroadcastChannel === "undefined") {
-    window.addEventListener("storage", onStorage);
-  } else {
+  const noChannel = typeof BroadcastChannel === "undefined";
+  if (noChannel || recordsInStorage) window.addEventListener("storage", onStorage);
+  if (!noChannel) {
     channel = new BroadcastChannel(CHANNEL);
     channel.onmessage = (event) => receive(event.data);
   }
@@ -77,10 +84,8 @@ function send() {
   const messages = [...unsent].map((kind) => ({ kind, who }));
   unsent.clear();
   for (const message of messages) {
-    if (channel) {
-      channel.postMessage(message);
-      continue;
-    }
+    channel?.postMessage(message);
+    if (channel && !recordsInStorage) continue;
     try {
       localStorage.setItem(CHANNEL, JSON.stringify(message));
       localStorage.removeItem(CHANNEL);

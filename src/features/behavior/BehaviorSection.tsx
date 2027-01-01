@@ -56,14 +56,18 @@ export default function BehaviorSection({
           interventions: nextPlan.interventions,
           crisisSteps: nextPlan.crisisSteps,
         };
-        form.current.saved = next;
-        setPlanDraft({
+        const shown: PlanDraft = {
           targetBehaviors: keep("targetBehaviors") ? draft.targetBehaviors : next.targetBehaviors,
           interventions: keep("interventions") ? draft.interventions : next.interventions,
           crisisSteps: keep("crisisSteps") ? draft.crisisSteps : next.crisisSteps,
-        });
+        };
         // A first plan being written stays a form when a plan arrives.
         if (keep("targetBehaviors") || keep("interventions") || keep("crisisSteps")) setEditingPlan(true);
+        setPlanDraft(shown);
+        // Both at once: the next read may come before this one is drawn, and
+        // fields it has not drawn yet would look typed in.
+        form.current.draft = shown;
+        form.current.saved = next;
       }
     } catch (err) {
       if (quiet || !newest()) return;

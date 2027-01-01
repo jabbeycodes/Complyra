@@ -349,6 +349,38 @@ describe("screens with their own reads, while another tab saves", () => {
       assert.equal(field("Note").value, "Typing a note");
     });
 
+    it("a correction stays, even to a record the other tab voids, and leaving asks about it once", async () => {
+      const { leavePage } = await import("../navigation/leaveGuard");
+      const questions = () => document.querySelectorAll('[role="alertdialog"]').length;
+      let left = 0;
+      const leave = () => rtl.act(async () => { leavePage(() => { left += 1; }); });
+      await open("health");
+      const record = await elsewhere(healthNote("First version"));
+      await rtl.act(async () => {
+        rtl.fireEvent.click([...document.querySelectorAll(".health-entry")]
+          .find((row) => row.textContent!.includes("First version"))!.querySelector("button")!);
+      });
+      assert.ok(document.querySelector('form[aria-label="Edit health record"]'), "the correction is open");
+      await type("Note", "Typing a correction");
+      await elsewhere(healthNote("Saved elsewhere"));
+      assert.match(page(), /Saved elsewhere/);
+      assert.equal(field("Note").value, "Typing a correction");
+
+      await leave();
+      assert.equal(questions(), 1);
+      await elsewhere(() => other.voidHealthTrackEntry(record.id, "Wrong person"));
+      assert.equal(questions(), 1, "a save elsewhere neither answers the question nor asks it again");
+      assert.equal(left, 0);
+      await press("Keep editing");
+      assert.equal(questions(), 0);
+      assert.equal(field("Note").value, "Typing a correction");
+
+      await leave();
+      await press("Discard changes");
+      assert.equal(left, 1);
+      assert.equal(questions(), 0);
+    });
+
     it("a behavior plan: typed fields stay, the others follow what was saved", async () => {
       await open("behavior");
       await elsewhere(plan("First steps."));
@@ -364,6 +396,25 @@ describe("screens with their own reads, while another tab saves", () => {
       await type("Crisis steps", "My own steps.");
       await elsewhere(plan("Their steps."));
       assert.equal(field("Crisis steps").value, "My own steps.");
+    });
+
+    it("two saves close together do not turn an untouched plan into a blank form", async () => {
+      await open("behavior");
+      const told = { kind: "behavior", who: `${ctx.session!.agencyId}:${ctx.session!.userId}` };
+      await elsewhere(async () => {
+        await plan("First steps.")();
+        wire.postMessage(told);
+        wire.postMessage(told);
+      });
+      assert.ok(Boolean(button("Edit plan")), "the plan, not a form nobody opened");
+      assert.match(page(), /First steps\./);
+      await press("Edit plan");
+      await elsewhere(async () => {
+        await plan("Second steps.")();
+        wire.postMessage(told);
+        wire.postMessage(told);
+      });
+      assert.equal(field("Crisis steps").value, "Second steps.");
     });
 
     it("an open plan nobody typed in follows, and a cancelled edit is not brought back", async () => {
