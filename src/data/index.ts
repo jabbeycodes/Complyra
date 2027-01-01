@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ComplyraApi, WorkspaceView } from "./localApi";
 import { LocalApi } from "./localApi";
 import { HostedApi } from "./hostedApi";
+import { demoReadOnlyFetch } from "./demoReadOnly";
 
 /** import.meta.env is undefined outside a Vite bundle (e.g. node tests).
  * NOTE: access import.meta.env directly — assigning import.meta to a variable
@@ -52,6 +53,7 @@ export function createSupabaseBrowserClient(): SupabaseClient | null {
         autoRefreshToken: true,
         detectSessionInUrl: true,
       },
+      global: { fetch: demoReadOnlyFetch() },
     }),
   );
 }

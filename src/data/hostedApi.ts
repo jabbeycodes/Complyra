@@ -1,5 +1,6 @@
 import { DEFAULT_IDLE_TIMEOUT_MINUTES, validIdleTimeout } from "../security/inactivity";
 import { pollWhileVisible } from "./visiblePolling";
+import { DEMO_READ_ONLY_MESSAGE, isReadOnlyRefusal } from "./demoReadOnly";
 import { filedDocumentAs, planExpiry, assertExpiryAfterStart, assertSameKind, hostedDocumentKind } from "./documentFiling";
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
@@ -2578,7 +2579,9 @@ export class HostedApi implements ComplyraApi {
     if (sweep) this.lastMedClearSiteIds = medClearSiteIds;
     if (sweep && canManageConsents(session.roleKey)) {
       const { error } = await this.client.rpc('sweep_consent_alerts', { p_agency_id: session.agencyId });
-      throwIf(error, 'Could not check consent alerts.');
+      // The shared demo saves nothing, notices included: show what is there.
+      const readOnly = isReadOnlyRefusal(error);
+      if (!readOnly) throwIf(error, 'Could not check consent alerts.');
       // The sweep only ever raises consent notices; hard-retire the
       // ones whose state has since resolved (a current consent now
       // covers the type, or the packet was signed/filed — including
@@ -2588,7 +2591,7 @@ export class HostedApi implements ComplyraApi {
       // notices after queueing its own.
       // T533: active people only (a discharged person's notices are retired
       // at discharge, and the sweep raises none for them).
-      const { data: people } = await this.client.from("individuals")
+      const { data: people } = readOnly ? { data: [] } : await this.client.from("individuals")
         .select("id").eq("agency_id", session.agencyId).eq("status", "active");
       for (const person of people ?? [])
         await this.retireStaleConsentNotices(session, (person as { id: string }).id);
@@ -3599,6 +3602,8 @@ export class HostedApi implements ComplyraApi {
     if (nextPassword === currentPassword) {
       throw new Error("Choose a new password that is different from the temporary one.");
     }
+    const { data: locked } = await this.client.rpc("demo_writes_locked");
+    if (locked === true) throw new Error(DEMO_READ_ONLY_MESSAGE);
     const { error: checkError } = await this.client.auth.signInWithPassword({
       email: session.email,
       password: currentPassword,
