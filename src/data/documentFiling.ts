@@ -52,6 +52,10 @@ export function hostedDocumentKind(kind: DocumentKind): "pcsp" | "isp" | "policy
 const PLAN_WORDS = /\bPCSP\b|person[\s-]*cent(?:er|re)ed|\b(?:individual(?:i[sz]ed)?|support|service|care)\s+(?:(?:support|service|care)\s+)?plan\b/i;
 /** A form says what it is at the top. */
 const HEADING_CHARS = 300;
+/** Other names a plan's own title page uses. Forms mention these too, so they count only when they come first. */
+const PLAN_TITLES = /\bISP\b|\bplan\s+of\s+(?:care|services?)\b|\bhabilitation\s+plan\b/i;
+/** PDFs print the hyphen in "Person-Centered" as any of several dashes. */
+const DASHES = /[\p{Pd}\u00ad]/gu;
 const OTHER_HEADINGS: readonly [RegExp, string][] = [
   [/\bconsent\b|\bauthori[sz]ation\b|\brelease of information\b/i, "a consent form"],
   [/\bphysician(?:['’]?s)?\s+orders?\b/i, "physician orders"],
@@ -68,9 +72,12 @@ export function planContentWarning(
   openingText: string,
 ): string | null {
   if (document.kind !== "pcsp" && !CARE_PLAN_TITLE.test(document.name)) return null;
-  if (PLAN_WORDS.test(openingText)) return null;
-  const heading = openingText.slice(0, HEADING_CHARS);
-  const looksLike = OTHER_HEADINGS.find(([words]) => words.test(heading))?.[1];
+  const text = openingText.replace(DASHES, "-");
+  if (PLAN_WORDS.test(text)) return null;
+  const heading = text.slice(0, HEADING_CHARS);
+  const other = OTHER_HEADINGS.find(([words]) => words.test(heading));
+  const planAt = heading.search(PLAN_TITLES);
+  const looksLike = other && (planAt < 0 || heading.search(other[0]) < planAt) ? other[1] : null;
   return looksLike
     ? `Check this file: it reads like ${looksLike}, not a person-centered plan (PCSP).`
     : null;

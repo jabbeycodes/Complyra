@@ -40,11 +40,8 @@ import {
   type RightsPacketCompletion,
 } from "../../data/rightsPackets";
 import { PersonHeader } from "./MobileMar";
-import {
-  consentDeclinedText,
-  consentProblemsText,
-  individualConsentStanding,
-} from "../overview/consentCompliance";
+import { individualConsentStanding } from "../overview/consentCompliance";
+import { consentStandingText, unsignedItems } from "../consents/consentsView";
 import {
   consentRecordStatus,
   consentTypeRows,
@@ -53,6 +50,7 @@ import {
 } from "./chartSections";
 import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 const emptyRightsCompletion = (): RightsPacketCompletion => ({
   reviewedBy: "",
@@ -95,7 +93,7 @@ export default function MobileConsents({
   person: WorkspaceIndividual;
   /** Agency logo for the packet PDF headers, when one is configured. */
   logoDataUrl?: string | null;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
 }) {
   const { refresh } = useData();
@@ -374,12 +372,11 @@ export default function MobileConsents({
           const standing = individualConsentStanding(register, person.id);
           return (
             <p className="msh-section-note" role="status">
-              {standing.required === 0
-                ? "No required consent types are configured for this agency."
-                : standing.compliant
-                  ? `✓ Compliant — all ${standing.required} required consents are current.`
-                  : `Not compliant — required consents not current: ${consentProblemsText(standing, session.roleKey === "dsp")}.`}
-              {consentDeclinedText(standing)}
+              {consentStandingText(
+                standing,
+                unsignedItems({ register, individualId: person.id, rightsPackets: rights, consentPackets: packets }),
+                session.roleKey === "dsp",
+              )}
             </p>
           );
         })()}

@@ -67,6 +67,7 @@ import { useOperatingRules } from "../employeeHub/useOvertimeLines";
 import "./marPhone.css";
 import "../marMonth.css";
 import MedicationScriptLink from "../medicationOrders/MedicationScriptLink";
+import type { ChartPerson } from "../../navigation/routes";
 
 type MarTab = "scheduled" | "prn" | "other" | "month";
 type RecordChoice = MedDoseMarkStatus | DoseExceptionKind;
@@ -136,7 +137,7 @@ export function PersonHeader({
   onOpenChart,
 }: {
   person: WorkspaceIndividual;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
 }) {
   const [open, setOpen] = useState(false);
   const profile = person.profile;
@@ -154,7 +155,7 @@ export function PersonHeader({
         <button
           type="button"
           className="msh-band-button"
-          onClick={() => onOpenChart(person.name)}
+          onClick={() => onOpenChart({ individualId: person.id })}
         >
           <FileText size={16} aria-hidden="true" /> Chart
         </button>
@@ -812,7 +813,7 @@ export default function MobileMar({
   people: WorkspaceIndividual[];
   /** Agency logo for the printed month. */
   logoDataUrl?: string | null;
-  onOpenChart: (name: string, sectionId?: string) => void;
+  onOpenChart: (person: ChartPerson, sectionId?: string) => void;
 }) {
   const todayIso = centralTodayIso();
   const [personId, setPersonId] = useState<string | null>(null);
@@ -1471,7 +1472,7 @@ export default function MobileMar({
         <button
           type="button"
           className="msh-supply-row"
-          onClick={() => onOpenChart(person.name, chartSectionId("medicationBoard"))}
+          onClick={() => onOpenChart({ individualId: person.id }, chartSectionId("medicationBoard"))}
         >
           <Pill size={18} aria-hidden="true" />
           <span>

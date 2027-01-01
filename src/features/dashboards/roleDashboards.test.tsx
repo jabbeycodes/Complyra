@@ -224,7 +224,7 @@ const SITES = ["A", "B", "C"].map((x) => ({
 
 function req(id: string, person: string, site: string, status: Requirement["status"], due = TODAY): Requirement {
   return {
-    id, title: `Requirement ${id}`, person, site, category: "Required forms", owner: "Staff member",
+    id, title: `Requirement ${id}`, person, individualId: person.toLowerCase().replace("individual ", "ind-"), site, category: "Required forms", owner: "Staff member",
     role: "dsp", due, status, source: "Register", page: 1, frequency: "Monthly", evidence: "",
   } as Requirement;
 }
@@ -306,7 +306,7 @@ async function renderDashboard(roleKey: string, siteId: string | null) {
       consentScore: { kind: "ready", items: [] } as never,
       onNavigate: () => {},
       onOpenHouse: (id: string) => opened.houses.push(id),
-      onOpenPerson: (name: string) => opened.people.push(name),
+      onOpenPerson: (person: { individualId: string }) => opened.people.push(person.individualId),
       onOpenRequirement: (id: string) => opened.requirements.push(id),
     }),
     { api: api(), session: viewer, workspace: ws },
