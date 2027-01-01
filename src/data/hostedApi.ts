@@ -660,6 +660,7 @@ import {
   gerReportFromRow,
   gerSubmitNotificationTargets,
   sortGerReports,
+  wholeGerListAbout,
   validateGerDraft,
   validateGerResolution,
   GER_OWN_REPORT,
@@ -14048,6 +14049,35 @@ export class HostedApi implements ComplyraApi {
     // Overdue alerts go out when the home's list is opened, not when one person's month is printed.
     if (!individualId) await this.queueGerOverdueAlerts(session, rows);
     return sortGerReports(rows);
+  }
+
+  async listGerReportsAbout(input: Required<GerReportFilter>): Promise<GerReport[]> {
+    const session = await this.requireSession();
+    const { siteId, individualId, from, to } = input;
+    // Asked before the reports, so a reader without access to this home pulls nothing down.
+    wholeGerListAbout(session, siteId, [], []);
+    const [moves, found] = await Promise.all([
+      this.client
+        .from("individual_transfers")
+        .select("from_site_id, created_at")
+        .eq("agency_id", session.agencyId)
+        .eq("individual_id", individualId),
+      readAllRows((first, last) => this.client
+        .from("ger_reports")
+        .select("*", { count: "exact" })
+        .eq("agency_id", session.agencyId)
+        .or(`individual_id.eq.${individualId},linked_individual_ids.cs.{${individualId}}`)
+        .gte("event_date", from)
+        .lte("event_date", to)
+        .order("event_date", { ascending: false })
+        .order("id", { ascending: true })
+        .range(first, last), "Could not load every event report. Try again."),
+    ]);
+    throwIf(moves.error, "Could not load where this Individual lived.");
+    const homesLeft = ((moves.data ?? []) as { from_site_id: string | null; created_at: string }[])
+      .filter((move) => centralTodayIso(new Date(move.created_at)) >= from)
+      .map((move) => move.from_site_id);
+    return wholeGerListAbout(session, siteId, homesLeft, found.map((row) => gerReportFromRow(row)));
   }
 
   /** T663: one report by id; null when it is gone or outside this person's access. */

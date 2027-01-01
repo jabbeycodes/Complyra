@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { ClipboardCheck } from "lucide-react";
 import { showToast } from "../../components/AppToast";
 import StatusBadge from "../../components/StatusBadge";
@@ -21,15 +23,23 @@ export default function CertificateReviewQueue({ api, session, roleKeyOf, onAppr
   const [error, setError] = useState("");
   const [reviewing, setReviewing] = useState<CertificateSubmission | null>(null);
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
+    const newest = reads.start();
     try {
-      setRows(await api.listCertificateSubmissions());
+      const next = await api.listCertificateSubmissions();
+      if (!newest()) return;
+      setRows(next);
       setError("");
     } catch (failure) {
+      if (quiet || !newest()) return;
       setError(failure instanceof Error ? failure.message : "Could not load certificates to review.");
     }
-  }, [api]);
+  }, [api, reads]);
   useEffect(() => { void load(); }, [load]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "certificates") void load(true);
+  });
 
   const waiting = rows?.filter((row) => row.status === "pending") ?? [];
   const decided = rows?.filter((row) => row.status !== "pending") ?? [];

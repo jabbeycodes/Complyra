@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { useData } from "../../data/DataProvider";
 import {
   canViewBehavior,
   targetBehaviorList,
   type BehaviorPlan,
 } from "../../data/behavior";
+
+const EMPTY_DRAFT = { targetBehaviors: "", interventions: "", crisisSteps: "" };
+type PlanDraft = typeof EMPTY_DRAFT;
 
 /**
  * Behavior supports on the Individual chart: the current behavior plan
@@ -26,36 +31,58 @@ export default function BehaviorSection({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editingPlan, setEditingPlan] = useState(false);
-  const [planDraft, setPlanDraft] = useState({
-    targetBehaviors: "",
-    interventions: "",
-    crisisSteps: "",
-  });
+  const [planDraft, setPlanDraft] = useState(EMPTY_DRAFT);
   const visible = canViewBehavior(session);
   const canPlan = session?.permissions["behavior.plan"] === true;
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const form = useRef({ open: false, draft: planDraft, saved: EMPTY_DRAFT as PlanDraft });
+  form.current.open = canPlan && (editingPlan || !plan);
+  form.current.draft = planDraft;
+
+  /** `quiet`: another tab saved. An open form keeps the fields typed in; the rest follow. */
+  const load = useCallback(async (quiet = false) => {
     if (!visible) return;
+    const newest = reads.start();
     try {
       const nextPlan = await api.getBehaviorPlan(individualId);
+      if (!newest()) return;
       setPlan(nextPlan);
       if (nextPlan) {
-        setPlanDraft({
+        const { open, draft, saved } = form.current;
+        const keep = (field: keyof PlanDraft) => quiet && open && draft[field] !== saved[field];
+        const next: PlanDraft = {
           targetBehaviors: nextPlan.targetBehaviors,
           interventions: nextPlan.interventions,
           crisisSteps: nextPlan.crisisSteps,
-        });
+        };
+        const shown: PlanDraft = {
+          targetBehaviors: keep("targetBehaviors") ? draft.targetBehaviors : next.targetBehaviors,
+          interventions: keep("interventions") ? draft.interventions : next.interventions,
+          crisisSteps: keep("crisisSteps") ? draft.crisisSteps : next.crisisSteps,
+        };
+        // A first plan being written stays a form when a plan arrives.
+        if (keep("targetBehaviors") || keep("interventions") || keep("crisisSteps")) setEditingPlan(true);
+        setPlanDraft(shown);
+        // Both at once: the next read may come before this one is drawn, and
+        // fields it has not drawn yet would look typed in.
+        form.current.draft = shown;
+        form.current.saved = next;
       }
     } catch (err) {
+      if (quiet || !newest()) return;
       setError(err instanceof Error ? err.message : "Could not load behavior supports.");
-    } finally {
-      setLoaded(true);
     }
-  }, [api, individualId, visible]);
+    setLoaded(true);
+  }, [api, individualId, visible, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "behavior") void load(true);
+  });
 
   if (!visible) return null;
 
