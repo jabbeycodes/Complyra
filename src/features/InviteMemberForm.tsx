@@ -9,6 +9,7 @@ import { centralTodayIso } from "../data/menuRecords";
 import { normalizeUsername, USERNAME_PATTERN } from "../data/types";
 import { activationUrl, provisionEmployee, type ActivationInvitation } from "./candidates/activation";
 import "./candidates/candidateIntake.css";
+import { personLabel } from "../components/personLabel";
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const toMinutes = (value: string) => {
@@ -119,7 +120,7 @@ export default function InviteMemberForm({ onCreated, candidate }: {
     <label>Supervisor <select name="supervisorId" required={Boolean(candidate)} defaultValue="">
       <option value="">Choose supervisor</option>
       {workspace?.staff.map((staff) =>
-        <option key={staff.id} value={staff.id}>{staff.name}</option>)}
+        <option key={staff.id} value={staff.id}>{personLabel(staff, workspace.staff)}</option>)}
     </select></label>
     <label>Employment type <select name="employmentType" required={Boolean(candidate)} value={employmentType}
       onChange={(event) => setEmploymentType(event.target.value)}>

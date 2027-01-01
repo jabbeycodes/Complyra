@@ -487,3 +487,17 @@ test("a week that is over has nothing to offer", () => {
   assert.equal(over.endedUnfilled, 1);
   assert.equal(offeredSummary(over), null);
 });
+
+test("two staff with one name are told apart when picking who works", () => {
+  const picks = staffPicksForShift({
+    staff: [
+      person({ id: "s1", name: "Same Staff", site: "Cedar House", siteId: null }),
+      person({ id: "s2", name: "Same Staff", site: "Willow House", siteId: null }),
+    ],
+    todayIso: "2026-10-30",
+    shift: shift({}),
+    timeOff: [],
+    allShifts: [],
+  });
+  assert.equal(new Set(picks.map((p) => p.label)).size, 2);
+});

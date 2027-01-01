@@ -31,6 +31,7 @@ import ReportChartLink from "../ger/ReportChartLink";
 import GerReportFilters from "../ger/GerReportFilters";
 import { filterGerReports, GER_RESOLUTION_LABELS, gerFiltersActive, NO_GER_FILTERS } from "../ger/gerFilters";
 import "../ownership/ownership.css";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * Mobile incident reports (GER) — file a general event report from the
@@ -136,7 +137,7 @@ export default function MobileGerLog({
         <>
           <h4 className="msh-pass-title">{finding ? "Matching reports" : "Recent reports"}</h4>
           {reports.length > 0 && (
-            <GerReportFilters reports={reports} shown={recent.length} filters={find} onChange={setFind} nameOf={knownName} />
+            <GerReportFilters reports={reports} shown={recent.length} filters={find} onChange={setFind} nameOf={knownName} personOf={personOf} />
           )}
           <div className="msh-list">
             {listNotice}
@@ -375,7 +376,7 @@ function GerReportForm({
             required
             options={people.map((person) => ({
               value: person.id,
-              label: person.name,
+              label: personLabel(person, people),
             }))}
           />
         </label>
@@ -390,7 +391,7 @@ function GerReportForm({
                   checked={(draft.linkedIndividualIds ?? []).includes(person.id)}
                   onChange={() => toggleLinked(person.id)}
                 />
-                <span>{person.name}</span>
+                <span>{personLabel(person, people)}</span>
               </label>
             ))}
           {people.length <= 1 && (
