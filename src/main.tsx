@@ -2,6 +2,7 @@ import React, { useSyncExternalStore } from "react";
 import ReactDOM from "react-dom/client";
 import { startNativeShell } from "./mobile/nativeShell";
 import App from "./App";
+import { installLeaveGuard } from "./navigation/leaveGuard";
 import { installScrollPlace } from "./navigation/scrollPlace";
 import PublicEmployeeActivation from "./features/candidates/PublicEmployeeActivation";
 import PublicCandidateIntake from "./features/candidates/PublicCandidateIntake";
@@ -18,6 +19,7 @@ import "./chrome.css";
 import "./features/signatures/signatures.css";
 
 startNativeShell();
+installLeaveGuard();
 installScrollPlace();
 function subscribePublicRoutes(onChange: () => void) {
   window.addEventListener("hashchange", onChange);

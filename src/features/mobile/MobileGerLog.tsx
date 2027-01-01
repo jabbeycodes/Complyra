@@ -24,6 +24,9 @@ import {
   parseNotificationsText,
 } from "./fieldLogs";
 import { keepOpenRecord, openRecordOn } from "./openRecord";
+import { leavePage } from "../../navigation/leaveGuard";
+import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
+import { reportQuestion, reportValues } from "../ger/reportLeave";
 import type { WorkspaceIndividual } from "./types";
 import FallPromptList from "../ger/FallPromptList";
 import GerTypeQuestions, { GerBlankCount } from "../ger/GerTypeQuestions";
@@ -308,6 +311,15 @@ function GerReportForm({
 
   const missing = gerMissingDetails({ ...draft, witnesses: draft.witnesses ?? "" });
 
+  // What is kept if the person leaves now: the form as it opened, or as last saved.
+  const [kept, setKept] = useState({ draft, onFile: false });
+  const { closeSaved, onFocus } = useLeaveCheck({
+    question: sameValues(reportValues(kept.draft, kept.onFile), reportValues(draft, kept.onFile))
+      ? null
+      : reportQuestion(kept.onFile, "incident report"),
+    busy,
+  });
+
   const set = (patch: Partial<GerReportDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
 
@@ -347,8 +359,9 @@ function GerReportForm({
         ? await api.updateGerReport(savedId.current, full)
         : await api.createGerReport(full);
       savedId.current = saved.id;
+      setKept({ draft: full, onFile: true });
       if (submitAfter) await api.submitGerReport(saved.id);
-      onSaved(saved.id);
+      closeSaved(() => onSaved(saved.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save.");
       setBusy(false);
@@ -357,11 +370,12 @@ function GerReportForm({
 
   return (
     <div>
-      <button type="button" className="msh-text-button" onClick={onCancel}>
+      <button type="button" className="msh-text-button" onClick={() => leavePage(onCancel)}>
         ‹ Event reports
       </button>
       <h3 className="msh-pass-title">New incident report</h3>
       <form
+        onFocus={onFocus}
         onSubmit={(event) => {
           event.preventDefault();
           if (!busy) void save(false);
@@ -542,7 +556,7 @@ function GerReportForm({
           <button
             type="button"
             className="msh-button secondary"
-            onClick={onCancel}
+            onClick={() => leavePage(onCancel)}
             disabled={busy}
           >
             Cancel

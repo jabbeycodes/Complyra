@@ -82,6 +82,7 @@ import {
 import { siteOperationalDue } from "./siteOperationalDue";
 import { latestSiteQaReviews, siteQaProgress } from "./siteQaSummary";
 import SiteDrillsSchedule from "./SiteDrillsSchedule";
+import { leavePage } from "../../navigation/leaveGuard";
 import GerTab from "../ger/GerTab";
 import SiteQaReview from "../qa/SiteQaReview";
 import SiteCoverageBoard from "../coverage/SiteCoverageBoard";
@@ -555,10 +556,13 @@ export default function SiteDetailPage({
     : false;
 
   const selectTab = (id: SiteDetailTabId) => {
-    setTab(id);
-    document
-      .getElementById(`sited-tab-${id}`)
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // A half-written event report goes with its tab.
+    leavePage(() => {
+      setTab(id);
+      document
+        .getElementById(`sited-tab-${id}`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
   };
 
   const serviceLogs: Array<ServiceLogEntry & { weekOf: string }> = (checklists ?? [])

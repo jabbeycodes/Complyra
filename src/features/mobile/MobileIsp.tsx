@@ -32,6 +32,8 @@ import MobilePeopleList from "./MobilePeopleList";
 import AiDraftPanel from "../isp/AiDraftPanel";
 import FallPromptList from "../ger/FallPromptList";
 import { useAiDraftLink } from "../isp/useAiDraftLink";
+import { noteQuestion, noteValues } from "../isp/noteLeave";
+import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
 import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import MobileSiteNotes from "./MobileSiteNotes";
 import { PersonHeader } from "./MobileMar";
@@ -44,6 +46,7 @@ import {
   orderPlans,
   planStatus,
 } from "./isp";
+import { leavePage } from "../../navigation/leaveGuard";
 import type { ChartPerson } from "../../navigation/routes";
 
 /** Read view: the same grouped sections as the entry form, as label/value rows. */
@@ -244,6 +247,13 @@ function EntryForm({
     ],
   });
   const aiDraftId = aiLink.aiDraftId;
+  const entered = noteValues({ noteDate, shift, beginTime, endTime, location, waiverService, summary, scores }, !isNew);
+  const [opened] = useState(entered);
+  const [spoken, setSpoken] = useState("");
+  const { closeSaved, onFocus } = useLeaveCheck({
+    question: sameValues(opened, entered) && spoken.trim() === "" ? null : noteQuestion(!isNew, "entry"),
+    busy,
+  });
   const setScore = (
     taskId: string,
     patch: Partial<{ levelId: string; comment: string }>,
@@ -277,7 +287,7 @@ function EntryForm({
         scores: scores.filter((score) => score.levelId.length > 0),
         ...(aiDraftId && isNew ? { aiDraftId } : {}),
       });
-      onSaved();
+      closeSaved(onSaved);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -287,6 +297,7 @@ function EntryForm({
   return (
     <form
       className="msh-form"
+      onFocus={onFocus}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSave) void save();
@@ -404,6 +415,7 @@ function EntryForm({
             onDraftUsed={aiLink.onDraftUsed}
             onDiscardInserted={aiLink.discardInserted}
             inserted={aiLink.hasInserted}
+            onWords={setSpoken}
             variant="mobile"
           />
         </section>
@@ -510,7 +522,7 @@ function EntryForm({
         </p>
       )}
       <div className="msh-form-actions">
-        <button type="button" className="msh-button secondary" onClick={onCancel}>
+        <button type="button" className="msh-button secondary" onClick={() => leavePage(onCancel)}>
           Back
         </button>
         <button type="submit" className="msh-button primary" disabled={!canSave}>
@@ -698,12 +710,14 @@ export default function MobileIsp({
       <button
         type="button"
         className="msh-text-button"
-        onClick={() => {
-          setPersonId(null);
-          setProgramId(null);
-          setSelectedNote(null);
-          setStep("people");
-        }}
+        onClick={() =>
+          leavePage(() => {
+            setPersonId(null);
+            setProgramId(null);
+            setSelectedNote(null);
+            setStep("people");
+          })
+        }
       >
         ‹ All Individuals
       </button>
