@@ -10,8 +10,9 @@ import { formatDateLong } from '../../components';
 import type { ComplianceStatus } from '../../data/complianceStatus';
 import { plainText } from '../../data/plainText';
 import { centralTodayIso } from '../../data/menuRecords';
-import { consentDisplayText, consentStatusFor, inReviewWindow, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
+import { consentDisplayText, consentOnFile, consentStatusFor, inReviewWindow, isConsentInForce, type ConsentRegister, type ConsentStatusResult, type ConsentType } from '../../data/consents';
 import { packetOutstanding, packetStatus, type ConsentPacket } from '../../data/consentPackets';
+import { consentDeclinedText, consentProblemsText, type IndividualConsentStanding } from '../overview/consentCompliance';
 import { openRightsPacket, rightsPacketNeedsAttention, rightsPacketStatusFor, type RightsPacket, type RightsPacketStatus } from '../../data/rightsPackets';
 
 export interface BadgeView {
@@ -89,6 +90,59 @@ export function openRightsView(packets: readonly RightsPacket[] | null, status: 
     };
 }
 
+/**
+ * Everything one person still has to sign, by name: required consents whose
+ * newest version is a draft, then an open consent packet, then an open Rights
+ * packet. The list row, the panel header, the record and the phone all read
+ * this, so none can call a person fully current while another asks for a
+ * signature. A signed version still counts while its renewal waits, so this
+ * never lowers a count or a score.
+ */
+export function unsignedItems(input: {
+    register: ConsentRegister;
+    individualId: string;
+    /** Null while loading, or for a role that cannot see packets. */
+    rightsPackets: readonly RightsPacket[] | null;
+    consentPackets: readonly ConsentPacket[] | null;
+    today?: string;
+}): string[] {
+    const { register, individualId } = input;
+    const drafts = register.types.filter(type => {
+        if (!type.required) return false;
+        const { row, status } = consentOnFile(register, individualId, type.id, input.today);
+        // A draft made before the version in force was replaced by it.
+        const since = row && isConsentInForce(status) ? row.createdAt : '';
+        return register.records.some(r => r.individualId === individualId && r.typeId === type.id && !r.activatedAt && r.createdAt > since);
+    }).map(type => type.label);
+    const requests = openConsentPackets(input.consentPackets, individualId).length;
+    const rights = openRightsPacket((input.rightsPackets ?? []).filter(p => p.individualId === individualId));
+    return [
+        ...drafts,
+        ...(requests ? [requests === 1 ? 'Consent packet' : `Consent packets (${requests})`] : []),
+        ...(rights ? ['Rights packet'] : []),
+    ];
+}
+
+function openConsentPackets(packets: readonly ConsentPacket[] | null, individualId: string): ConsentPacket[] {
+    return (packets ?? []).filter(p => p.individualId === individualId && p.status !== 'signed' && p.status !== 'filed');
+}
+
+/** The word after "9 of 9". "Current" is only for a full set with nothing left to sign. */
+export function coverageCountWord(row: Pick<CoverageRow, 'currentCount' | 'requiredCount' | 'declined' | 'unsigned'>): string {
+    if (row.declined.length) return 'answered';
+    return row.unsigned.length && row.currentCount === row.requiredCount ? 'in force' : 'current';
+}
+
+/** One person's standing in a sentence, for the record on the chart and the phone. */
+export function consentStandingText(standing: IndividualConsentStanding, unsigned: readonly string[], maskMissing: boolean): string {
+    const verdict = standing.required === 0
+        ? 'No required consent types are configured for this agency.'
+        : standing.compliant
+            ? `✓ Compliant — all ${standing.required} required consents are ${unsigned.length ? 'in force' : 'current'}.`
+            : `Not compliant — required consents not current: ${consentProblemsText(standing, maskMissing)}.`;
+    return verdict + (unsigned.length ? ` Not signed yet: ${unsigned.join(', ')}.` : '') + consentDeclinedText(standing);
+}
+
 export interface ConsentProblem {
     typeId: string;
     label: string;
@@ -114,6 +168,8 @@ export interface CoverageRow {
     nextRenewal: string | null;
     openRequests: ConsentPacket[];
     outstandingRequests: number;
+    /** What still has to be signed, by name (unsignedItems). */
+    unsigned: string[];
     needsAction: boolean;
 }
 
@@ -151,11 +207,12 @@ export function coverageRows(input: {
         }
         if (rights.renewal) reviewDates.push(rights.renewal.renewalOn);
         problems.sort((a, b) => SEVERITY[a.badge.status] - SEVERITY[b.badge.status]);
-        const mineRequests = (consentPackets ?? []).filter(p => p.individualId === person.id);
-        const openRequests = mineRequests.filter(p => p.status !== 'signed' && p.status !== 'filed');
+        const openRequests = openConsentPackets(consentPackets, person.id);
         const outstandingRequests = openRequests.filter(p => packetOutstanding(p, input.now)).length;
         const nextRenewal = reviewDates.sort()[0] ?? null;
-        const needsAction = problems.some(p => p.badge.status !== 'pending') || rightsPacketNeedsAttention(rights) || outstandingRequests > 0;
+        // A required consent that is only a draft is not in force: the score
+        // and the alerts already count it, so the list does too.
+        const needsAction = problems.length > 0 || rightsPacketNeedsAttention(rights) || outstandingRequests > 0;
         return {
             id: person.id,
             name: person.fullName,
@@ -170,6 +227,7 @@ export function coverageRows(input: {
             nextRenewal,
             openRequests,
             outstandingRequests,
+            unsigned: unsignedItems({ register, individualId: person.id, rightsPackets, consentPackets, today: input.today }),
             needsAction,
         };
     });
