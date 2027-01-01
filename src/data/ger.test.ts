@@ -1,353 +1,278 @@
 /**
- * Tests for the GER (General Event Report) pure logic: validation, workflow
- * transitions, permission gates, filtering, and escalation payloads.
+ * ger.test.ts — event report domain rules: validation, permission gates,
+ * the follow-up lifecycle, and submit-notification targets.
+ *
+ * Run: node --import tsx --test src/data/ger.test.ts
  */
-
-import { test, describe } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  validateGerInput,
-  transitionGerStatus,
   canCreateGerReport,
+  canDecideGerReport,
+  canEditGerReportBody,
+  canReadAllGerReports,
+  canReadGerReport,
+  canReadWholeGerListAt,
   canReviewGerReport,
   canViewGerReports,
-  canEditGerReportBody,
-  canDecideGerReport,
-  gerEscalatesOnSubmit,
-  gerEscalationPayload,
+  deriveGerResolutionDisplay,
+  gerNeedsFollowUp,
   gerSubmitNotificationTargets,
-  filterGerReports,
-  sortGerReports,
-  GER_STATUS_LABELS,
+  validateGerDraft,
+  validateGerResolution,
+  type GerReport,
+  type GerReportDraft,
 } from "./ger";
-import { defaultPermissions } from "./permissions";
+import { ROLE_TEMPLATE_BY_KEY } from "./permissions";
 import type { SessionUser } from "./types";
 
 function sessionFor(roleKey: string): SessionUser {
-  const roleByKey: Record<string, string> = {
-    administrator: "administrator",
-    compliance_admin: "compliance_admin",
-    house_manager: "manager",
-    program_manager: "manager",
-    nurse: "nurse",
-    hr: "hr",
-    auditor: "auditor",
-    dsp: "dsp",
-  };
+  const template = ROLE_TEMPLATE_BY_KEY[roleKey as keyof typeof ROLE_TEMPLATE_BY_KEY];
   return {
-    userId: `u-${roleKey}`,
-    email: "user@example.com",
-    username: "user1",
-    fullName: "Test Staff",
-    jobTitle: "Tester",
-    role: (roleByKey[roleKey] ?? "staff") as SessionUser["role"],
+    userId: `${roleKey}-user`,
+    email: "",
+    username: roleKey,
+    fullName: roleKey,
+    jobTitle: "",
+    role: template.capability,
     roleKey,
-    agencyId: "a1",
-    agencyName: "Test Agency",
+    agencyId: "agency-1",
+    agencyName: "Test",
     agencyCode: "TEST",
     siteId: null,
     mustChangePassword: false,
     expiresOn: null,
-    permissions: defaultPermissions(roleKey),
+    permissions: { ...template.permissions },
     platformAdmin: false,
     agencyStatus: "active",
+  } as SessionUser;
+}
+
+const draft: GerReportDraft = {
+  siteId: "site-1",
+  individualId: "person-1",
+  eventDate: "2026-10-20",
+  eventTime: "14:30",
+  location: "Living room",
+  eventType: "Fall",
+  severity: "High",
+  description: "Slipped in the living room.",
+  immediateActions: "First aid given; vitals checked.",
+  reporterName: "Sam Staff",
+  reporterSignature: "Sam Staff",
+  reporterDate: "2026-10-20",
+};
+
+function report(patch: Partial<GerReport>): GerReport {
+  return {
+    id: "ger-1",
+    agencyId: "agency-1",
+    siteId: "site-1",
+    individualId: "person-1",
+    linkedIndividualIds: [],
+    eventDate: "2026-10-20",
+    eventTime: "14:30",
+    location: "Living room",
+    eventType: "Fall",
+    severity: "High",
+    description: "Slipped.",
+    immediateActions: "First aid.",
+    notificationsMade: [],
+    witnesses: "",
+    reporterName: "Sam Staff",
+    reporterSignature: "Sam Staff",
+    reporterDate: "2026-10-20",
+    status: "submitted",
+    reviewNote: "",
+    reviewedByUserId: null,
+    reviewedAt: null,
+    resolutionStatus: "unaddressed",
+    investigationRequired: false,
+    investigationNotes: "",
+    assignedManagerUserId: null,
+    resolutionDueOn: null,
+    closureNote: "",
+    resolvedByUserId: null,
+    resolvedAt: null,
+    createdByUserId: "dsp-user",
+    createdAt: "2026-10-20T15:00:00Z",
+    updatedAt: "2026-10-20T15:00:00Z",
+    ...patch,
   };
 }
 
-const COMPLETE = {
-  individualId: "ind1",
-  eventDate: "2026-09-17",
-  eventTime: "14:30",
-  location: "Living room",
-  eventType: "fall" as const,
-  severity: "moderate" as const,
-  description: "Individual slipped near the couch.",
-  actionsTaken: "Checked for injury; applied ice; no visible injury.",
-  notificationsMade: [],
-  witnesses: "Jodie M.",
-  reportedByName: "Dana Staff",
-  signatureName: "Dana Staff",
-};
-
-describe("validateGerInput", () => {
-  test("drafts may be partial", () => {
-    const errors = validateGerInput({}, { forSubmit: false });
-    assert.equal(errors.length, 0);
-  });
-
-  test("drafts still reject malformed values", () => {
-    const errors = validateGerInput(
-      { eventType: "nope" as never, severity: "nope" as never, eventDate: "2026-13-99", eventTime: "99:99" },
-      { forSubmit: false },
-    );
-    assert.ok(errors.some((e) => e.field === "eventType"));
-    assert.ok(errors.some((e) => e.field === "severity"));
-    assert.ok(errors.some((e) => e.field === "eventDate"));
-    assert.ok(errors.some((e) => e.field === "eventTime"));
-  });
-
-  test("submit requires the full field set", () => {
-    const errors = validateGerInput({}, { forSubmit: true });
-    for (const field of [
-      "individualId",
-      "eventDate",
-      "location",
-      "description",
-      "actionsTaken",
-      "reportedByName",
-      "signatureName",
-    ]) {
-      assert.ok(
-        errors.some((e) => e.field === field),
-        `submit requires ${field}`,
-      );
-    }
-  });
-
-  test("a complete report passes submit validation", () => {
-    const errors = validateGerInput(COMPLETE, { forSubmit: true });
-    assert.deepEqual(errors, []);
-  });
+test("ger: a complete draft validates; missing pieces are named", () => {
+  assert.deepEqual(validateGerDraft(draft), []);
+  const errors = validateGerDraft({ ...draft, description: " ", reporterSignature: "" });
+  assert.ok(errors.some((e) => e.includes("what happened")));
+  assert.ok(errors.some((e) => e.includes("sign")));
 });
 
-describe("transitionGerStatus", () => {
-  test("draft -> submitted -> approved", () => {
-    assert.equal(transitionGerStatus("draft", "submit"), "submitted");
-    assert.equal(transitionGerStatus("submitted", "approve"), "approved");
-  });
+test("ger: role gates — DSP files, managers review, auditors read only", () => {
+  assert.equal(canCreateGerReport("dsp"), true);
+  assert.equal(canCreateGerReport("house_manager"), true);
+  assert.equal(canCreateGerReport("auditor"), false);
+  assert.equal(canCreateGerReport("hr"), false);
+  assert.equal(canReviewGerReport("nurse"), true);
+  assert.equal(canReviewGerReport("dsp"), false);
 
-  test("submitted -> returned -> resubmitted", () => {
-    assert.equal(transitionGerStatus("submitted", "return"), "returned");
-    assert.equal(transitionGerStatus("returned", "submit"), "submitted");
-  });
-
-  test("approved reports are final", () => {
-    assert.throws(() => transitionGerStatus("approved", "submit"), /Cannot/);
-    assert.throws(() => transitionGerStatus("approved", "approve"), /Cannot/);
-    assert.throws(() => transitionGerStatus("approved", "return"), /Cannot/);
-  });
-
-  test("illegal moves throw with a readable message", () => {
-    assert.throws(() => transitionGerStatus("draft", "approve"), /Cannot approve a report that is Draft/);
-    assert.throws(() => transitionGerStatus("returned", "return"), /Cannot/);
-  });
-
-  test("every status has a label", () => {
-    for (const status of ["draft", "submitted", "approved", "returned"] as const) {
-      assert.ok(GER_STATUS_LABELS[status].length > 0);
-    }
-  });
+  assert.equal(canViewGerReports(sessionFor("auditor")), true);
+  assert.equal(canViewGerReports(sessionFor("house_manager")), true);
+  assert.equal(canViewGerReports(sessionFor("hr")), false);
+  assert.equal(canViewGerReports(null), false);
 });
 
-describe("GER permission gates", () => {
-  test("DSP can create but not review", () => {
-    assert.ok(canCreateGerReport(sessionFor("dsp")));
-    assert.ok(!canReviewGerReport(sessionFor("dsp")));
-  });
+test("ger: read scope — managers read the house list, a DSP is reporter-only", () => {
+  const own = report({ createdByUserId: "dsp-user" });
+  const houseMates = report({ createdByUserId: "hm-user" });
+  const dsp = sessionFor("dsp");
+  dsp.userId = "dsp-user";
 
-  test("HM, PM, and nurse can create and review", () => {
-    for (const role of ["house_manager", "program_manager", "nurse"]) {
-      assert.ok(canCreateGerReport(sessionFor(role)), `${role} creates`);
-      assert.ok(canReviewGerReport(sessionFor(role)), `${role} reviews`);
-    }
-  });
+  // The author reads their own report, in the list and as a full record.
+  assert.equal(canReadGerReport(own, dsp), true);
+  // A house-mate's report is closed to them, even at their own home.
+  assert.equal(canReadGerReport(houseMates, dsp), false);
+  assert.equal(canReadAllGerReports(dsp), false);
 
-  test("auditor is read-only (can view, cannot create or review)", () => {
-    assert.ok(canViewGerReports(sessionFor("auditor")));
-    assert.ok(!canCreateGerReport(sessionFor("auditor")));
-    assert.ok(!canReviewGerReport(sessionFor("auditor")));
-    // 2026-09-19 founder ruling: auditors see everything, but read-only —
-    // they cannot edit, submit, decide, or be alerted.
-    const draft = { status: "draft" as const, createdBy: "u-other" };
-    const submitted = { status: "submitted" as const, createdBy: "u-other" };
-    const auditor = sessionFor("auditor");
-    assert.ok(!canEditGerReportBody(auditor, draft));
-    assert.ok(!canEditGerReportBody(auditor, submitted));
-    assert.ok(!canDecideGerReport(auditor, submitted));
-    assert.ok(!canDecideGerReport(auditor, draft));
-    const targets = gerSubmitNotificationTargets(["hm-1"]);
-    assert.ok(
-      targets.every((t) => t.roleKey !== "auditor"),
-      "auditors get no submit alerts",
-    );
-  });
+  // House manager and above, nurses, and auditors read in scope.
+  for (const role of [
+    "house_manager",
+    "program_manager",
+    "administrator",
+    "nurse",
+    "auditor",
+  ]) {
+    assert.equal(canReadAllGerReports(sessionFor(role)), true, role);
+    assert.equal(canReadGerReport(houseMates, sessionFor(role)), true, role);
+  }
 
-  test("HR sees nothing (no GER or individuals access)", () => {
-    assert.ok(!canViewGerReports(sessionFor("hr")));
-    assert.ok(!canCreateGerReport(sessionFor("hr")));
-    assert.ok(!canReviewGerReport(sessionFor("hr")));
-  });
+  // An agency can let a DSP review reports; a reviewer must be able to open them.
+  const reviewer = sessionFor("dsp");
+  reviewer.userId = "dsp-user";
+  reviewer.permissions = { ...reviewer.permissions, "ger.review": true };
+  assert.equal(canReadGerReport(houseMates, reviewer), true);
 
-  test("no session sees nothing", () => {
-    assert.ok(!canViewGerReports(null));
-    assert.ok(!canCreateGerReport(null));
-    assert.ok(!canReviewGerReport(null));
-  });
-
-  test("edit rules: author edits draft/returned, reviewers edit pre-approval, approved locks", () => {
-    const dsp = sessionFor("dsp");
-    const pm = sessionFor("program_manager");
-    const other = { ...dsp, userId: "u-someone-else" };
-
-    assert.ok(canEditGerReportBody(dsp, { status: "draft", createdBy: "u-dsp" }));
-    assert.ok(canEditGerReportBody(dsp, { status: "returned", createdBy: "u-dsp" }));
-    assert.ok(!canEditGerReportBody(other, { status: "draft", createdBy: "u-dsp" }));
-    // Submitted: only reviewers may touch (author locked out).
-    assert.ok(!canEditGerReportBody(dsp, { status: "submitted", createdBy: "u-dsp" }));
-    assert.ok(canEditGerReportBody(pm, { status: "submitted", createdBy: "u-dsp" }));
-    // Approved: locked for everyone.
-    assert.ok(!canEditGerReportBody(pm, { status: "approved", createdBy: "u-dsp" }));
-  });
-
-  test("review decisions are reviewer-only on submitted reports", () => {
-    const pm = sessionFor("program_manager");
-    const dsp = sessionFor("dsp");
-    assert.ok(canDecideGerReport(pm, { status: "submitted" }));
-    assert.ok(!canDecideGerReport(dsp, { status: "submitted" }));
-    assert.ok(!canDecideGerReport(pm, { status: "draft" }));
-    assert.ok(!canDecideGerReport(pm, { status: "approved" }));
-  });
+  // HR never reads event reports; no session reads nothing extra.
+  assert.equal(canReadAllGerReports(sessionFor("hr")), false);
+  assert.equal(canReadGerReport(houseMates, sessionFor("hr")), false);
+  assert.equal(canReadAllGerReports(null), false);
 });
 
-describe("escalation payload", () => {
-  test("only high and critical escalate", () => {
-    assert.ok(gerEscalatesOnSubmit("high"));
-    assert.ok(gerEscalatesOnSubmit("critical"));
-    assert.ok(!gerEscalatesOnSubmit("low"));
-    assert.ok(!gerEscalatesOnSubmit("moderate"));
-  });
-
-  test("payload reuses the incident.followup type with a reporting deep link", () => {
-    const payload = gerEscalationPayload({
-      agencyId: "a1",
-      roleKey: "nurse",
-      gerId: "ger-1",
-      siteId: "s1",
-      individualName: "Shawna M.",
-      eventType: "fall",
-      severity: "high",
-      eventDate: "2026-09-17",
-    });
-    assert.equal(payload.type, "incident.followup");
-    assert.equal(payload.roleKey, "nurse");
-    assert.equal(payload.deepLink, "/reporting/ger-1");
-    assert.ok(payload.title.includes("High"));
-    assert.ok(payload.body.includes("Shawna M."));
-  });
+test("ger: the whole list at a home needs the role, the view permission and the home", () => {
+  for (const role of ["administrator", "program_manager", "house_manager", "nurse", "auditor"]) {
+    const reader = { ...sessionFor(role), siteId: "site-1" };
+    assert.equal(canReadWholeGerListAt(reader, "site-1"), true, role);
+    // The read answers a house manager with an empty list for any home but their own.
+    assert.equal(canReadWholeGerListAt(reader, "site-2"), role !== "house_manager", role);
+    const blind = { ...reader, permissions: { ...reader.permissions, "individuals.view": false } };
+    assert.equal(canReadWholeGerListAt(blind, "site-1"), false, `${role} without individuals.view`);
+  }
+  // A DSP's list holds only the reports they filed.
+  assert.equal(canReadWholeGerListAt({ ...sessionFor("dsp"), siteId: "site-1" }, "site-1"), false);
+  assert.equal(canReadWholeGerListAt(sessionFor("hr"), "site-1"), false);
+  assert.equal(canReadWholeGerListAt(null, "site-1"), false);
 });
 
-describe("filterGerReports / sortGerReports", () => {
-  const rows = [
-    { individualId: "i1", eventType: "fall" as const, status: "draft" as const, eventDate: "2026-09-17", createdAt: "a" },
-    { individualId: "i2", eventType: "injury" as const, status: "submitted" as const, eventDate: "2026-09-16", createdAt: "b" },
-    { individualId: "i1", eventType: "fall" as const, status: "approved" as const, eventDate: "2026-09-15", createdAt: "c" },
-  ];
-
-  test("filters combine as AND", () => {
-    assert.equal(
-      filterGerReports(rows, { individualId: "i1", eventType: "fall", status: "", from: "", to: "" }).length,
-      2,
-    );
-    assert.equal(
-      filterGerReports(rows, { individualId: "i1", eventType: "", status: "draft", from: "", to: "" }).length,
-      1,
-    );
-  });
-
-  test("date range is inclusive", () => {
-    assert.equal(
-      filterGerReports(rows, { individualId: "", eventType: "", status: "", from: "2026-09-16", to: "2026-09-17" }).length,
-      2,
-    );
-  });
-
-  test("sorts newest first", () => {
-    const sorted = sortGerReports([...rows].reverse());
-    assert.equal(sorted[0].eventDate, "2026-09-17");
-    assert.equal(sorted[2].eventDate, "2026-09-15");
-  });
+test("ger: edit and decide rules follow the workflow", () => {
+  const author = sessionFor("dsp");
+  author.userId = "dsp-user";
+  const draftReport = report({ status: "draft" });
+  assert.equal(canEditGerReportBody(draftReport, author), true);
+  assert.equal(canEditGerReportBody(report({ status: "submitted" }), author), false);
+  assert.equal(canEditGerReportBody(report({ status: "approved" }), sessionFor("nurse")), false);
+  assert.equal(canDecideGerReport(report({ status: "submitted" }), sessionFor("nurse")), true);
+  assert.equal(canDecideGerReport(report({ status: "submitted" }), author), false);
+  assert.equal(canDecideGerReport(report({ status: "approved" }), sessionFor("nurse")), false);
 });
 
-describe("gerSubmitNotificationTargets", () => {
-  test("every submission alerts the home's HM directly, plus PM and nurse", () => {
-    const targets = gerSubmitNotificationTargets(["hm-1", "hm-2"]);
-    assert.deepEqual(
-      targets.map((t) => t.userId),
-      ["hm-1", "hm-2", null, null],
-    );
-    assert.deepEqual(
-      targets.map((t) => t.roleKey),
-      [null, null, "program_manager", "nurse"],
-    );
-  });
-
-  test("duplicate HM ids are collapsed", () => {
-    const targets = gerSubmitNotificationTargets(["hm-1", "hm-1"]);
-    assert.equal(targets.filter((t) => t.userId === "hm-1").length, 1);
-  });
-
-  test("with no assigned HM there is no HM broadcast; PM + nurse cover review", () => {
-    const targets = gerSubmitNotificationTargets([]);
-    // No house_manager role broadcast — that would leak a home's PHI to
-    // every HM in the agency. The program manager provides review coverage.
-    assert.deepEqual(
-      targets.map((t) => t.roleKey),
-      ["program_manager", "nurse"],
-    );
-    assert.ok(targets.every((t) => t.userId === null));
-  });
+test("ger: resolution lifecycle — overdue derives from the due date", () => {
+  const now = new Date("2026-10-27T12:00:00Z");
+  assert.equal(
+    deriveGerResolutionDisplay(report({ resolutionDueOn: "2026-10-26" }), now),
+    "overdue",
+  );
+  assert.equal(
+    deriveGerResolutionDisplay(report({ resolutionDueOn: "2026-10-28" }), now),
+    "unaddressed",
+  );
+  assert.equal(
+    deriveGerResolutionDisplay(
+      report({ resolutionStatus: "resolved", resolutionDueOn: "2026-10-26" }),
+      now,
+    ),
+    "resolved",
+  );
+  assert.equal(gerNeedsFollowUp(report({ status: "draft" }), now), false);
+  assert.equal(gerNeedsFollowUp(report({}), now), true);
+  assert.equal(
+    gerNeedsFollowUp(report({ resolutionStatus: "resolved" }), now),
+    false,
+  );
 });
 
-describe("submit-time notification payload", () => {
-  test("a direct HM alert carries the member id and a member-scoped dedupe key", () => {
-    const payload = gerEscalationPayload({
-      agencyId: "a1",
-      roleKey: "house_manager",
-      userId: "hm-1",
-      gerId: "ger-9",
-      siteId: "s1",
-      individualName: "Reese L.",
-      eventType: "fall",
-      severity: "low",
-      eventDate: "2026-09-17",
-    });
-    assert.equal(payload.type, "incident.followup");
-    assert.equal(payload.userId, "hm-1");
-    assert.equal(payload.roleKey, null);
-    assert.equal(payload.dedupeKey, "incident.followup:ger-9:house_manager:hm-1");
-  });
+test("ger: resolving requires a closure note", () => {
+  const errors = validateGerResolution(
+    { resolutionStatus: "resolved", closureNote: " " },
+    report({}),
+  );
+  assert.ok(errors.some((e) => e.includes("closure note")));
+  assert.deepEqual(
+    validateGerResolution(
+      { resolutionStatus: "resolved", closureNote: "Spoke with guardian; plan updated." },
+      report({}),
+    ),
+    [],
+  );
+});
 
-  test("severity reads differently in the title at each level", () => {
-    const base = {
-      agencyId: "a1",
-      roleKey: "nurse",
-      gerId: "ger-9",
-      siteId: "s1",
-      individualName: "Reese L.",
-      eventType: "injury" as const,
-      eventDate: "2026-09-17",
-    };
-    const low = gerEscalationPayload({ ...base, severity: "low" });
-    const critical = gerEscalationPayload({ ...base, severity: "critical" });
-    assert.ok(low.title.startsWith("Low"));
-    assert.ok(critical.title.startsWith("Critical"));
-    assert.ok(low.body.includes("low severity"));
-    assert.ok(critical.body.includes("critical severity"));
-    assert.notEqual(low.title, critical.title);
+test("ger: submit targets HM directly plus PM and nurse broadcasts, deduped", () => {
+  const targets = gerSubmitNotificationTargets({
+    gerId: "ger-1",
+    houseManagerUserIds: ["hm-1", "hm-1", "hm-2"],
   });
+  assert.equal(targets.length, 4);
+  assert.deepEqual(
+    targets.map((t) => t.dedupeKey),
+    [
+      "incident.followup:ger:ger-1:hm:hm-1",
+      "incident.followup:ger:ger-1:hm:hm-2",
+      "incident.followup:ger:ger-1:role:program_manager",
+      "incident.followup:ger:ger-1:role:nurse",
+    ],
+  );
+  assert.ok(!targets.some((t) => (t.roleKey as string) === "auditor"));
+});
 
-  test("role broadcasts keep the per-gerId+roleKey dedupe scheme", () => {
-    const payload = gerEscalationPayload({
-      agencyId: "a1",
-      roleKey: "program_manager",
-      gerId: "ger-9",
-      siteId: "s1",
-      individualName: "Reese L.",
-      eventType: "fall",
-      severity: "high",
-      eventDate: "2026-09-17",
-    });
-    assert.equal(payload.roleKey, "program_manager");
-    assert.equal(payload.dedupeKey, "incident.followup:ger-9:program_manager");
+test("ger: site context rejects an Individual from a different home", () => {
+  // Without a context, presence/format validation is unchanged.
+  assert.deepEqual(validateGerDraft(draft), []);
+  // The Individual lives at site-2 but the draft claims site-1.
+  const errors = validateGerDraft(draft, { individualSiteId: "site-2" });
+  assert.ok(errors.some((e) => e.includes("must be filed under the home")));
+  // Matching home passes.
+  assert.deepEqual(validateGerDraft(draft, { individualSiteId: "site-1" }), []);
+  // A missing Individual is an error, not a silent pass.
+  const missing = validateGerDraft(draft, { individualSiteId: null });
+  assert.ok(missing.some((e) => e.includes("could not be found")));
+});
+
+test("ger: site context rejects linked Individuals from other homes", () => {
+  const linked = { ...draft, linkedIndividualIds: ["person-2", "person-3"] };
+  const errors = validateGerDraft(linked, {
+    individualSiteId: "site-1",
+    linkedSiteIds: { "person-2": "site-1", "person-3": "site-2" },
   });
+  assert.ok(errors.some((e) => e.includes("linked Individual must live")));
+  const unknown = validateGerDraft(linked, {
+    individualSiteId: "site-1",
+    linkedSiteIds: { "person-2": "site-1", "person-3": null },
+  });
+  assert.ok(unknown.some((e) => e.includes("could not be found")));
+  assert.deepEqual(
+    validateGerDraft(linked, {
+      individualSiteId: "site-1",
+      linkedSiteIds: { "person-2": "site-1", "person-3": "site-1" },
+    }),
+    [],
+  );
 });

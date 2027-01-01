@@ -1,0 +1,475 @@
+/* House Card — per-home petty cash ledger.
+   Screen styles for the stats strip, entry form, totals, and ledger
+   table; the print block at the bottom swaps the screen ledger for the
+   monthly statement (mileage-style body flag set by the print button). */
+
+/* The .panel chrome carries no padding of its own: sibling panels pad
+   their bodies with --panel-inline (see mileage.css — "so nothing sits
+   on the card edge"). The house card body does the same, so its content
+   shares the heading/intro rhythm instead of running to the card edge. */
+.house-card {
+  padding: 2px var(--panel-inline) 22px;
+}
+
+/* In the mobile shell the view already pads the screen (.msh-main);
+   the panel token would double it there. */
+.msh-main .house-card {
+  padding: 0 0 12px;
+}
+
+/* The screen itself owns the standard inset (spacing audit P9): the
+   sections used to depend on the wrapper's padding — measured against
+   the screen they sat flush (inset 0) and the last section's bottom
+   gap was 0. The screen now carries the same values the wrapper did
+   (2px / --panel-inline / 22px; shell variant 0 0 12px), so page
+   geometry is unchanged while the screen's own clearance is real in
+   every mount. The wrapper keeps its padding for the bare
+   loading/error states that render without a screen. Print is
+   unaffected: the screen is display:none in the print block below and
+   the printout is a separate element. */
+.house-card:has(> .house-card-screen) {
+  padding: 0;
+}
+
+.house-card-screen {
+  padding: 2px var(--panel-inline) 22px;
+}
+
+.msh-main .house-card:has(> .house-card-screen) {
+  padding: 0;
+}
+
+.msh-main .house-card-screen {
+  padding: 0 0 12px;
+}
+
+.house-card .hc-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  align-items: flex-end;
+  margin-bottom: 12px;
+}
+
+.house-card .hc-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+}
+
+.house-card .hc-stat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.house-card .hc-stat-value {
+  font-size: 1.45rem;
+  line-height: 1.15;
+}
+
+.house-card .hc-flag {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.house-card .hc-month-picker {
+  margin-left: auto;
+}
+
+.house-card .hc-close-note {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: var(--white);
+}
+
+.house-card .hc-notice {
+  font-weight: 600;
+}
+
+.house-card .hc-error {
+  font-weight: 600;
+  color: var(--red);
+}
+
+.house-card .hc-section {
+  margin-top: 22px;
+}
+
+.house-card .hc-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* One 12-column grid for the whole form: row 1 is type / date /
+   location (wide) / amount (narrow) / category; row 2 is the optional
+   Individual picker, the note, and the receipt photo — every field on
+   the same tracks, so widths and gaps stay even at any panel width. */
+.house-card .hc-form-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px 14px;
+  margin: 10px 0;
+}
+
+.house-card .hc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  max-width: 420px;
+}
+
+.house-card .hc-form-grid .hc-field {
+  max-width: none;
+  min-width: 0;
+}
+
+.house-card .hc-f-type {
+  grid-column: span 2;
+}
+
+.house-card .hc-f-date {
+  grid-column: span 2;
+}
+
+.house-card .hc-f-location {
+  grid-column: span 4;
+}
+
+.house-card .hc-f-amount {
+  grid-column: span 2;
+}
+
+.house-card .hc-f-category {
+  grid-column: span 2;
+}
+
+.house-card .hc-f-individual {
+  grid-column: span 3;
+}
+
+.house-card .hc-f-note {
+  grid-column: span 6;
+}
+
+.house-card .hc-f-note.hc-f-note-wide {
+  grid-column: span 9;
+}
+
+.house-card .hc-f-receipt {
+  grid-column: span 3;
+}
+
+.house-card .hc-field input,
+.house-card .hc-field select {
+  font: inherit;
+  font-weight: 400;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--white);
+  color: var(--text);
+  min-height: 40px;
+}
+
+.house-card .hc-receipt-name {
+  font-weight: 400;
+  font-size: 0.8rem;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.house-card .hc-link-button {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--purple-dark);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.house-card .hc-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.house-card .hc-check {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+  margin: 8px 0;
+}
+
+/* Three fixed columns on one grid, sized to their content (the
+   By Individual column is the narrowest) and capped so the
+   label–amount pairs stay close instead of spanning the full panel. */
+.house-card .hc-totals-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.95fr 1.15fr;
+  gap: 14px 36px;
+  align-items: start;
+  max-width: 1060px;
+}
+
+.house-card .hc-total-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.house-card .hc-total-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.house-card .hc-table-wrap {
+  overflow-x: auto;
+}
+
+.house-card .hc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.house-card .hc-table th,
+.house-card .hc-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.house-card .hc-table .hc-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.house-card .hc-row-sub {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.house-card .hc-row-voided td {
+  opacity: 0.75;
+}
+
+.house-card .hc-row-voided td strong,
+.house-card .hc-row-voided .hc-num {
+  text-decoration: line-through;
+}
+
+.house-card .hc-receipt-thumb {
+  display: block;
+  margin-top: 6px;
+  max-width: 120px;
+  max-height: 90px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+/* The printed statement never shows on screen. */
+.house-card-printout {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .house-card .hc-form-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .house-card .hc-f-type {
+    grid-column: span 3;
+  }
+
+  .house-card .hc-f-date {
+    grid-column: span 3;
+  }
+
+  .house-card .hc-f-location {
+    grid-column: span 4;
+  }
+
+  .house-card .hc-f-amount {
+    grid-column: span 2;
+  }
+
+  .house-card .hc-f-category {
+    grid-column: span 3;
+  }
+
+  .house-card .hc-f-individual {
+    grid-column: span 3;
+  }
+
+  .house-card .hc-f-note,
+  .house-card .hc-f-note.hc-f-note-wide {
+    grid-column: span 6;
+  }
+
+  .house-card .hc-f-receipt {
+    grid-column: span 3;
+  }
+
+  .house-card .hc-totals-grid {
+    grid-template-columns: 1fr 1fr;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .house-card .hc-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .house-card .hc-form-grid .hc-field {
+    grid-column: span 1;
+  }
+
+  .house-card .hc-totals-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .house-card .hc-month-picker {
+    margin-left: 0;
+  }
+
+  .house-card .hc-table th,
+  .house-card .hc-table td {
+    padding: 8px 6px;
+  }
+}
+
+@media print {
+  body[data-house-card-print="1"] .sidebar,
+  body[data-house-card-print="1"] .topbar,
+  body[data-house-card-print="1"] .demo-banner,
+  body[data-house-card-print="1"] .msh-header,
+  body[data-house-card-print="1"] .msh-subheader,
+  body[data-house-card-print="1"] .msh-nav,
+  body[data-house-card-print="1"] .site-detail-tabs,
+  body[data-house-card-print="1"] .house-card-screen {
+    display: none !important;
+  }
+
+  body[data-house-card-print="1"] .main-shell,
+  body[data-house-card-print="1"] .page-shell,
+  body[data-house-card-print="1"] .msh-main {
+    margin-left: 0 !important;
+    padding-inline: 0.4in !important;
+    background: #fff !important;
+  }
+
+  body[data-house-card-print="1"] main {
+    padding: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+  }
+
+  /* The statement stands alone on the page: drop the screen panel's
+     border/shadow, the tab heading and intro that sit outside the
+     panel body, and the demo strip — the page margins come from the
+     shell padding above, evenly on both sides. */
+  body[data-house-card-print="1"] .panel:has(.house-card) {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+
+  body[data-house-card-print="1"] .panel:has(.house-card) > .panel-heading,
+  body[data-house-card-print="1"] .panel:has(.house-card) > .stack-help,
+  body[data-house-card-print="1"] .demo-strip {
+    display: none !important;
+  }
+
+  body[data-house-card-print="1"] .house-card {
+    padding: 0 !important;
+  }
+
+  body[data-house-card-print="1"] .house-card-printout {
+    display: block !important;
+    color: #000;
+    background: #fff;
+    font-size: 11pt;
+  }
+
+  .house-card-printout h1 {
+    font-size: 16pt;
+    margin: 0 0 4px;
+  }
+
+  .house-card-printout h2 {
+    font-size: 12pt;
+    margin: 18px 0 6px;
+  }
+
+  .hc-print-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .hc-print-table th,
+  .hc-print-table td {
+    border: 1px solid #222;
+    padding: 5px 7px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .hc-print-table .hc-num {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .hc-print-table .hc-row-voided td {
+    text-decoration: line-through;
+  }
+
+  .hc-print-totals {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .hc-print-totals li {
+    padding: 3px 0;
+  }
+
+  .hc-print-mark {
+    margin-top: 24px;
+    font-style: italic;
+  }
+}

@@ -1,8 +1,9 @@
+import type { AgencyIdentity } from "./agencyIdentity";
 import type { Category, Status } from "../domain";
+import { centralTodayIso } from "./menuRecords";
 
 export type AppRole =
   | "administrator"
-  | "compliance_admin"
   | "manager"
   | "dsp"
   | "nurse"
@@ -23,7 +24,7 @@ export type PacketStatus = "open" | "archived";
 export type AgencyProvisionedBy = "self" | "platform";
 export type AgencyStatus = "pending" | "active" | "rejected";
 
-export interface Agency {
+export interface Agency extends Partial<AgencyIdentity> {
   id: string;
   name: string;
   agencyCode: string;
@@ -32,6 +33,7 @@ export interface Agency {
   status: AgencyStatus;
   monthlyDue?: import("./monthlyChecks").MonthlyDueSettings;
   logoPath?: string | null;
+  idleTimeoutMinutes?: number | null;
 }
 
 export interface Program {
@@ -59,6 +61,17 @@ export interface SiteRecord {
   city?: string;
   county?: string;
   zip?: string;
+  /** House phone clock: staff whose home this is may clock in from their phone. Missing = on. */
+  phoneClockEnabled?: boolean;
+  /* D71 house pin (GPS clock-in lock). Missing latitude = no pin. */
+  latitude?: number | null;
+  longitude?: number | null;
+  /** Meters; missing = 150. */
+  geofenceRadiusM?: number;
+  /** Per-house GPS lock switch; missing = on (applies once a pin is set). */
+  gpsRequired?: boolean;
+  pinSource?: "geocoded" | "device" | "manual" | null;
+  pinSetAt?: string | null;
 }
 
 export interface Profile {
@@ -70,6 +83,18 @@ export interface Profile {
   homeAgencyId: string;
   mustChangePassword: boolean;
   platformAdmin?: boolean;
+  /** First day with the agency. CPI and PBS are due this many days later. */
+  hiredOn?: string | null;
+  /**
+   * The staff member's supervisor (profiles.supervisor_id, set at
+   * employee activation). A program manager's dashboard groups the house
+   * managers they supervise.
+   */
+  supervisorId?: string | null;
+  /** Set when the person deleted their account (Apple 5.1.1(v)). */
+  deletedAt?: string | null;
+  /** T664: set while the account is deactivated (sign-in off, records kept). */
+  deactivatedAt?: string | null;
 }
 
 export interface Membership {
@@ -89,8 +114,11 @@ export interface IndividualRecord {
   fullName: string;
   dateOfBirth: string;
   profile?: import("./planStack").IndividualProfile;
-  /** Uploaded portrait URL when a photo has been stored for this person. */
-  photoUrl?: string | null;
+  /**
+   * T456: "discharged" = archived (siteId is their last house; no seat; the
+   * chart is read-only). Missing = active.
+   */
+  status?: "active" | "discharged";
 }
 
 export interface StaffAssignment {
@@ -101,6 +129,23 @@ export interface StaffAssignment {
   siteId: string | null;
   startsOn: string;
   endsOn: string | null;
+}
+
+/**
+ * D68 — an assignment that was turned off (removed). Assignments are on/off:
+ * the current list (StaffAssignment rows) holds only assignments that are on;
+ * a removed one moves here. Mirrors public.staff_assignment_history. Who and
+ * when is also in the Activity log.
+ */
+export interface StaffAssignmentHistoryRecord {
+  id: string;
+  agencyId: string;
+  userId: string;
+  individualId: string | null;
+  siteId: string | null;
+  removedAt: string;
+  removedBy: string | null;
+  reason: "removed" | "ended" | "account_deleted" | "migrated_ended" | "migrated_duplicate" | "discharged";
 }
 
 export interface DocumentRecord {
@@ -123,6 +168,8 @@ export interface DocumentVersion {
   effectiveOn: string;
   expiresOn: string | null;
   createdBy: string | null;
+  /** T572: upload time of this version (hosted rows carry created_at). */
+  createdAt?: string | null;
 }
 
 export interface RequirementRecord {
@@ -140,6 +187,11 @@ export interface RequirementRecord {
   status: Status;
   evidenceNote: string;
   completedAt?: string;
+}
+
+export interface PcspAcknowledgmentApproval {
+  approvedBy: string | null;
+  approvedAt: string;
 }
 
 export interface AcknowledgmentPacket {
@@ -176,6 +228,8 @@ export interface AuditEvent {
   targetId: string | null;
   detail: string;
   createdAt: string;
+  /** Structured context (hosted audit_events.metadata); optional locally. */
+  metadata?: Record<string, unknown>;
 }
 
 export interface SessionUser {
@@ -188,6 +242,7 @@ export interface SessionUser {
   roleKey: string;
   agencyId: string;
   agencyName: string;
+  agencyIdentity?: AgencyIdentity;
   agencyCode: string;
   siteId: string | null;
   mustChangePassword: boolean;
@@ -195,6 +250,7 @@ export interface SessionUser {
   permissions: Record<string, boolean>;
   platformAdmin: boolean;
   agencyStatus: AgencyStatus;
+  agencyProvisionedBy?: AgencyProvisionedBy;
 }
 
 export interface LoginInput {
@@ -221,6 +277,7 @@ export interface InviteMemberResult {
 }
 
 export interface CreateAgencyInput {
+  agencyIdentity?: Partial<AgencyIdentity>;
   name: string;
   stateCode: string;
   slug: string;
@@ -244,6 +301,9 @@ export interface PendingAgency {
   stateCode: string;
   provisionedBy: AgencyProvisionedBy;
   status: AgencyStatus;
+  /** T646: how the reviewer reaches the applicant, when they gave it. */
+  email?: string;
+  phone?: string;
 }
 
 export interface PacketDetail {
@@ -257,8 +317,9 @@ export interface PacketDetail {
 
 export interface UploadDocumentInput {
   individualId: string;
+  /** May be left out for a PCSP only; anything else must be named (T785). */
   title?: string;
-  kind?: DocumentKind;
+  kind: DocumentKind;
   file: File;
   pageCount: number;
   effectiveOn: string;
@@ -281,7 +342,8 @@ export const LOGIN_FAILED_MESSAGE =
 export const LOGIN_NO_MEMBERSHIP_MESSAGE =
   "This account is not a member of an agency.";
 
-export const LOGIN_BAD_PASSWORD_MESSAGE = "That password is not correct.";
+export const LOGIN_RETRY_MESSAGE =
+  "We couldn’t sign you in because of a problem on our side. Please try again.";
 
 export function normalizeUsername(value: string) {
   return value.trim().toLowerCase();
@@ -309,6 +371,16 @@ export interface TrainingTopic {
   source: TrainingTopicSourceKind;
   /** Display set name, e.g. "In-home training checklist", "G-tube competency template". */
   setName: string;
+  /**
+   * Agency policy this item cites (e.g. "call_in"). The agency's own policy
+   * number comes from its checklist template — never from code.
+   */
+  policyKey?: string;
+  /**
+   * Wording lines were signed under before templates were configurable. Lines
+   * without a title snapshot keep reading this so their seals stay valid.
+   */
+  legacyTitle?: string;
 }
 export type TrainingRequirementSource = "checklist" | "plan_version" | "corrective" | "delegation";
 export type TrainingRequirementStatus =
@@ -334,6 +406,16 @@ export interface TrainingRequirement {
   status: TrainingRequirementStatus;
   dueOn: string | null;
   createdAt: string;
+  /**
+   * The line's wording as the agency's checklist template rendered it when the
+   * line was assigned (policy references included). Frozen so later template
+   * edits never rewrite — or break the seal of — a line already assigned or
+   * signed. Null on lines assigned before templates were configurable; those
+   * read the built-in wording they were signed under.
+   */
+  titleSnapshot?: string | null;
+  /** Agency checklist template version the line was assigned under (0 = built-in). */
+  templateVersion?: number | null;
 }
 export interface TrainingSignoff {
   id: string;
@@ -382,6 +464,10 @@ export interface TrainingCountersignature {
   hmSignatureName: string | null;
   hmSignatureMark: string | null;
   hmSignedAt: string | null;
+  /** Acknowledgment statement the staff member signed (frozen at signing). */
+  acknowledgmentText?: string | null;
+  /** Checklist template version in force when the staff member signed. */
+  templateVersion?: number | null;
 }
 /** Full per-line sign-off payload for a training requirement line. */
 export interface RequirementLineSignoffInput {
@@ -447,6 +533,314 @@ export interface StaffTrainingProfile {
   gateReasons: string[];
   /** Extension point for Phase 4 (certificate tracking). */
   certificates: never[];
+  /** Logged training sessions (dates, duration, trainer, type). */
+  sessions?: TrainingSession[];
+  /** House-manager returns for correction (open and resolved). */
+  returns?: TrainingSheetReturn[];
+  /** Frozen, approved copies of each signed sheet (audit evidence). */
+  records?: TrainingSheetRecord[];
+  /**
+   * In-home checklists this staff member has on Individuals' charts — the
+   * very training_checklists rows the chart's "Assigned staff" card shows
+   * and signs, read at profile time (never copied into the engine tables).
+   * Shown on the profile and its site sheets; they do NOT feed the in-ratio
+   * clearance gate, which stays on the engine records exactly as
+   * private.med_admin_cleared evaluates them server-side.
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
+  /**
+   * T269: catalog course completions (standing and voided). Standing ones
+   * add their hours to hoursTotal / hoursWithHm — the same hours the gate
+   * and private.training_hours_of() count.
+   */
+  courseCompletions?: TrainingCourseCompletion[];
+  /** T269: the hours standing course completions credit (part of hoursTotal). */
+  courseHours?: { hoursTotal: number; hoursWithHm: number };
+  /**
+   * D41: every hours waiver recorded for this staff member (active and
+   * revoked). D55: a RECORD only — training hours never gate, so no waiver
+   * is consulted by any verdict.
+   */
+  hoursWaivers?: TrainingHoursWaiver[];
+}
+
+/** One chart in-home checklist (training_checklists), as the profile reads it. */
+export interface ChartTrainingChecklistView {
+  id: string;
+  individualId: string;
+  individualName: string;
+  /** The Individual's home; null when the reader cannot see the Individual row. */
+  siteId: string | null;
+  lines: { id: string; title: string; initialedAt: string | null }[];
+  staffSignedAt: string | null;
+  staffSignatureName: string | null;
+  hmSignedAt: string | null;
+  hmSignatureName: string | null;
+}
+
+// ===== IN-HOME TRAINING & SITE READINESS =====
+export type TrainingSessionType =
+  | "orientation"
+  | "shadowing"
+  | "hands-on"
+  | "classroom"
+  | "video"
+  | "reading";
+/**
+ * One dated training session on a staff member's in-home sheet. Session hours
+ * count toward the in-ratio minimums alongside any hours recorded on lines.
+ */
+export interface TrainingSession {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  sessionDate: string;
+  hours: number;
+  /** Hours of this session delivered by the house manager. */
+  hoursWithHm: number;
+  trainerUserId: string;
+  trainerName: string;
+  sessionType: TrainingSessionType;
+  notes: string | null;
+  recordedByUserId: string;
+  createdAt: string;
+  /** Voided sessions stay for audit but no longer count. */
+  voidedAt: string | null;
+  voidReason: string | null;
+}
+export interface RecordTrainingSessionInput {
+  userId: string;
+  siteId: string;
+  sessionDate: string;
+  hours: number;
+  hoursWithHm: number;
+  trainerUserId: string;
+  sessionType: TrainingSessionType;
+  notes?: string;
+}
+/** A house manager sent a submitted sheet back for correction. */
+export interface TrainingSheetReturn {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  reason: string;
+  /** Lines the reviewer flagged; their sign-offs were cleared to redo. */
+  requirementIds: string[];
+  returnedByUserId: string;
+  returnedByName: string;
+  returnedAt: string;
+  /** Set when the staff member re-signs and re-submits. */
+  resolvedAt: string | null;
+}
+export interface ReturnTrainingSheetInput {
+  userId: string;
+  siteId: string;
+  reason: string;
+  requirementIds?: string[];
+}
+/** One line inside a frozen sheet record. */
+export interface TrainingSheetRecordLine {
+  requirementId: string;
+  topicId: string;
+  section: TrainingSectionNumber;
+  title: string;
+  individualId: string | null;
+  individualName: string | null;
+  initials: string | null;
+  acknowledgedAt: string | null;
+  signedOn: string | null;
+  na: boolean;
+  naReason: string | null;
+  naByStaff: boolean;
+  trainerName: string | null;
+  hours: number;
+}
+/** Frozen copy of an approved in-home sheet. Append-only; never edited. */
+export interface TrainingSheetSnapshot {
+  agencyName: string;
+  staffName: string;
+  siteName: string;
+  individuals: { id: string; fullName: string }[];
+  templateVersion: number;
+  acknowledgmentText: string;
+  hourRuleText: string;
+  firstTrainingDate: string | null;
+  lastTrainingDate: string | null;
+  hoursTotal: number;
+  hoursWithHm: number;
+  lines: TrainingSheetRecordLine[];
+  sessions: Pick<
+    TrainingSession,
+    "sessionDate" | "hours" | "hoursWithHm" | "trainerName" | "sessionType" | "notes"
+  >[];
+  staffSignatureName: string | null;
+  staffSignedAt: string | null;
+  hmSignatureName: string | null;
+  hmSignedAt: string | null;
+  /**
+   * The chart in-home checklists at this site, as they stood when the sheet
+   * was approved. Present only when the staff member has any — so records
+   * frozen before chart checklists were read keep their exact shape (and hash).
+   */
+  chartChecklists?: ChartTrainingChecklistView[];
+}
+export interface TrainingSheetRecord {
+  id: string;
+  agencyId: string;
+  userId: string;
+  siteId: string;
+  /** 1 for the first approval; a correction and re-approval adds version 2, … */
+  version: number;
+  snapshot: TrainingSheetSnapshot;
+  /** SHA-256 of the canonical snapshot JSON (tamper evidence). */
+  contentHash: string;
+  approvedByUserId: string;
+  approvedAt: string;
+}
+/** Agency minimums before in-ratio work (rule store; defaults 20 / 8). */
+export interface TrainingHourRules {
+  minHours: number;
+  minHmHours: number;
+}
+/**
+ * D41 (founder decision 2026-12-05): a House Manager or RN (training.waive_hours)
+ * waives a staff member's in-ratio training-HOURS shortfall for a period, with
+ * a required reason. Only the hours requirement is waived (total and the
+ * House Manager part); lines, overdue items and signatures still gate. The
+ * row is never edited except to stamp a revocation, which also needs a reason.
+ */
+export interface TrainingHoursWaiver {
+  id: string;
+  agencyId: string;
+  userId: string;
+  /** First and last Central day the waiver covers (inclusive, YYYY-MM-DD). */
+  periodStart: string;
+  periodEnd: string;
+  reason: string;
+  /** The shortfall as it stood when the waiver was recorded. */
+  hoursTotalAtWaiver: number;
+  hoursWithHmAtWaiver: number;
+  minHoursAtWaiver: number;
+  minHmHoursAtWaiver: number;
+  waivedByUserId: string;
+  waivedByName: string;
+  waivedAt: string;
+  revokedAt: string | null;
+  revokedByUserId: string | null;
+  revokedByName: string | null;
+  revokeReason: string | null;
+}
+// ===== T269 TRAINING COURSE CATALOG =====
+export type TrainingCourseDelivery = "self_paced" | "in_person" | "hm_led";
+export type TrainingCourseStatus = "draft" | "published" | "archived";
+/** One course in the agency's catalog (public.training_courses). */
+export interface TrainingCourse {
+  id: string;
+  agencyId: string;
+  title: string;
+  description: string;
+  category: string;
+  /** Hours a completion credits toward the in-ratio minimums. */
+  creditHours: number;
+  deliveryType: TrainingCourseDelivery;
+  status: TrainingCourseStatus;
+  createdByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  archivedAt: string | null;
+}
+export interface SaveTrainingCourseInput {
+  /** Omit to add a new (draft) course. */
+  id?: string;
+  title: string;
+  description: string;
+  category: string;
+  creditHours: number;
+  deliveryType: TrainingCourseDelivery;
+}
+export interface TrainingCourseAssignment {
+  id: string;
+  agencyId: string;
+  courseId: string;
+  userId: string;
+  dueOn: string | null;
+  assignedByUserId: string;
+  assignedByName: string;
+  assignedAt: string;
+}
+export interface AssignTrainingCourseInput {
+  courseId: string;
+  userId: string;
+  dueOn?: string | null;
+}
+/**
+ * A completion RECORD (public.training_course_completions): the course's
+ * title, delivery type and hours are frozen on it, so a later course edit
+ * never rewrites hours already earned. Voided rows stay for audit only.
+ */
+export interface TrainingCourseCompletion {
+  id: string;
+  agencyId: string;
+  courseId: string;
+  userId: string;
+  completedOn: string;
+  courseTitle: string;
+  deliveryType: TrainingCourseDelivery;
+  hoursCredited: number;
+  /** Non-zero only for an HM-led course recorded by the House Manager who led it. */
+  hoursWithHm: number;
+  trainerUserId: string | null;
+  trainerName: string | null;
+  attestation: string | null;
+  recordedByUserId: string;
+  recordedByName: string;
+  recordedAt: string;
+  voidedAt: string | null;
+  voidedByUserId: string | null;
+  voidReason: string | null;
+}
+export interface RecordCourseCompletionInput {
+  courseId: string;
+  userId: string;
+  completedOn: string;
+  /** Required for a self-paced course (the staff member's own confirmation). */
+  attestation?: string;
+}
+/** What the catalog surface reads: visible courses + one staff member's records. */
+export interface TrainingCatalog {
+  courses: TrainingCourse[];
+  assignments: TrainingCourseAssignment[];
+  completions: TrainingCourseCompletion[];
+}
+export interface WaiveTrainingHoursInput {
+  userId: string;
+  periodStart: string;
+  periodEnd: string;
+  reason: string;
+}
+/**
+ * Agency-configured wording of the in-home checklist. Versions are
+ * append-only: lines and signatures keep the version they were made under.
+ */
+export interface TrainingTemplateSettings {
+  agencyId: string;
+  /** 0 = Complyrer's built-in template (nothing saved yet). */
+  version: number;
+  /** Policy key -> the agency's own reference, e.g. call_in -> "HR-110". */
+  policyRefs: Record<string, string>;
+  /** topicId -> the agency's own wording for that item. */
+  itemWording: Record<string, string>;
+  acknowledgmentText: string;
+  savedByName: string | null;
+  savedAt: string | null;
+}
+export interface SaveTrainingTemplateInput {
+  policyRefs: Record<string, string>;
+  itemWording: Record<string, string>;
+  acknowledgmentText: string;
 }
 export interface StaffClearanceRow {
   userId: string;
@@ -474,6 +868,13 @@ export type DelegationRescindReason = "health_status_change" | "other";
 export interface DelegationRosterRow {
   printName: string;
   title: string;
+  /**
+   * The agency staff member this row names, when the row was seeded
+   * from the recipient picker at creation time (or matched to a member
+   * since). Null for rows typed by hand on the paper-style form — the
+   * printed name stays the signing key either way.
+   */
+  staffUserId?: string | null;
   staffSignature: string | null;
   signatureName: string | null;
   signedAt: string | null;
@@ -513,7 +914,7 @@ export interface DelegationForm {
   nonTransferableAcknowledged: boolean;
   /** Free text; inspections run "as determined by the delegating RN". */
   inspectionInterval: string;
-  /** Explicit review/expiry date with automatic renewal reminders. */
+  /** Nurse review reminder. Does not end the delegation. */
   reviewDate: string | null;
   /** Structured inspection cadence with reminders. */
   inspectionCadence: string | null;
@@ -526,6 +927,13 @@ export interface DelegationForm {
 }
 
 export const DELEGATION_ROSTER_ROWS = 12;
+
+/** A staff member who may receive an RN delegation for one Individual. */
+export interface DelegationRecipient {
+  userId: string;
+  name: string;
+  title: string;
+}
 
 /** Patch shape accepted by updateDelegationForm (local + hosted). */
 export type DelegationFormPatch = Partial<
@@ -564,6 +972,7 @@ export function blankDelegationRoster(): DelegationRosterRow[] {
   return Array.from({ length: DELEGATION_ROSTER_ROWS }, () => ({
     printName: "",
     title: "",
+    staffUserId: null,
     staffSignature: null,
     signatureName: null,
     signedAt: null,
@@ -624,7 +1033,7 @@ export function delegationFormStatus(form: DelegationForm): {
  */
 export function delegationReviewState(
   form: DelegationForm,
-  today = new Date().toISOString().slice(0, 10),
+  today = centralTodayIso(),
 ): { label: string; overdue: boolean; dueSoon: boolean } | null {
   if (!form.reviewDate) return null;
   const days = Math.round(
@@ -650,6 +1059,9 @@ export interface StaffCertificate {
   filePath: string | null; // Supabase Storage path (bucket: staff-certificates)
   fileName: string | null;
   enteredBy: string; // userId of the HR member who recorded it
+  /** The readiness requirement HR approved it for; absent = matched by name. */
+  requirementId?: string | null;
+  issuer?: string | null;
   createdAt: string; // ISO timestamp
 }
 
@@ -715,7 +1127,7 @@ export interface AddMileageTripInput {
   /**
    * Admin backfill: skip the odometer-continuity check for a forgotten trip
    * logged out of sequence, and mark the trip backfilled. Only
-   * administrator / compliance_admin / house_manager (or platform admin)
+   * administrator / house_manager (or platform admin)
    * may pass true — the API rejects it from everyone else.
    */
   backfill?: boolean;
@@ -736,83 +1148,6 @@ export interface UpdateMileageTripInput {
 /** One trip enriched for the monthly log table: per-rider mile shares. */
 export interface MileageTripView extends MileageTrip {
   riderShares: Array<{ individualId: string; miles: number }>;
-}
-
-// ===== GER TYPES (General Event Reports) =====
-// GER: simplified incident/event reporting for a program site. One row per
-// reported event; the workflow is draft → submitted → approved | returned.
-
-/** One notification made about the event (guardian, nurse, PM, …). */
-export interface GerNotificationMadeRow {
-  channel: string;
-  name: string;
-  notifiedAt: string;
-}
-
-/** One General Event Report row. */
-export interface GerReport {
-  id: string;
-  agencyId: string;
-  siteId: string;
-  individualId: string;
-  eventDate: string; // ISO yyyy-mm-dd
-  eventTime: string; // HH:MM 24h, may be ""
-  location: string;
-  eventType: string;
-  severity: string;
-  description: string;
-  actionsTaken: string;
-  notificationsMade: GerNotificationMadeRow[];
-  witnesses: string;
-  reportedByName: string;
-  signatureName: string;
-  signedAt: string; // ISO timestamp, "" until signed
-  status: "draft" | "submitted" | "approved" | "returned";
-  reviewerId: string;
-  reviewerName: string;
-  reviewedAt: string; // ISO timestamp, "" until decided
-  reviewNote: string;
-  createdBy: string; // userId of the author
-  createdByName: string;
-  createdAt: string; // ISO timestamp
-  updatedAt: string; // ISO timestamp
-}
-
-export interface AddGerReportInput {
-  siteId: string;
-  individualId: string;
-  eventDate: string;
-  eventTime?: string;
-  location?: string;
-  eventType: string;
-  severity?: string;
-  description?: string;
-  actionsTaken?: string;
-  notificationsMade?: GerNotificationMadeRow[];
-  witnesses?: string;
-  reportedByName?: string;
-  signatureName?: string;
-}
-
-export interface UpdateGerReportInput {
-  individualId?: string;
-  eventDate?: string;
-  eventTime?: string;
-  location?: string;
-  eventType?: string;
-  severity?: string;
-  description?: string;
-  actionsTaken?: string;
-  notificationsMade?: GerNotificationMadeRow[];
-  witnesses?: string;
-  reportedByName?: string;
-  signatureName?: string;
-}
-
-/** One report enriched for list/detail views. */
-export interface GerReportView extends GerReport {
-  individualName: string;
-  siteName: string;
 }
 // ===== LIFEPATH-P5 TYPES (HM weekly checklist) =====
 export type ChecklistAnswer = "Y" | "N" | "N/A";
@@ -881,9 +1216,25 @@ export interface HmWeeklyChecklist {
   updatedAt: string;
 }
 // ===== LIFEPATH-P6 TYPES (med inventory) =====
-export type MedInventoryStatus = "ok" | "low" | "critical" | "out";
+/**
+ * "unknown" = no figure to band: never counted, marked unknown by staff, or a
+ * count too old to trust. It is never shown as stocked and never as out.
+ */
+export type MedInventoryStatus = "ok" | "low" | "critical" | "out" | "unknown";
 
-/** Refused / held / wasted dose events that subtract pills from the supply forecast. */
+/** Staff said the count cannot be relied on. The next real count clears it. */
+export interface MedCountUnknown {
+  /** ISO timestamp the count was marked unknown. */
+  markedAt: string;
+  /** Resolved at read time; null falls back to "Staff member" (never a raw id). */
+  markedByName: string | null;
+  reason: string;
+}
+
+/**
+ * Refused / held / wasted dose events (reason + pills). T615: only Wasted
+ * pills leave the bottle — refused and held pills stay on hand.
+ */
 export type DoseExceptionKind = "refused" | "held" | "wasted";
 
 export interface MedDoseException {
@@ -926,6 +1277,12 @@ export interface MedInventoryRecord {
   medicationId: string;
   lowThresholdDays: number;
   doseTimes: string[];
+  /**
+   * T119: the activated order's first scheduled dose (agency day + HH:MM).
+   * Slots before it are not on the schedule. Null/absent = no cutoff.
+   */
+  firstDoseDate?: string | null;
+  firstDoseTime?: string | null;
   reorderAcknowledgedOn: string | null;
   updatedAt: string | null;
 }
@@ -948,14 +1305,32 @@ export interface MedInventoryProjection {
 export interface MedDeliverySummary {
   id: string;
   countedOn: string;
+  /** ISO timestamp the count was recorded; null on legacy (pre-timestamp) rows. */
+  countedAt: string | null;
   remainingPills: number;
   pillsPerDay: number;
   recordedBy: string;
+  /**
+   * Display name of the recorder, resolved at read time from the agency's
+   * profiles (the stored row carries only the user id). Null when the
+   * profile cannot be resolved — history labels must fall back to a
+   * generic "Staff member", never print the raw user id.
+   */
+  recordedByName?: string | null;
+  /** Countdown-expected on-hand figure at count time; null for first counts. */
+  expectedPills?: number | null;
+  /** Note explaining a count that differs from expectedPills. */
+  varianceReason?: string | null;
 }
 
 /** Medication + stored inventory state + deterministic projection. */
 export interface MedInventory extends MedInventoryRecord {
   medicationName: string;
+  /** D61: the medication's prescription (script) on the chart; null when none is on file. */
+  prescriptionFileId?: string | null;
+  /** T746: route and directions as ordered; null when no order supplied them. */
+  route?: string | null;
+  directions?: string | null;
   strength: string;
   kind: "scheduled" | "prn";
   dosesPerDay: number;
@@ -969,6 +1344,17 @@ export interface MedInventoryView extends MedInventory, MedInventoryProjection {
   deliveries: MedDeliverySummary[];
   /** Logged refused/held/wasted dose exceptions, newest first (combined into supply history). */
   doseExceptions: MedDoseException[];
+  /**
+   * ISO date of the most recent recorded count for this med (the newest
+   * delivery/count row, else the medication row's last-delivery date);
+   * null when the med has never been counted. Always set by
+   * projectMedInventory; optional so hand-built views in tests may omit it.
+   */
+  lastCountedOn?: string | null;
+  /** Set while the count is marked unknown; null/absent when it is not. */
+  countUnknown?: MedCountUnknown | null;
+  /** The medication matches an active allergy on the chart; null/absent when it does not. */
+  allergyAlert?: import("./medicationAllergy").MedAllergyAlert | null;
 }
 
 /** Aggregate supply picture for one home — read by the HM weekly checklist. */
@@ -981,8 +1367,10 @@ export interface MedSupplyStatus {
   lowCount: number;
   criticalCount: number;
   outCount: number;
-  /** True when every medication at the home is "ok". */
+  /** True only when every medication has a count to rely on and it is "ok". */
   allClear: boolean;
+  /** Never counted, marked unknown, or too old to trust: these need a count. */
+  needsCount: MedInventoryView[];
   /** Non-ok meds, worst first. */
   alerts: MedInventoryView[];
   summary: string;
@@ -1100,4 +1488,285 @@ export interface SignatureAuditRecord {
   ipAddress: string | null;
   userAgent: string | null;
   details: Record<string, unknown> | null;
+}
+
+// ===== ISSUE #75 (alone time) + #76 (MAR dose marks) =====
+
+/**
+ * Issue #75 — HM-set "alone time" windows for an Individual. During these
+ * hours the Individual is intentionally unstaffed, so a Shift note is NOT
+ * required for that Individual (the requirement range shrinks). Windows never
+ * flag missing notes and are soft-deleted (deletedAt) so the audit trail is
+ * preserved. Time-of-day is stored as site-local "HH:MM" (24-hour).
+ *
+ * A window is either recurring weekly (weekday 0=Sun..6=Sat) or a one-off on a
+ * specific ISO date. Overnight windows (end <= start) wrap past midnight.
+ */
+export type AloneTimeRecurrence = "weekly" | "once";
+
+export interface AloneTimeWindow {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  recurrence: AloneTimeRecurrence;
+  /** 0=Sunday .. 6=Saturday. Set when recurrence === "weekly". */
+  weekday: number | null;
+  /** ISO date (YYYY-MM-DD). Set when recurrence === "once". */
+  onDate: string | null;
+  /** Site-local start time, "HH:MM" 24-hour. */
+  startTime: string;
+  /** Site-local end time, "HH:MM" 24-hour. End <= start means it wraps midnight. */
+  endTime: string;
+  /** Optional "why" — ISP / family / community. Never required. */
+  note: string;
+  createdBy: string | null;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+/** Alone-time window with the Individual's display name attached (site read). */
+export interface AloneTimeWindowView extends AloneTimeWindow {
+  individualName: string;
+}
+
+/**
+ * Issue #76 — a MAR check-off status for a single scheduled dose. Any of the
+ * statuses "marks" the dose and clears the unmarked-overdue due item; an
+ * absent row is the due item. One row per (medication × date × scheduled time).
+ */
+export type MedDoseMarkStatus =
+  | "given"
+  | "missed"
+  | "loa"
+  | "on_hold"
+  | "refused"
+  | "held"
+  | "wasted";
+/** T545/T614: dose outcomes that also log a med_dose_exceptions row (reason, pills, refusal streak). */
+export const MAR_EXCEPTION_MARKS = ["refused", "held", "wasted"] as const;
+
+export interface MedDoseMark {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  medicationId: string;
+  /** ISO date (YYYY-MM-DD) of the dose. */
+  doseDate: string;
+  /** Scheduled time "HH:MM" this mark answers. */
+  doseTime: string;
+  status: MedDoseMarkStatus;
+  markedBy: string | null;
+  markedByName: string;
+  markedAt: string;
+  /** True when the mark was recorded after the dose window ended. */
+  late?: boolean;
+  /** Brief reason recorded with a late mark; null when not late. */
+  lateReason?: string | null;
+  /** T616: why the latest correction changed this mark; null for a first mark. */
+  correctionReason?: string | null;
+}
+
+/**
+ * One logged PRN administration — the per-dose audit record for a PRN med.
+ * Written by logPrnDose (hosted: prn_dose_logs via record_prn_dose); the
+ * reason is required so every dose answers who gave it, when, and why.
+ */
+export interface PrnDoseLog {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  medicationId: string;
+  /** ISO timestamp the dose was given. */
+  givenAt: string;
+  /** ISO date (YYYY-MM-DD) of the dose. */
+  givenOn: string;
+  pills: number;
+  /** Why the dose was given (required at log time). */
+  reason: string;
+  /** Optional follow-up note captured at log time. */
+  followUp: string | null;
+  givenByName: string;
+  givenByUserId: string | null;
+  /** Stock remaining immediately after this dose. */
+  remainingAfter: number;
+}
+
+// ===== MEDICATION ORDERS + RECONCILIATION =====
+
+/**
+ * Lifecycle of a prescriber order. A draft is reviewed and activated by a
+ * nurse / Program Manager; activating a scheduled order projects it onto the
+ * MAR. Discontinuing it removes the dose from the MAR but keeps the order on
+ * the chart. A draft that should never go live is DISCARDED (T94): it keeps
+ * its audit trail but never reaches the MAR and can no longer be activated.
+ */
+export type MedicationOrderStatus = "draft" | "active" | "discontinued" | "discarded";
+
+/** Per-Individual prescriber order (source of truth for the MAR medication list). */
+export interface MedicationOrder {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  medicationName: string;
+  dose: string;
+  route: string;
+  /** Human-readable schedule as the prescriber wrote it (e.g. "BID"). */
+  schedule: string;
+  /** Scheduled "HH:MM" dose times projected onto the MAR; empty for PRN. */
+  scheduleTimes: string[];
+  isPrn: boolean;
+  startDate: string;
+  /** End / review date; null for an open-ended order. */
+  endReviewDate: string | null;
+  prescriberName: string;
+  reason: string;
+  status: MedicationOrderStatus;
+  /** The MAR medication this order feeds, set on activation. */
+  medicationId: string | null;
+  createdBy: string | null;
+  createdByName: string;
+  activatedBy: string | null;
+  activatedByName: string;
+  activatedAt: string | null;
+  discontinuedBy: string | null;
+  discontinuedByName: string;
+  discontinuedAt: string | null;
+  discontinueReason: string;
+  /**
+   * T94 allergy override: set only when the order was activated over an
+   * active chart allergy. Who / when / why, plus the allergens it overrode.
+   */
+  allergyOverrideReason: string;
+  allergyOverrideBy: string | null;
+  allergyOverrideByName: string;
+  allergyOverrideAt: string | null;
+  allergyOverrideAllergens: string[];
+  /** T94: set when a draft is discarded (never reaches the MAR). */
+  discardedBy: string | null;
+  discardedByName: string;
+  discardedAt: string | null;
+  discardReason: string;
+  createdAt: string;
+  updatedAt: string;
+  /** ISP workflow P1: "pcsp" when placed from an accepted PCSP proposal. */
+  source?: "manual" | "pcsp";
+  /** ISP workflow P1: the accepted proposal that placed this draft. */
+  sourceItemId?: string | null;
+  /**
+   * D61: the prescription (script) on the chart (chart_files.kind =
+   * "prescription"). Required before the order can activate; null on
+   * drafts still waiting for one and on orders activated before D61.
+   */
+  prescriptionFileId?: string | null;
+}
+
+/** Input for creating a draft order. */
+export interface CreateMedicationOrderInput {
+  individualId: string;
+  medicationName: string;
+  dose: string;
+  route: string;
+  schedule: string;
+  scheduleTimes?: string[];
+  isPrn?: boolean;
+  startDate?: string;
+  endReviewDate?: string | null;
+  prescriberName: string;
+  reason: string;
+  /**
+   * T94: the person entering the order has read the allergy warning for
+   * it. Required (true) when the medication matches an active chart
+   * allergy; ignored otherwise.
+   */
+  allergyWarningAcknowledged?: boolean;
+  /**
+   * D61: the prescription (script) — PDF, PNG or JPG. Optional when saving
+   * a draft; the order cannot activate until one is on file.
+   */
+  prescriptionFile?: File | null;
+}
+
+/** Narrow patch for editing a draft order (active/discontinued orders are frozen). */
+export interface UpdateMedicationOrderInput {
+  medicationName?: string;
+  dose?: string;
+  route?: string;
+  schedule?: string;
+  scheduleTimes?: string[];
+  isPrn?: boolean;
+  startDate?: string;
+  endReviewDate?: string | null;
+  prescriberName?: string;
+  reason?: string;
+  /** T94: see CreateMedicationOrderInput.allergyWarningAcknowledged. */
+  allergyWarningAcknowledged?: boolean;
+}
+
+/** How close an active order is to its end / review date. */
+export type MedicationOrderExpiry = "ok" | "expiring" | "expired";
+
+/** An order plus its derived expiry state, for worklists and reports. */
+export interface MedicationOrderView extends MedicationOrder {
+  expiry: MedicationOrderExpiry;
+  /** Whole days until the end / review date (negative once passed); null when open-ended. */
+  daysUntilReview: number | null;
+  individualName: string;
+  siteName: string;
+}
+
+/** Why a reconciliation was started. */
+export type ReconciliationTrigger = "admission" | "hospital_return" | "order_change";
+
+export type ReconciliationStatus = "in_progress" | "completed";
+
+/** A continue / change / stop decision for one medication during reconciliation. */
+export type ReconciliationDecision = "continue" | "change" | "stop";
+
+export interface MedicationReconciliationItem {
+  id: string;
+  agencyId: string;
+  reconciliationId: string;
+  orderId: string | null;
+  medicationId: string | null;
+  medicationLabel: string;
+  decision: ReconciliationDecision;
+  discrepancy: boolean;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MedicationReconciliation {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  trigger: ReconciliationTrigger;
+  status: ReconciliationStatus;
+  startedBy: string | null;
+  startedByName: string;
+  startedAt: string;
+  signedOffBy: string | null;
+  signedOffByName: string;
+  signedOffAt: string | null;
+  signOffNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A reconciliation with its line items, for the chart history + detail view. */
+export interface MedicationReconciliationView extends MedicationReconciliation {
+  items: MedicationReconciliationItem[];
+  individualName: string;
+}
+
+/** Draft line a caller submits when saving reconciliation decisions. */
+export interface ReconciliationItemInput {
+  orderId?: string | null;
+  medicationId?: string | null;
+  medicationLabel: string;
+  decision: ReconciliationDecision;
+  discrepancy?: boolean;
+  note?: string;
 }

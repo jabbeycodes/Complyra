@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { BellRing, TriangleAlert } from "lucide-react";
+import { BellRing, CircleHelp, TriangleAlert } from "lucide-react";
 import { Empty, PageHeading } from "../../components";
 import StatusBadge from "../../components/StatusBadge";
-import { medSupplyStatus } from "../../data/complianceStatus";
+import {
+  medSupplyBadgeLabel,
+  medSupplyStatusFromInventory,
+} from "../../data/complianceStatus";
 import { useData } from "../../data/DataProvider";
 import { canRecordDelivery, canSeeMeds } from "../../data/chart";
-import { inventoryCountdownLabel } from "../../data/medInventory";
+import { supplyAlertDetail } from "../../data/medInventory";
 import type { MedSupplyStatus } from "../../data/types";
 import MedInventoryCard from "./MedInventoryCard";
 
@@ -72,10 +75,10 @@ export default function MedInventoryPage() {
     <div data-tour="med-inventory">
       <PageHeading
         title="Supply forecast"
-        description="Projected pills on hand — not a medication administration record."
+        description="Pills on hand from the last count and the doses charted Given — not a medication administration record."
       />
       {error && <p className="form-error">{error}</p>}
-      <p style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <p className="supply-home">
         <label>
           Home{" "}
           <select value={activeSiteId} onChange={(e) => setSiteId(e.target.value)}>
@@ -88,7 +91,44 @@ export default function MedInventoryPage() {
         </label>
       </p>
 
-      {status && !status.allClear && (
+      {/* T799: a blank here read as "nothing needs a count or a reorder". */}
+      {!status && !error && activeSiteId && (
+        <p role="status" className="stack-help" style={{ marginBottom: 16 }}>
+          Checking supply for {sites.find((site) => site.id === activeSiteId)?.name ?? "this home"}…
+        </p>
+      )}
+      {status && status.needsCount.length > 0 && (
+        <section role="status" aria-label="Medications needing a count" className="panel" style={{ marginBottom: 16 }}>
+          <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <CircleHelp size={18} aria-hidden="true" /> Needs a count: {status.needsCount.length}{" "}
+            medication{status.needsCount.length === 1 ? "" : "s"}
+          </h2>
+          <p className="stack-help">
+            How much is left is not known. {canManage
+              ? "Count each one and record it below."
+              : "A house manager, RN, or PM records the count."}
+          </p>
+          <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: 8 }}>
+            {status.needsCount.map((row) => (
+              <li
+                key={row.medicationId}
+                style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
+              >
+                <StatusBadge
+                  status={medSupplyStatusFromInventory("unknown")}
+                  label={medSupplyBadgeLabel("unknown", row.lastCountedOn)}
+                  size="sm"
+                />
+                <span>
+                  <strong>{nameById[row.individualId] ?? "Unknown"}</strong> —{" "}
+                  {row.medicationName} ({row.strength})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {status && status.alerts.length > 0 && (
         <section
           role="alert"
           aria-label="Medications needing reorder"
@@ -107,12 +147,14 @@ export default function MedInventoryPage() {
                 style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
               >
                 <StatusBadge
-                  status={medSupplyStatus(alert.daysRemaining)}
+                  status={medSupplyStatusFromInventory(alert.status)}
+                  label={medSupplyBadgeLabel(alert.status, alert.lastCountedOn)}
                   size="sm"
                 />
                 <span>
                   <strong>{nameById[alert.individualId] ?? "Unknown"}</strong> —{" "}
-                  {alert.medicationName} ({alert.strength}): {inventoryCountdownLabel(alert)}
+                  {alert.medicationName} ({alert.strength}):{" "}
+                  {supplyAlertDetail(alert)}
                 </span>
                 {alert.alertActive && canManage && (
                   <button className="button" onClick={() => acknowledge(alert.medicationId)}>
@@ -125,7 +167,7 @@ export default function MedInventoryPage() {
           </ul>
         </section>
       )}
-      {status?.allClear && (
+      {status && status.alerts.length === 0 && (
         <p className="stack-help" style={{ marginBottom: 16 }}>
           {status.summary}
         </p>
@@ -137,7 +179,7 @@ export default function MedInventoryPage() {
       {people.map((person) => (
         <section key={person.id} aria-label={person.name} style={{ marginBottom: 24 }}>
           <h2 style={{ fontSize: "1.05rem", marginBottom: 8 }}>{person.name}</h2>
-          <MedInventoryCard individualId={person.id} />
+          <MedInventoryCard individualId={person.id} personName={person.name} />
         </section>
       ))}
     </div>

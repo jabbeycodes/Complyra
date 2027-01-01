@@ -1,0 +1,232 @@
+/* Desktop Individual chart refresh — Hallmark tokens only, the same
+   language as the redesigned Overview and phone pages: paper sheets with
+   hairline borders, a sticky section bar, and cards that keep their own
+   height instead of stretching to match a neighbour. */
+
+/* ---- Sticky section bar ---- */
+.chart-section-nav {
+  min-width: 0;
+  max-width: 100%;
+  position: sticky;
+  /* --chart-nav-top: the sticky header's measured height, set by
+     ChartSectionNav (T579/T583); 0 when the header scrolls away. */
+  top: var(--chart-nav-top, 0px);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -8px 0 14px;
+  /* T776: the bar is solid page colour from the header down, with the card
+     drawn inside it. The 8px above the card used to be clear, and the
+     heading scrolling past showed there as a cut-off line of text. */
+  padding: 15px 7px 7px;
+  background: var(--color-paper);
+}
+.chart-section-nav::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 8px 0 0;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: 0 6px 18px rgba(36, 30, 24, 0.06);
+}
+.chart-section-nav ul {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chart-section-chip {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink-2);
+  font: 700 0.82rem var(--font-display);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-quick, 120ms) ease-out,
+    color var(--dur-quick, 120ms) ease-out;
+}
+.chart-section-chip:hover {
+  background: var(--color-sheet-soft);
+}
+.chart-section-chip.is-active {
+  background: var(--color-moss-deep);
+  color: var(--band-ink);
+}
+/* T578: step buttons beside a one-row bar that holds more sections than fit.
+   The row snaps chip by chip, so a step lands on a whole label. */
+.chart-section-step {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-sheet-soft);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.chart-section-step:disabled {
+  /* At an end the button stays (so the row keeps its width) but reads as
+     spent: faint, and not a target. */
+  opacity: 0.35;
+  cursor: default;
+}
+.chart-section-step:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.chart-section-nav ul {
+  scroll-snap-type: x proximity;
+}
+.chart-section-nav li {
+  scroll-snap-align: start;
+}
+/* A chip cut by the edge fades out beside its step button. */
+.chart-section-nav[data-more-after] ul {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav[data-more-before] ul {
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav[data-more-before][data-more-after] ul {
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+.chart-section-nav:has(.chart-section-step) {
+  gap: 4px;
+}
+.chart-section-chip:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+/* ---- T579: the phone form — SectionPicker in the sticky bar ---- */
+.chart-section-nav.is-compact {
+  padding: 13px 5px 13px;
+  margin-bottom: 6px;
+  gap: 0;
+}
+/* 8px of page colour under the bar's card as well. A card passing under used
+   to be cut flush against it, and the two read as one clipped card. */
+.chart-section-nav.is-compact::before {
+  bottom: 8px;
+}
+
+/* The shells crop sideways overflow with overflow-x: hidden, which also
+   makes them scroll containers and pins the bar to a box that never
+   scrolls. clip crops the same way without that, so on the chart the bar
+   sticks to the window. */
+body:has(.individual-chart),
+.app-shell:has(.individual-chart),
+.page-shell:has(.individual-chart) {
+  overflow-x: clip;
+}
+.individual-chart {
+  min-width: 0;
+}
+
+/* Jumped-to sections land under the bar, not behind it. */
+.individual-chart .chart-widget,
+.individual-chart .chart-anchor,
+.individual-chart .consents,
+.individual-chart .plan-stack,
+.individual-chart #chart-meds,
+.individual-chart #chart-shift-notes,
+.individual-chart #chart-appointments {
+  /* Room for the header and the bar. The bar can grow a row as the section
+     named in it changes, so there is always room for one more. */
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + max(112px, var(--chart-nav-height, 0px) + 40px));
+}
+/* On a phone the section starts 8px under the bar: less than the 16px between
+   cards, so nothing of the one before shows. A link that scrolls here names
+   the section only on arrival, and under 360px a long name adds up to 50px to
+   the bar, so links leave room for it. A jump from the bar has already named
+   it and sets the 8px itself (ChartSectionNav). */
+.individual-chart:has(.chart-section-nav.is-compact) {
+  --chart-nav-gap: 8px;
+}
+@media (max-width: 359px) {
+  .individual-chart:has(.chart-section-nav.is-compact) {
+    --chart-nav-gap: 58px;
+  }
+}
+.individual-chart:has(.chart-section-nav.is-compact)
+  :is(.chart-widget, .chart-anchor, .consents, .plan-stack, #chart-meds, #chart-shift-notes, #chart-appointments) {
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 72px) + var(--chart-nav-gap));
+}
+.individual-chart h2[tabindex="-1"]:focus {
+  outline: none;
+}
+/* T778: up to 720px the page also pads its scroll by the header's height
+   (styles.css), and the two added up: a jump stopped 120px below the bar with
+   the section before it still showing. On the chart the sections do the
+   clearing, and a control reached by keyboard clears the bar as well. */
+@media (max-width: 720px) {
+  html:has(.individual-chart) {
+    scroll-padding-top: 0;
+  }
+  .individual-chart .chart-archive-body :is(a, button, input, select, textarea, summary) {
+    scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 12px);
+  }
+  /* A field's label sits above it, and stays in view with it. */
+  .individual-chart .chart-archive-body :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 36px);
+  }
+}
+
+/* The same clearance in the phone view on a wide window (T800): Date took
+   focus behind the bar there. */
+.app-shell.mobile-context .individual-chart .chart-archive-body :is(a, button, input, select, textarea, summary) {
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 12px);
+}
+.app-shell.mobile-context
+  .individual-chart
+  .chart-archive-body
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  scroll-margin-top: calc(var(--chart-nav-top, 0px) + var(--chart-nav-height, 0px) + 36px);
+}
+
+/* ---- Grid: cards keep their own height ---- */
+.individual-chart .chart-grid {
+  align-items: start;
+  gap: 16px;
+}
+
+/* ---- Sheets ---- */
+.individual-chart .chart-widget,
+.individual-chart .chart-grid > .consents {
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  box-shadow: none;
+}
+.individual-chart .chart-widget > h2,
+.individual-chart .chart-grid > .consents > h2,
+.individual-chart .chart-widget > header h2 {
+  font: 800 var(--text-display-sm) / 1.25 var(--font-display);
+  letter-spacing: -0.015em;
+  color: var(--color-ink);
+}
+
+/* ---- Shift notes: newest few, then the rest on request ---- */
+.isp-notes-more {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-section-chip {
+    transition: none;
+  }
+}

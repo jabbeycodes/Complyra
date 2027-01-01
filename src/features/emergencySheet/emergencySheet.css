@@ -1,0 +1,36 @@
+/* T689: the emergency sheet block on the chart Overview. */
+.emergency-sheet {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--color-rule);
+  border-radius: 16px;
+  font-size: 1rem;
+}
+
+.emergency-sheet > h3,
+.emergency-sheet > p {
+  margin: 0;
+}
+
+.emergency-sheet-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.emergency-sheet-state > svg {
+  flex: none;
+  margin-top: 0.15em;
+}
+
+.emergency-sheet .print-download-row {
+  margin: 0;
+}
+
+/* The chart's phone rule drops buttons to 44px; these stay full size. */
+.emergency-sheet .print-download-row .button {
+  min-height: var(--tap-min);
+}

@@ -1,5 +1,7 @@
 import type { Appointment } from "./appointments";
-import type { DelegationForm, IndividualRecord } from "./types";
+import type { DelegationForm, IndividualRecord, SessionUser } from "./types";
+import { centralTodayIso } from "./menuRecords";
+import { normalizeReadinessExclusions, type ReadinessExclusion } from "./readinessExclusions";
 
 export type ObligationKind =
   | "pcsp"
@@ -37,16 +39,46 @@ export interface ProviderContact {
   email: string;
   address: string;
   notes: string;
+  /** ISP workflow P1: the provider's practice / organization, when the plan gives one. */
+  organization?: string;
+  /** ISP workflow P1: "pcsp" when placed from an accepted PCSP proposal. */
+  source?: "pcsp" | "manual";
+  /** ISP workflow P1: the accepted proposal that placed this contact. */
+  sourceItemId?: string;
 }
 
 export type SexCode = "" | "M" | "F" | "X";
 export type MedicaidStatus = "" | "yes" | "no" | "ida" | "cd_only";
 export type AllergyStatus = "active" | "resolved";
 
+export type AllergySeverity = "mild" | "moderate" | "severe";
+
 export interface Allergy {
   allergen: string;
   reaction: string;
   status: AllergyStatus;
+  /** T689: how bad the reaction gets. Absent = nobody has recorded it. */
+  severity?: AllergySeverity;
+}
+
+/** T689: worst first, the order the emergency sheet lists allergies in. */
+export const ALLERGY_SEVERITIES: ReadonlyArray<{ value: AllergySeverity; label: string }> = [
+  { value: "severe", label: "Severe" },
+  { value: "moderate", label: "Moderate" },
+  { value: "mild", label: "Mild" },
+];
+
+/** T689: what the team does if the heart or breathing stops. "" = not recorded, never assumed. */
+export type CodeStatus = "" | "full_code" | "dnr" | "limited";
+
+export const CODE_STATUSES: ReadonlyArray<{ value: Exclude<CodeStatus, "">; label: string }> = [
+  { value: "full_code", label: "Full code: attempt resuscitation" },
+  { value: "dnr", label: "DNR: Do not resuscitate" },
+  { value: "limited", label: "Limited treatment: follow the signed order" },
+];
+
+export function normalizeCodeStatus(value: unknown): CodeStatus {
+  return CODE_STATUSES.find((option) => option.value === value)?.value ?? "";
 }
 
 /** Who/when for the allergies list as a whole (one Health write). */
@@ -58,6 +90,9 @@ export interface AllergiesStamp {
   updatedByName: string;
   updatedAt: string;
 }
+
+/** The allergy list on file for one Individual, and who last changed it. */
+export type AllergiesOnFile = Pick<IndividualProfile, "allergies" | "allergiesStamp">;
 
 export interface IndividualProfile {
   legalName: string;
@@ -86,6 +121,24 @@ export interface IndividualProfile {
   /** Structured allergy list for the consultation packet (Health H1). */
   allergies: Allergy[];
   allergiesStamp: AllergiesStamp | null;
+  /**
+   * D63: required readiness items marked Not applicable for this
+   * Individual, each with its recorded reason. Reasonless rows are
+   * dropped on read (normalizeReadinessExclusions).
+   */
+  readinessExclusions?: ReadinessExclusion[];
+  /** Admission upgrade: captured once at intake (data/admission.ts). */
+  medicaidNumber?: string;
+  /** Who pays for services (waiver, county, private pay…), as entered at intake. */
+  fundingSource?: string;
+  mobility?: string;
+  communication?: string;
+  /** Known risks staff must know on day one (falls, choking, elopement…). */
+  risks?: string;
+  /** T689: printed on the emergency sheet. */
+  codeStatus?: CodeStatus;
+  /** T689: where the signed order is kept. */
+  codeStatusNote?: string;
 }
 
 export interface ObligationItem {
@@ -147,6 +200,7 @@ export type ClinicalRenewalKind =
   | "annual_physical"
   | "vision"
   | "dental"
+  | "flu_shot"
   | "physician_orders";
 
 export type ClinicalEvidenceKind =
@@ -178,9 +232,19 @@ export interface PlanStackView {
   required: ObligationView[];
   checked: ObligationView[];
   renewals: ClinicalRenewalView[];
+  /** The current PCSP, answered by the document record (chartCarePlan, T665). */
   carePlan: import("./chart").CarePlanView | null;
+  /** T665: no current plan, but a filed PCSP is waiting for approval. */
+  carePlanWaiting?: boolean;
   medications: import("./chart").MedicationView[];
   staffTraining: import("./chart").TrainingRowView[];
+  /**
+   * T455: staff who work with this person at the house they live in NOW
+   * (home house, house-level or person-level assignment). Readiness counts
+   * only their training sheets, so it recomputes for a new house after a
+   * move. Absent on legacy builders (then every row counts).
+   */
+  currentHouseStaffIds?: string[];
   myTraining: import("./chart").TrainingRowView | null;
   mySubmissionAt: string | null;
   canSubmit: boolean;
@@ -189,6 +253,82 @@ export interface PlanStackView {
 
 export interface ClinicalRenewalView extends ClinicalRenewal {
   status: RenewalStatus;
+  /**
+   * Who uploaded the current file, when the backend records it (the
+   * local backend does; hosted chart_files carries no uploader column
+   * yet, so this is null there and removal is gated by role alone).
+   */
+  fileUploadedBy?: string | null;
+  /**
+   * EVERY file attached to this renewal, oldest first — not just the
+   * latest. Wave 4E (retest batch 312): an evidence upload used to hide
+   * the file it replaced, leaving it on the chart with no surface able
+   * to reach or remove it. `isCurrent` marks the file the renewal
+   * points at (fileId); removing it re-points to the newest remaining.
+   */
+  files: RenewalFileView[];
+}
+
+export interface RenewalFileView {
+  id: string;
+  title: string;
+  uploadedOn: string | null;
+  uploadedBy: string | null;
+  isCurrent: boolean;
+}
+
+/** One attached file as the backends store it, before view assembly. */
+export interface RenewalFileRecord {
+  id: string;
+  title: string;
+  uploadedOn?: string | null;
+  uploadedBy?: string | null;
+  evidenceKind?: ClinicalEvidenceKind | null;
+}
+
+/**
+ * Assemble a renewal's file list for the view: the files linked to the
+ * renewal, oldest first, with the pointed-at file flagged current. A
+ * legacy pointed file with no link row yet is appended so it stays
+ * reachable (it is by definition the newest — it was current when the
+ * link column arrived).
+ */
+export function renewalFileViews(
+  row: ClinicalRenewal,
+  linked: RenewalFileRecord[],
+): RenewalFileView[] {
+  const files = [...linked];
+  if (row.fileId && !files.some((file) => file.id === row.fileId)) {
+    files.push({
+      id: row.fileId,
+      title: row.lastDocumentTitle ?? "Uploaded file",
+      uploadedOn: row.lastUploadedOn,
+      uploadedBy: null,
+      evidenceKind: row.lastEvidenceKind,
+    });
+  }
+  return files.map((file) => ({
+    id: file.id,
+    title: file.title,
+    uploadedOn: file.uploadedOn ?? null,
+    uploadedBy: file.uploadedBy ?? null,
+    isCurrent: file.id === row.fileId,
+  }));
+}
+
+/**
+ * What a chart file is called on screen: the title typed at upload when
+ * one was saved, else the stored filename. Retest batch 323: the upload
+ * form's per-file titles were kept only as the renewal's "latest" title,
+ * so the per-file list could show nothing but filenames. Both backends
+ * resolve row titles through here so the two can never drift apart.
+ */
+export function chartFileDisplayTitle(file: {
+  title?: string | null;
+  name: string;
+}): string {
+  const title = file.title?.trim();
+  return title ? title : file.name;
 }
 
 const KIND_ORDER: Record<ObligationKind, number> = {
@@ -220,6 +360,7 @@ const SURVEY_PROFILE_DEFAULTS = {
   enrolledOn: "",
   allergies: [] as Allergy[],
   allergiesStamp: null as AllergiesStamp | null,
+  readinessExclusions: [] as ReadinessExclusion[],
 };
 
 export function emptyProfile(person: IndividualRecord): IndividualProfile {
@@ -261,7 +402,148 @@ export function normalizeProfile(
     enrolledOn: profile?.enrolledOn ?? "",
     allergies: normalizeAllergies(profile?.allergies),
     allergiesStamp: normalizeAllergiesStamp(profile?.allergiesStamp),
+    readinessExclusions: normalizeReadinessExclusions(profile?.readinessExclusions),
   };
+}
+
+/**
+ * The profile a cover-page save writes (T520/T521). The edited cover is laid
+ * over the STORED profile, so a field the editor never loaded (or a newer
+ * key) is kept rather than wiped, and the Not-applicable records always
+ * come from what is stored: they change only through setReadinessExclusion,
+ * never as a side effect of saving the cover page from a stale screen.
+ */
+export function coverProfileForSave(
+  person: IndividualRecord,
+  stored: Partial<IndividualProfile> | Record<string, unknown> | null | undefined,
+  edited: IndividualProfile,
+): IndividualProfile {
+  const base = (stored && typeof stored === "object" ? stored : {}) as Partial<IndividualProfile>;
+  const merged = normalizeProfile(person, { ...base, ...edited });
+  merged.readinessExclusions = normalizeReadinessExclusions(base.readinessExclusions);
+  return merged;
+}
+
+/** Plain-language names for the cover-page fields, for save messages. */
+export const COVER_FIELD_LABELS: Partial<Record<keyof IndividualProfile, string>> = {
+  legalName: "Legal name",
+  goesBy: "Goes by",
+  dmhId: "DMH ID",
+  diagnosis: "Primary diagnosis",
+  waiver: "Waiver",
+  address: "Address",
+  phone: "Phone",
+  language: "Language",
+  implementationStart: "Implementation start",
+  implementationEnd: "Implementation end",
+  serviceCoordinator: "Service coordinator",
+  sex: "Sex",
+  medicaidStatus: "DMH / Medicaid / waiver",
+  specializedDiet: "Physician-ordered / specialized diet",
+  specializedMedical: "Specialized medical needs",
+  behaviorSupports: "Restrictions / BSP",
+  dailyActivities: "Scheduled daily activities",
+  visitHours: "Hours available for visits",
+  fundingSource: "Funding source",
+  medicaidNumber: "Medicaid number",
+  mobility: "Mobility",
+  communication: "Communication",
+  risks: "Known risks",
+  codeStatus: "Code status",
+  codeStatusNote: "Where the signed order is kept",
+  guardians: "Guardians and contacts",
+  providerContacts: "Provider contacts",
+  allergies: "Allergies",
+  enrolledOn: "Enrolled on",
+};
+
+function sameValue(a: unknown, b: unknown) {
+  return JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+}
+
+/**
+ * T524: the fields this cover-page save actually changes — the edited form
+ * compared with the copy it was opened from. Only these are written, so a
+ * field someone else saved meanwhile is never put back to the old value
+ * just because this screen still showed it. N/A records are never part of
+ * a cover save (setReadinessExclusion owns them).
+ */
+export function coverPatch(
+  edited: IndividualProfile,
+  baseline: IndividualProfile,
+): Partial<IndividualProfile> {
+  const patch: Record<string, unknown> = {};
+  const keys = new Set([...Object.keys(edited), ...Object.keys(baseline)]);
+  for (const key of keys) {
+    if (key === "readinessExclusions") continue;
+    const next = (edited as unknown as Record<string, unknown>)[key];
+    const before = (baseline as unknown as Record<string, unknown>)[key];
+    if (!sameValue(next, before)) patch[key] = next;
+  }
+  return patch as Partial<IndividualProfile>;
+}
+
+/**
+ * T524: fields this save changes that someone else also changed (to a
+ * different value) since the editor was opened. Saving over them would
+ * silently undo the other person's work, so the save is refused instead.
+ */
+export function coverConflicts(
+  stored: IndividualProfile,
+  baseline: IndividualProfile,
+  patch: Partial<IndividualProfile>,
+): (keyof IndividualProfile)[] {
+  return (Object.keys(patch) as (keyof IndividualProfile)[]).filter(
+    (key) => !sameValue(stored[key], baseline[key]) && !sameValue(stored[key], patch[key]),
+  );
+}
+
+/** T524: patch keys whose stored value does not match what was saved (read-back check). */
+export function coverMismatches(
+  readBack: IndividualProfile,
+  intended: IndividualProfile,
+  patch: Partial<IndividualProfile>,
+): (keyof IndividualProfile)[] {
+  return (Object.keys(patch) as (keyof IndividualProfile)[]).filter(
+    (key) => !sameValue(readBack[key], intended[key]),
+  );
+}
+
+export function coverFieldList(keys: (keyof IndividualProfile)[]) {
+  return keys.map((key) => COVER_FIELD_LABELS[key] ?? String(key)).join(", ");
+}
+
+/**
+ * T524: someone else saved the same cover-page field after this screen was
+ * opened. Nothing was written; the message names the fields.
+ */
+export class CoverSaveConflictError extends Error {
+  readonly fields: (keyof IndividualProfile)[];
+  /**
+   * T527: the cover page on file, as read for this refused save. "Show the
+   * latest" paints it straight away (never the stale copy the editor was
+   * opened from) while the rest of the chart reloads.
+   */
+  readonly latest?: IndividualProfile;
+  constructor(fields: (keyof IndividualProfile)[], latest?: IndividualProfile) {
+    super(
+      `Not saved: someone else changed ${coverFieldList(fields)} after you opened this cover page. ` +
+        "Their change is kept. Show the latest, then make your change again.",
+    );
+    this.name = "CoverSaveConflictError";
+    this.fields = fields;
+    this.latest = latest;
+  }
+}
+
+/** Options for a cover-page save (T524). */
+export interface CoverSaveOptions {
+  /**
+   * The profile the editor was opened from. When given, only the fields
+   * that differ from it are written, and the save is refused if someone
+   * else changed one of those fields in the meantime.
+   */
+  baseline?: IndividualProfile;
 }
 
 export function normalizeAllergies(value: unknown): Allergy[] {
@@ -276,6 +558,7 @@ export function normalizeAllergies(value: unknown): Allergy[] {
         allergen,
         reaction: typeof row.reaction === "string" ? row.reaction.trim() : "",
         status: row.status === "resolved" ? "resolved" : "active",
+        ...(ALLERGY_SEVERITIES.some((option) => option.value === row.severity) ? { severity: row.severity } : {}),
       },
     ];
   });
@@ -318,6 +601,14 @@ export function normalizeProviderContacts(value: unknown): ProviderContact[] {
         email: typeof row.email === "string" ? row.email.trim() : "",
         address: typeof row.address === "string" ? row.address.trim() : "",
         notes: typeof row.notes === "string" ? row.notes.trim() : "",
+        // Provenance survives a later contact edit (ISP workflow P1).
+        ...(typeof row.organization === "string" && row.organization.trim()
+          ? { organization: row.organization.trim() }
+          : {}),
+        ...(row.source === "pcsp" ? { source: "pcsp" as const } : {}),
+        ...(typeof row.sourceItemId === "string" && row.sourceItemId
+          ? { sourceItemId: row.sourceItemId }
+          : {}),
       },
     ];
   });
@@ -345,7 +636,7 @@ export function formatAllergiesLabel(allergies: Allergy[]) {
   return rows
     .map((row) => {
       const reaction = row.reaction ? ` — ${row.reaction}` : "";
-      return `${row.allergen} (${row.status})${reaction}`;
+      return `${row.allergen} (${[row.status, row.severity].filter(Boolean).join(", ")})${reaction}`;
     })
     .join("; ");
 }
@@ -355,6 +646,21 @@ export function allergiesChangeDetail(before: Allergy[], after: Allergy[]) {
   const to = formatAllergiesLabel(after) || "(none)";
   if (from === to) return "Allergies unchanged";
   return `Allergies: ${from} → ${to}`;
+}
+
+/**
+ * T167: the rows the allergy editor opens with — exactly the recorded
+ * allergies (normalized copies), and NOTHING when none are recorded. The
+ * editor must never hold a row the chart does not show; a pre-seeded row
+ * read as an Active allergy and could be saved as one.
+ */
+export function allergyEditorRows(recorded: Allergy[] | null | undefined): Allergy[] {
+  return normalizeAllergies(recorded).map((row) => ({ ...row }));
+}
+
+/** T167: true when saving `after` would record nothing new over `before`. */
+export function allergiesUnchanged(before: Allergy[], after: Allergy[]) {
+  return formatAllergiesLabel(before) === formatAllergiesLabel(after);
 }
 
 export function nextAllergiesStamp(
@@ -381,8 +687,19 @@ export function nextAllergiesStamp(
   };
 }
 
-export function isObligationActive(item: ObligationItem, today = new Date().toISOString().slice(0, 10)) {
+export function isObligationActive(
+  item: ObligationItem,
+  today = centralTodayIso(),
+  options?: { delegationsExpire?: boolean },
+) {
   if (!item.enabled) return false;
+  // A delegation stays in effect until the nurse turns it off or rescinds it,
+  // unless the agency turned on delegations.expire. reviewDate is a reminder.
+  if (item.kind === "delegation") {
+    if (item.delegationForm?.rescindReason != null) return false;
+    if (options?.delegationsExpire && item.expiresOn && item.expiresOn < today) return false;
+    return true;
+  }
   if (item.expiresOn && item.expiresOn < today) return false;
   return true;
 }
@@ -530,7 +847,6 @@ export function proposeFromPcsp(input: {
 export function canEditCover(roleKey: string) {
   return [
     "administrator",
-    "compliance_admin",
     "program_manager",
   ].includes(roleKey);
 }
@@ -547,7 +863,6 @@ export function canToggleDelegation(roleKey: string, role: string, canApprove: b
 export function canSeeRenewals(roleKey: string) {
   return [
     "administrator",
-    "compliance_admin",
     "house_manager",
     "program_manager",
     "nurse",
@@ -555,9 +870,45 @@ export function canSeeRenewals(roleKey: string) {
   ].includes(roleKey);
 }
 
+/** Who may upload renewal evidence (and, only through the explicit
+ * renewal flow, reset the due date). Compliance administrators keep
+ * read-only chart access via canSeeRenewals but do not upload (founder
+ * ruling, batch 158); auditors are read-only throughout. */
 export function canUploadRenewal(roleKey: string) {
-  return canSeeRenewals(roleKey) && roleKey !== "auditor";
+  return (
+    canSeeRenewals(roleKey) &&
+    roleKey !== "auditor" &&
+    roleKey !== "compliance_admin"
+  );
 }
+
+/**
+ * Who may remove an uploaded chart file from a clinical renewal: the
+ * manager roles that manage renewal evidence (administrator, PM, RN,
+ * HM — the same set that may upload), plus the person who uploaded that
+ * file. Auditors and compliance administrators stay read-only. Retest
+ * batches 286/289/291: before this, no role — not even an administrator
+ * — could take a wrong or test file back off a chart.
+ */
+export function canRemoveRenewalFile(
+  roleKey: string,
+  input: { userId: string; uploadedBy: string | null | undefined },
+) {
+  if (canUploadRenewal(roleKey)) return true;
+  if (roleKey === "auditor") return false;
+  return Boolean(input.uploadedBy) && input.uploadedBy === input.userId;
+}
+
+/**
+ * How a renewal upload treats the requirement's dates:
+ * - "evidence" (the default): the file is filed as evidence for the
+ *   EXISTING requirement — the due date, the date done, and the
+ *   overdue state are untouched. Replacing a file is evidence.
+ * - "renewal": an explicit renewal — the exam/visit was completed on
+ *   `uploadedOn`, so the date done moves there and the next due date
+ *   is recomputed from the renewal interval.
+ */
+export type RenewalUploadMode = "evidence" | "renewal";
 
 export function canSignAsDelegatingRn(roleKey: string, role: string) {
   return role === "nurse" || roleKey === "nurse";
@@ -566,6 +917,31 @@ export function canSignAsDelegatingRn(roleKey: string, role: string) {
 export function staffCanSignDelegation(item: ObligationItem) {
   if (item.kind !== "delegation") return true;
   return Boolean(item.enabled && item.rnSignedAt);
+}
+
+/**
+ * DSP-ASSIGNED-SCOPE (founder ruling, 2026-10-31: "DSPs only see what
+ * they are assigned"): is this delegation assigned to the viewer? A
+ * delegation names its recipients on the form roster — a row seeded
+ * from the recipient picker carries the staff user id; a hand-typed
+ * row is keyed by the printed name (the roster signing key). A
+ * signature record for the viewer on the item also counts. Used to
+ * narrow the Delegations page for DSPs to their own delegations.
+ */
+export function delegationAssignedToUser(
+  view: ObligationView,
+  user: Pick<SessionUser, "userId" | "fullName">,
+): boolean {
+  const item = view.item;
+  if (item.kind !== "delegation") return false;
+  if (view.mySignature && view.mySignature.userId === user.userId) return true;
+  const name = user.fullName.trim().toLowerCase();
+  return (item.delegationForm?.roster ?? []).some(
+    (row) =>
+      row.staffUserId === user.userId ||
+      (row.printName.trim().toLowerCase() !== "" &&
+        row.printName.trim().toLowerCase() === name),
+  );
 }
 
 export function addMonths(isoDate: string, months: number) {
@@ -577,24 +953,35 @@ export function addMonths(isoDate: string, months: number) {
 
 export function renewalStatus(
   nextDueOn: string,
-  today = new Date().toISOString().slice(0, 10),
+  today = centralTodayIso(),
+  reminderDays?: number[],
 ): RenewalStatus {
   if (nextDueOn < today) return "overdue";
-  const horizon = addMonths(today, 1);
+  const horizon = reminderDays && reminderDays.length > 0
+    ? addDays(today, Math.max(...reminderDays))
+    : addMonths(today, 1);
   if (nextDueOn <= horizon) return "due_soon";
   return "current";
+}
+
+function addDays(isoDate: string, days: number): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 export function defaultRenewals(
   agencyId: string,
   individualId: string,
-  today = "2026-09-12",
+  enrolledOn = centralTodayIso(),
 ): ClinicalRenewal[] {
   const specs: [ClinicalRenewalKind, string, string][] = [
-    ["annual_physical", "Annual physical", addMonths(today, 1)],
-    ["vision", "Vision exam", addMonths(today, -6)],
-    ["dental", "Dental exam", addMonths(today, 4)],
-    ["physician_orders", "Physician orders / equipment", addMonths(today, 0)],
+    ["annual_physical", "Annual physical", addMonths(enrolledOn, 1)],
+    ["vision", "Vision exam", addMonths(enrolledOn, 6)],
+    ["dental", "Dental exam", addMonths(enrolledOn, 4)],
+    ["flu_shot", "Flu shot", addMonths(enrolledOn, 2)],
+    ["physician_orders", "Physician orders / equipment", addMonths(enrolledOn, 0)],
   ];
   return specs.map(([kind, title, nextDueOn]) => ({
     id: `${individualId}-${kind}`,
@@ -603,7 +990,7 @@ export function defaultRenewals(
     kind,
     title,
     intervalMonths: 12,
-    lastUploadedOn: addMonths(nextDueOn, -12),
+    lastUploadedOn: null,
     nextDueOn,
     lastDocumentTitle: null,
     lastEvidenceKind: null,
@@ -634,4 +1021,92 @@ export function applyRenewalUpload(
     lastEvidenceKind: input.evidenceKind,
     fileId: input.fileId ?? row.fileId,
   };
+}
+
+/**
+ * File evidence against the EXISTING requirement: the document title,
+ * evidence kind, and file move; lastUploadedOn (the date done) and
+ * nextDueOn — and therefore the overdue state — do not. Retest batches
+ * 286/289/291: replacing the Vision exam file reset an overdue exam to
+ * "Current" with no exam having happened.
+ */
+export function applyRenewalEvidence(
+  row: ClinicalRenewal,
+  input: {
+    documentTitle: string;
+    evidenceKind: ClinicalEvidenceKind;
+    fileId?: string | null;
+  },
+): ClinicalRenewal {
+  return {
+    ...row,
+    lastDocumentTitle: input.documentTitle,
+    lastEvidenceKind: input.evidenceKind,
+    fileId: input.fileId ?? row.fileId,
+  };
+}
+
+/** Take the uploaded file off a renewal. Dates and due state are untouched. */
+export function applyRenewalFileRemoval(row: ClinicalRenewal): ClinicalRenewal {
+  return { ...row, fileId: null, lastDocumentTitle: null, lastEvidenceKind: null };
+}
+
+/**
+ * Remove ONE attached file from a renewal that may hold several
+ * (Wave 4E). Removing a non-current file leaves the renewal row
+ * untouched. Removing the current file re-points the renewal to the
+ * newest remaining file (the last of `remaining`, oldest-first), or
+ * clears the pointer when none remain. Dates and due state never move.
+ */
+export function applyRenewalFileRemovalFromList(
+  row: ClinicalRenewal,
+  removedFileId: string,
+  remaining: RenewalFileRecord[],
+): ClinicalRenewal {
+  if (row.fileId !== removedFileId) return row;
+  const next = remaining[remaining.length - 1];
+  if (!next) return applyRenewalFileRemoval(row);
+  return {
+    ...row,
+    fileId: next.id,
+    lastDocumentTitle: next.title,
+    lastEvidenceKind: next.evidenceKind ?? row.lastEvidenceKind,
+  };
+}
+
+/**
+ * Validate a renewal upload's date BEFORE any file is stored, so a rejected
+ * renewal leaves nothing behind. Returns the date done (YYYY-MM-DD).
+ * Evidence uploads ignore the date entirely; an explicit renewal needs a
+ * real calendar date that is not in the future.
+ */
+export function validateRenewalUpload(
+  input: { mode?: RenewalUploadMode; uploadedOn: string },
+  today: string,
+): string {
+  const uploadedOn = input.uploadedOn.slice(0, 10);
+  if (input.mode !== "renewal") return uploadedOn;
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(uploadedOn)
+    ? new Date(`${uploadedOn}T00:00:00Z`)
+    : null;
+  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== uploadedOn) {
+    throw new Error("Enter the date completed as a real calendar date.");
+  }
+  if (uploadedOn > today) {
+    throw new Error("The date completed cannot be in the future.");
+  }
+  return uploadedOn;
+}
+
+/**
+ * A chart change that was partly saved: part of the work is committed (so
+ * the screen must reload), and the message says exactly what did not
+ * finish. Never used for a change that fully succeeded.
+ */
+export class ChartChangeIncompleteError extends Error {
+  readonly committed = true;
+  constructor(message: string) {
+    super(message);
+    this.name = "ChartChangeIncompleteError";
+  }
 }
