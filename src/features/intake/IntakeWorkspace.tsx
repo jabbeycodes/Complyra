@@ -22,6 +22,7 @@ import {
 } from "../../data/intakeDrafts";
 import { findLikelyMatches, likelyReasonText } from "../../data/admission";
 import { confirmDialog } from "../../components/ConfirmDialog";
+import type { LeaveCheck } from "../healthTrack/leaveCheck";
 import AddIndividualForm, { type IntakeFollowUp } from "../AddIndividualForm";
 import type { ChartPerson } from "../../navigation/routes";
 import "./intakeDrafts.css";
@@ -56,8 +57,8 @@ export default function IntakeWorkspace({
   const [formKey, setFormKey] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Something entered in the open draft that is not saved yet.
-  const [unsaved, setUnsaved] = useState(false);
+  // The open form's own check for something entered and not saved.
+  const formLeave = useRef<LeaveCheck | null>(null);
   // The draft just closed: said in words, and focus goes back to its row.
   const [closed, setClosed] = useState<IntakeDraft | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
@@ -100,23 +101,15 @@ export default function IntakeWorkspace({
     void load();
   }, [load]);
 
-  /** Every way out of an open draft asks first, but only when something would be lost. */
-  async function leaveDraft(go: () => void) {
-    if (resuming && unsaved) {
-      const ok = await confirmDialog({
-        title: "Discard your changes?",
-        body: "The saved draft stays as it was. What you entered since the last save will not be kept.",
-        confirmLabel: "Discard changes",
-        cancelLabel: "Keep editing",
-      });
-      if (!ok) return;
-    }
-    go();
+  /** The page's own ways out of the open form ask first when something would be lost. */
+  function leaveForm(go: () => void) {
+    if (formLeave.current) formLeave.current(go);
+    else go();
   }
 
   function closeDraft() {
     const draft = resuming;
-    void leaveDraft(() => {
+    leaveForm(() => {
       startFresh();
       setClosed(draft);
     });
@@ -273,7 +266,7 @@ export default function IntakeWorkspace({
                         type="button"
                         className="button primary"
                         disabled={busyId === draft.id || open}
-                        onClick={() => void leaveDraft(() => resume(draft))}
+                        onClick={() => leaveForm(() => resume(draft))}
                       >
                         <FilePen size={16} aria-hidden="true" />
                         {open ? "Open below" : "Resume"}
@@ -308,7 +301,7 @@ export default function IntakeWorkspace({
                 <X size={16} aria-hidden="true" />
                 Close draft
               </button>
-              <button type="button" className="button" onClick={() => void leaveDraft(startFresh)}>
+              <button type="button" className="button" onClick={() => leaveForm(startFresh)}>
                 <ArrowLeft size={16} aria-hidden="true" />
                 Start a new intake instead
               </button>
@@ -318,7 +311,7 @@ export default function IntakeWorkspace({
         <AddIndividualForm
           key={formKey}
           draft={resuming}
-          onUnsaved={setUnsaved}
+          leaveRef={formLeave}
           onClose={resuming ? closeDraft : undefined}
           onDraftSaved={(saved) => {
             setResuming(saved);
