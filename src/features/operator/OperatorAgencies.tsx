@@ -4,11 +4,13 @@ import { Building2, Settings } from "lucide-react";
 import { Badge, Modal, PageHeading } from "../../components";
 import { AgencySetupForm } from "../PlatformConsole";
 import PendingReview from "./PendingReview";
-import { agencyCounts, filterAgencies, type AgencyFilter } from "./operatorNav";
+import { formatAgencyDate } from "../../data/agencyTime";
+import { agencyCounts, filterAgencies, type AgencyFilter, type KindFilter } from "./operatorNav";
 import { useAgencies } from "./useAgencies";
 import "./operator.css";
 
 const STATUS_LABEL = { active: "Active", pending: "Waiting", rejected: "Rejected" } as const;
+const KIND_LABEL = { customer: "Customer", demo: "Demo", internal: "Complyrer's own" } as const;
 
 export default function OperatorAgencies({
   onOpenSettings,
@@ -20,14 +22,21 @@ export default function OperatorAgencies({
   const { agencies, error, load, review } = useAgencies(onSaved);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<AgencyFilter>("all");
+  const [kind, setKind] = useState<KindFilter>("all");
   const [adding, setAdding] = useState(false);
   const counts = agencyCounts(agencies ?? []);
-  const rows = filterAgencies(agencies ?? [], query, filter);
+  const rows = filterAgencies(agencies ?? [], query, filter, kind);
   const filters: [AgencyFilter, string, number][] = [
     ["all", "All", counts.total],
     ["pending", "Waiting", counts.pending],
     ["active", "Active", counts.active],
     ["rejected", "Rejected", counts.rejected],
+  ];
+  const kinds: [KindFilter, string][] = [
+    ["all", "All types"],
+    ["customer", "Customers"],
+    ["demo", KIND_LABEL.demo],
+    ["internal", KIND_LABEL.internal],
   ];
   return (
     <div className="operator">
@@ -57,6 +66,13 @@ export default function OperatorAgencies({
           </button>
         ))}
       </div>
+      <div className="op-filters" role="group" aria-label="Filter by type">
+        {kinds.map(([key, label]) => (
+          <button key={key} type="button" className="button" aria-pressed={kind === key} onClick={() => setKind(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
       <section className="panel" aria-label="Agency list">
         {!agencies && !error && <p className="muted" role="status">Loading agencies…</p>}
         {agencies && rows.length === 0 && <p className="muted">No agencies match.</p>}
@@ -73,7 +89,9 @@ export default function OperatorAgencies({
                   <small>
                     {agency.agencyCode} · {agency.stateCode} ·{" "}
                     {agency.provisionedBy === "platform" ? "Set up by Complyrer" : "Signed up"}
+                    {agency.createdAt && ` ${formatAgencyDate(agency.createdAt, { year: true })}`}
                   </small>
+                  {agency.kind !== "customer" && <small>{KIND_LABEL[agency.kind]}, not counted as a customer</small>}
                 </span>
                 <span className="op-row-actions">
                   <Badge status={STATUS_LABEL[agency.status]} />

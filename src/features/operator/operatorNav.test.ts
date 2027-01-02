@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { defaultLandingPage, pageVisible } from "../../data/status";
-import type { PendingAgency, SessionUser } from "../../data/types";
+import type { OperatorAgency, SessionUser } from "../../data/types";
 import { parseRouteHash, routeHash } from "../../navigation/routes";
-import { OPERATOR_NAV, OPERATOR_PAGES, agencyCounts, filterAgencies, operatorTab } from "./operatorNav";
+import { OPERATOR_NAV, OPERATOR_PAGES, agencyCounts, customersOnly, filterAgencies, operatorTab } from "./operatorNav";
 
 const session = (patch: Partial<SessionUser> = {}): SessionUser => ({
   userId: "u", email: "", username: "platform.owner", fullName: "Op", jobTitle: "Platform owner",
@@ -12,8 +12,8 @@ const session = (patch: Partial<SessionUser> = {}): SessionUser => ({
   permissions: { "roles.manage": true, "hr.view_staff": true, "audit.read": true, "individuals.view": true } as SessionUser["permissions"],
   platformAdmin: true, agencyStatus: "active", ...patch,
 });
-const agency = (id: string, status: PendingAgency["status"], name = id): PendingAgency => ({
-  id, name, agencyCode: `${id.toUpperCase()}-MO`, stateCode: "MO", provisionedBy: "self", status,
+const agency = (id: string, status: OperatorAgency["status"], name = id, kind: OperatorAgency["kind"] = "customer"): OperatorAgency => ({
+  id, name, agencyCode: `${id.toUpperCase()}-MO`, stateCode: "MO", provisionedBy: "self", status, kind, createdAt: null,
 });
 
 test("an operator lands on Platform and can open every operator page", () => {
@@ -56,4 +56,12 @@ test("counts and filters cover every agency status", () => {
   assert.deepEqual(filterAgencies(rows, "", "pending").map((r) => r.id), ["b"]);
   assert.deepEqual(filterAgencies(rows, "ever", "all").map((r) => r.id), ["a"]);
   assert.deepEqual(filterAgencies(rows, "c-mo", "all").map((r) => r.id), ["c"]);
+});
+
+test("the demo and Complyrer's own agency are listed but not counted as customers", () => {
+  const rows = [agency("a", "active"), agency("b", "active", "Demo", "demo"), agency("c", "active", "Complyrer", "internal"), agency("d", "pending")];
+  assert.deepEqual(agencyCounts(customersOnly(rows)), { active: 1, pending: 1, rejected: 0, total: 2 });
+  assert.deepEqual(filterAgencies(rows, "", "all").length, 4);
+  assert.deepEqual(filterAgencies(rows, "", "active", "customer").map((r) => r.id), ["a"]);
+  assert.deepEqual(filterAgencies(rows, "", "all", "demo").map((r) => r.id), ["b"]);
 });

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useData } from "../../data/DataProvider";
 import type { AgencyDecision } from "../../data/agencyReview";
-import type { PendingAgency } from "../../data/types";
+import type { OperatorAgency, PendingAgency } from "../../data/types";
 
 /** Every agency on the platform, and the review decision. */
 export function useAgencies(onSaved: (message: string) => void) {
   const { api, refresh } = useData();
-  const [agencies, setAgencies] = useState<PendingAgency[] | null>(null);
+  const [agencies, setAgencies] = useState<OperatorAgency[] | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
