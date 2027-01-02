@@ -291,6 +291,7 @@ describe("event report review screens", () => {
     assert.match(answered.text, /Where on the body\?Left knee/);
     assert.match(answered.text, /Nurse or doctor — Pat Nurse, 3:20 PM/);
     assert.match(answered.text, /Guardian or family — not told \(Left a message\)/);
+    assert.match(answered.text, /Did anyone see the fall\?Not recorded/, "filed before that question was asked");
     await answered.done();
     const old = await render("report", report({ eventType: "Fall", severity: "Low" }), handoff());
     assert.match(old.text, /Fall questionsNot recorded/);
@@ -308,9 +309,9 @@ describe("event report review screens", () => {
     assert.equal(form.querySelectorAll(".ger-asks input:checked").length, 0, "nothing is answered for the reporter");
     // A save would call updateGerReport, which this api does not have.
     await React.act(async () => view.button("Save and submit")!.click());
-    assert.equal(form.querySelectorAll(".ger-ask-missing").length, 5);
-    assert.match(view.container.querySelector('.ger-form [role="alert"]')?.textContent ?? "", /5 questions still need an answer/);
-    assert.equal(document.activeElement?.getAttribute("name")?.endsWith("hurt"), true, "the first blank takes focus");
+    assert.equal(form.querySelectorAll(".ger-ask-missing").length, 6);
+    assert.match(view.container.querySelector('.ger-form [role="alert"]')?.textContent ?? "", /6 questions still need an answer/);
+    assert.equal(document.activeElement?.getAttribute("name")?.endsWith("seen"), true, "the first blank takes focus");
     await React.act(async () => form.querySelector<HTMLInputElement>('.ger-asks input[value="Yes"]')!.click());
     assert.match(form.textContent ?? "", /Where on the body\?/);
     await view.done();
