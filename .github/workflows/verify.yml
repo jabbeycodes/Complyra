@@ -33,10 +33,12 @@ jobs:
       matrix:
         # To add a shard, extend this list; the total below follows it.
         # Playwright splits by test count, not by time, and downloading Chrome's
-        # system packages sometimes takes 5 minutes instead of 15 seconds. With
-        # two shards, a slow runner or a slow download alone could pass the
-        # limit. Four keep the slowest shard near 9 minutes, so either fits.
-        shard: [1, 2, 3, 4]
+        # system packages sometimes takes 5 minutes instead of 15 seconds. By
+        # January 2027 (about 1,275 tests) the slowest of four shards took 11
+        # to 14 minutes, and a slow download pushed one past the limit. Eight
+        # put the slowest near 7 minutes, so a slow runner and a slow download
+        # together still fit. Add shards when the slowest passes 10 minutes.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
