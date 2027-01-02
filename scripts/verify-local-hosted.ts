@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { HostedApi } from '../src/data/hostedApi';
 import { readEvergreenScores, standingProblems } from './evergreen-scores';
 import { waitForFunctions } from '../src/testSupport/functionReadiness';
+import { verifyDemoReadOnly } from './verify-demo-read-only';
 const config = JSON.parse(execFileSync('supabase', ['status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
 assert.match(config.API_URL, /^http:\/\/(127\.0\.0\.1|localhost):/, 'Only the disposable local backend may be tested');
 await waitForFunctions(config.API_URL, ['sign-in', 'invite-member', 'reset-member-password', 'password-recovery']);
@@ -330,3 +331,5 @@ assert.equal(await self.redeemPasswordRecovery(selfLink.data[0].token, 'SelfChos
 await assert.rejects(() => self.signIn(selfLogin));
 assert.equal((await self.signIn({ ...selfLogin, password: 'SelfChosen!12' })).userId, selfId);
 console.log('PASS hosted recovery uses the verified account contact and preserves access until link redemption');
+
+await verifyDemoReadOnly(config);

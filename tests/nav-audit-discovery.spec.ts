@@ -63,6 +63,8 @@ for (const [code, user, label] of ACCOUNTS) {
     page.on("pageerror", (e) => consoleErrors.push(String(e).slice(0, 200)));
     await signIn(page, code, user);
     const landing = await snapshot(page);
+    // Admin starts closed for most roles (#53): open every group first.
+    for (const closed of await page.locator('.nav-group-toggle[aria-expanded="false"]').all()) await closed.click();
     const sidebar = await page.locator("aside.sidebar nav .nav-item span:first-of-type").allTextContents();
     const groups = await page.locator("aside.sidebar nav .nav-group").evaluateAll((els) =>
       els.map((g) => ({

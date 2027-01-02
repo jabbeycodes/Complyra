@@ -81,6 +81,7 @@ import {
   isRetryable,
   type ExtractionFailure,
 } from "../extract-pcsp/failure.ts";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -231,6 +232,7 @@ export async function handleDraftShiftNote(req: Request, deps: DraftDeps): Promi
   const { data: userData, error: userError } = await caller.auth.getUser();
   const user = userData?.user;
   if (userError || !user) return json({ error: "Not signed in" }, 401);
+  if (await demoWritesLocked(caller)) return json({ code: "demo_read_only", error: DEMO_READ_ONLY_MESSAGE }, 403);
 
   let body: Row;
   try {
