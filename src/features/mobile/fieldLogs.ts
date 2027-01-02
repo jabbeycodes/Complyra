@@ -70,9 +70,9 @@ export interface FieldLogAccess {
   /**
    * Open the Shift notes flow (canSeeShiftNotes — the role list the
    * ISP Data tile and both API layers gate shift notes on; auditors
-   * and compliance admins included, HR never). In ComplyRer's model
+   * included, HR never). In ComplyRer's model
    * the shift note IS the ISP data collection, so this one flag is
-   * the door for both. View-only roles (auditor, compliance_admin)
+   * the door for both. View-only roles (auditor)
    * read today's notes inside; writing follows notesRecord.
    */
   notesView: boolean;
@@ -87,9 +87,11 @@ export interface FieldLogAccess {
   /** File incident reports (the ger.create permission the API asserts). */
   gerCreate: boolean;
   /**
-   * Read filed incident reports at the home (canViewGerReports restated
-   * against the tile context: individuals.view, and never the HR role —
-   * HR holds no clinical permissions; auditors ARE readers here).
+   * Open the incident-report log (canViewGerReports restated against the
+   * tile context: individuals.view, and never the HR role — HR holds no
+   * clinical permissions; auditors ARE readers here). The list inside is
+   * reporter-scoped by the API: managers and auditors read the home's
+   * reports, a DSP reads only the reports they filed.
    */
   gerView: boolean;
   /**
@@ -104,7 +106,7 @@ export interface FieldLogAccess {
    * Open the home's House Card ledger (canViewHouseCard — the desktop
    * page gate itself is the pure role list, restated verbatim by both
    * API layers; no permission key is involved). View-only roles
-   * (auditor, compliance_admin) get the row reaching the read-only
+   * (auditor) get the row reaching the read-only
    * mobile view; recording follows houseCardRecord.
    */
   houseCardView: boolean;
@@ -357,7 +359,7 @@ export const GER_STATUS_LABELS: Record<GerReport["status"], string> = {
 // ───────────────────────────── Health status ─────────────────────────────
 
 export interface HealthTodayStatus {
-  /** Entries across the seven mobile trackers dated today, house-wide. */
+  /** Entries across the mobile trackers dated today, house-wide. */
   count: number;
   text: string;
 }
@@ -469,6 +471,22 @@ export function houseCardStatus(
   return { balanceCents, lowBalance, text };
 }
 
+/**
+ * The Quick Log tile's house card line. Simulation batch 15: the tile
+ * read "Balance $0.00 · Low balance" while the House Card page showed
+ * $454.80 — the tile's state starts as an empty array, which is a VALID
+ * empty ledger, so the tile stated a fabricated $0.00 as fact before (or
+ * unless) the load landed. Null means "not loaded yet": the tile says so
+ * and states no figure. Once loaded, the figure is houseCardStatus —
+ * the same computeBalanceCents the pages use, so tile and page agree.
+ */
+export function houseCardTileStatus(
+  entries: readonly HouseCardEntryView[] | null,
+): { text: string } {
+  if (entries === null) return { text: "Loading…" };
+  return houseCardStatus(entries);
+}
+
 // ────────────────────── Personal spending status ──────────────────────
 
 export interface PersonalSpendingStatus {
@@ -497,6 +515,19 @@ export function personalSpendingStatus(
       ? "No Individuals at this home"
       : `${formatCents(totalCents)} across ${personCount} Individual${personCount === 1 ? "" : "s"}`;
   return { totalCents, personCount, text };
+}
+
+/**
+ * The Quick Log tile's personal spending line — the batch-15 twin of
+ * houseCardTileStatus: "No Individuals at this home" was the not-loaded
+ * state wearing a factual claim. Null (not loaded yet) states no count;
+ * a loaded empty list keeps the factual text.
+ */
+export function personalSpendingTileStatus(
+  entryLists: readonly (readonly PersonalSpendingEntryView[])[] | null,
+): { text: string } {
+  if (entryLists === null) return { text: "Loading…" };
+  return personalSpendingStatus(entryLists);
 }
 
 // ─────────────────── GER notifications (desktop line format) ───────────────────

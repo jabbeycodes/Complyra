@@ -1,12 +1,25 @@
 import { test, expect, type Page } from "./fixtures";
 
 async function signIn(page: Page) {
+  // These specs assert on the desktop layout, including at phone
+  // width. Since PR #134 a phone sign-in lands in the mobile shell;
+  // the desktop layout is what a user gets after picking "Desktop
+  // view" once — the pick persists (the app reads
+  // complyrer.viewMode at boot), so seed it before the app loads.
+  await page.addInitScript(() => {
+    localStorage.setItem("complyrer.viewMode", "desktop");
+  });
   await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("sarah.mitchell");
   await page.locator('input[autocomplete="current-password"]').fill("Evergreen!demo1");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.locator(".topbar")).toBeVisible({ timeout: 10_000 });
+  // At phone width sign-in lands in the mobile shell (PR #134) — its
+  // header is the banner landmark; the desktop topbar only exists in
+  // the desktop layout. Accept either.
+  await expect(
+    page.getByRole("banner").or(page.locator(".topbar")),
+  ).toBeVisible({ timeout: 10_000 });
   await page
     .getByRole("dialog", { name: "Interactive demo tour" })
     .waitFor({ state: "visible", timeout: 3_000 })
@@ -189,7 +202,7 @@ for (const viewport of VIEWPORTS) {
     });
 
     await openNavPage(page, "Intake");
-    await expect(page.getByRole("heading", { name: "Intake" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Intake", exact: true })).toBeVisible();
     await assertPageHasNoSecondGutter(page, ".setup-form");
     const intakePad = await page.evaluate(() => {
       const panel = document.querySelector(".intake-panel");

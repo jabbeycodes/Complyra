@@ -1,4 +1,6 @@
+import { openExternal } from "../../mobile/native";
 import { useEffect, useState } from "react";
+import { useSavesElsewhere } from "../../data/savedElsewhere";
 import { Download } from "lucide-react";
 import { Modal } from "../../components";
 import { useData } from "../../data/DataProvider";
@@ -30,13 +32,17 @@ export default function StaffCertificatesModal({
   const [certs, setCerts] = useState<StaffCertificate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const savedElsewhere = useSavesElsewhere("certificates");
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const list = await api.listCertificates(userId);
-        if (!cancelled) setCerts(list);
+        if (!cancelled) {
+          setCerts(list);
+          setError("");
+        }
       } catch (err) {
         if (!cancelled) setError((err as Error).message);
       } finally {
@@ -46,12 +52,12 @@ export default function StaffCertificatesModal({
     return () => {
       cancelled = true;
     };
-  }, [api, userId]);
+  }, [api, userId, savedElsewhere]);
 
   async function downloadFile(cert: StaffCertificate) {
     try {
       const url = await api.certificateFileUrl(cert.id);
-      window.open(url, "_blank", "noopener");
+      await openExternal(url);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -102,6 +108,7 @@ export default function StaffCertificatesModal({
                   documentId={cert.id}
                   fieldName="staff_ack"
                   label="Staff acknowledgment"
+                  documentTitle={cert.certName}
                   getDocumentPayload={() => certificatePayload(cert)}
                   canAct={session?.userId === cert.userId}
                 />

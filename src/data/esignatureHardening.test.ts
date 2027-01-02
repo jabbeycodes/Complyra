@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { LocalApi, MemoryStore } from "./localApi";
 import {
   createEvergreenSeed,
   DEMO_ADMIN_USERNAME,
   DEMO_AGENCY_CODE,
-  DEMO_DSP_USERNAME,
   DEMO_HM_USERNAME,
 } from "./seed";
 import { DEMO_PASSWORD } from "./types";
@@ -17,6 +17,7 @@ import {
   ReauthRequiredError,
 } from "../features/signatures/signatureUtils";
 import {
+  legacyTrainingDocId,
   trainingChecklistDocId,
   trainingCountersignPayload,
   trainingLineFieldName,
@@ -33,6 +34,13 @@ function store() {
 function login(username: string) {
   return { agencyCode: DEMO_AGENCY_CODE, username, password: DEMO_PASSWORD };
 }
+
+// The sign-off ceremonies exercise a staffer with a BLANK training
+// sheet. Alex Morgan (DEMO_DSP_USERNAME) no longer qualifies: the demo
+// seeds his completed training so the medication-administration
+// clearance gate leaves the demo med pass usable. Taylor Reed is the
+// other Cedar DSP and keeps a blank sheet.
+const TRAINEE_USERNAME = "taylor.reed";
 
 /** 1x1 transparent PNG — valid, tiny, passes adoption validation. */
 const PNG_1X1 =
@@ -61,7 +69,7 @@ async function fixture(count = 2): Promise<Fixture> {
   const api = new LocalApi(store());
   const admin = await api.signIn(login(DEMO_ADMIN_USERNAME));
   const ws = await api.loadWorkspace(admin);
-  const dsp = ws.staff.find((person) => person.username === DEMO_DSP_USERNAME)!;
+  const dsp = ws.staff.find((person) => person.username === TRAINEE_USERNAME)!;
   const hm = ws.staff.find((person) => person.roleKey === "house_manager")!;
   assert.ok(dsp && hm, "demo DSP and HM exist");
   const siteId = ws.sites[0].id;
@@ -141,7 +149,7 @@ async function initialAndStamp(
 
 test("signing without a fresh password re-entry is rejected (reauth_required)", async () => {
   const api = new LocalApi(store());
-  await api.signIn(login(DEMO_DSP_USERNAME));
+  await api.signIn(login(TRAINEE_USERNAME));
   await api.adoptSignature(adoptInput());
   // No verifySigningPassword: the second ID component is missing.
   const err = await api
@@ -161,7 +169,7 @@ test("signing without a fresh password re-entry is rejected (reauth_required)", 
 });
 
 test("a stale password re-entry is rejected after the signing window", async () => {
-  const api = await ceremonyApi(DEMO_DSP_USERNAME);
+  const api = await ceremonyApi(TRAINEE_USERNAME);
   const session = (await api.getSession())!;
   const mem = (api as unknown as { store: MemoryStore }).store;
   mem.signingReauthAt.set(
@@ -183,7 +191,7 @@ test("a stale password re-entry is rejected after the signing window", async () 
 
 test("verifySigningPassword rejects a wrong password and logs the failure", async () => {
   const api = new LocalApi(store());
-  await api.signIn(login(DEMO_DSP_USERNAME));
+  await api.signIn(login(TRAINEE_USERNAME));
   await api.adoptSignature(adoptInput());
   await assert.rejects(
     () => api.verifySigningPassword("not-the-password"),
@@ -209,9 +217,9 @@ test("verifySigningPassword rejects a wrong password and logs the failure", asyn
 });
 
 test("signing out clears the password re-entry", async () => {
-  const api = await ceremonyApi(DEMO_DSP_USERNAME);
+  const api = await ceremonyApi(TRAINEE_USERNAME);
   await api.signOut();
-  await api.signIn(login(DEMO_DSP_USERNAME));
+  await api.signIn(login(TRAINEE_USERNAME));
   await assert.rejects(
     () =>
       api.applySignature({
@@ -230,7 +238,7 @@ test("signing out clears the password re-entry", async () => {
 test("a stale line version is rejected; the current version stamps", async () => {
   const fx = await fixture(1);
   const { api, dspId, hmId } = fx;
-  const dspSession = await api.signIn(login(DEMO_DSP_USERNAME));
+  const dspSession = await api.signIn(login(TRAINEE_USERNAME));
   await api.adoptSignature(adoptInput());
   await api.verifySigningPassword(DEMO_PASSWORD);
   const adoptedInitialsText = suggestInitials(dspSession.fullName);
@@ -280,7 +288,7 @@ test("a stale line version is rejected; the current version stamps", async () =>
 test("HM countersignature before the staff signature is rejected", async () => {
   const fx = await fixture(1);
   const { api, dspId, siteId } = fx;
-  const dspSession = await api.signIn(login(DEMO_DSP_USERNAME));
+  const dspSession = await api.signIn(login(TRAINEE_USERNAME));
   await api.adoptSignature(adoptInput());
   await api.verifySigningPassword(DEMO_PASSWORD);
   await initialAndStamp(fx, fx.requirementIds[0], suggestInitials(dspSession.fullName));
@@ -317,7 +325,7 @@ test("HM countersignature before the staff signature is rejected", async () => {
 test("another user cannot initial someone else's training line", async () => {
   const fx = await fixture(2);
   const { api, dspId, siteId, hmId } = fx;
-  const dspSession = await api.signIn(login(DEMO_DSP_USERNAME));
+  const dspSession = await api.signIn(login(TRAINEE_USERNAME));
   await api.adoptSignature(adoptInput());
   await api.verifySigningPassword(DEMO_PASSWORD);
   const adoptedInitialsText = suggestInitials(dspSession.fullName);
@@ -354,7 +362,7 @@ test("another user cannot initial someone else's training line", async () => {
 test("a sign_applied audit row is recorded on sign", async () => {
   const fx = await fixture(1);
   const { api } = fx;
-  const dspSession = await api.signIn(login(DEMO_DSP_USERNAME));
+  const dspSession = await api.signIn(login(TRAINEE_USERNAME));
   await api.adoptSignature(adoptInput());
   await api.verifySigningPassword(DEMO_PASSWORD);
   await initialAndStamp(fx, fx.requirementIds[0], suggestInitials(dspSession.fullName));
@@ -370,17 +378,17 @@ test("a sign_applied audit row is recorded on sign", async () => {
 
 test("login and logout write audit rows", async () => {
   const api = new LocalApi(store());
-  await api.signIn(login(DEMO_DSP_USERNAME));
+  await api.signIn(login(TRAINEE_USERNAME));
   let rows = await api.getSignatureAuditLog();
   assert.ok(rows.some((row) => row.action === "login"), "login row exists");
   await api.signOut();
-  await api.signIn(login(DEMO_DSP_USERNAME));
+  await api.signIn(login(TRAINEE_USERNAME));
   rows = await api.getSignatureAuditLog();
   assert.ok(rows.some((row) => row.action === "logout"), "logout row exists");
 });
 
 test("document_viewed is recorded through logSignatureAudit", async () => {
-  const api = await ceremonyApi(DEMO_DSP_USERNAME);
+  const api = await ceremonyApi(TRAINEE_USERNAME);
   await api.logSignatureAudit({
     action: "document_viewed",
     documentType: "delegation_form",
@@ -420,4 +428,38 @@ test("edgeErrorFromBody maps reauth_required to the password-sheet error", () =>
   assert.ok(other instanceof EdgeFunctionError);
   assert.equal((other as EdgeFunctionError).code, "not_hm");
   assert.match(other.message, /house managers/);
+});
+
+test("hosted checklist: identity routes to the legacy checklist rules and update", () => {
+  const id = "38f9e154-4454-49bd-9301-820b4f5ec066";
+  assert.equal(legacyTrainingDocId(id), `checklist:${id}`);
+
+  const edge = readFileSync(
+    new URL("../../supabase/functions/apply-signature/index.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(edge, /rawDocumentId\.startsWith\("checklist:"\)/);
+  const training = edge.slice(edge.indexOf("async function checkTrainingChecklist()"));
+  assert.match(
+    training,
+    /if \(legacyChecklistId !== null\) return checkLegacyTrainingChecklist\(legacyChecklistId\);\s+const parts = documentId.split/,
+  );
+
+  const check = training.slice(
+    training.indexOf("async function checkLegacyTrainingChecklist("),
+    training.indexOf("async function loadDelegationObligation("),
+  );
+  assert.match(check, /caller\s+\.from\("training_checklists"\)/);
+  assert.match(check, /\.eq\("id", checklistId\)\s+\.eq\("agency_id", agencyId\)/);
+  assert.match(check, /signatureKind !== "signature"/);
+  assert.match(check, /checkLegacyChecklistSigning\(\s*checklist,\s*staff,\s*user\.id,\s*!staff && await hasRole\(agencyId, HM_ROLE_KEYS\),\s*imagePath,\s*\)/);
+  assert.match(check, /if \(rejection\) return fail\(rejection\.message, rejection\.status, rejection\.code\)/);
+
+  const transition = edge.slice(
+    edge.indexOf("async function applyDomainTransition("),
+    edge.indexOf("async function checkDomainRules("),
+  );
+  assert.match(transition, /const patch = trainingSignaturePatch\(fieldName, fullName, adopted\.signature_path, now\)/);
+  assert.match(transition, /if \(legacyChecklist\)[\s\S]*?\.from\("training_checklists"\)\s+\.update\(patch\)/);
+  assert.match(transition, /\.eq\("updated_at", legacyChecklist\.updated_at\)/);
 });

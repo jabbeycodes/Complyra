@@ -1,6 +1,8 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { SERVICE_LOG_KIND_LABELS } from "../data/hmChecklist";
 import type { HmWeeklyChecklist, ServiceLogEntry } from "../data/types";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { drawSiteLocationFields } from "./siteLocation";
 import type { SiteAddressParts } from "../data/siteAddress";
 import { reserve } from "./layout";
@@ -22,7 +24,7 @@ function line(doc: import("jspdf").jsPDF, label: string, value: string, x: numbe
   doc.setFontSize(10);
   doc.text(`${label}:`, x, y);
   doc.setFont("helvetica", "normal");
-  doc.text(value || "—", x + 110, y, { maxWidth: 430 });
+  doc.text(plainDates(value) || "—", x + 110, y, { maxWidth: 406 });
 }
 
 function checklistStatusLabel(status: HmWeeklyChecklist["status"]): string {
@@ -49,11 +51,12 @@ export function buildHmChecklistsPdf(input: {
   scopeLabel: string;
   checklists: HmWeeklyChecklist[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("HM Weekly Checklists", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -79,7 +82,7 @@ export function buildHmChecklistsPdf(input: {
     const answered = checklist.items.filter((i) => i.answer).length;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(13);
-    doc.text(`Week of ${checklist.weekOf}`, margin, y);
+    doc.text(plainDates(`Week of ${checklist.weekOf}`), margin, y);
     y += 18;
     line(doc, "Status", checklistStatusLabel(checklist.status), margin, y);
     y += 16;
@@ -129,11 +132,12 @@ export function buildServiceLogsPdf(input: {
   scopeLabel: string;
   logs: Array<ServiceLogEntry & { weekOf: string }>;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Weekly Service Logs", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -170,7 +174,7 @@ export function buildServiceLogsPdf(input: {
     doc.setFontSize(10);
     doc.text(log.detail || "—", margin + 12, y, { maxWidth: 480 });
     y += 22;
-    const meta = [log.staffName, log.dateTime].filter(Boolean).join(" · ");
+    const meta = [log.staffName, log.dateTime].filter((part): part is string => Boolean(part)).map(plainDates).join(" · ");
     if (meta) {
       doc.setFontSize(9);
       doc.text(meta, margin + 12, y, { maxWidth: 480 });

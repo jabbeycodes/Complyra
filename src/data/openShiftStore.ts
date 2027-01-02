@@ -14,16 +14,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "./index";
 import {
+  canStillOffer,
   evaluatePickup,
   isOpenForResponses,
   permanentWeeklyHours,
+  postedNotice,
   validateOpenShiftInput,
   type HrOpenShift,
   type HrOpenShiftResponse,
+  type OpenShiftCandidate,
+  type OpenShiftEligibility,
   type OpenShiftInput,
 } from "./openShifts";
-import { createHrStore } from "./hrStore";
+import { createHrStore, type HrStore } from "./hrStore";
 import { rememberClaimedShift } from "./localSchedule";
+import { saveWithLocalShiftAudit, ShiftAuditWriteError, ShiftScheduleWriteError } from "./localShiftAudit";
+import { PastShiftError, ShiftOverlapError, TimeOffConflictError } from "./shiftSafeguards";
 import { DEFAULT_OVERTIME_LINES, overtimeLinesFrom, type OvertimeLines } from "./rules";
 import { LocalRulesStore } from "./rulesStore";
 
@@ -36,6 +42,50 @@ export interface OpenShiftStore {
   respond(openShiftId: string, response: "pick_up" | "decline"): Promise<OpenShiftRespondResult>;
   decideBid(responseId: string, approve: boolean): Promise<"approved" | "denied">;
   cancelOpenShift(openShiftId: string): Promise<void>;
+  /** T650: every open posting the person may know about, with the reason they can't take it. */
+  listEligibility?(): Promise<OpenShiftEligibility[]>;
+  /** T650: who can take a posting (its manager only); null = not known here. */
+  listCandidates?(openShiftId: string): Promise<OpenShiftCandidate[] | null>;
+}
+
+/**
+ * Offer one house's hours to staff, first come first served, and say who it
+ * reached. The desktop board and the phone schedule both offer through here,
+ * so what either one offers is what Open Shifts lists. Hours that have started
+ * are refused here too: a page left open can still show their button.
+ */
+export async function offerHoursToStaff(input: {
+  store: OpenShiftStore;
+  hrStore: Pick<HrStore, "updateShift">;
+  siteId: string;
+  startsAt: string;
+  endsAt: string;
+  title?: string;
+  /** An unassigned schedule row these hours came from. The posting replaces it. */
+  emptyRowId?: string;
+  now?: Date;
+}): Promise<string> {
+  if (!canStillOffer(input.startsAt, input.now)) {
+    throw new Error("These hours have already started, so they can no longer be offered to staff. You can still assign someone.");
+  }
+  const id = await input.store.postOpenShift({
+    siteId: input.siteId,
+    kind: "temporary",
+    audience: "site",
+    title: input.title?.trim() || "Coverage",
+    startsAt: input.startsAt,
+    endsAt: input.endsAt,
+    pickupMode: "first_come",
+    slots: 1,
+    notes: "Posted from the house dashboard.",
+  });
+  const reached = postedNotice((await input.store.listCandidates?.(id).catch(() => null)) ?? null);
+  if (!input.emptyRowId) return reached;
+  // The posting now stands for these hours; the empty row would double it.
+  const cleared = await input.hrStore
+    .updateShift(input.emptyRowId, { status: "cancelled" })
+    .then(() => true, () => false);
+  return cleared ? reached : `${reached} The empty row could not be removed. Use Cancel shift on it.`;
 }
 
 function mapOpenShift(row: Record<string, unknown>): HrOpenShift {
@@ -85,7 +135,17 @@ function fail(error: { message: string } | null): void {
 }
 
 class SupabaseOpenShiftStore implements OpenShiftStore {
-  constructor(private client: SupabaseClient, private agencyId: string) {}
+  constructor(
+    private client: SupabaseClient,
+    private agencyId: string,
+    private readOnly = false,
+  ) {}
+
+  private assertWritable() {
+    if (this.readOnly) {
+      throw new Error("Auditors are read-only and cannot change open shifts.");
+    }
+  }
 
   async listOpenShifts(): Promise<HrOpenShift[]> {
     const { data, error } = await this.client
@@ -110,6 +170,7 @@ class SupabaseOpenShiftStore implements OpenShiftStore {
   }
 
   async postOpenShift(input: OpenShiftInput): Promise<string> {
+    this.assertWritable();
     const problems = validateOpenShiftInput(input);
     if (problems.length) throw new Error(problems.join(" "));
     const { data, error } = await this.client.rpc("post_open_shift", {
@@ -132,6 +193,7 @@ class SupabaseOpenShiftStore implements OpenShiftStore {
   }
 
   async respond(openShiftId: string, response: "pick_up" | "decline"): Promise<OpenShiftRespondResult> {
+    this.assertWritable();
     const { data, error } = await this.client.rpc("respond_open_shift", {
       p_open_shift_id: openShiftId,
       p_response: response,
@@ -141,6 +203,7 @@ class SupabaseOpenShiftStore implements OpenShiftStore {
   }
 
   async decideBid(responseId: string, approve: boolean): Promise<"approved" | "denied"> {
+    this.assertWritable();
     const { data, error } = await this.client.rpc("decide_open_shift_request", {
       p_response_id: responseId,
       p_approve: approve,
@@ -150,8 +213,35 @@ class SupabaseOpenShiftStore implements OpenShiftStore {
   }
 
   async cancelOpenShift(openShiftId: string): Promise<void> {
+    this.assertWritable();
     const { error } = await this.client.rpc("cancel_open_shift", { p_open_shift_id: openShiftId });
     fail(error);
+  }
+
+  async listEligibility(): Promise<OpenShiftEligibility[]> {
+    const { data, error } = await this.client.rpc("open_shift_eligibility");
+    fail(error);
+    return ((data ?? []) as Record<string, unknown>[])
+      .map((row) => ({
+        shift: mapOpenShift(row.shift as Record<string, unknown>),
+        siteName: row.site_name == null ? null : String(row.site_name),
+        blocker: row.blocker == null ? null : String(row.blocker),
+        wouldBeOvertime: Boolean(row.would_be_overtime),
+        weekHours: Number(row.week_hours ?? 0),
+      }))
+      .filter((row) => row.shift.agencyId === this.agencyId);
+  }
+
+  async listCandidates(openShiftId: string): Promise<OpenShiftCandidate[]> {
+    const { data, error } = await this.client.rpc("open_shift_candidates", { p_open_shift_id: openShiftId });
+    fail(error);
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
+      staffId: String(row.staff_id),
+      staffName: String(row.staff_name ?? "Staff"),
+      blocker: row.blocker == null ? null : String(row.blocker),
+      wouldBeOvertime: Boolean(row.would_be_overtime),
+      weekHours: Number(row.week_hours ?? 0),
+    }));
   }
 }
 
@@ -177,9 +267,11 @@ export interface LocalOpenShiftActor {
   agencyId: string;
   userId: string;
   fullName: string;
+  /** Wave 6 item 3: auditors are read-only — every store write refuses. */
+  readOnly?: boolean;
   /** Mirrors hub.manage_schedule (site postings, decisions). */
   canManageSchedule: boolean;
-  /** HR or administrator with hub.manage_staffing (agency-wide postings). */
+  /** Administrator with hub.manage_schedule (agency-wide postings). */
   canPostAgencyWide: boolean;
 }
 
@@ -193,6 +285,12 @@ export class LocalOpenShiftStore implements OpenShiftStore {
     /** Agency overtime lines. Defaults keep demo behavior when rules aren't loaded. */
     private overtimeLines: () => OvertimeLines = () => DEFAULT_OVERTIME_LINES,
   ) {}
+
+  private assertWritable() {
+    if (this.actor.readOnly) {
+      throw new Error("Auditors are read-only and cannot change open shifts.");
+    }
+  }
 
   private load(): LocalOpenShiftBucket {
     let bucket = localMemory.get(this.actor.agencyId) ?? { shifts: [], responses: [], awards: [] };
@@ -223,6 +321,20 @@ export class LocalOpenShiftStore implements OpenShiftStore {
     }
   }
 
+  /**
+   * X7 (d): save() for a posting. Throws when the browser refuses the write,
+   * and changes the in-memory copy only after it succeeded.
+   */
+  private saveOrThrow(bucket: LocalOpenShiftBucket): void {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      const root = raw ? (JSON.parse(raw) as Record<string, LocalOpenShiftBucket>) : {};
+      root[this.actor.agencyId] = bucket;
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(root));
+    }
+    localMemory.set(this.actor.agencyId, bucket);
+  }
+
   private canManage(shift: HrOpenShift): boolean {
     return shift.audience === "agency" ? this.actor.canPostAgencyWide : this.actor.canManageSchedule;
   }
@@ -241,6 +353,7 @@ export class LocalOpenShiftStore implements OpenShiftStore {
   }
 
   async postOpenShift(input: OpenShiftInput): Promise<string> {
+    this.assertWritable();
     const problems = validateOpenShiftInput(input, this.now());
     if (problems.length) throw new Error(problems.join(" "));
     if (input.audience === "agency" ? !this.actor.canPostAgencyWide : !this.actor.canManageSchedule) {
@@ -275,8 +388,12 @@ export class LocalOpenShiftStore implements OpenShiftStore {
       postedByName: this.actor.fullName,
       createdAt: this.now().toISOString(),
     };
-    bucket.shifts.push(shift);
-    this.save(bucket);
+    // X7 (d): mirrors the hr_open_shifts_audit trigger: the Activity entry,
+    // then the posting in one storage write; either failure rejects and
+    // leaves both as they were (localShiftAudit.ts).
+    saveWithLocalShiftAudit({ op: "post_open_shift", posting: shift }, this.actor.userId, () =>
+      this.saveOrThrow({ ...bucket, shifts: [...bucket.shifts, shift] }),
+    );
     return shift.id;
   }
 
@@ -318,12 +435,17 @@ export class LocalOpenShiftStore implements OpenShiftStore {
         createdBy: shift.postedBy,
       });
       rememberClaimedShift(shift.agencyId, created);
-    } catch {
+    } catch (err) {
+      // A double booking, approved time off or a shift already over refuses the pick-up, as the database does.
+      if (err instanceof ShiftOverlapError || err instanceof TimeOffConflictError || err instanceof PastShiftError) throw err;
+      // X7 (d): the shift or its Activity entry could not be stored, so there is no shift to say was picked up.
+      if (err instanceof ShiftAuditWriteError || err instanceof ShiftScheduleWriteError) throw err;
       // The open-shift slot is already filled. The house can still assign the person by hand.
     }
   }
 
   async respond(openShiftId: string, response: "pick_up" | "decline"): Promise<OpenShiftRespondResult> {
+    this.assertWritable();
     const bucket = this.load();
     const shift = bucket.shifts.find((s) => s.id === openShiftId);
     if (!shift) throw new Error("This open shift isn't available to you.");
@@ -366,6 +488,7 @@ export class LocalOpenShiftStore implements OpenShiftStore {
   }
 
   async decideBid(responseId: string, approve: boolean): Promise<"approved" | "denied"> {
+    this.assertWritable();
     const bucket = this.load();
     const bid = bucket.responses.find((r) => r.id === responseId);
     const shift = bid && bucket.shifts.find((s) => s.id === bid.openShiftId);
@@ -387,6 +510,7 @@ export class LocalOpenShiftStore implements OpenShiftStore {
   }
 
   async cancelOpenShift(openShiftId: string): Promise<void> {
+    this.assertWritable();
     const bucket = this.load();
     const shift = bucket.shifts.find((s) => s.id === openShiftId);
     if (!shift || !this.canManage(shift)) throw new Error("Only a manager of this posting can cancel it.");
@@ -394,11 +518,32 @@ export class LocalOpenShiftStore implements OpenShiftStore {
     shift.status = "cancelled";
     this.save(bucket);
   }
+
+  async listEligibility(): Promise<OpenShiftEligibility[]> {
+    const bucket = this.load();
+    return bucket.shifts
+      .filter((shift) => isOpenForResponses(shift, this.now()))
+      .map((shift) => {
+        const result = this.evaluate(bucket, shift, this.actor.userId);
+        return {
+          shift,
+          siteName: null,
+          blocker: result.blocker,
+          wouldBeOvertime: result.wouldBeOvertime,
+          weekHours: result.weekHours,
+        };
+      });
+  }
+
+  /** The demo store does not know the staff directory. */
+  async listCandidates(): Promise<OpenShiftCandidate[] | null> {
+    return null;
+  }
 }
 
 export function createOpenShiftStore(actor: LocalOpenShiftActor): OpenShiftStore {
   const client = createSupabaseBrowserClient();
-  if (client) return new SupabaseOpenShiftStore(client, actor.agencyId);
+  if (client) return new SupabaseOpenShiftStore(client, actor.agencyId, actor.readOnly);
   // Demo pickups use the same rule history the operator console writes.
   const rules = new LocalRulesStore({
     userId: actor.userId,

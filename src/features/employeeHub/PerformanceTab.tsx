@@ -1,3 +1,4 @@
+import { plainText } from "../../data/plainText";
 /**
  * Performance — Employee Hub tab (New Hire Binder build 3, 2026-10-30).
  *
@@ -12,7 +13,10 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Check, PenLine, Printer, Scale, Star } from "lucide-react";
-import { todayIso } from "../../data/chart";
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
+import { centralTodayIso } from "../../data/menuRecords";
+import PrintBrandHeader from "../../components/PrintBrandHeader";
+import { AppSelect } from "../../components/AppSelect";
 import type { HrStore } from "../../data/hrStore";
 import { hasPermission } from "../../data/permissions";
 import {
@@ -34,25 +38,19 @@ import {
 } from "../../data/performanceRecords";
 import type { SessionUser } from "../../data/types";
 import type { HubStaffEntry } from "./EmployeeHubPage";
+import { hubStaffLabel } from "./staffRoster";
 
 function errMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
+/** Dates and signing times on the agency clock, whoever is looking (T1). */
 function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return iso ? formatAgencyDate(iso) : "—";
 }
 
 function fmtDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${fmtDate(iso)} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return iso ? `${formatAgencyDate(iso)} · ${formatAgencyTime(iso)}` : "—";
 }
 
 export function PerformanceTab({
@@ -60,12 +58,15 @@ export function PerformanceTab({
   store,
   staffList,
   initialSubjectId,
+  logoDataUrl,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   /** Open on this staff member (the binder's Performance jump). */
   initialSubjectId?: string;
+  /** Agency logo (data URL) for the printout header, threaded from the hub page's workspace. */
+  logoDataUrl?: string | null;
 }) {
   const isAuditor = session.roleKey === "auditor";
   const viewer: PerformanceViewer = useMemo(
@@ -115,7 +116,7 @@ export function PerformanceTab({
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [showActionForm, setShowActionForm] = useState(false);
   const [reviewForm, setReviewForm] = useState({
-    reviewDate: todayIso(),
+    reviewDate: centralTodayIso(),
     periodStart: "",
     periodEnd: "",
     rating: "Meets expectations" as PerformanceReview["rating"],
@@ -125,7 +126,7 @@ export function PerformanceTab({
     supersedesId: "",
   });
   const [actionForm, setActionForm] = useState({
-    actionDate: todayIso(),
+    actionDate: centralTodayIso(),
     level: "Verbal warning" as StaffCorrectiveAction["level"],
     description: "",
     expectations: "",
@@ -349,7 +350,7 @@ export function PerformanceTab({
         </div>
         {review.state === "acknowledged" ? (
           <span className="hub-item-sub">
-            Acknowledged by {review.ackSignatureName} on{" "}
+            Acknowledged by {plainText(review.ackSignatureName ?? "")} on{" "}
             {fmtDateTime(review.ackAt)}.
           </span>
         ) : (
@@ -383,7 +384,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>
@@ -541,7 +542,7 @@ export function PerformanceTab({
               <input
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder={session.fullName}
+                placeholder={plainText(session.fullName)}
                 autoComplete="name"
               />
             </label>
@@ -607,20 +608,14 @@ export function PerformanceTab({
             <div className="hub-form">
               <label>
                 Outcome
-                <select
+                <AppSelect
                   value={outcomeChoice}
-                  onChange={(e) =>
-                    setOutcomeChoice(e.target.value as CorrectiveActionOutcome)
-                  }
-                >
-                  {CORRECTIVE_ACTION_OUTCOMES.filter((o) => o !== "open").map(
-                    (o) => (
-                      <option key={o} value={o}>
-                        {CORRECTIVE_ACTION_OUTCOME_LABELS[o]}
-                      </option>
-                    ),
-                  )}
-                </select>
+                  onChange={(next) => setOutcomeChoice(next as CorrectiveActionOutcome)}
+                  options={CORRECTIVE_ACTION_OUTCOMES.filter((o) => o !== "open").map((o) => ({
+                    value: o,
+                    label: CORRECTIVE_ACTION_OUTCOME_LABELS[o],
+                  }))}
+                />
               </label>
               <label>
                 Note — how was this outcome reached?
@@ -680,17 +675,14 @@ export function PerformanceTab({
           {viewableStaff.length > 1 && (
             <label className="binder-subject">
               Staff member
-              <select
+              <AppSelect
                 value={subjectId}
-                onChange={(e) => setSubjectId(e.target.value)}
-              >
-                {viewableStaff.map((s) => (
-                  <option key={s.userId} value={s.userId}>
-                    {s.fullName}
-                    {s.userId === session.userId ? " (you)" : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={setSubjectId}
+                options={viewableStaff.map((s) => ({
+                  value: s.userId,
+                  label: `${hubStaffLabel(s, viewableStaff)}${s.userId === session.userId ? " (you)" : ""}`,
+                }))}
+              />
             </label>
           )}
         </div>
@@ -772,37 +764,32 @@ export function PerformanceTab({
                   </label>
                   <label>
                     Rating
-                    <select
+                    <AppSelect
                       value={reviewForm.rating}
-                      onChange={(e) =>
+                      onChange={(next) =>
                         setReviewForm((f) => ({
                           ...f,
-                          rating: e.target.value as PerformanceReview["rating"],
+                          rating: next as PerformanceReview["rating"],
                         }))
                       }
-                    >
-                      {PERFORMANCE_RATINGS.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
+                      options={PERFORMANCE_RATINGS.map((r) => ({ value: r, label: r }))}
+                    />
                   </label>
                   <label>
                     Corrects an earlier review (optional)
-                    <select
+                    <AppSelect
                       value={reviewForm.supersedesId}
-                      onChange={(e) =>
-                        setReviewForm((f) => ({ ...f, supersedesId: e.target.value }))
+                      onChange={(next) =>
+                        setReviewForm((f) => ({ ...f, supersedesId: next }))
                       }
-                    >
-                      <option value="">No — this is a new review</option>
-                      {reviews.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          Review dated {fmtDate(r.reviewDate)} — {r.rating}
-                        </option>
-                      ))}
-                    </select>
+                      options={[
+                        { value: "", label: "No — this is a new review" },
+                        ...reviews.map((r) => ({
+                          value: r.id,
+                          label: `Review dated ${fmtDate(r.reviewDate)} — ${r.rating}`,
+                        })),
+                      ]}
+                    />
                   </label>
                 </div>
                 <div className="hub-form performance-textareas">
@@ -868,21 +855,16 @@ export function PerformanceTab({
                   </label>
                   <label>
                     Level
-                    <select
+                    <AppSelect
                       value={actionForm.level}
-                      onChange={(e) =>
+                      onChange={(next) =>
                         setActionForm((f) => ({
                           ...f,
-                          level: e.target.value as StaffCorrectiveAction["level"],
+                          level: next as StaffCorrectiveAction["level"],
                         }))
                       }
-                    >
-                      {CORRECTIVE_ACTION_LEVELS.map((l) => (
-                        <option key={l} value={l}>
-                          {l}
-                        </option>
-                      ))}
-                    </select>
+                      options={CORRECTIVE_ACTION_LEVELS.map((l) => ({ value: l, label: l }))}
+                    />
                   </label>
                   <label>
                     Follow-up date (required for a PIP)
@@ -896,19 +878,19 @@ export function PerformanceTab({
                   </label>
                   <label>
                     Corrects an earlier action (optional)
-                    <select
+                    <AppSelect
                       value={actionForm.supersedesId}
-                      onChange={(e) =>
-                        setActionForm((f) => ({ ...f, supersedesId: e.target.value }))
+                      onChange={(next) =>
+                        setActionForm((f) => ({ ...f, supersedesId: next }))
                       }
-                    >
-                      <option value="">No — this is a new action</option>
-                      {actions.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {fmtDate(a.actionDate)} — {a.level}
-                        </option>
-                      ))}
-                    </select>
+                      options={[
+                        { value: "", label: "No — this is a new action" },
+                        ...actions.map((a) => ({
+                          value: a.id,
+                          label: `${fmtDate(a.actionDate)} — ${a.level}`,
+                        })),
+                      ]}
+                    />
                   </label>
                 </div>
                 <div className="hub-form performance-textareas">
@@ -968,6 +950,7 @@ export function PerformanceTab({
 
       {printEntry && (
         <article className="performance-print" aria-hidden="true">
+          <PrintBrandHeader agencyName={session.agencyName} logoDataUrl={logoDataUrl} />
           {printEntry.kind === "review" ? (
             <>
               <h1>Performance Review</h1>
@@ -992,7 +975,7 @@ export function PerformanceTab({
               <p>{printEntry.review.goals}</p>
               {printEntry.review.state === "acknowledged" ? (
                 <p>
-                  Acknowledged by {printEntry.review.ackSignatureName} on{" "}
+                  Acknowledged by {plainText(printEntry.review.ackSignatureName ?? "")} on{" "}
                   {fmtDateTime(printEntry.review.ackAt)}.
                 </p>
               ) : (

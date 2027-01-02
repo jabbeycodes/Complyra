@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Download, LockKeyhole } from "lucide-react";
 import { Badge, formatDate, Modal } from "../../components";
 import { useData } from "../../data/DataProvider";
-import { openPrintable } from "../../data/openFile";
+import { openPrintable, printableWithin } from "../../data/openFile";
 import {
   canSignAsDelegatingRn,
   canToggleDelegation,
@@ -16,6 +16,7 @@ import {
   type DelegationForm,
   type DelegationRosterRow,
 } from "../../data/types";
+import { delegationObligationLabel } from "../../data/delegationStatus";
 import ImprovedDelegationForm from "./ImprovedDelegationForm";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import { InitialsField, SignatureField } from "../signatures/SignatureField";
@@ -80,7 +81,7 @@ export default function DelegationFormDetail({
     setPdfBusy(true);
     setError("");
     try {
-      const { blob, name } = await api.getDelegationPdf({ obligationId });
+      const { blob, name } = await printableWithin(() => api.getDelegationPdf({ obligationId }));
       await openPrintable(name, blob, "download");
     } catch (err) {
       setError((err as Error).message);
@@ -94,9 +95,7 @@ export default function DelegationFormDetail({
       {error && <p className="form-error">{error}</p>}
       <div className="delegation-toolbar">
         <div className="chart-actions">
-          <Badge
-            status={status.rescinded ? "Off" : status.fullySigned ? "Current" : "Pending"}
-          />
+          <Badge status={delegationObligationLabel(item)} />
           <span className="delegation-small">
             {status.rowsSigned}/{status.rowsNamed} staff signed
           </span>
@@ -144,6 +143,7 @@ export default function DelegationFormDetail({
         documentId={item.id}
         fieldName="rn_signature"
         label="Delegating RN signature (signs first)"
+        documentTitle={item.title}
         getDocumentPayload={() =>
           delegationFormPayload({
             obligationId: item.id,

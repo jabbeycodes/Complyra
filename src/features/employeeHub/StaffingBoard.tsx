@@ -8,8 +8,11 @@
  * expandStaffingPattern, STAFFING_DAY_LABELS, computePatternWeeklyHours,
  * validateStaffingPattern) are imported from ../../data/hr.
  */
+import { initials } from "../../data/plainText";
 import { useMemo, useState } from "react";
 import { Pencil, Plus, X } from "lucide-react";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
+import { AppSelect } from "../../components/AppSelect";
 import {
   STAFFING_DAY_LABELS,
   computePatternWeeklyHours,
@@ -20,20 +23,14 @@ import {
 import type { HrStaffingPattern, StaffingWindow } from "../../data/hr";
 import type { HrStaffingPatternInput } from "../../data/hrStore";
 import type { HubSite, HubStaffEntry } from "./EmployeeHubPage";
+import { useAssigneeClearanceWarning } from "../training/clearanceWarning";
+import { AssigneeReadinessFlag } from "../readiness/ReadinessVerdict";
+import { hubStaffLabel } from "./staffRoster";
 
 const SERVICE_TAG_SUGGESTIONS = ["In-Home Respite", "Community Networking", "Residential"];
 
 /** Mon-first ordering of the 0=Sun..6=Sat day indexes. */
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
-    .join("");
-}
 
 function staffDisplayName(
   pattern: HrStaffingPattern,
@@ -161,6 +158,12 @@ interface StaffingBoardProps {
   sites: HubSite[];
   /** hub.manage_staffing: shows edit/deactivate controls. */
   editable: boolean;
+  /**
+   * Wave 7T-3: per-row gate on top of `editable` — a site-scoped viewer
+   * keeps the rows visible but only acts on patterns inside their
+   * houses. Defaults to every row actionable.
+   */
+  canActOnPattern?: (p: HrStaffingPattern) => boolean;
   loading: boolean;
   error: string;
   onEdit: (p: HrStaffingPattern) => void;
@@ -172,6 +175,7 @@ export function StaffingBoard({
   staffList,
   sites,
   editable,
+  canActOnPattern,
   loading,
   error,
   onEdit,
@@ -243,7 +247,7 @@ export function StaffingBoard({
                   pattern={p}
                   staffList={staffList}
                   sites={sites}
-                  editable={editable}
+                  editable={editable && (canActOnPattern?.(p) ?? true)}
                   onEdit={onEdit}
                   onToggleActive={onToggleActive}
                 />
@@ -267,6 +271,7 @@ export function StaffingConfigForm({
   busy,
   onSave,
   onCancel,
+  api,
 }: {
   staffList: HubStaffEntry[];
   sites: HubSite[];
@@ -274,8 +279,16 @@ export function StaffingConfigForm({
   busy: boolean;
   onSave: (input: HrStaffingPatternInput) => void;
   onCancel: () => void;
+  /** Batch 59: enables the training-clearance warning for the chosen staffer. */
+  api?: {
+    getStaffTrainingProfile(userId: string): Promise<import("../../data/types").StaffTrainingProfile>;
+  } | null;
 }) {
   const [staffId, setStaffId] = useState(initial?.staffId ?? "");
+  // Batch 59: warn (never block) when the pattern's staffer is a DSP who
+  // is not training-cleared yet.
+  const chosenStaff = staffList.find((s) => s.userId === staffId);
+  const clearanceWarning = useAssigneeClearanceWarning(api, chosenStaff?.userId ?? null, chosenStaff?.roleKey ?? null);
   const [shiftLabel, setShiftLabel] = useState(initial?.shiftLabel ?? "");
   const [siteId, setSiteId] = useState(initial?.siteId ?? "");
   const [days, setDays] = useState<number[]>(initial ? [...initial.days] : [1, 2, 3, 4, 5]);
@@ -294,9 +307,6 @@ export function StaffingConfigForm({
   const [errors, setErrors] = useState<string[]>([]);
 
   const weeklyHours = computePatternWeeklyHours(days, windows);
-
-  const toggleDay = (d: number) =>
-    setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()));
 
   const toggleTag = (t: string) =>
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
@@ -348,15 +358,26 @@ export function StaffingConfigForm({
       )}
       <label>
         Staff member
-        <select value={staffId} onChange={(e) => setStaffId(e.target.value)}>
-          <option value="">Choose staff…</option>
-          {staffList.map((s) => (
-            <option key={s.userId} value={s.userId}>
-              {s.fullName}
-            </option>
-          ))}
-        </select>
+        <AppSelect
+          value={staffId}
+          onChange={setStaffId}
+          options={[
+            { value: "", label: "Choose staff…" },
+            ...staffList.map((s) => ({ value: s.userId, label: hubStaffLabel(s, staffList) })),
+          ]}
+        />
       </label>
+      {clearanceWarning && (
+        <p className="hub-clearance-warning hub-form-wide" role="alert">
+          {clearanceWarning}
+        </p>
+      )}
+      {/* HR P0 (H-17): the one readiness verdict, flagged where staff are assigned. */}
+      <AssigneeReadinessFlag
+        staffId={chosenStaff?.userId ?? null}
+        roleKey={chosenStaff?.roleKey ?? null}
+        className="hub-clearance-warning hub-form-wide readiness-flag"
+      />
       <label>
         Shift label
         <input
@@ -367,30 +388,36 @@ export function StaffingConfigForm({
       </label>
       <label>
         Site / house
-        <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-          <option value="">No house assigned</option>
-          {sites.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+        <AppSelect
+          value={siteId}
+          onChange={setSiteId}
+          options={[
+            { value: "", label: "No house assigned" },
+            ...sites.map((s) => ({ value: s.id, label: s.name })),
+          ]}
+        />
       </label>
       <fieldset className="hub-form-wide hub-fieldset">
         <legend>Days</legend>
-        <div className="hub-day-chips interactive" role="group" aria-label="Days of week">
+        <ToggleGroup
+          className="hub-day-chips interactive"
+          aria-label="Days of week"
+          multiple
+          value={days.map(String)}
+          onValueChange={(next) => setDays(next.map(Number).sort())}
+        >
           {WEEK_ORDER.map((d) => (
-            <button
+            <Toggle
               key={d}
-              type="button"
-              className={`hub-day-chip${days.includes(d) ? " on" : ""}`}
-              aria-pressed={days.includes(d)}
-              onClick={() => toggleDay(d)}
+              value={String(d)}
+              className={({ pressed }) =>
+                pressed ? "hub-day-chip on" : "hub-day-chip"
+              }
             >
               {STAFFING_DAY_LABELS[d]}
-            </button>
+            </Toggle>
           ))}
-        </div>
+        </ToggleGroup>
       </fieldset>
       <fieldset className="hub-form-wide hub-fieldset">
         <legend>Time windows</legend>

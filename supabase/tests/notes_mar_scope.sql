@@ -34,6 +34,39 @@ insert into individuals(id,agency_id,site_id,full_name,date_of_birth) values
 insert into staff_assignments(agency_id,user_id,individual_id,site_id) values
  ('a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000002','e1000000-0000-0000-0000-000000000001','c1000000-0000-0000-0000-000000000001'),
  ('a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000003','e1000000-0000-0000-0000-000000000002','c1000000-0000-0000-0000-000000000001');
+-- Cleared training records for both DSPs (medication-administration
+-- clearance gate, 20261031240000): three completed checklist lines each
+-- (22 hours total, 10 with the HM) plus the staff + HM countersignature,
+-- so the gate lets their MAR marks below through to the scope checks
+-- this suite exercises. Both are ordinary working DSPs; the
+-- uncleared-DSP refusal itself is pinned in med_admin_clearance.sql.
+insert into training_requirements(id,agency_id,user_id,topic_id,site_id,source,status) values
+ ('f1300000-0000-0000-0000-000000000001','a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000002','chk-2-02','c1000000-0000-0000-0000-000000000001','checklist','complete'),
+ ('f1300000-0000-0000-0000-000000000002','a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000002','chk-2-03','c1000000-0000-0000-0000-000000000001','checklist','complete'),
+ ('f1300000-0000-0000-0000-000000000003','a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000002','chk-1-01','c1000000-0000-0000-0000-000000000001','checklist','complete'),
+ ('f1300000-0000-0000-0000-000000000004','a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000003','chk-2-02','c1000000-0000-0000-0000-000000000001','checklist','complete'),
+ ('f1300000-0000-0000-0000-000000000005','a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000003','chk-2-03','c1000000-0000-0000-0000-000000000001','checklist','complete'),
+ ('f1300000-0000-0000-0000-000000000006','a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000003','chk-1-01','c1000000-0000-0000-0000-000000000001','checklist','complete');
+insert into training_signoffs(agency_id,requirement_id,initials,signed_on,trainer_name,hours_total,hours_with_hm) values
+ ('a1000000-0000-0000-0000-000000000001','f1300000-0000-0000-0000-000000000001','AD',current_date - 10,'Dana HM',8,8),
+ ('a1000000-0000-0000-0000-000000000001','f1300000-0000-0000-0000-000000000002','AD',current_date - 10,'Dana HM',8,0),
+ ('a1000000-0000-0000-0000-000000000001','f1300000-0000-0000-0000-000000000003','AD',current_date - 10,'Dana HM',6,2),
+ ('a1000000-0000-0000-0000-000000000001','f1300000-0000-0000-0000-000000000004','SD',current_date - 10,'Dana HM',8,8),
+ ('a1000000-0000-0000-0000-000000000001','f1300000-0000-0000-0000-000000000005','SD',current_date - 10,'Dana HM',8,0),
+ ('a1000000-0000-0000-0000-000000000001','f1300000-0000-0000-0000-000000000006','SD',current_date - 10,'Dana HM',6,2);
+insert into training_countersignatures(agency_id,user_id,site_id,staff_signature_name,staff_signed_at,hm_signature_name,hm_signed_at) values
+ ('a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000002','c1000000-0000-0000-0000-000000000001','Alex DSP',now(),'Dana HM',now()),
+ ('a1000000-0000-0000-0000-000000000001','d1000000-0000-0000-0000-000000000003','c1000000-0000-0000-0000-000000000001','Sam DSP',now(),'Dana HM',now());
+-- Owner e-initials on every line at its current signoff version
+-- (20261105120000: a line counts toward clearance only with the owner's
+-- initials event, not the status column alone).
+insert into signature_events(document_type,document_id,field_name,kind,signer_user_id,document_hash,consent_version,agency_id) values
+ ('training_checklist','staff:d1000000-0000-0000-0000-000000000002:c1000000-0000-0000-0000-000000000001','line:f1300000-0000-0000-0000-000000000001:v1','initials','d1000000-0000-0000-0000-000000000002','hash-ad-1','v2','a1000000-0000-0000-0000-000000000001'),
+ ('training_checklist','staff:d1000000-0000-0000-0000-000000000002:c1000000-0000-0000-0000-000000000001','line:f1300000-0000-0000-0000-000000000002:v1','initials','d1000000-0000-0000-0000-000000000002','hash-ad-2','v2','a1000000-0000-0000-0000-000000000001'),
+ ('training_checklist','staff:d1000000-0000-0000-0000-000000000002:c1000000-0000-0000-0000-000000000001','line:f1300000-0000-0000-0000-000000000003:v1','initials','d1000000-0000-0000-0000-000000000002','hash-ad-3','v2','a1000000-0000-0000-0000-000000000001'),
+ ('training_checklist','staff:d1000000-0000-0000-0000-000000000003:c1000000-0000-0000-0000-000000000001','line:f1300000-0000-0000-0000-000000000004:v1','initials','d1000000-0000-0000-0000-000000000003','hash-sd-1','v2','a1000000-0000-0000-0000-000000000001'),
+ ('training_checklist','staff:d1000000-0000-0000-0000-000000000003:c1000000-0000-0000-0000-000000000001','line:f1300000-0000-0000-0000-000000000005:v1','initials','d1000000-0000-0000-0000-000000000003','hash-sd-2','v2','a1000000-0000-0000-0000-000000000001'),
+ ('training_checklist','staff:d1000000-0000-0000-0000-000000000003:c1000000-0000-0000-0000-000000000001','line:f1300000-0000-0000-0000-000000000006:v1','initials','d1000000-0000-0000-0000-000000000003','hash-sd-3','v2','a1000000-0000-0000-0000-000000000001');
 insert into isp_programs(id,agency_id,individual_id,plan_year,name,effective_on,expires_on,status) values
  ('f1100000-0000-0000-0000-000000000001','a1000000-0000-0000-0000-000000000001','e1000000-0000-0000-0000-000000000001','2026','Program 1',current_date - 30,current_date + 300,'approved'),
  ('f1100000-0000-0000-0000-000000000003','a1000000-0000-0000-0000-000000000001','e1000000-0000-0000-0000-000000000003','2026','Program 3',current_date - 30,current_date + 300,'approved');
@@ -74,6 +107,8 @@ select lives_ok($$insert into med_dose_marks(agency_id,individual_id,medication_
 select is((select marked_by::text from med_dose_marks where medication_id='f1200000-0000-0000-0000-000000000001'),'d1000000-0000-0000-0000-000000000002',
   'MAR recorder is forced to the signed-in user');
 
+-- T616: a correction carries a reason (correct_med_dose_mark sets this for its statement).
+select set_config('complyra.mar_correction_reason','Charted the wrong outcome',true);
 select lives_ok($$update med_dose_marks set status='missed' where medication_id='f1200000-0000-0000-0000-000000000001'$$,
   'DSP can correct a mark');
 select is((select count(*)::int from med_dose_mark_history where medication_id='f1200000-0000-0000-0000-000000000001' and status='given'),1,

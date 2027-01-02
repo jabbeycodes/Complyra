@@ -1,4 +1,16 @@
+import { plainText } from "../../data/plainText";
+import { agencyDay } from "../../data/agencyDay";
+import { publicAppOrigin } from "../../mobile/native";
+import { consentSigningLink } from "../../data/consentSigningLink";
 import { useCallback, useEffect, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
+import { useData } from "../../data/DataProvider";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
@@ -16,22 +28,31 @@ import {
 } from "../../data/consentPackets";
 import { buildConsentPacketPdf } from "../../pdf/consentPacketPdf";
 import { buildRightsPacketPdf } from "../../pdf/rightsPacketPdf";
-import { downloadBlob, openPrintable } from "../../data/openFile";
+import { downloadBlob } from "../../data/openFile";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
+import MobileSheet from "./MobileSheet";
 import { todayStamp } from "../../data/status";
 import PacketForm from "../consents/PacketForm";
+import SigningLinkBox from "../consents/SigningLinkBox";
+import { refreshAfterSave } from "../consents/refreshAfterSave";
+import { PacketSigners, blankPaperSigner } from "../consents/PacketSections";
 import RightsPacketForm from "../consents/RightsPacketForm";
 import {
   type RightsPacket,
   type RightsPacketCompletion,
 } from "../../data/rightsPackets";
 import { PersonHeader } from "./MobileMar";
+import { individualConsentStanding } from "../overview/consentCompliance";
+import { consentStandingText, unsignedItems } from "../consents/consentsView";
 import {
   consentRecordStatus,
   consentTypeRows,
   rightsHistoryLine,
   rightsPacketSummary,
 } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 const emptyRightsCompletion = (): RightsPacketCompletion => ({
   reviewedBy: "",
@@ -65,15 +86,19 @@ export default function MobileConsents({
   api,
   session,
   person,
+  logoDataUrl,
   onOpenChart,
   onBack,
 }: {
   api: ComplyraApi;
   session: SessionUser;
   person: WorkspaceIndividual;
-  onOpenChart: (name: string) => void;
+  /** Agency logo for the packet PDF headers, when one is configured. */
+  logoDataUrl?: string | null;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
 }) {
+  const { refresh } = useData();
   const [register, setRegister] = useState<ConsentRegister | null>(null);
   const [packets, setPackets] = useState<ConsentPacket[]>([]);
   const [error, setError] = useState("");
@@ -94,7 +119,9 @@ export default function MobileConsents({
   });
   const [openHistory, setOpenHistory] = useState<string | null>(null);
   const [openAudit, setOpenAudit] = useState<string | null>(null);
-  const [rights, setRights] = useState<RightsPacket[]>([]);
+  // null until the packet list has loaded: an unloaded list must never
+  // render as "Not yet signed" (the batch-41 contradiction).
+  const [rights, setRights] = useState<RightsPacket[] | null>(null);
   const [rightsCompleting, setRightsCompleting] = useState<{
     packet: RightsPacket;
     paper: boolean;
@@ -106,41 +133,53 @@ export default function MobileConsents({
   const [rightsSignerName, setRightsSignerName] = useState("");
 
   const visible = canSeeConsents(session.roleKey);
+  useRecordChartView(api, person.id, visible);
   const manage = canManageConsents(session.roleKey);
   const packetsVisible = visible && session.roleKey !== "dsp";
 
-  const load = useCallback(async () => {
+  const reads = useNewestRead();
+  const load = useCallback(async (quiet = false) => {
     if (!visible) return;
+    const newest = reads.start();
     try {
       const [reg, packs, rightsPacks] = await Promise.all([
         api.getConsents(),
         packetsVisible ? api.listConsentPackets() : Promise.resolve([]),
         packetsVisible ? api.listRightsPackets() : Promise.resolve([]),
       ]);
+      if (!newest()) return;
       setRegister(reg);
       setPackets(packs.filter((packet) => packet.individualId === person.id));
       setRights(rightsPacks.filter((packet) => packet.individualId === person.id));
-      setError("");
+      if (!quiet) setError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setError(
         err instanceof Error ? err.message : "Could not load consents.",
       );
     }
-  }, [api, person.id, visible, packetsVisible]);
+  }, [api, person.id, visible, packetsVisible, reads]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return reads.drop;
+  }, [load, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "consents") void load(true);
+  });
 
   if (!visible) {
     return <p className="msh-empty">Consents are not part of your role.</p>;
   }
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (action: () => Promise<unknown>, { saves = true } = {}) => {
     setBusy(true);
     setError("");
     try {
       await action();
+      // X10: Overview scores and chart readiness are read above this screen,
+      // so they hear about the change too.
+      if (saves) refreshAfterSave(refresh);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update consents.");
@@ -175,7 +214,7 @@ export default function MobileConsents({
           <div className="msh-list">
             <div className="msh-row static">
               <span className="msh-row-main">
-                <strong>{rightsSummary.trackingText}</strong>
+                <strong>{rightsSummary.trackingText ?? (error ? "Rights packet unavailable" : "Loading rights packet…")}</strong>
                 {rightsSummary.latest ? (
                   <>
                     <small>
@@ -184,13 +223,13 @@ export default function MobileConsents({
                     </small>
                     <small>
                       Rights reviewed with the signer by{" "}
-                      {rightsSummary.latest.reviewedBy}. Signed by{" "}
-                      {rightsSummary.latest.signer?.printedName}; authority{" "}
+                      {plainText(rightsSummary.latest.reviewedBy ?? "")}. Signed by{" "}
+                      {plainText(rightsSummary.latest.signer?.printedName ?? "")}; authority{" "}
                       {rightsSummary.latest.signer?.authority}
                       {rightsSummary.latest.signer?.authorityOther
                         ? `: ${rightsSummary.latest.signer.authorityOther}`
                         : ""}
-                      ; witness {rightsSummary.latest.signer?.witness}.
+                      ; witness {plainText(rightsSummary.latest.signer?.witness ?? "")}.
                     </small>
                     <small>
                       Status:{" "}
@@ -200,53 +239,32 @@ export default function MobileConsents({
                       .
                     </small>
                   </>
-                ) : (
+                ) : rights === null ? null : (
                   <small>
                     {rightsSummary.awaiting
                       ? `A packet is started and awaiting signature. Expected signer ${rightsSummary.awaiting.signerName}.`
                       : "No completed rights packet on file."}
                   </small>
                 )}
+                {rightsSummary.beside && (
+                  <>
+                    <small className="msh-status-text">{rightsSummary.beside.title}</small>
+                    <small>{rightsSummary.beside.detail}</small>
+                  </>
+                )}
                 {rightsSummary.history.map((packet) => (
                   <small key={packet.id}>{rightsHistoryLine(packet)}</small>
                 ))}
                 <span className="msh-row-actions">
                   {rightsPrintable && (
-                    <>
-                      <button
-                        type="button"
-                        className="msh-chip-button"
-                        onClick={() =>
-                          downloadBlob(
-                            "Rights packet.pdf",
-                            buildRightsPacketPdf(
-                              rightsPrintable,
-                              person.name,
-                              session.agencyName,
-                            ).output("blob") as Blob,
-                          )
-                        }
-                      >
-                        Download packet
-                      </button>
-                      <button
-                        type="button"
-                        className="msh-chip-button"
-                        onClick={() =>
-                          void openPrintable(
-                            "Rights packet.pdf",
-                            buildRightsPacketPdf(
-                              rightsPrintable,
-                              person.name,
-                              session.agencyName,
-                            ).output("blob") as Blob,
-                            "print",
-                          )
-                        }
-                      >
-                        Print packet
-                      </button>
-                    </>
+                    <PrintDownloadButtons
+                      what="packet"
+                      className="msh-chip-button"
+                      load={async () => ({
+                        name: "Rights packet.pdf",
+                        blob: buildRightsPacketPdf(rightsPrintable, person.name, session.agencyName, { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
+                      })}
+                    />
                   )}
                   {rightsSummary.latest?.status === "filed" && (
                     <button
@@ -259,13 +277,13 @@ export default function MobileConsents({
                             rightsSummary.latest!.id,
                           );
                           downloadBlob(evidence.name, evidenceBlob(evidence));
-                        })
+                        }, { saves: false })
                       }
                     >
                       Download filed signed evidence
                     </button>
                   )}
-                  {manage && rightsSummary.awaiting && (
+                  {manage && rights !== null && rightsSummary.awaiting && (
                     <>
                       <button
                         type="button"
@@ -273,7 +291,7 @@ export default function MobileConsents({
                         disabled={busy}
                         onClick={() => beginRightsComplete(rightsSummary.awaiting!, false)}
                       >
-                        Record signature
+                        {rightsSummary.beside?.recordLabel ?? "Record signature"}
                       </button>
                       <button
                         type="button"
@@ -281,11 +299,11 @@ export default function MobileConsents({
                         disabled={busy}
                         onClick={() => beginRightsComplete(rightsSummary.awaiting!, true)}
                       >
-                        File signed paper copy
+                        {rightsSummary.beside?.fileLabel ?? "File signed paper copy"}
                       </button>
                     </>
                   )}
-                  {manage && !rightsSummary.awaiting && (
+                  {manage && rights !== null && !rightsSummary.awaiting && (
                     <button
                       type="button"
                       className="msh-chip-button"
@@ -295,7 +313,7 @@ export default function MobileConsents({
                         setRightsSignerName("");
                       }}
                     >
-                      Start a new Rights packet
+                      {rightsSummary.latest ? "Start renewal" : "Start a new Rights packet"}
                     </button>
                   )}
                 </span>
@@ -356,6 +374,22 @@ export default function MobileConsents({
         </p>
       )}
       {!register && !error && <p className="msh-empty">Loading consents…</p>}
+      {register &&
+        (() => {
+          // The chart's per-Individual verdict — the same standing the
+          // compliance scores are built from (consentCompliance.ts), so
+          // the phone and the desktop chart cannot disagree.
+          const standing = individualConsentStanding(register, person.id);
+          return (
+            <p className="msh-section-note" role="status">
+              {consentStandingText(
+                standing,
+                unsignedItems({ register, individualId: person.id, rightsPackets: rights, consentPackets: packets }),
+                session.roleKey === "dsp",
+              )}
+            </p>
+          );
+        })()}
       {register && (
         <div className="msh-list">
           {rows.map((row) => (
@@ -369,18 +403,17 @@ export default function MobileConsents({
                   {row.status} · {row.decision}
                 </small>
                 <small>Expiry/review: {row.reviewOn ?? "—"}</small>
-                <button
-                  type="button"
-                  className="msh-text-button"
-                  aria-expanded={openHistory === row.type.id}
-                  onClick={() =>
-                    setOpenHistory(openHistory === row.type.id ? null : row.type.id)
+                <Collapsible
+                  open={openHistory === row.type.id}
+                  onOpenChange={(open) =>
+                    setOpenHistory(open ? row.type.id : null)
                   }
                 >
+                <CollapsibleTrigger className="msh-text-button">
                   {row.historyLabel}
-                </button>
-                {openHistory === row.type.id &&
-                  (row.history.length === 0 ? (
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  {row.history.length === 0 ? (
                     <small>No versions on file.</small>
                   ) : (
                     row.history.map((record) => (
@@ -411,7 +444,7 @@ export default function MobileConsents({
                         <small>
                           Recorded by {record.createdBy};{" "}
                           {record.activatedAt
-                            ? `activated ${record.activatedAt.slice(0, 10)} by ${record.activatedBy ?? record.giverName}`
+                            ? `activated ${agencyDay(record.activatedAt)} by ${plainText(record.activatedBy ?? record.giverName ?? "")}`
                             : "Draft"}
                         </small>
                         {record.supersedesId && (
@@ -427,7 +460,9 @@ export default function MobileConsents({
                           ))}
                       </span>
                     ))
-                  ))}
+                  )}
+                </CollapsiblePanel>
+                </Collapsible>
               </span>
             </div>
           ))}
@@ -442,39 +477,7 @@ export default function MobileConsents({
             signed paper copy. Issuing a replacement link closes the
             previous link. New packets are prepared on the desktop chart.
           </p>
-          {link && (
-            <div className="msh-record-card" role="status">
-              <p>
-                Signing link issued. Share it only with the intended
-                signer; anyone holding it can sign this packet until it
-                expires.
-              </p>
-              <label className="msh-field">
-                <span>Secure signing link</span>
-                <input readOnly value={link} />
-              </label>
-              <div className="msh-form-actions">
-                <button
-                  type="button"
-                  className="msh-button secondary"
-                  onClick={() =>
-                    void navigator.clipboard
-                      .writeText(link)
-                      .catch(() => setError("Copy the signing link from the field."))
-                  }
-                >
-                  Copy signing link
-                </button>
-                <button
-                  type="button"
-                  className="msh-button secondary"
-                  onClick={() => setLink("")}
-                >
-                  Hide link
-                </button>
-              </div>
-            </div>
-          )}
+          {link && <SigningLinkBox key={link} link={link} onHide={() => setLink("")} />}
           {packets.length === 0 && (
             <p className="msh-empty">No packets for {person.name} yet.</p>
           )}
@@ -491,42 +494,36 @@ export default function MobileConsents({
                     after {packet.outstandingAfterDays} days.
                   </small>
                   <small>
-                    Generated {packet.generatedAt?.slice(0, 10) ?? "—"}; sent{" "}
-                    {packet.sentAt?.slice(0, 10) ?? "—"}; opened{" "}
-                    {packet.openedAt?.slice(0, 10) ?? "—"}; signed{" "}
-                    {packet.signedAt?.slice(0, 10) ?? "—"}; filed{" "}
-                    {packet.filedAt?.slice(0, 10) ?? "—"}
+                    Generated {packet.generatedAt ? agencyDay(packet.generatedAt) : "—"}; sent{" "}
+                    {packet.sentAt ? agencyDay(packet.sentAt) : "—"}; opened{" "}
+                    {packet.openedAt ? agencyDay(packet.openedAt) : "—"}; signed{" "}
+                    {packet.signedAt ? agencyDay(packet.signedAt) : "—"}; filed{" "}
+                    {packet.filedAt ? agencyDay(packet.filedAt) : "—"}
                   </small>
                   {packet.signer && (
-                    <small>
-                      Signed by {packet.signer.printedName}; authority{" "}
-                      {packet.signer.authority} {packet.signer.authorityOther};
-                      witness {packet.signer.witness}; date{" "}
-                      {packet.signer.signedOn}.
-                    </small>
+                    <PacketSigners snapshot={packet.snapshot} signer={packet.signer} />
                   )}
                   {packet.audit && packet.audit.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        className="msh-text-button"
-                        aria-expanded={openAudit === packet.id}
-                        onClick={() =>
-                          setOpenAudit(openAudit === packet.id ? null : packet.id)
-                        }
-                      >
+                    <Collapsible
+                      open={openAudit === packet.id}
+                      onOpenChange={(open) =>
+                        setOpenAudit(open ? packet.id : null)
+                      }
+                    >
+                      <CollapsibleTrigger className="msh-text-button">
                         Packet audit trail
-                      </button>
-                      {openAudit === packet.id &&
-                        packet.audit.map((entry, index) => (
+                      </CollapsibleTrigger>
+                      <CollapsiblePanel>
+                        {packet.audit.map((entry, index) => (
                           <small key={index}>
-                            {entry.event} — {entry.at.slice(0, 10)}
+                            {entry.event} — {agencyDay(entry.at)}
                             {entry.signerName
                               ? ` — ${entry.signerName}; ${entry.authority ?? ""}`
                               : ""}
                           </small>
                         ))}
-                    </>
+                      </CollapsiblePanel>
+                    </Collapsible>
                   )}
                   <span className="msh-row-actions">
                     {manage && packet.status === "draft" && (
@@ -542,41 +539,14 @@ export default function MobileConsents({
                       </button>
                     )}
                     {packet.generatedAt && (
-                      <>
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          onClick={() =>
-                            downloadBlob(
-                              "Consent packet.pdf",
-                              buildConsentPacketPdf(
-                                packet.snapshot,
-                                packet.choices,
-                                packet.signer,
-                              ).output("blob") as Blob,
-                            )
-                          }
-                        >
-                          Download packet
-                        </button>
-                        <button
-                          type="button"
-                          className="msh-chip-button"
-                          onClick={() =>
-                            void openPrintable(
-                              "Consent packet.pdf",
-                              buildConsentPacketPdf(
-                                packet.snapshot,
-                                packet.choices,
-                                packet.signer,
-                              ).output("blob") as Blob,
-                              "print",
-                            )
-                          }
-                        >
-                          Print packet
-                        </button>
-                      </>
+                      <PrintDownloadButtons
+                        what="packet"
+                        className="msh-chip-button"
+                        load={async () => ({
+                          name: "Consent packet.pdf",
+                          blob: buildConsentPacketPdf(packet.snapshot, packet.choices, packet.signer, { logoDataUrl: logoDataUrl ?? null }).output("blob") as Blob,
+                        })}
+                      />
                     )}
                     {manage && packet.generatedAt && !packet.signedAt && (
                       <>
@@ -601,7 +571,7 @@ export default function MobileConsents({
                                 expiry,
                               );
                               setLink(
-                                `${window.location.origin}${window.location.pathname}#/consent-sign/${token}`,
+                                consentSigningLink(publicAppOrigin(), window.location.pathname, token),
                               );
                             })
                           }
@@ -616,15 +586,7 @@ export default function MobileConsents({
                             setPaper(packet);
                             setChoices({});
                             setFile(undefined);
-                            setSigner({
-                              printedName: "",
-                              authority: "Self",
-                              authorityOther: "",
-                              signature: "",
-                              witness: "",
-                              signedOn: todayStamp(),
-                              accepted: false,
-                            });
+                            setSigner(blankPaperSigner(packet.snapshot));
                           }}
                         >
                           File signed paper copy
@@ -642,7 +604,7 @@ export default function MobileConsents({
                               packet.id,
                             );
                             downloadBlob(evidence.name, evidenceBlob(evidence));
-                          })
+                          }, { saves: false })
                         }
                       >
                         Download filed signed evidence
@@ -657,17 +619,12 @@ export default function MobileConsents({
       )}
 
       {paper && (
-        <>
-          <button
-            type="button"
-            className="msh-sheet-backdrop"
-            aria-label="Close paper packet form"
-            onClick={() => setPaper(null)}
-          />
-          <div className="msh-sheet msh-packet-sheet" role="dialog" aria-label="File signed paper packet">
-            <h3 className="msh-sheet-title">
-              Confirm paper packet choices and signatures
-            </h3>
+        <MobileSheet
+          title="Confirm paper packet choices and signatures"
+          backdropLabel="Close paper packet form"
+          className="msh-packet-sheet"
+          onClose={() => setPaper(null)}
+        >
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -687,7 +644,7 @@ export default function MobileConsents({
                 onSigner={setSigner}
               />
               <label className="msh-field">
-                <span>Signed copy (PDF, PNG, JPEG; up to 10 MB)</span>
+                <span>Signed copy (PDF, PNG, JPEG; up to 4 MB)</span>
                 <input
                   required
                   type="file"
@@ -717,24 +674,20 @@ export default function MobileConsents({
                 </button>
               </div>
             </form>
-          </div>
-        </>
+        </MobileSheet>
       )}
 
       {rightsCompleting && (
-        <>
-          <button
-            type="button"
-            className="msh-sheet-backdrop"
-            aria-label="Close rights packet form"
-            onClick={() => setRightsCompleting(null)}
-          />
-          <div className="msh-sheet msh-packet-sheet" role="dialog" aria-label="Complete rights packet">
-            <h3 className="msh-sheet-title">
-              {rightsCompleting.paper
-                ? "File the signed paper Rights packet"
-                : "Record the Rights packet signature"}
-            </h3>
+        <MobileSheet
+          title={
+            rightsCompleting.paper
+              ? "File the signed paper Rights packet"
+              : "Record the Rights packet signature"
+          }
+          backdropLabel="Close rights packet form"
+          className="msh-packet-sheet"
+          onClose={() => setRightsCompleting(null)}
+        >
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -765,7 +718,7 @@ export default function MobileConsents({
               />
               {rightsCompleting.paper && (
                 <label className="msh-field">
-                  <span>Signed copy (PDF, PNG, JPEG; up to 10 MB)</span>
+                  <span>Signed copy (PDF, PNG, JPEG; up to 4 MB)</span>
                   <input
                     required
                     type="file"
@@ -796,8 +749,7 @@ export default function MobileConsents({
                 </button>
               </div>
             </form>
-          </div>
-        </>
+        </MobileSheet>
       )}
     </div>
   );

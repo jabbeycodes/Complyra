@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from './fixtures';
+import { shownSigningLink } from './one-time-link';
 async function signIn(page: Page) {
     await page.goto('/');
     await page.getByLabel('Provider code').fill('EVERGREEN-MO');
@@ -8,30 +9,38 @@ async function signIn(page: Page) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Consents', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Consents', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Consents register', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Rights & consents', exact: true })).toBeVisible();
+}
+/** The page lists one row per Individual; their full record opens in a side panel. */
+async function openPerson(page: Page, name?: string) {
+    await page.getByRole('button', { name: /^All/ }).click();
+    const button = name ? page.locator('.cw-name', { hasText: name }) : page.locator('.cw-name').first();
+    const opened = (await button.first().textContent())!.trim();
+    await button.first().click();
+    await expect(page.getByRole('dialog', { name: opened })).toBeVisible();
+    return opened;
 }
 async function createPacket(page: Page) {
+    const person = await openPerson(page);
     const packets = page.getByRole('region', { name: 'Consent packets', exact: true });
+    // Inside one Individual's panel the packet is for that Individual.
     await packets.getByText('Create a packet', { exact: true }).click();
-    await expect(packets.getByRole('combobox', { name: 'Individual', exact: true }).locator('option').nth(1)).toBeAttached();
-    const options = await packets.getByRole('combobox', { name: 'Individual', exact: true }).locator('option').evaluateAll(options => options.map(o => (o as HTMLOptionElement).value).filter(Boolean));
-    await packets.getByRole('combobox', { name: 'Individual', exact: true }).selectOption(options[0]);
     await packets.getByLabel('Expected signer', { exact: true }).fill('Jordan Lee');
     await packets.getByLabel('Expiry/review date', { exact: true }).fill('2027-09-12');
     await packets.getByRole('button', { name: 'Create draft packet', exact: true }).click();
     await packets.getByRole('button', { name: 'Generate packet', exact: true }).click();
     await expect(packets.getByRole('button', { name: 'Download packet', exact: true })).toBeVisible();
-    return packets;
+    return Object.assign(packets, { person });
 }
-async function fillSignature(page: Page, paper = false) {
+async function fillSignature(page: Page) {
     const choices = page.getByRole('combobox', { name: 'Recorded choice', exact: true });
     for (let i = 0; i < await choices.count(); i++)
         await choices.nth(i).selectOption(i === 8 ? 'group' : i === 1 ? 'no' : 'yes');
     await page.getByLabel('Printed signer name', { exact: true }).fill('Jordan Lee');
     await page.getByRole('combobox', { name: 'Legal authority', exact: true }).selectOption('Guardian');
-    await page.getByLabel(paper ? 'Signature name shown on paper' : 'Type your signature', { exact: true }).fill('Jordan Lee');
+    await page.getByLabel('Type your signature', { exact: true }).fill('Jordan Lee');
     await page.getByLabel('Witness name', { exact: true }).fill('Taylor Witness');
-    await page.getByRole('checkbox', { name: paper ? /I checked that/ : /I reviewed every section/ }).check();
+    await page.getByRole('checkbox', { name: /I reviewed every section/ }).check();
 }
 test('manager packet -> account-free signing -> filed register outcomes and closed token', async ({ page }) => {
     const errors: string[] = [];
@@ -39,7 +48,8 @@ test('manager packet -> account-free signing -> filed register outcomes and clos
     await signIn(page);
     const packets = await createPacket(page);
     await packets.getByRole('button', { name: 'Issue secure link for sharing', exact: true }).click();
-    const link = await packets.getByLabel('Secure signing link', { exact: true }).inputValue();
+    const link = await shownSigningLink(packets);
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page.getByLabel('Provider code')).toBeVisible();
     await page.goto(link);
@@ -53,11 +63,16 @@ test('manager packet -> account-free signing -> filed register outcomes and clos
     await page.getByRole('button', { name: 'Download your signed copy', exact: true }).click();
     expect((await copy).suggestedFilename()).toBe('Signed consent packet.pdf');
     await page.reload();
-    await expect(page.getByRole('alert')).toContainText('unavailable or expired');
+    await expect(page.getByRole('alert')).toContainText('no longer available');
     await signIn(page);
+    await openPerson(page, packets.person);
     await expect(page.getByRole('heading', { name: /— filed$/ })).toBeVisible();
     await page.locator('.consent-table details').evaluateAll(details => details.forEach(d => (d as HTMLDetailsElement).open = true));
-    await expect(page.getByText('Recorded choice: group', { exact: true })).toBeVisible();
+    // The register also carries seeded records, and one of them (the
+    // media consent) recorded the same 'group' choice — so scope to
+    // the row this test filed, identified by its signer, Jordan Lee.
+    const filedRow = page.locator('.consent-table tr').filter({ hasText: 'Jordan Lee' });
+    await expect(filedRow.getByText('Recorded choice: group', { exact: true })).toBeVisible();
     await expect(page.getByText('Permission not given', { exact: false }).first()).toBeVisible();
     expect(errors).toEqual([]);
 });
@@ -68,9 +83,25 @@ test('manager can download and file a signed paper packet as evidence', async ({
     await packets.getByRole('button', { name: 'Download packet', exact: true }).click();
     const pdf = await download;
     await packets.getByRole('button', { name: 'File signed paper copy', exact: true }).click();
-    await fillSignature(page, true);
-    await page.getByLabel('Signed copy (PDF, PNG, JPEG; up to 10 MB)', { exact: true }).setInputFiles({ name: 'signed-paper.pdf', mimeType: 'application/pdf', buffer: await readFile((await pdf.path())!) });
+    const answers = page.getByRole('combobox', { name: 'Recorded choice', exact: true });
+    await expect(answers).toHaveCount(9);
+    for (const choice of await answers.all())
+        await choice.selectOption((await choice.locator('option[value="group"]').count()) ? 'group' : 'yes');
+    const section = (name: RegExp) => page.getByRole('group', { name });
+    await section(/^1\. /).getByLabel('Did the Individual sign?').selectOption('unable');
+    await section(/^1\. /).getByLabel('Reason unable to sign').fill('Physical limitation');
+    await section(/^1\. /).getByLabel('Witness name').fill('Taylor Witness');
+    await section(/^1\. /).getByLabel('Rights reviewed by').fill('James Wilson');
+    await section(/^2\. /).getByLabel('Printed signer name').fill('Jordan Lee');
+    await section(/^2\. /).getByLabel('Signature name shown on paper').fill('Jordan Lee');
+    await section(/^2\. /).getByLabel('Witness name').fill('Taylor Witness');
+    for (const n of [3, 4, 5])
+        await page.getByRole('button', { name: `Same signer as section ${n - 1}`, exact: true }).click();
+    for (const check of await page.getByLabel(/I checked this section/).all())
+        await check.check();
+    await page.getByLabel('Signed copy (PDF, PNG, JPEG; up to 4 MB)', { exact: true }).setInputFiles({ name: 'signed-paper.pdf', mimeType: 'application/pdf', buffer: await readFile((await pdf.path())!) });
     await page.getByRole('button', { name: 'File signed packet', exact: true }).click();
     await expect(packets.getByRole('heading', { name: /— filed$/ })).toBeVisible();
     await expect(packets.getByRole('button', { name: 'Download filed signed evidence', exact: true })).toBeVisible();
+    await expect(packets.getByText('unable to sign (Physical limitation)', { exact: false })).toBeVisible();
 });

@@ -184,3 +184,28 @@ test("passSummaryText counts given, other marks and unrecorded doses in words", 
   ]);
   assert.equal(passSummaryText(done), "3 of 3 given");
 });
+
+test("passState places a pass on the timeline using the agency's window", async () => {
+  const { passState } = await import("./mar");
+  const today = "2026-11-24";
+  const base = { dateIso: today, todayIso: today, windowBeforeMinutes: 60, windowAfterMinutes: 60 };
+  const open = { doseTime: "09:00", total: 2, recorded: 0 };
+  assert.equal(passState(open, { ...base, nowMinutes: 7 * 60 + 59 }), "later");
+  assert.equal(passState(open, { ...base, nowMinutes: 8 * 60 }), "due");
+  assert.equal(passState(open, { ...base, nowMinutes: 10 * 60 }), "due");
+  assert.equal(passState(open, { ...base, nowMinutes: 10 * 60 + 1 }), "overdue");
+  // A tighter agency window closes sooner.
+  assert.equal(passState(open, { ...base, windowAfterMinutes: 15, nowMinutes: 9 * 60 + 30 }), "overdue");
+  assert.equal(passState({ ...open, recorded: 2 }, { ...base, nowMinutes: 12 * 60 }), "done");
+  assert.equal(passState(open, { ...base, dateIso: "2026-11-23", nowMinutes: 0 }), "missed");
+  assert.equal(passState(open, { ...base, dateIso: "2026-11-25", nowMinutes: 0 }), "later");
+});
+
+test("weekOf returns the Monday-first week holding a date", async () => {
+  const { weekOf } = await import("./mar");
+  const week = weekOf("2026-11-24"); // a Tuesday
+  assert.equal(week.length, 7);
+  assert.equal(week[0], "2026-11-23");
+  assert.equal(week[6], "2026-11-29");
+  assert.equal(weekOf("2026-11-29")[0], "2026-11-23"); // Sunday stays in its week
+});

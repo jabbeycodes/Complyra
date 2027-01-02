@@ -29,7 +29,7 @@
   flex-direction: column;
   gap: 6px;
   min-width: 148px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b6156);
 }
 
@@ -77,6 +77,28 @@
   margin-bottom: 16px;
 }
 
+/* Panel rhythm: PR #279 inset these children with margins because
+   .panel had no padding of its own. Spacing sweep P1 gives .panel real
+   padding (styles.css), which now provides the inset — the margins are
+   retired so the calendar reads on the same panel rhythm without
+   double-insetting. The footer keeps its 12px step down from the grid,
+   and below it the standard stack-help rhythm: its own 12px bottom
+   separation (styles.css .panel > .stack-help) over the panel's 20px. */
+.appointments-calendar .stack-help {
+  margin-top: 12px;
+}
+
+/* Day-detail panel: PR #279 laid this panel out as a gapped column and
+   inset the children with margins because .panel padded only the h2.
+   Spacing sweep P1 gives .panel real padding, which now provides the
+   side and bottom insets — the child margins and the extra bottom pad
+   are retired; the 12px column steps stay. */
+.appointments-day {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .appointments-calendar-nav {
   display: flex;
   align-items: center;
@@ -101,7 +123,7 @@
 .appointments-weekdays {
   margin-bottom: 6px;
   color: var(--color-h-6b6156);
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -132,10 +154,20 @@
   border-color: transparent;
   background: transparent;
   cursor: default;
+  /* The global .empty empty-state rule (styles.css) adds 50px/25px padding.
+     Under border-box sizing that padding cannot shrink away, so a filler
+     cell's box floors at 102px tall / 52px wide — taller than the 56px day
+     buttons beside it. The filler stretches its grid row and leaves a dead
+     band under the real cells (and overflows its column). Fillers carry no
+     content, so they take no padding. */
+  padding: 0;
 }
 
+/* Days outside the list's dates are still buttons, so they stay readable:
+   a quieter surface instead of a faded number. */
 .appointments-cell.muted {
-  opacity: 0.55;
+  background: transparent;
+  color: var(--color-muted);
 }
 
 .appointments-cell.today {
@@ -149,7 +181,7 @@
 
 .appointments-cell em {
   font-style: normal;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-8a3d2b);
   font-weight: 600;
 }
@@ -173,7 +205,7 @@
     font-size: 13px;
   }
   .appointments-cell em {
-    font-size: 11px;
+    font-size: 13px;
   }
 }
 
@@ -185,7 +217,9 @@
 @media (max-width: 860px) {
   .appointments-cell {
     aspect-ratio: auto;
-    height: 56px;
+    /* 48px: denser than the old 56px so the month grid stops dominating
+       the phone viewport, still above the 44px minimum tap target. */
+    height: 48px;
     padding: 6px;
   }
   .appointments-filters label,
@@ -213,4 +247,174 @@
   .appointments-page textarea {
     font-size: 16px;
   }
+}
+
+/* Page audit 2026-12-01: the visit list is the page; the calendar is a
+   navigator beside it on wide screens and below it on phones. */
+.appointments-layout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+.appointments-layout > .appointments-day { order: 1; }
+.appointments-layout > .appointments-calendar { order: 2; margin-bottom: 0; }
+/* T670: the mobile view is a 760px column on any window, so the window's
+   width must not open the two-column layout inside it. */
+@media (min-width: 1180px) {
+  .app-shell:not(.mobile-context) .appointments-layout { grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); }
+  .app-shell:not(.mobile-context) .appointments-layout > .appointments-calendar { position: sticky; top: 16px; }
+  .app-shell:not(.mobile-context) .appointments-cell { aspect-ratio: auto; min-height: 52px; }
+}
+/* T670: the phone sizes above, for the mobile view on a wide window. */
+.app-shell.mobile-context .appointments-cell {
+  aspect-ratio: auto;
+  height: 48px;
+  padding: 6px;
+}
+.app-shell.mobile-context :is(.appointments-filters label, .appointments-filter-group) {
+  flex: 1 1 150px;
+}
+.app-shell.mobile-context .appointments-filters .appointments-filter-group {
+  flex-basis: 220px;
+}
+.app-shell.mobile-context .appointment-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-shell.mobile-context .appointments-page :is(.button, .appointments-status-chip, input:not([type="checkbox"]), select) {
+  min-height: 48px;
+}
+.app-shell.mobile-context .appointments-page :is(input, select, textarea) {
+  font-size: 16px;
+}
+.appointments-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.appointments-day-head h2 { margin: 0; }
+.appointments-day-sub { font-size: 13px; color: var(--color-h-6b6156); }
+.appointments-agenda-date {
+  margin: 8px 0 -4px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-h-6b6156);
+}
+.appointments-filters-disclosure { margin-bottom: 16px; }
+.appointments-filters-disclosure .appointments-filters { margin-bottom: 0; }
+
+/* Agenda card: time first, who and why on one line, quieter actions. */
+.appointment-card.is-agenda { display: grid; gap: 4px; padding: 14px 16px; }
+.appointment-card.is-agenda header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.appointment-card.is-agenda .appointment-time { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--color-h-2f4630); }
+.appointment-card.is-agenda h3 { margin: 0; font-size: 16px; line-height: 1.35; }
+.appointment-specialty { font-weight: 500; color: var(--color-h-6b6156); }
+.appointment-card.is-agenda .appointment-who { font-size: 14px; color: var(--color-ink-2); }
+.appointment-card.is-agenda .chart-actions { margin-top: 8px; gap: 6px; }
+.appointment-card.is-agenda .chart-actions .button { min-height: 40px; padding: 8px 12px; font-size: 13px; }
+/* The card's own buttons are compact; a form opened in it keeps full targets. */
+.appointment-card.is-agenda .renewal-upload .chart-actions .button { min-height: var(--tap-min); }
+
+/* T589: saved feedback and the visit address on the list card. */
+.appointment-saved {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-chip, 10px);
+  background: var(--color-status-good-bg, #e2ead8);
+  color: var(--color-ink, #241e18);
+  font-weight: 600;
+}
+
+.appointment-saved svg {
+  flex: none;
+  color: var(--color-status-good, #2f5a2c);
+}
+
+.appointment-address {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+}
+
+/* ---- Reminders (T652) ---- */
+.appointment-reminders {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+}
+.appointment-reminders legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.appointment-reminder-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.appointment-form .appointment-reminder-option {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  cursor: pointer;
+}
+.appointment-form .appointment-reminder-option input {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--color-h-3f5c3b);
+}
+.appointment-reminder-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- Overlap warning (T687) ---- */
+.appointment-overlap { grid-column: 1 / -1; }
+.appointment-overlap-box {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--color-status-missing-bg);
+  color: var(--color-ink, #241e18);
+}
+.appointment-overlap-box svg { flex: none; margin-top: 2px; color: var(--color-status-missing); }
+.appointment-overlap-box p { margin: 4px 0 0; }
+
+/* T797: when a visit can be completed, or that it was completed too early. Icon + words. */
+.appointment-day-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin: 0.25rem 0;
+  color: var(--color-ink-2);
+  font-size: 0.875rem;
+}
+
+.appointment-day-note svg {
+  flex: none;
+  margin-top: 0.125rem;
+}
+
+.appointment-day-note.is-warning {
+  width: fit-content;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-chip);
+  background: var(--color-status-due-bg);
+  color: var(--color-status-due);
 }

@@ -12,6 +12,7 @@
  * protected shift-note gap, which uses the detector's own yesterday.
  */
 import { todayIso } from "./chart";
+import { EMPTY_ORDER_SAFETY_FIELDS } from "./medicationOrders";
 import { dueItemClock } from "./operatingReminders";
 import { addDaysIso, buildChecklistItems, weekOfSundayIso } from "./hmChecklist";
 import {
@@ -43,14 +44,17 @@ import {
   type MedInventoryRecord,
 } from "./types";
 import type { Appointment } from "./appointments";
+import type { ConsultationForm } from "./consultationForms";
+import { DEMO_PROVIDER_SIGNATURE } from "./demoSignature";
 import type { Medication, MedicationDelivery } from "./chart";
 import type { CarePlan, CareScreeningData, Screening, ScreeningType } from "./careScreening";
 import { emptyCareData } from "./careScreening";
 import type { ConsentRecord } from "./consents";
-import { HEALTH_SCOPE, PACKET_COPY_VERSION, PACKET_ITEMS, type ConsentPacket } from "./consentPackets";
+import { HEALTH_SCOPE, PACKET_COPY_VERSION, PACKET_ITEMS, PACKET_SECTIONS, type ConsentPacket } from "./consentPackets";
 import { RIGHTS_PACKET_COPY_VERSION, type RightsPacket } from "./rightsPackets";
 import type { LifeEventRow } from "./lifeEvents";
-import type { GerReport } from "./ger";
+import { gerDeadlineStamps, type GerReport } from "./ger";
+import { DEFAULT_OPERATING_RULES } from "./rules";
 import type { HouseCardEntryRow } from "./houseCard";
 import type {
   PersonalSpendingEntryRow,
@@ -69,6 +73,9 @@ import type {
   MedicationOrder,
   MedicationReconciliation,
   MedicationReconciliationItem,
+  TrainingCountersignature,
+  TrainingRequirement,
+  TrainingSignoff,
 } from "./types";
 
 /** hmChecklist.test.ts assigns this Sunday as an open prior week. Don't occupy it. */
@@ -78,7 +85,7 @@ const CHECKLIST_TEST_WEEK = "2026-09-06";
  * Bump when the walkthrough seed changes. A browser that saved an older
  * Evergreen workspace reloads this seed once so the demo is actually visible.
  */
-export const SHOWCASE_REVISION = 12;
+export const SHOWCASE_REVISION = 15;
 
 const DAY_SHIFT = "7a–3p";
 const EVENING_SHIFT = "3p–11p";
@@ -96,6 +103,7 @@ export function applyAgencyDemo(db: LocalDatabase): void {
   addCurrentMonthChecks(db);
   completeOpenSiteReviews(db);
   signTrainingExample(db);
+  completeDspTraining(db);
   addQaAudits(db);
   addReeseDelegation(db);
   addDemoSurfaces(db);
@@ -622,6 +630,7 @@ function addGerReports(db: LocalDatabase) {
     immediateActions: string;
     notificationsMade: GerReport["notificationsMade"];
     witnesses: string;
+    typeDetails?: GerReport["typeDetails"];
     status: GerReport["status"];
     reviewedBy?: string;
     resolutionStatus: GerReport["resolutionStatus"];
@@ -651,6 +660,16 @@ function addGerReports(db: LocalDatabase) {
         { party: "Agency administrator", name: "Sarah Mitchell", atTime: "9:10 AM" },
       ],
       witnesses: "Taylor Reed",
+      typeDetails: {
+        seen: "Yes, it was witnessed",
+        hurt: "No",
+        head: "No",
+        vitals: "No",
+        vitalsWhy: "He did not go to the floor and had no visible injury",
+        nurse: "No",
+        guardian: "Yes",
+        guardianWho: "Mary Hart, 9:05 AM",
+      },
       status: "submitted",
       resolutionStatus: "unaddressed",
     },
@@ -720,6 +739,15 @@ function addGerReports(db: LocalDatabase) {
         { party: "House manager", name: "James Wilson", atTime: "8:25 PM" },
       ],
       witnesses: "Jordan Lee",
+      typeDetails: {
+        medError: "Caught before it was given",
+        medicine: "Evening dose",
+        reaction: "No",
+        nurse: "Yes",
+        nurseWho: "Cameron Price, 8:20 PM",
+        guardian: "No",
+        guardianWhy: "No medicine was given in error",
+      },
       status: "approved",
       reviewedBy: "James Wilson",
       resolutionStatus: "in_progress",
@@ -737,6 +765,8 @@ function addGerReports(db: LocalDatabase) {
     const reviewedById = spec.reviewedBy ? userId(db, spec.reviewedBy) : null;
     const stamp = `${eventDate}T21:00:00.000Z`;
     db.gerReports.push({
+      ...gerDeadlineStamps(spec.severity, stamp, DEFAULT_OPERATING_RULES.eventDeadlines),
+      followUpStartedAt: spec.resolutionStatus === "unaddressed" ? null : stamp,
       id,
       agencyId: agency,
       siteId: siteId(db, spec.house),
@@ -751,6 +781,8 @@ function addGerReports(db: LocalDatabase) {
       immediateActions: spec.immediateActions,
       notificationsMade: spec.notificationsMade,
       witnesses: spec.witnesses,
+      // Every row names it, so a bulk insert never sends null for the others.
+      typeDetails: spec.typeDetails ?? {},
       reporterName: spec.reporter,
       reporterSignature: spec.reporter,
       reporterDate: eventDate,
@@ -1262,6 +1294,121 @@ function signTrainingExample(db: LocalDatabase) {
   row.hmSignatureName = "Sarah Mitchell";
 }
 
+/**
+ * Medication-administration clearance gate (medClearance.ts): a DSP whose
+ * training is not cleared can no longer record doses, so the demo's
+ * med-pass DSP — Alex Morgan, the DEMO_DSP_USERNAME account the
+ * walkthrough signs in with — carries a completed in-ratio training
+ * record: three signed-off checklist lines (22 hours total, 10 of them
+ * with the house manager, over the 20h / 8h gate) plus the staff + HM
+ * countersignatures for the home site. Without this the walkthrough's
+ * own med pass would be locked. The other demo DSPs keep blank sheets,
+ * so the Training page still demonstrates NOT CLEARED staff, and every
+ * oversight role keeps no training record (they are not subject to the
+ * gate and read as "No training assigned yet").
+ */
+function completeDspTraining(db: LocalDatabase) {
+  const ext = db as unknown as {
+    trainingRequirements?: TrainingRequirement[];
+    trainingSignoffs?: TrainingSignoff[];
+    trainingCountersignatures?: TrainingCountersignature[];
+  };
+  ext.trainingRequirements ??= [];
+  ext.trainingSignoffs ??= [];
+  ext.trainingCountersignatures ??= [];
+  const agency = agencyId(db);
+  const signedOn = addDaysIso(todayIso(), -45);
+  const signedAt = `${signedOn}T15:30:00.000Z`;
+  // Checklist lines with hours that clear the gate (20 total / 8 with HM),
+  // each line within the 8-hour per-line cap.
+  const lines: { topicId: string; hoursTotal: number; hoursWithHm: number }[] = [
+    { topicId: "chk-2-02", hoursTotal: 8, hoursWithHm: 8 },
+    { topicId: "chk-2-03", hoursTotal: 8, hoursWithHm: 0 },
+    { topicId: "chk-1-01", hoursTotal: 6, hoursWithHm: 2 },
+  ];
+  for (const membership of db.memberships) {
+    if (membership.agencyId !== agency || membership.roleKey !== "dsp") continue;
+    const memberProfile = db.profiles.find((row) => row.id === membership.userId);
+    if (memberProfile?.fullName !== "Alex Morgan") continue;
+    const userId = membership.userId;
+    if (ext.trainingRequirements.some((row) => row.userId === userId)) continue;
+    const profile = db.profiles.find((row) => row.id === userId);
+    const siteId = membership.siteId;
+    if (!profile || !siteId) continue;
+    // The trainer is the home's house manager where the demo has one;
+    // Cedar's HM sign-in is the agency administrator (Sarah Mitchell).
+    const hmMembership = db.memberships.find(
+      (row) =>
+        row.agencyId === agency &&
+        row.siteId === siteId &&
+        row.roleKey === "house_manager",
+    );
+    const trainer =
+      (hmMembership
+        ? db.profiles.find((row) => row.id === hmMembership.userId)
+        : undefined) ??
+      db.profiles.find((row) => row.fullName === "Sarah Mitchell");
+    if (!trainer) continue;
+    const initials = profile.fullName
+      .split(/\s+/)
+      .map((part) => part[0])
+      .join("")
+      .toUpperCase();
+    lines.forEach((line, i) => {
+      const requirementId = `demo-training-${userId}-${i + 1}`;
+      ext.trainingRequirements!.push({
+        id: requirementId,
+        agencyId: agency,
+        userId,
+        topicId: line.topicId,
+        individualId: null,
+        siteId,
+        source: "checklist",
+        planVersionId: null,
+        delegationId: null,
+        status: "complete",
+        dueOn: null,
+        createdAt: signedAt,
+      });
+      ext.trainingSignoffs!.push({
+        id: `demo-training-signoff-${userId}-${i + 1}`,
+        requirementId,
+        initials,
+        signedOn,
+        signoffVersion: 1,
+        na: false,
+        naReason: null,
+        trainerName: trainer.fullName,
+        trainerUserId: trainer.id,
+        signedByUserId: userId,
+        selfTraining: false,
+        method: "shadowing",
+        hoursTotal: line.hoursTotal,
+        hoursWithHm: line.hoursWithHm,
+        competencyText: null,
+        observerName: null,
+        observerSignature: null,
+        evidenceRef: null,
+        renewalRule: null,
+        nextDueOn: null,
+        createdAt: signedAt,
+      });
+    });
+    ext.trainingCountersignatures!.push({
+      id: `demo-training-counter-${userId}`,
+      agencyId: agency,
+      userId,
+      siteId,
+      staffSignatureName: profile.fullName,
+      staffSignatureMark: profile.fullName,
+      staffSignedAt: signedAt,
+      hmSignatureName: trainer.fullName,
+      hmSignatureMark: trainer.fullName,
+      hmSignedAt: signedAt,
+    });
+  }
+}
+
 function addQaAudits(db: LocalDatabase) {
   const today = todayIso();
   const year = Number(today.slice(0, 4));
@@ -1435,6 +1582,273 @@ function addDemoSurfaces(db: LocalDatabase) {
   addHouseCardLedgers(db);
   addPersonalSpendingLedgers(db);
   addHealthTrackEntries(db);
+  addConsultationForms(db);
+}
+
+/**
+ * Fillable consultation packets in the interactive demo: one signed by the
+ * provider on Harper's visit last week (filled in, drawn signature, follow-
+ * up booked), and one draft staff started for Morgan's visit next week
+ * (reason and notes for the provider, the rest left for the office). Ellis's
+ * Dr. Shah visits stay blank — the data-layer test fills one from scratch.
+ */
+function addConsultationForms(db: LocalDatabase) {
+  db.consultationForms = db.consultationForms ?? [];
+  const forms = db.consultationForms;
+  const nurse = userId(db, "Cameron Price");
+  const has = (appointmentId: string) => forms.some((row) => row.appointmentId === appointmentId);
+
+  const harperVisit = db.appointments.find(
+    (row) => row.id === SHOWCASE_APPOINTMENT_IDS["Harper Soto"].last && !row.deletedAt,
+  );
+  if (harperVisit && !has(harperVisit.id)) {
+    const signedAt = `${harperVisit.startsOn}T16:20:00.000Z`;
+    // X6: the follow-up is booked because staff linked her next visit with
+    // the same clinic to this form, not because that visit exists.
+    const harperNext = db.appointments.find(
+      (row) => row.id === SHOWCASE_APPOINTMENT_IDS["Harper Soto"].next && !row.deletedAt,
+    );
+    if (harperNext && !harperNext.followUpForFormId) harperNext.followUpForFormId = "cf-showcase-harper";
+    forms.push({
+      id: "cf-showcase-harper",
+      agencyId: harperVisit.agencyId,
+      individualId: harperVisit.individualId,
+      appointmentId: harperVisit.id,
+      status: "signed",
+      reasonForVisit: "Blood pressure follow-up",
+      findings:
+        "Blood pressure 124/78, at goal. No dizziness reported. Ankles without swelling. Weight steady.",
+      ordersAndChanges:
+        "Basic metabolic panel before the next visit. Keep the shower chair. Continue the low-sodium menu.",
+      medicationChanges: "No changes. Continue lisinopril 10 mg once daily in the morning.",
+      comments: "Staff to keep logging weekly blood pressures. No sulfa products.",
+      followUpRequired: true,
+      followUpDate: harperNext?.startsOn ?? addDaysIso(harperVisit.startsOn, 90),
+      followUpDetails: "Primary care, same clinic. Bring the blood pressure log and lab slip.",
+      providerName: "Dr. Grace Ibarra",
+      providerSignature: DEMO_PROVIDER_SIGNATURE,
+      signedOn: harperVisit.startsOn,
+      filledBy: nurse,
+      filledByName: "Cameron Price",
+      signedBy: nurse,
+      signedByName: "Cameron Price",
+      signedAt,
+      createdAt: `${harperVisit.startsOn}T15:05:00.000Z`,
+      updatedByName: "Cameron Price",
+      updatedAt: signedAt,
+    } satisfies ConsultationForm);
+  }
+
+  const morganVisit = db.appointments.find(
+    (row) => row.id === SHOWCASE_APPOINTMENT_IDS["Morgan Pruitt"].next && !row.deletedAt,
+  );
+  if (morganVisit && !has(morganVisit.id)) {
+    // Started yesterday, ahead of the visit — never dated in the future.
+    const at = `${addDaysIso(todayIso(), -1)}T19:00:00.000Z`;
+    forms.push({
+      id: "cf-showcase-morgan",
+      agencyId: morganVisit.agencyId,
+      individualId: morganVisit.individualId,
+      appointmentId: morganVisit.id,
+      status: "draft",
+      reasonForVisit: "Annual physical and mood follow-up",
+      findings: "",
+      ordersAndChanges: "",
+      medicationChanges: "",
+      comments:
+        "Sleeping later on weekends and waking at night. Please review the sertraline dose and the sleep routine.",
+      followUpRequired: null,
+      followUpDate: null,
+      followUpDetails: "",
+      providerName: "",
+      providerSignature: null,
+      signedOn: null,
+      filledBy: nurse,
+      filledByName: "Cameron Price",
+      signedBy: "",
+      signedByName: "",
+      signedAt: null,
+      createdAt: at,
+      updatedByName: "Cameron Price",
+      updatedAt: at,
+    } satisfies ConsultationForm);
+  }
+}
+
+/**
+ * A month of medication history behind the MAR month view, so the demo's
+ * month grid reads like a real home's: every scheduled dose time for the
+ * 35 days before today, rolled forward from today on every load. Mostly
+ * given, by the home's own staff, with one of each kind of mark the grid
+ * explains — a gap (nothing recorded), a missed dose, a late mark with its
+ * reason, a leave of absence, a hold, and a refusal — plus PRN doses.
+ * Deterministic (no randomness), so every demo visitor sees the same MAR.
+ * Today is left to the existing due-items seed.
+ *
+ * Applied only to the browser demo store (localApi's demoSeed), not to
+ * createEvergreenSeed: the data-layer tests mark and count doses on recent
+ * days against the base seed and expect those slots empty.
+ */
+export function addMarMonthHistory(db: LocalDatabase) {
+  const today = todayIso();
+  const days = 35;
+  const staffBySite: Record<string, string[]> = {
+    "Cedar House": ["Alex Morgan", "Taylor Reed"],
+    "Willow House": ["Jordan Lee", "Casey Adams"],
+  };
+  const siteNameOf = (individualId: string) => {
+    const person = db.individuals.find((row) => row.id === individualId);
+    return db.sites.find((site) => site.id === person?.siteId)?.name ?? "Cedar House";
+  };
+  const nameOfMed = (medicationId: string) =>
+    db.medications.find((row) => row.id === medicationId)?.name ?? "";
+  db.medDoseMarks = db.medDoseMarks ?? [];
+  db.medDoseExceptions = db.medDoseExceptions ?? [];
+  db.prnDoseLogs = db.prnDoseLogs ?? [];
+  const markIds = new Set(db.medDoseMarks.map((row) => row.id));
+  const exceptionIds = new Set(db.medDoseExceptions.map((row) => row.id));
+  const prnIds = new Set(db.prnDoseLogs.map((row) => row.id));
+  const taken = new Set(
+    db.medDoseMarks.map((row) => `${row.medicationId}|${row.doseDate}|${row.doseTime}`),
+  );
+
+  // A pill countdown starts at each med's newest count (or its last
+  // delivery) and burns every Given dose after it. History stops the day
+  // before that baseline, so the month view fills in without moving any
+  // demo count — the count a visitor (or a test) sees is the one seeded.
+  const baselineDay = (medicationId: string): string => {
+    const counts = (db.medicationDeliveries ?? [])
+      .filter((row) => row.medicationId === medicationId)
+      .map((row) => row.countedOn.slice(0, 10));
+    const med = db.medications.find((row) => row.id === medicationId);
+    const fallback = med?.lastDeliveryOn?.slice(0, 10) ?? today;
+    return counts.sort().at(-1) ?? fallback;
+  };
+
+  // The scripted exceptions, by medication name and days ago. Everything
+  // else is given.
+  const script: Record<string, Record<number, Partial<Record<string, "gap" | "missed" | "late" | "loa" | "on_hold" | "refused">>>> = {
+    Levetiracetam: {
+      9: { "08:00": "missed" },
+      5: { "08:00": "late" },
+      20: { "08:00": "loa", "20:00": "loa" },
+      14: { "20:00": "refused" },
+    },
+    Oxycodone: {
+      12: { "21:00": "on_hold" },
+      20: { "09:00": "loa", "21:00": "loa" },
+      3: { "21:00": "gap" },
+    },
+    Sertraline: { 17: { "08:00": "gap" }, 8: { "08:00": "refused" } },
+    Lisinopril: { 7: { "08:00": "refused" }, 22: { "08:00": "late" } },
+    Omeprazole: { 11: { "08:00": "missed" } },
+  };
+  const reasons = {
+    late: "Pharmacy delivery arrived after the window",
+    loa: "Home visit with family",
+    on_hold: "Held per nurse — drowsy at evening check",
+    refused: "Declined; said stomach was upset",
+  } as const;
+
+  for (const inv of db.medInventory ?? []) {
+    const times = [...(inv.doseTimes ?? [])].sort();
+    if (times.length === 0) continue;
+    const site = siteNameOf(inv.individualId);
+    const staff = staffBySite[site] ?? staffBySite["Cedar House"];
+    const plan = script[nameOfMed(inv.medicationId)] ?? {};
+    const stopBefore = baselineDay(inv.medicationId);
+    for (let ago = days; ago >= 1; ago -= 1) {
+      const date = addDaysIso(today, -ago);
+      if (date >= stopBefore) continue;
+      for (const time of times) {
+        const key = `${inv.medicationId}|${date}|${time}`;
+        if (taken.has(key)) continue;
+        const scripted = plan[ago]?.[time];
+        if (scripted === "gap") continue;
+        if (scripted === "refused") {
+          const id = `mx-month-${inv.medicationId}-${date}`;
+          if (!exceptionIds.has(id)) {
+            db.medDoseExceptions.push({
+              id,
+              agencyId: inv.agencyId,
+              individualId: inv.individualId,
+              medicationId: inv.medicationId,
+              occurredOn: date,
+              kind: "refused",
+              pillsAffected: 1,
+              reason: reasons.refused,
+              createdBy: userId(db, staff[0]),
+              createdAt: `${date}T${time}:10.000Z`,
+            });
+          }
+          continue;
+        }
+        const who = staff[(ago + (time < "12:00" ? 0 : 1)) % staff.length];
+        const id = `mm-month-${inv.medicationId}-${date}-${time.replace(":", "")}`;
+        if (markIds.has(id)) continue;
+        const late = scripted === "late";
+        const [h, m] = time.split(":").map(Number);
+        const markedMinute = late ? h * 60 + m + 95 : h * 60 + m + 4;
+        const markedAt = `${date}T${String(Math.floor(markedMinute / 60) % 24).padStart(2, "0")}:${String(markedMinute % 60).padStart(2, "0")}:00.000Z`;
+        db.medDoseMarks.push({
+          id,
+          agencyId: inv.agencyId,
+          individualId: inv.individualId,
+          medicationId: inv.medicationId,
+          doseDate: date,
+          doseTime: time,
+          status:
+            scripted === "missed" ? "missed" : scripted === "loa" ? "loa" : scripted === "on_hold" ? "on_hold" : "given",
+          markedBy: userId(db, who),
+          markedByName: who,
+          markedAt,
+          late,
+          lateReason: late ? reasons.late : null,
+        });
+        taken.add(key);
+      }
+    }
+  }
+
+  // PRN doses on a few evenings, with the reason each was given.
+  const prnPlan: Record<string, { ago: number; time: string; reason: string }[]> = {
+    Melatonin: [
+      { ago: 2, time: "21:30", reason: "Trouble falling asleep" },
+      { ago: 6, time: "21:45", reason: "Trouble falling asleep" },
+      { ago: 13, time: "22:00", reason: "Awake and restless after a late outing" },
+      { ago: 27, time: "21:30", reason: "Trouble falling asleep" },
+    ],
+    Lorazepam: [{ ago: 16, time: "19:20", reason: "Escalating anxiety; calming strategies tried first" }],
+  };
+  for (const medication of db.medications) {
+    if (medication.kind !== "prn") continue;
+    const plan = prnPlan[medication.name];
+    if (!plan) continue;
+    const site = siteNameOf(medication.individualId);
+    const giver = (staffBySite[site] ?? staffBySite["Cedar House"])[1];
+    // PRN counts net the doses logged since the last delivery: same rule.
+    const stopBefore = baselineDay(medication.id);
+    plan.forEach((dose, index) => {
+      const date = addDaysIso(today, -dose.ago);
+      if (date >= stopBefore) return;
+      const id = `prn-month-${medication.id}-${date}`;
+      if (prnIds.has(id)) return;
+      db.prnDoseLogs!.push({
+        id,
+        agencyId: medication.agencyId,
+        individualId: medication.individualId,
+        medicationId: medication.id,
+        givenAt: `${date}T${dose.time}:00.000Z`,
+        givenOn: date,
+        pills: 1,
+        reason: dose.reason,
+        followUp: index === 0 ? "Settled within 30 minutes" : null,
+        givenByName: giver,
+        givenByUserId: userId(db, giver),
+        remainingAfter: Math.max(0, medication.remainingPills + plan.length - index - 1),
+      });
+    });
+  }
 }
 
 /**
@@ -2109,6 +2523,12 @@ function addMedicationOrders(db: LocalDatabase) {
   ];
   for (const spec of specs) {
     const id = `order-showcase-${spec.slug}`;
+    // T746: an active order's route and directions show on the MAR.
+    const fed = db.medications.find((row) => row.id === spec.medicationId);
+    if (fed) {
+      fed.route ??= "Oral";
+      fed.directions ??= spec.schedule;
+    }
     if (db.medicationOrders.some((row) => row.id === id)) continue;
     const order: MedicationOrder = {
       id,
@@ -2135,6 +2555,7 @@ function addMedicationOrders(db: LocalDatabase) {
       discontinuedByName: "",
       discontinuedAt: null,
       discontinueReason: "",
+      ...EMPTY_ORDER_SAFETY_FIELDS,
       createdAt: `${spec.startDate}T14:00:00.000Z`,
       updatedAt: `${spec.startDate}T15:00:00.000Z`,
     };
@@ -2559,6 +2980,7 @@ function addConsentRegister(db: LocalDatabase) {
         copyVersion: PACKET_COPY_VERSION,
         items: structuredClone(PACKET_ITEMS),
         healthScope: [...HEALTH_SCOPE],
+        sections: structuredClone(PACKET_SECTIONS),
       },
       status: "sent",
       generatedAt: hoursAgo(51),

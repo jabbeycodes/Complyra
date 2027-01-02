@@ -1,7 +1,13 @@
+import { plainText } from "../../data/plainText";
+import { agencyDay } from "../../data/agencyDay";
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUser } from "../../data/types";
 import type { HrStore } from "../../data/hrStore";
 import type { HrDocument, HrDocumentAck } from "../../data/hr";
+import {
+  DOCUMENT_NOT_READABLE_NOTE,
+  documentHasReadableContent,
+} from "../../data/starterDocuments";
 import { myDocumentAck } from "./hub";
 
 /**
@@ -113,12 +119,14 @@ export default function MobileDocuments({
                   {doc.body && <small>{doc.body}</small>}
                   {ack ? (
                     <small>
-                      Acknowledged by {ack.signatureName} on{" "}
-                      {ack.ackedAt.slice(0, 10)}. Digital record generated
+                      Acknowledged by {plainText(ack.signatureName)} on{" "}
+                      {agencyDay(ack.ackedAt)}. Digital record generated
                       by Complyrer.
                     </small>
                   ) : doc.requiresAck ? (
-                    ackingId === doc.id ? (
+                    !documentHasReadableContent(doc) ? (
+                      <small>{DOCUMENT_NOT_READABLE_NOTE}</small>
+                    ) : ackingId === doc.id ? (
                       <>
                         <label className="msh-field">
                           <span>Type your full name to acknowledge</span>

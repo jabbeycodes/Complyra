@@ -13,7 +13,11 @@
  *    flags — the bowel tracking log), urination, and emesis.
  *  - Vitals: temperature, blood pressure, pulse, respirations, oxygen
  *    saturation, weight, height.
- *  - Seizures: date/time, duration, type/description, triggers, state after.
+ *  - Weight: a weigh-in of its own (weight, time, how it was taken), so a
+ *    weight trend does not have to ride a full vitals check.
+ *  - Seizures: a seizure (date/time, duration, type/description, triggers,
+ *    state after) or a "no seizure activity" observation — the same
+ *    entry-type model as intake (meal/fluid) and elimination.
  *  - Menses: start/end dates, flow, symptoms.
  *  - Skin monitoring: body location, observation, size, follow-up date.
  *  - Blood glucose: reading, time, meal context, symptoms.
@@ -28,6 +32,7 @@
  * validation, gates, alert targets, range math, row mappers.
  */
 
+import { centralTodayIso } from "./menuRecords";
 import type { SessionUser } from "./types";
 
 export const HEALTH_TRACK_KINDS = [
@@ -38,6 +43,7 @@ export const HEALTH_TRACK_KINDS = [
   "intake",
   "elimination",
   "vitals",
+  "weight",
   "seizure",
   "menses",
   "skin",
@@ -54,6 +60,7 @@ export const HEALTH_TRACK_KIND_LABELS: Record<HealthTrackKind, string> = {
   intake: "Intake — meals & fluids",
   elimination: "Elimination",
   vitals: "Vitals",
+  weight: "Weight",
   seizure: "Seizures",
   menses: "Menses",
   skin: "Skin monitoring",
@@ -87,6 +94,14 @@ export type EliminationAmount = (typeof ELIMINATION_AMOUNTS)[number];
 
 export const CONTINENCE_STATES = ["Continent", "Incontinent"] as const;
 export type ContinenceState = (typeof CONTINENCE_STATES)[number];
+
+/**
+ * A seizure-log entry is a seizure, or an observation that no seizure
+ * activity was seen (a shift or overnight check). Rows written before the
+ * entry type existed carry none and read as seizures.
+ */
+export const SEIZURE_ENTRY_TYPES = ["seizure", "no activity"] as const;
+export type SeizureEntryType = (typeof SEIZURE_ENTRY_TYPES)[number];
 
 export const MENSES_FLOWS = ["Light", "Moderate", "Heavy"] as const;
 export type MensesFlow = (typeof MENSES_FLOWS)[number];
@@ -152,7 +167,19 @@ export interface HealthTrackEntry {
   flaggedAbnormal: boolean;
   note: string;
   recordedByUserId: string;
+  /**
+   * The recorder's display name (T493: every card says who recorded it).
+   * Resolved by the API on read; absent on rows built before it existed.
+   */
+  recordedByName?: string;
   createdAt: string;
+  /**
+   * T493 void-with-reason: a voided entry stays on the record (never a hard
+   * delete) with who voided it, when, and why. Null/absent = active.
+   */
+  voidedAt?: string | null;
+  voidedByUserId?: string | null;
+  voidReason?: string | null;
 }
 
 export interface ImmunizationDetails {
@@ -204,6 +231,7 @@ export interface EliminationDetails {
 }
 
 export interface VitalsDetails {
+  timeOfDay: string;
   temperatureF: string;
   systolic: string;
   diastolic: string;
@@ -214,7 +242,15 @@ export interface VitalsDetails {
   heightIn: string;
 }
 
+export interface WeightDetails {
+  timeOfDay: string;
+  weightLb: string;
+  /** How the weight was taken (e.g. standing scale, wheelchair scale). */
+  method: string;
+}
+
 export interface SeizureDetails {
+  entryType: SeizureEntryType | "";
   timeOfDay: string;
   seizureType: string;
   durationMinutes: string;
@@ -283,6 +319,25 @@ export interface HealthTrackEntryHistory {
   correctionRationale: string | null;
 }
 
+/** A preserved earlier version, with the display name of who replaced it. */
+export interface HealthTrackVersionView extends HealthTrackEntryHistory {
+  replacedByName: string;
+}
+
+/** A voided entry as it stays on the record, with the voider's name. */
+export interface HealthTrackVoidedView extends HealthTrackEntry {
+  voidedByName: string;
+}
+
+/**
+ * The audit read for one Individual's tracker (T493): every preserved
+ * earlier version and every voided entry, read-gated like the entries.
+ */
+export interface HealthTrackAudit {
+  versions: HealthTrackVersionView[];
+  voided: HealthTrackVoidedView[];
+}
+
 // ───────────────────────────── Permission gates ─────────────────────────────
 
 /** DSP/HM/PM/nurse record health entries. */
@@ -292,8 +347,7 @@ export function canRecordHealthEntry(roleKey: string | null | undefined): boolea
     roleKey === "house_manager" ||
     roleKey === "program_manager" ||
     roleKey === "nurse" ||
-    roleKey === "administrator" ||
-    roleKey === "compliance_admin"
+    roleKey === "administrator"
   );
 }
 
@@ -303,12 +357,79 @@ export function canCorrectHealthTrackEntry(roleKey: string | null | undefined): 
     roleKey === "house_manager" ||
     roleKey === "program_manager" ||
     roleKey === "nurse" ||
-    roleKey === "administrator" ||
-    roleKey === "compliance_admin"
+    roleKey === "administrator"
   );
 }
 
+/**
+ * Who may edit (audited) or void one entry: anyone holding health.record
+ * on their own entry, and the oversight roles on any entry in their scope
+ * (scope itself is enforced by the API and the database RPCs). Mirrors
+ * the hosted correct_/void_health_track_entry authorization.
+ */
+export function canEditHealthTrackEntryRow(
+  session: Pick<SessionUser, "userId" | "roleKey" | "permissions"> | null,
+  entry: Pick<HealthTrackEntry, "recordedByUserId" | "voidedAt">,
+): boolean {
+  if (!session || session.permissions["health.record"] !== true) return false;
+  if (entry.voidedAt) return false;
+  if (entry.recordedByUserId === session.userId) return true;
+  return canCorrectHealthTrackEntry(session.roleKey);
+}
+
+/** A void keeps the entry on the record; the reason is required. */
+export function validateHealthVoidReason(reason: string): string[] {
+  const clean = (reason ?? "").trim();
+  if (!clean) return ["Give a reason for voiding this entry — it stays on the record."];
+  if (clean.length > 500) return ["Keep the void reason under 500 characters."];
+  return [];
+}
+
 /** Read access rides the chart gates; auditors see everything, read-only. */
+/**
+ * T555: the Activity log sentence for a health-log change — create, edit
+ * and void all land in Activity with who, what and (for edits and voids)
+ * why; the entry's time is the audit row's own timestamp. Before this
+ * only the void was written, so Activity showed a removal with no record
+ * of the entry ever being made or changed. The Individual is not named in
+ * the sentence (Activity details are read agency-wide; the chart History
+ * carries the person). Clinical values stay on the chart, not in Activity.
+ */
+export const HEALTH_TRACK_ACTIVITY_ACTIONS = {
+  recorded: "health_track_entry.recorded",
+  edited: "health_track_entry.edited",
+  voided: "health_track_entry.voided",
+} as const;
+
+export function healthTrackActivityDetail(input: {
+  actorName: string;
+  change: keyof typeof HEALTH_TRACK_ACTIVITY_ACTIONS;
+  kind: HealthTrackKind;
+  occurredOn: string;
+  reason?: string | null;
+}): string {
+  const label = HEALTH_TRACK_KIND_LABELS[input.kind] ?? "Health";
+  const day = activityDay(input.occurredOn);
+  const who = input.actorName.trim() || "Staff member";
+  const what = `a ${label} health record${day ? ` dated ${day}` : ""}`;
+  const reason = (input.reason ?? "").trim();
+  if (input.change === "recorded") return `${who} recorded ${what}`;
+  const verb = input.change === "edited" ? "edited" : "voided";
+  return `${who} ${verb} ${what}${reason ? ` — reason: ${reason}` : ""}`;
+}
+
+const ACTIVITY_MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function activityDay(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
+  if (!match) return "";
+  const month = ACTIVITY_MONTHS[Number(match[2]) - 1];
+  return month ? `${month} ${Number(match[3])}, ${match[1]}` : "";
+}
+
 export function canViewHealthTrack(session: SessionUser | null): boolean {
   if (!session) return false;
   if (session.permissions["individuals.view"] !== true) return false;
@@ -338,6 +459,13 @@ export function eliminationEntryType(
   return (ELIMINATION_TYPES as readonly string[]).includes(details.entryType)
     ? (details.entryType as EliminationType)
     : "bowel";
+}
+
+/** A seizure-log entry defaults to a seizure (rows from before the type). */
+export function seizureEntryType(
+  details: Record<string, string>,
+): SeizureEntryType {
+  return details.entryType === "no activity" ? "no activity" : "seizure";
 }
 
 export function healthTrackTitle(
@@ -412,7 +540,14 @@ export function healthTrackTitle(
       }
       return parts.length ? parts.join(" · ") : "Vitals check";
     }
+    case "weight": {
+      const weight = details.weightLb?.trim();
+      return weight ? `Weight ${weight} lb` : "Weight check";
+    }
     case "seizure": {
+      if (seizureEntryType(details) === "no activity") {
+        return "No seizure activity observed";
+      }
       const type = details.seizureType?.trim() || "Seizure";
       const minutes = details.durationMinutes?.trim();
       return minutes ? `${type} — ${minutes} min` : type;
@@ -566,6 +701,7 @@ export function validateHealthTrackDraft(draft: HealthTrackEntryDraft): string[]
       d.weightLb?.trim() ||
       d.heightIn?.trim();
     if (!any) errors.push("Enter at least one vital sign.");
+    badTime(d.timeOfDay);
     badNumber(d.temperatureF, "Temperature", 80, 115);
     badNumber(d.systolic, "Systolic blood pressure", 40, 300);
     badNumber(d.diastolic, "Diastolic blood pressure", 20, 200);
@@ -575,12 +711,25 @@ export function validateHealthTrackDraft(draft: HealthTrackEntryDraft): string[]
     badNumber(d.weightLb, "Weight", 30, 1500);
     badNumber(d.heightIn, "Height", 24, 96);
   }
+  if (draft.kind === "weight") {
+    badTime(d.timeOfDay);
+    if (!d.weightLb?.trim()) errors.push("Enter the weight.");
+    badNumber(d.weightLb, "Weight", 30, 1500);
+  }
   if (draft.kind === "seizure") {
-    if (!d.seizureType?.trim()) {
-      errors.push("Describe the seizure type.");
+    if (
+      d.entryType &&
+      !(SEIZURE_ENTRY_TYPES as readonly string[]).includes(d.entryType)
+    ) {
+      errors.push("Choose whether this was a seizure or no seizure activity.");
+    }
+    if (seizureEntryType(d) === "seizure") {
+      if (!d.seizureType?.trim()) {
+        errors.push("Describe the seizure type.");
+      }
+      badNumber(d.durationMinutes, "Duration", 0, 1440);
     }
     badTime(d.timeOfDay);
-    badNumber(d.durationMinutes, "Duration", 0, 1440);
   }
   if (draft.kind === "menses") {
     if (d.flow && !(MENSES_FLOWS as readonly string[]).includes(d.flow)) {
@@ -711,8 +860,9 @@ export function isRefusedMeal(details: Record<string, string>): boolean {
 /**
  * Whether recording this entry should alert the responsible managers right
  * away: a staff abnormal flag on any kind, a confirmed infection, every
- * seizure, a refused meal, blood in the stool, out-of-range vitals or
- * glucose, and skin breakdown or a skin area getting worse.
+ * seizure (not a "no seizure activity" observation), a refused meal, blood
+ * in the stool, out-of-range vitals or glucose, and skin breakdown or a skin
+ * area getting worse.
  * (Time-based alerts — immunization overdue, very-low daily fluid intake —
  * are handled by the sweeps in the API layer.)
  */
@@ -727,7 +877,7 @@ export function healthEntryNeedsAlert(entry: {
     case "infection":
       return d.confirmedPositive === "yes";
     case "seizure":
-      return true;
+      return seizureEntryType(d) === "seizure";
     case "intake":
       return isRefusedMeal(d);
     case "elimination":
@@ -743,6 +893,56 @@ export function healthEntryNeedsAlert(entry: {
     default:
       return false;
   }
+}
+
+// ───────────────────────────── Weight over time ─────────────────────────────
+
+export interface WeightReading {
+  id: string;
+  occurredOn: string;
+  weightLb: number;
+  /** Taken as part of a vitals check rather than as its own weigh-in. */
+  withVitals: boolean;
+  /** Pounds since the reading before it; null on the first one. */
+  changeLb: number | null;
+  previousOn: string | null;
+}
+
+/**
+ * Every weight on record, newest first: weigh-ins plus the weight field of a
+ * vitals check, so the trend is whole wherever the weight was entered. The
+ * change is stated as a fact; no threshold is applied to it.
+ */
+export function weightReadings(
+  entries: readonly HealthTrackEntry[],
+): WeightReading[] {
+  const when = (entry: HealthTrackEntry) =>
+    `${entry.occurredOn} ${entry.details.timeOfDay?.trim() ?? ""}`;
+  const taken = entries
+    .filter(
+      (entry) =>
+        (entry.kind === "weight" || entry.kind === "vitals") &&
+        !entry.voidedAt &&
+        detailNumber(entry.details.weightLb) !== null,
+    )
+    .sort(
+      (a, b) =>
+        when(b).localeCompare(when(a)) || b.createdAt.localeCompare(a.createdAt),
+    );
+  return taken.map((entry, index) => {
+    const weightLb = Number(entry.details.weightLb);
+    const previous = taken[index + 1];
+    return {
+      id: entry.id,
+      occurredOn: entry.occurredOn,
+      weightLb,
+      withVitals: entry.kind === "vitals",
+      changeLb: previous
+        ? Math.round((weightLb - Number(previous.details.weightLb)) * 10) / 10
+        : null,
+      previousOn: previous?.occurredOn ?? null,
+    };
+  });
 }
 
 // ───────────────────────────── Daily intake totals ─────────────────────────────
@@ -786,7 +986,7 @@ export function dailyIntakeTotals(
  */
 export function lowFluidDays(
   entries: Array<Pick<HealthTrackEntry, "kind" | "occurredOn" | "details">>,
-  today: string = new Date().toISOString().slice(0, 10),
+  today: string = centralTodayIso(),
 ): Array<{ date: string; fluidOz: number }> {
   return dailyIntakeTotals(entries)
     .filter((row) => row.date < today && row.fluidOz < LOW_FLUID_DAILY_OZ)
@@ -832,7 +1032,7 @@ export function isImmunizationOverdue(
   if (entry.kind !== "immunization") return false;
   const due = entry.details.nextDueOn;
   if (!due) return false;
-  if (due >= now.toISOString().slice(0, 10)) return false;
+  if (due >= centralTodayIso(now)) return false;
   // A later dose of the same vaccine supersedes this row's next-due date, so
   // an older entry is no longer overdue once a newer dose has been recorded.
   const vaccine = entry.details.vaccineName?.trim().toLowerCase();
@@ -922,5 +1122,34 @@ export function healthTrackEntryFromRow(
     note: (row.note as string | null) ?? "",
     recordedByUserId: row.recorded_by_user_id as string,
     createdAt: row.created_at as string,
+    voidedAt: (row.voided_at as string | null | undefined) ?? null,
+    voidedByUserId: (row.voided_by as string | null | undefined) ?? null,
+    voidReason: (row.void_reason as string | null | undefined) ?? null,
+  };
+}
+
+export function healthTrackHistoryFromRow(
+  row: Record<string, unknown>,
+): HealthTrackEntryHistory {
+  const kind = row.kind as string;
+  return {
+    id: row.id as string,
+    entryId: row.entry_id as string,
+    agencyId: row.agency_id as string,
+    individualId: row.individual_id as string,
+    kind: (HEALTH_TRACK_KINDS as readonly string[]).includes(kind)
+      ? (kind as HealthTrackKind)
+      : "lab",
+    occurredOn: row.occurred_on as string,
+    title: (row.title as string | null) ?? "",
+    details: (row.details as Record<string, string> | null) ?? {},
+    flaggedAbnormal: row.flagged_abnormal === true,
+    note: (row.note as string | null) ?? "",
+    recordedByUserId: row.recorded_by_user_id as string,
+    entryCreatedAt: row.entry_created_at as string,
+    replacedByUserId: (row.replaced_by as string | null) ?? null,
+    replacedAt: row.replaced_at as string,
+    isCorrection: row.is_correction === true,
+    correctionRationale: (row.correction_rationale as string | null) ?? null,
   };
 }

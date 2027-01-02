@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, homePickerShown } from "./fixtures";
 
 // Same allowance the other mobile specs carry: the first navigation
 // cold-starts the dev server, and these page tours are long.
@@ -14,12 +14,8 @@ async function fillLoginForm(page: Page) {
   // width, so pick the home, then take the shell's explicit Desktop view
   // pick — an explicit pick yields the true desktop layout, which is
   // what every assertion below targets.
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Single-home landing: already in the shell home.
   }
   await expect(page.getByRole("heading", { name: /Today at/ })).toBeVisible({
     timeout: 30_000,
@@ -41,6 +37,10 @@ async function fillLoginForm(page: Page) {
   await page.addStyleTag({
     content: ".sidebar,.mobile-backdrop{transition:none!important}",
   });
+  // The Desktop switch keeps the screen + house (batch 28, PR #206): from
+  // Cedar's shell home it lands on Cedar's Site detail. These specs start
+  // their tour from the Overview, so go there through the drawer.
+  await openPage(page, "Overview");
 }
 
 async function signIn(page: Page) {
@@ -175,7 +175,9 @@ test.describe("390 phone", () => {
     await openPage(page, "Individuals");
     await page.getByRole("button", { name: /Ellis Hart/ }).click();
     await expect(
-      page.getByRole("heading", { name: "Ellis Hart", exact: true }),
+      // Chart title is the h1; the Consents register section repeats
+      // the name as an h3, so pin the title by level.
+      page.getByRole("heading", { name: "Ellis Hart", exact: true, level: 1 }),
     ).toBeVisible();
     await assertNoHorizontalOverflow(page);
 

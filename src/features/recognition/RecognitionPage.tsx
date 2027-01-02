@@ -12,9 +12,12 @@
  *   - Manage (recognition.manage): agency-wide current ratings/reviews
  *     with expandable history, plus an idempotent "run weekly selection".
  */
+import { agencyDay } from "../../data/agencyDay";
 import { useEffect, useState } from "react";
 import { ChevronDown, Trophy } from "lucide-react";
+import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { PageHeading } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import ComplyrerRecordMark from "../../components/ComplyrerRecordMark";
 import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
@@ -29,6 +32,7 @@ import type {
   WeeklyRecognitionResult,
 } from "../../recognition/recognition";
 import "./recognition.css";
+import { personLabelById } from "../../components/personLabel";
 
 const RATINGS = [1, 2, 3, 4, 5];
 
@@ -54,26 +58,28 @@ function RatingControl({
 }) {
   return (
     <div className="recognition-rating-group">
-      <div
+      <RadioGroup
         className="recognition-rating-segment"
-        role="radiogroup"
         aria-label={name}
+        value={value === null ? null : String(value)}
+        onValueChange={(v) => {
+          if (v) onChange(Number(v));
+        }}
       >
         {RATINGS.map((r) => (
-          <button
+          <Radio
             key={r}
-            type="button"
-            role="radio"
-            aria-checked={value === r}
-            className={`recognition-rating-option ${
-              value === r ? "selected" : ""
-            }`}
-            onClick={() => onChange(r)}
+            value={String(r)}
+            className={({ checked }) =>
+              checked
+                ? "recognition-rating-option selected"
+                : "recognition-rating-option"
+            }
           >
             {r}
-          </button>
+          </Radio>
         ))}
-      </div>
+      </RadioGroup>
       <p className="recognition-rating-label" aria-live="polite">
         {value !== null ? `${value} — ${ratingLabel(value)}` : "Not rated yet"}
       </p>
@@ -96,7 +102,7 @@ function HistoryList({ history }: { history: RatingHistoryEntry[] }) {
             </span>
           ) : (
             <span>
-              {formatShortDate(entry.createdAt.slice(0, 10))}:{" "}
+              {formatShortDate(agencyDay(entry.createdAt))}:{" "}
               <strong>{entry.oldRating}</strong> →{" "}
               <strong>{entry.newRating}</strong>
               {entry.changedByName ? ` by ${entry.changedByName}` : ""}
@@ -130,7 +136,7 @@ function FeedbackAboutMeRow({
 }
 
 export default function RecognitionPage() {
-  const { api, session } = useData();
+  const { api, session, workspace } = useData();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -269,9 +275,10 @@ export default function RecognitionPage() {
 
   async function runWeeklySelection() {
     if (
-      !window.confirm(
-        "Run the weekly winner selection now? It is idempotent — weeks that already have winners are skipped.",
-      )
+      !(await confirmDialog({
+        title: "Run the weekly winner selection now?",
+        body: "It is idempotent — weeks that already have winners are skipped.",
+      }))
     ) {
       return;
     }
@@ -412,10 +419,10 @@ export default function RecognitionPage() {
                         className="recognition-partner-row"
                       >
                         <div className="recognition-partner-name">
-                          <strong>{partner.fullName}</strong>
+                          <strong>{personLabelById(partner.userId, partner.fullName, workspace?.staff)}</strong>
                         </div>
                         <RatingControl
-                          name={`Rating for ${partner.fullName}`}
+                          name={`Rating for ${personLabelById(partner.userId, partner.fullName, workspace?.staff)}`}
                           value={value}
                           onChange={(r) =>
                             setPendingRatings((prev) => ({
@@ -505,7 +512,7 @@ export default function RecognitionPage() {
                 </div>
               </div>
               <form
-                className="stack"
+                className="recognition-award"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const points = Number(awardPoints);
@@ -538,7 +545,7 @@ export default function RecognitionPage() {
                     <option value="">Choose someone</option>
                     {partners.map((partner) => (
                       <option key={partner.userId} value={partner.userId}>
-                        {partner.fullName}
+                        {personLabelById(partner.userId, partner.fullName, workspace?.staff)}
                       </option>
                     ))}
                   </select>
@@ -644,7 +651,7 @@ export default function RecognitionPage() {
                               {row.rating} · {ratingLabel(row.rating)}
                             </td>
                             <td>
-                              {formatShortDate(row.updatedAt.slice(0, 10))}
+                              {formatShortDate(agencyDay(row.updatedAt))}
                             </td>
                             <td>
                               <button

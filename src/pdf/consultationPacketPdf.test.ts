@@ -214,3 +214,74 @@ test("consultation packet labels allergies as not on file when the list is empty
   assert.ok(text.includes("Allergies"));
   assert.ok(text.includes("Not on file"));
 });
+
+test("a packet filled in the app prints the answers, follow-up, and sign-off", () => {
+  const profile = emptyProfile({
+    id: "i1",
+    agencyId: "a1",
+    siteId: "s1",
+    fullName: "Ellis Hart",
+    dateOfBirth: "1984-03-12",
+  });
+  const visit = {
+    reasonForVisit: "Seizure follow-up",
+    findings: "Stable on current dose; no events since August.",
+    ordersAndChanges: "EEG in six months.",
+    medicationChanges: "Levetiracetam 500 mg twice daily, no change.",
+    comments: "Bring the seizure log next time.",
+    followUpRequired: true,
+    followUpDate: "2027-03-01",
+    followUpDetails: "Neurology clinic, 9 AM",
+    providerName: "Dr. Priya Shah",
+    providerSignature: null,
+    signedOn: "2026-11-30",
+    status: "signed" as const,
+    signedByName: "Sarah Mitchell",
+    signedAt: "2026-11-30T16:00:00.000Z",
+  };
+  const doc = buildConsultationPacketPdf({
+    agencyName: "Evergreen Care",
+    individualName: "Ellis Hart",
+    dateOfBirth: "1984-03-12",
+    siteName: "Cedar House",
+    programName: "Residential services",
+    profile,
+    appointment,
+    medications: [{ name: "Levetiracetam", strength: "500 mg" }],
+    generatedByName: "Sarah Mitchell",
+    generatedAt: "2026-11-30T16:00:00.000Z",
+    visit,
+  });
+  const text = doc.output() as string;
+  for (const phrase of [
+    "Stable on current dose",
+    "EEG in six months.",
+    "Medication changes",
+    "Bring the seizure log next time.",
+    "Follow-up date: March 1, 2027",
+    "Dr. Priya Shah",
+    "November 30, 2026",
+    "Sign-off recorded in Complyrer by Sarah Mitchell",
+  ]) {
+    assert.ok(text.includes(phrase), phrase);
+  }
+  assert.ok(!text.includes("DRAFT"), "a signed packet is not marked draft");
+  assert.ok(!text.includes("client"), "no client noun");
+
+  const draft = buildConsultationPacketPdf({
+    agencyName: "Evergreen Care",
+    individualName: "Ellis Hart",
+    dateOfBirth: "1984-03-12",
+    siteName: "Cedar House",
+    programName: "Residential services",
+    profile,
+    appointment,
+    medications: [],
+    generatedByName: "Sarah Mitchell",
+    generatedAt: "2026-11-30T16:00:00.000Z",
+    visit: { ...visit, status: "draft" as const, findings: "" },
+  });
+  const draftText = draft.output() as string;
+  assert.ok(draftText.includes("DRAFT"), "an unsigned packet says so");
+  assert.ok(draftText.includes("None recorded"), "an empty answer prints as none recorded");
+});
