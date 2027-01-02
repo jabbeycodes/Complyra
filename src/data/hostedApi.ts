@@ -4085,6 +4085,9 @@ export class HostedApi implements ComplyraApi {
     const readRequirements = () =>
       this.reference.read(agencyId, "requirements", () =>
         this.client.from("requirement_definitions").select("*").eq("agency_id", agencyId));
+    // Every role's full permission map. Only Roles & access and the access
+    // grants on Staff show it, and both are open to roles.manage alone.
+    const showsRoles = hasPermission(session, "roles.manage");
     const [
       sitesRes,
       programsRes,
@@ -4129,7 +4132,7 @@ export class HostedApi implements ComplyraApi {
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_rows").select(ACK_ROW_COLUMNS).eq("agency_id", agencyId),
       this.activityRows(agencyId, {}, []),
-      this.agencyRoles(agencyId),
+      showsRoles ? this.agencyRoles(agencyId) : { data: [], error: null },
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
       this.client.from("individual_profiles").select("individual_id, profile").eq("agency_id", agencyId),
       this.client.from("obligations").select(OBLIGATION_COLUMNS).eq("agency_id", agencyId),
@@ -4641,7 +4644,7 @@ export class HostedApi implements ComplyraApi {
           } satisfies PacketDetail,
         ];
       }),
-      roles: mapAgencyRoles(agencyId, rolesRes.data ?? []),
+      roles: showsRoles ? mapAgencyRoles(agencyId, rolesRes.data ?? []) : [],
       planStacks,
       scorecard: parseRequirementScorecard(scoreRes.data),
       monthly,
