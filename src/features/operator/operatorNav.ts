@@ -3,7 +3,7 @@
  * platform rather than a home, so care pages are not offered. This shapes
  * navigation only: database access is decided by RLS.
  */
-import type { PendingAgency } from "../../data/types";
+import type { AgencyKind, OperatorAgency, PendingAgency } from "../../data/types";
 
 export const OPERATOR_NAV = [
   { title: "Platform", pages: ["Platform", "Agencies", "AI settings"] },
@@ -25,17 +25,22 @@ export function operatorTab(page: string): OperatorTab {
 }
 
 export type AgencyFilter = "all" | PendingAgency["status"];
+export type KindFilter = "all" | AgencyKind;
+
+/** The Platform counts are about customers, not the demo or Complyrer itself. */
+export const customersOnly = (agencies: OperatorAgency[]) => agencies.filter((a) => a.kind === "customer");
 
 export function agencyCounts(agencies: PendingAgency[]) {
   const count = (status: PendingAgency["status"]) => agencies.filter((a) => a.status === status).length;
   return { active: count("active"), pending: count("pending"), rejected: count("rejected"), total: agencies.length };
 }
 
-export function filterAgencies(agencies: PendingAgency[], query: string, status: AgencyFilter) {
+export function filterAgencies(agencies: OperatorAgency[], query: string, status: AgencyFilter, kind: KindFilter = "all") {
   const q = query.trim().toLowerCase();
   return agencies.filter(
     (a) =>
       (status === "all" || a.status === status) &&
+      (kind === "all" || a.kind === kind) &&
       (!q || a.name.toLowerCase().includes(q) || a.agencyCode.toLowerCase().includes(q)),
   );
 }

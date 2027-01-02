@@ -189,3 +189,24 @@ test("phone: a waiting agency is approved with a reason, which stays in the log"
   await page.goto("/#/activity");
   await expect(page.locator("main")).toContainText("Sample Review Homes approved: License checked with the state");
 });
+
+test("phone: the demo and Complyrer's own agency are listed, but not counted as customers", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, "COMPLYRER-MO", "platform.owner");
+  await expect(page.getByText("Customers only.", { exact: false })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".op-stats > div").first()).toHaveText("Active0");
+  await page.goto("/#/agencies");
+  const list = page.getByRole("region", { name: "Agency list" });
+  await expect(list.locator(".op-row")).toHaveCount(2);
+  const types = page.getByRole("group", { name: "Filter by type" });
+  await types.getByRole("button", { name: "Demo" }).click();
+  await expect(list.locator(".op-row")).toHaveCount(1);
+  await expect(list).toContainText("Evergreen Care");
+  await expect(list).toContainText("Set up by Complyrer Sep 1, 2026");
+  await types.getByRole("button", { name: "Customers" }).click();
+  await expect(list).toContainText("No agencies match.");
+  for (const button of await types.getByRole("button").all())
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await noOverflow(page, 390);
+  await shot(page, "agencies-types-390");
+});

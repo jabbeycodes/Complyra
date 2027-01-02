@@ -4,7 +4,7 @@ import { PageHeading } from "../../components";
 import type { SessionUser } from "../../data/types";
 import { pageVisible } from "../../data/status";
 import PendingReview from "./PendingReview";
-import { agencyCounts } from "./operatorNav";
+import { agencyCounts, customersOnly } from "./operatorNav";
 import { useAgencies } from "./useAgencies";
 import "./operator.css";
 
@@ -27,7 +27,8 @@ export default function OperatorHome({
 }) {
   const { agencies, error, load, review } = useAgencies(onSaved);
   const pending = (agencies ?? []).filter((a) => a.status === "pending");
-  const counts = agencyCounts(agencies ?? []);
+  const customers = customersOnly(agencies ?? []);
+  const counts = agencyCounts(customers);
   return (
     <div className="operator">
       <PageHeading title="Platform" description="Agencies using Complyrer, and what needs your decision." />
@@ -47,6 +48,9 @@ export default function OperatorHome({
             <div><dt>Waiting</dt><dd>{counts.pending}</dd></div>
             <div><dt>Rejected</dt><dd>{counts.rejected}</dd></div>
           </dl>
+          {customers.length < agencies.length && (
+            <p className="muted op-stats-note">Customers only. The demo and Complyrer&apos;s own agency are not counted.</p>
+          )}
           <section className="panel" aria-label="Waiting for review">
             <h2>Waiting for review</h2>
             {pending.length === 0 ? (

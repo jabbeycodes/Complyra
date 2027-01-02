@@ -63,7 +63,7 @@ import {
   withQaAuditorGrant,
   type QaAuditorGrant,
 } from "./qaAuditorGrant";
-import { AGENCY_ID, createEvergreenSeed, DEMO_AGENCY_CODE, type LocalDatabase } from "./seed";
+import { AGENCY_ID, createEvergreenSeed, DEMO_AGENCY_CODE, PLATFORM_AGENCY_ID, type LocalDatabase } from "./seed";
 import { assertChartPdf } from "./documentLimits";
 import {
   AI_CONFIRM_REQUIRED,
@@ -427,6 +427,8 @@ import type {
   ReconciliationTrigger,
   PacketDetail,
   PcspAcknowledgmentApproval,
+  AgencyKind,
+  OperatorAgency,
   PendingAgency,
   RequestTrainingCorrectionInput,
   RequirementLineSignoffInput,
@@ -1146,7 +1148,7 @@ export interface ComplyraApi {
   forgetReferenceData?(): void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
-  listAgencies(): Promise<PendingAgency[]>;
+  listAgencies(): Promise<OperatorAgency[]>;
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
   getIdleTimeout(agencyId: string): Promise<number | null>;
   setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
@@ -3436,6 +3438,12 @@ function rolesFor(store: MemoryStore, agencyId: string): AgencyRole[] {
   const existing = (store.db.agencyRoles ?? []).filter((row) => row.agencyId === agencyId);
   if (existing.length) return existing;
   return ROLE_TEMPLATES.map((template) => ({ ...template, agencyId }));
+}
+
+/** As operator_directory() decides it. */
+function agencyKind(agencyId: string): AgencyKind {
+  if (agencyId === PLATFORM_AGENCY_ID) return "internal";
+  return agencyId === AGENCY_ID ? "demo" : "customer";
 }
 
 function assertSession(store: MemoryStore): SessionUser {
@@ -6707,6 +6715,7 @@ export class LocalApi implements ComplyraApi {
       stateCode: input.stateCode.trim().toUpperCase(),
       provisionedBy,
       status,
+      createdAt: new Date().toISOString(),
       ...normalizeAgencyIdentity(input.agencyIdentity),
       monthlyDue: normalizeMonthlyDue(),
     });
@@ -7533,7 +7542,7 @@ export class LocalApi implements ComplyraApi {
     return { accessEnded: accessEnded(membership.expiresOn, today), signInHeld: false };
   }
 
-  async listAgencies(): Promise<PendingAgency[]> {
+  async listAgencies(): Promise<OperatorAgency[]> {
     const session = assertSession(this.store);
     if (!session.platformAdmin) {
       throw new Error("Only the Complyrer operator can list agencies.");
@@ -7548,6 +7557,8 @@ export class LocalApi implements ComplyraApi {
         status: row.status,
         email: row.email ?? "",
         phone: row.phone ?? "",
+        kind: agencyKind(row.id),
+        createdAt: row.createdAt ?? null,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }

@@ -102,7 +102,9 @@ import type {
   ExpiringCertificate,
   HmWeeklyChecklist,
   IndividualRecord,
+  AgencyKind,
   AgencyStatus,
+  OperatorAgency,
   CreateAgencyInput,
   CreateAgencyResult,
   LegacyLineSignoffInput,
@@ -3835,17 +3837,14 @@ export class HostedApi implements ComplyraApi {
     return { accessEnded: result?.accessEnded === true, signInHeld: result?.signInHeld === true };
   }
 
-  async listAgencies(): Promise<PendingAgency[]> {
+  async listAgencies(): Promise<OperatorAgency[]> {
     const session = await this.requireSession();
     if (!session.platformAdmin) {
       throw new Error("Only the Complyrer operator can list agencies.");
     }
-    const { data, error } = await this.client
-      .from("agencies")
-      .select("id, name, agency_code, state_code, provisioned_by, status, email, phone")
-      .order("name");
+    const { data, error } = await this.client.rpc("operator_directory");
     throwIf(error, "Could not load agencies.");
-    return (data ?? []).map((row) => ({
+    return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
       id: row.id as string,
       name: row.name as string,
       agencyCode: String(row.agency_code),
@@ -3854,6 +3853,8 @@ export class HostedApi implements ComplyraApi {
       status: row.status as AgencyStatus,
       email: String(row.email ?? ""),
       phone: String(row.phone ?? ""),
+      kind: row.kind as AgencyKind,
+      createdAt: row.created_at ? String(row.created_at) : null,
     }));
   }
 

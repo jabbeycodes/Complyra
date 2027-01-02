@@ -23,6 +23,8 @@ export type PacketStatus = "open" | "archived";
 
 export type AgencyProvisionedBy = "self" | "platform";
 export type AgencyStatus = "pending" | "active" | "rejected";
+/** Customers, or the public demo and Complyrer's own agency, which are not. */
+export type AgencyKind = "customer" | "demo" | "internal";
 
 export interface Agency extends Partial<AgencyIdentity> {
   id: string;
@@ -34,6 +36,7 @@ export interface Agency extends Partial<AgencyIdentity> {
   monthlyDue?: import("./monthlyChecks").MonthlyDueSettings;
   logoPath?: string | null;
   idleTimeoutMinutes?: number | null;
+  createdAt?: string;
 }
 
 export interface Program {
@@ -304,6 +307,13 @@ export interface PendingAgency {
   /** T646: how the reviewer reaches the applicant, when they gave it. */
   email?: string;
   phone?: string;
+}
+
+/** One row of the operator's agency list. */
+export interface OperatorAgency extends PendingAgency {
+  kind: AgencyKind;
+  /** Null when the record has no date. */
+  createdAt: string | null;
 }
 
 export interface PacketDetail {
