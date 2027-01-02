@@ -17492,6 +17492,11 @@ export class LocalApi implements ComplyraApi {
     if (!entry) throw new Error("Health record not found.");
     accessibleIndividualForCorrection(this.store, session, entry.individualId);
     if (entry.voidedAt) throw new Error("This health record was voided.");
+    if (healthReviewState(
+      entry,
+      this.healthTrackEntryHistoryOf().filter((version) => version.entryId === entry.id),
+      (this.store.db.healthTrackReviews ?? []).filter((review) => review.entryId === entry.id),
+    ) !== "open") throw new Error("This health record does not need review.");
     const refusal = validateHealthReviewNote(note);
     if (refusal) throw new Error(refusal);
     (this.store.db.healthTrackReviews ??= []).unshift({
