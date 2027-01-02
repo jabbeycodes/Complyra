@@ -58,6 +58,16 @@ test("counts and filters cover every agency status", () => {
   assert.deepEqual(filterAgencies(rows, "c-mo", "all").map((r) => r.id), ["c"]);
 });
 
+test("the date filter takes either end alone, and leaves out an agency with no date", () => {
+  const on = (id: string, createdAt: string | null) => ({ ...agency(id, "active"), createdAt });
+  const rows = [on("a", "2026-09-01T15:00:00Z"), on("b", "2026-10-01T15:00:00Z"), on("c", null)];
+  const ids = (from: string, to: string) => filterAgencies(rows, "", "all", "all", { from, to }).map((r) => r.id);
+  assert.deepEqual(ids("", ""), ["a", "b", "c"]);
+  assert.deepEqual(ids("2026-09-15", ""), ["b"]);
+  assert.deepEqual(ids("", "2026-09-15"), ["a"]);
+  assert.deepEqual(ids("2026-09-01", "2026-10-01"), ["a", "b"]);
+});
+
 test("the demo and Complyrer's own agency are listed but not counted as customers", () => {
   const rows = [agency("a", "active"), agency("b", "active", "Demo", "demo"), agency("c", "active", "Complyrer", "internal"), agency("d", "pending")];
   assert.deepEqual(agencyCounts(customersOnly(rows)), { active: 1, pending: 1, rejected: 0, suspended: 0, total: 2 });

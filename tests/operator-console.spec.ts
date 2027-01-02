@@ -194,7 +194,7 @@ test("phone: the demo and Complyrer's own agency are listed, but not counted as 
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "COMPLYRER-MO", "platform.owner");
   await expect(page.getByText("Customers only.", { exact: false })).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator(".op-stats > div").first()).toHaveText("Active0");
+  await expect(page.getByRole("button", { name: "Active 0" })).toBeVisible();
   await page.goto("/#/agencies");
   const list = page.getByRole("region", { name: "Agency list" });
   await expect(list.locator(".op-row")).toHaveCount(2);
@@ -209,6 +209,62 @@ test("phone: the demo and Complyrer's own agency are listed, but not counted as 
     expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
   await noOverflow(page, 390);
   await shot(page, "agencies-types-390");
+});
+
+test("phone: a new agency shows in the trend, and its number opens that agency", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/setup");
+  await page.getByLabel("Agency name").fill("Sample Trend Homes");
+  await page.getByLabel("Home state").selectOption("MO");
+  await page.getByLabel("Agency email").fill("trend@example.invalid");
+  await page.getByLabel("First administrator name").fill("Sample Admin");
+  await page.locator('input[autocomplete="new-password"]').first().fill("TempPass!1");
+  await page.locator("button.login-submit").click();
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await signIn(page, "COMPLYRER-MO", "platform.owner");
+
+  const trend = page.getByRole("region", { name: "New agencies" });
+  await expect(trend.getByRole("status")).toHaveText("1 agency joined in this period, 1 in total by the end of it.", { timeout: 10_000 });
+  await expect(trend.getByRole("img", { name: /^Joined, .* Highest: 1\.$/ })).toBeVisible();
+  await expect(trend).toContainText("No actions recorded by customers.");
+  const day = trend.getByRole("list", { name: "Dates agencies joined" }).getByRole("button");
+  await expect(day).toHaveCount(1);
+  const periods = trend.getByRole("group", { name: "Period" }).getByRole("button");
+  for (const button of [day, ...(await periods.all()), trend.getByLabel("From"), page.getByRole("button", { name: "Waiting 1" })])
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await noOverflow(page, 390);
+  await trend.scrollIntoViewIfNeeded();
+  if (process.env.OP_SHOTS) await trend.screenshot({ path: `${process.env.OP_SHOTS}/trend-390.png` });
+  await periods.filter({ hasText: "12 months" }).click();
+  await expect(day).toContainText("1 agency joined, 1 in total");
+  if (process.env.OP_SHOTS) await trend.screenshot({ path: `${process.env.OP_SHOTS}/trend-year-390.png` });
+  await trend.getByLabel("Through").fill("2020-01-01");
+  await expect(trend.getByRole("alert")).toHaveText("The first date must not be after the last one.");
+  await periods.filter({ hasText: "30 days" }).click();
+
+  // The day opens the agencies behind it; the demo and Complyrer are not among them.
+  await day.click();
+  await expect(page.getByRole("heading", { name: "Agencies", exact: true })).toBeVisible();
+  const list = page.getByRole("region", { name: "Agency list" });
+  await expect(list).toContainText("Sample Trend Homes");
+  await expect(list).not.toContainText("Evergreen Care");
+  await expect(page.getByLabel("Added from")).not.toHaveValue("");
+  await noOverflow(page, 390);
+  await shot(page, "agencies-dates-390");
+  await page.getByLabel("Added from").fill("2020-01-01");
+  await page.getByLabel("Added through").fill("2020-01-02");
+  await expect(list).toContainText("No agencies match.");
+  await page.getByRole("button", { name: "Clear dates" }).click();
+  await expect(list).toContainText("Sample Trend Homes");
+
+  // A count opens its status. The menu opens the whole list again.
+  const bar = page.getByRole("navigation", { name: "Mobile" });
+  await bar.getByRole("button", { name: "Platform" }).click();
+  await page.getByRole("button", { name: "Waiting 1" }).click();
+  await expect(page.getByRole("button", { name: /^Waiting \d/ })).toHaveAttribute("aria-pressed", "true");
+  await bar.getByRole("button", { name: "Platform" }).click();
+  await bar.getByRole("button", { name: "Agencies" }).click();
+  await expect(list).toContainText("Evergreen Care");
 });
 
 test("phone: an agency is suspended, its staff see why, and reactivating lets them back in", async ({ page }) => {

@@ -84,6 +84,7 @@ import {
 } from "./status";
 import type { ComplyraApi, NotificationListOptions, DischargedIndividualView, QaAuditSummary, WorkspaceView } from "./localApi";
 import { AGENCY_SUSPENDED_CODE, agencyReviewReason, type AgencyAccess, type AgencyDecision } from "./agencyReview";
+import { rangeProblem, type DayRange } from "./operatorTrend";
 import type {
   AcknowledgmentPacket,
   AcknowledgmentRow,
@@ -3866,6 +3867,20 @@ export class HostedApi implements ComplyraApi {
       kind: row.kind as AgencyKind,
       createdAt: row.created_at ? String(row.created_at) : null,
     }));
+  }
+
+  async operatorAgencyActivity(range: DayRange): Promise<Record<string, number>> {
+    const session = await this.requireSession();
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can see agency activity.");
+    }
+    const problem = rangeProblem(range);
+    if (problem) throw new Error(problem);
+    const { data, error } = await this.client.rpc("operator_agency_activity", { p_from: range.from, p_to: range.to });
+    throwIf(error, "Could not load agency activity.");
+    return Object.fromEntries(
+      ((data ?? []) as { agency_id: string; actions: number }[]).map((row) => [row.agency_id, Number(row.actions)]),
+    );
   }
 
   async listPendingAgencies(): Promise<PendingAgency[]> {

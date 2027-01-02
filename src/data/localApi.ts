@@ -990,6 +990,7 @@ import {
   validateAgencyCodeParts,
 } from "./agencyCode";
 import { AGENCY_SUSPENDED_MESSAGE, agencyReviewReason, type AgencyAccess, type AgencyDecision } from "./agencyReview";
+import { rangeProblem, type DayRange } from "./operatorTrend";
 import { AgencySetupError } from "./agencySetupErrors";
 import {
   ADOPTED_SIGNATURE_MARK,
@@ -1149,6 +1150,8 @@ export interface ComplyraApi {
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<OperatorAgency[]>;
+  /** Operator only: activity-log entries by each agency's own people, by agency id. None = not listed. */
+  operatorAgencyActivity(range: DayRange): Promise<Record<string, number>>;
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
   getIdleTimeout(agencyId: string): Promise<number | null>;
   setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
@@ -7564,6 +7567,23 @@ export class LocalApi implements ComplyraApi {
         createdAt: row.createdAt ?? null,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async operatorAgencyActivity(range: DayRange): Promise<Record<string, number>> {
+    const session = assertSession(this.store);
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can see agency activity.");
+    }
+    const problem = rangeProblem(range);
+    if (problem) throw new Error(problem);
+    const operators = new Set(this.store.db.profiles.filter((p) => p.platformAdmin).map((p) => p.id));
+    const counts: Record<string, number> = {};
+    for (const row of this.store.db.audit) {
+      const day = agencyDay(row.createdAt);
+      if (!row.actorId || operators.has(row.actorId) || day < range.from || day > range.to) continue;
+      counts[row.agencyId] = (counts[row.agencyId] ?? 0) + 1;
+    }
+    return counts;
   }
 
   async listPendingAgencies(): Promise<PendingAgency[]> {

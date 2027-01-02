@@ -7,7 +7,7 @@ import type { OperatorAgency } from "../../data/types";
 import AgencyReviewDialog from "./AgencyReviewDialog";
 import PendingReview from "./PendingReview";
 import { formatAgencyDate } from "../../data/agencyTime";
-import { agencyCounts, filterAgencies, type AgencyFilter, type KindFilter } from "./operatorNav";
+import { ALL_AGENCIES, agencyCounts, filterAgencies, type AgencyFilter, type AgencyView, type KindFilter } from "./operatorNav";
 import { useAgencies } from "./useAgencies";
 import "./operator.css";
 
@@ -15,20 +15,23 @@ const STATUS_LABEL = { active: "Active", pending: "Waiting", rejected: "Rejected
 const KIND_LABEL = { customer: "Customer", demo: "Demo", internal: "Complyrer's own" } as const;
 
 export default function OperatorAgencies({
+  initialView,
   onOpenSettings,
   onSaved,
 }: {
+  initialView?: AgencyView | null;
   onOpenSettings: (agencyId: string) => void;
   onSaved: (message: string) => void;
 }) {
   const { agencies, error, load, review, setAccess } = useAgencies(onSaved);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<AgencyFilter>("all");
-  const [kind, setKind] = useState<KindFilter>("all");
+  const [filter, setFilter] = useState<AgencyFilter>(initialView?.status ?? "all");
+  const [kind, setKind] = useState<KindFilter>(initialView?.kind ?? "all");
+  const [added, setAdded] = useState(initialView?.added ?? ALL_AGENCIES.added);
   const [switching, setSwitching] = useState<OperatorAgency | null>(null);
   const [adding, setAdding] = useState(false);
   const counts = agencyCounts(agencies ?? []);
-  const rows = filterAgencies(agencies ?? [], query, filter, kind);
+  const rows = filterAgencies(agencies ?? [], query, filter, kind, added);
   const filters: [AgencyFilter, string, number][] = [
     ["all", "All", counts.total],
     ["pending", "Waiting", counts.pending],
@@ -76,6 +79,19 @@ export default function OperatorAgencies({
             {label}
           </button>
         ))}
+      </div>
+      <div className="op-dates" role="group" aria-label="Filter by date added">
+        <label className="form-label">
+          Added from
+          <input type="date" value={added.from} max={added.to || undefined} onChange={(e) => setAdded({ ...added, from: e.target.value })} />
+        </label>
+        <label className="form-label">
+          Added through
+          <input type="date" value={added.to} min={added.from || undefined} onChange={(e) => setAdded({ ...added, to: e.target.value })} />
+        </label>
+        {(added.from || added.to) && (
+          <button className="button" type="button" onClick={() => setAdded(ALL_AGENCIES.added)}>Clear dates</button>
+        )}
       </div>
       <section className="panel" aria-label="Agency list">
         {!agencies && !error && <p className="muted" role="status">Loading agencies…</p>}

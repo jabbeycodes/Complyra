@@ -1,10 +1,10 @@
 .operator { --muted: #5f5142; }
 .operator .muted { font-size: 0.875rem; color: var(--muted); }
 .operator .panel + .panel { margin-top: 20px; }
-.operator .op-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 12px; margin: 0 0 20px; }
-.operator .op-stats > div { background: var(--white); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
-.operator .op-stats dt { color: var(--muted); font-size: 0.875rem; }
-.operator .op-stats dd { margin: 2px 0 0; font-size: 1.5rem; font-weight: 700; }
+.operator .op-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 12px; margin: 0 0 20px; padding: 0; list-style: none; }
+.operator .op-stats button { box-sizing: border-box; width: 100%; height: 100%; min-height: 48px; text-align: left; font: inherit; color: inherit; cursor: pointer; background: var(--white); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+.operator .op-stats span { display: block; color: var(--muted); font-size: 0.875rem; }
+.operator .op-stats strong { display: block; margin-top: 2px; font-size: 1.5rem; }
 .operator .op-stats-note { margin: -8px 0 20px; }
 .operator .op-list { list-style: none; margin: 0; padding: 0; }
 .operator .op-list > li + li { border-top: 1px solid var(--sand); }
@@ -37,3 +37,21 @@ body:has(.op-bottomnav) .toast-region { bottom: calc(var(--nav-clear) + 2px); }
 .operator-ai :is(.op-filters, .op-inline-form) { margin-top: 12px; }
 .operator-ai .op-confirm { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-inline); }
 .op-review > p { margin: 0 0 16px; }
+.operator .op-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 20px; }
+.operator .op-dates .form-label { flex: 0 1 190px; min-width: 132px; margin: 0; }
+.operator .op-dates input { width: 100%; }
+.operator .op-trend h3 { margin: 20px 0 4px; }
+.operator .op-trend p { margin: 0 0 8px; }
+.operator .op-dates :is(input, .button) { box-sizing: border-box; min-height: 48px; max-width: 100%; }
+.operator .op-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 20px; margin: 16px 0; }
+.operator .op-chart { margin: 0; min-width: 0; }
+.operator .op-chart figcaption { font-size: 0.875rem; font-weight: 600; }
+.operator .op-chart-top { color: var(--muted); font-size: 0.875rem; }
+.operator .op-bars { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-top: 1px solid var(--sand); border-bottom: 1px solid var(--border); }
+.operator .op-bars > span { flex: 1 1 0; max-width: 24px; height: 100%; display: flex; align-items: flex-end; }
+.operator .op-bars i { display: block; width: 100%; background: var(--moss); border-radius: 4px 4px 0 0; }
+.operator .op-bars > span:hover { background: var(--sand); }
+.operator .op-chart-ends { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 0.875rem; }
+.operator .op-trend .op-link { min-height: 48px; }
+@media (forced-colors: active) { .operator .op-bars i { background: CanvasText; } }
+@media (max-width: 560px) { .operator .op-dates .form-label { flex: 1 1 132px; } }
