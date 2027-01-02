@@ -4085,6 +4085,9 @@ export class HostedApi implements ComplyraApi {
     const readRequirements = () =>
       this.reference.read(agencyId, "requirements", () =>
         this.client.from("requirement_definitions").select("*").eq("agency_id", agencyId));
+    // Every role's full permission map. Only Roles & access and the access
+    // grants on Staff show it, and both are open to roles.manage alone.
+    const showsRoles = hasPermission(session, "roles.manage");
     const [
       sitesRes,
       programsRes,
@@ -4129,7 +4132,7 @@ export class HostedApi implements ComplyraApi {
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_rows").select(ACK_ROW_COLUMNS).eq("agency_id", agencyId),
       this.activityRows(agencyId, {}, []),
-      this.agencyRoles(agencyId),
+      showsRoles ? this.agencyRoles(agencyId) : { data: [], error: null },
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
       this.client.from("individual_profiles").select("individual_id, profile").eq("agency_id", agencyId),
       this.client.from("obligations").select(OBLIGATION_COLUMNS).eq("agency_id", agencyId),
@@ -4641,7 +4644,7 @@ export class HostedApi implements ComplyraApi {
           } satisfies PacketDetail,
         ];
       }),
-      roles: mapAgencyRoles(agencyId, rolesRes.data ?? []),
+      roles: showsRoles ? mapAgencyRoles(agencyId, rolesRes.data ?? []) : [],
       planStacks,
       scorecard: parseRequirementScorecard(scoreRes.data),
       monthly,
@@ -9620,6 +9623,7 @@ export class HostedApi implements ComplyraApi {
     // the still-open previous month in the personal task queue.
     const monthKey = monthKeyFrom(centralTodayIso());
     const writableSites = input.sites.filter((site) => canAccessSite(session, site.id));
+    // Each write below is sent only when the first read lacks a row it would add.
     if (canCompleteMonthly(session.roleKey)) {
       const drillsPayload = writableSites.flatMap((site) =>
         drillsForMonth(monthKey).map((drillType) => ({
@@ -9636,7 +9640,7 @@ export class HostedApi implements ComplyraApi {
         })),
       );
       expect("emergency_drills", drillsPayload);
-      if (drillsPayload.length) {
+      if (!holds("emergency_drills", drillsPayload)) {
         const { error } = await this.client
           .from("emergency_drills")
           .upsert(drillsPayload, { onConflict: SETUP_KEYS.emergency_drills, ignoreDuplicates: true });
@@ -9649,7 +9653,7 @@ export class HostedApi implements ComplyraApi {
         lines: blankSafetyLines(),
       }));
       expect("home_safety_reports", safetyPayload);
-      if (safetyPayload.length) {
+      if (!holds("home_safety_reports", safetyPayload)) {
         const { error } = await this.client
           .from("home_safety_reports")
           .upsert(safetyPayload, { onConflict: SETUP_KEYS.home_safety_reports, ignoreDuplicates: true });
@@ -9667,7 +9671,7 @@ export class HostedApi implements ComplyraApi {
           comments: "",
         }));
       expect("equipment_month_logs", logsPayload);
-      if (logsPayload.length) {
+      if (!holds("equipment_month_logs", logsPayload)) {
         const { error } = await this.client
           .from("equipment_month_logs")
           .upsert(logsPayload, { onConflict: SETUP_KEYS.equipment_month_logs, ignoreDuplicates: true });
@@ -9692,7 +9696,7 @@ export class HostedApi implements ComplyraApi {
         };
       });
       expect("site_reviews", reviewsPayload);
-      if (reviewsPayload.length) {
+      if (!holds("site_reviews", reviewsPayload)) {
         const { error } = await this.client
           .from("site_reviews")
           .upsert(reviewsPayload, { onConflict: SETUP_KEYS.site_reviews, ignoreDuplicates: true });

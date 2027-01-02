@@ -442,11 +442,11 @@ function SessionModal({
         }}
       >
         {error && <p className="form-error">{error}</p>}
-        <label>
+        <label className="form-label">
           Date
           <input type="date" value={sessionDate} max={today} onChange={(e) => setSessionDate(e.target.value)} required />
         </label>
-        <label>
+        <label className="form-label">
           Duration (hours)
           <input
             type="number"
@@ -458,7 +458,7 @@ function SessionModal({
             required
           />
         </label>
-        <label>
+        <label className="form-label">
           Of those, hours with the House Manager
           <input
             type="number"
@@ -469,7 +469,7 @@ function SessionModal({
             onChange={(e) => setHoursWithHm(Number(e.target.value))}
           />
         </label>
-        <label>
+        <label className="form-label">
           Trainer
           <select value={trainerUserId} onChange={(e) => setTrainerUserId(e.target.value)} required>
             <option value="">Select a trainer…</option>
@@ -480,7 +480,7 @@ function SessionModal({
             ))}
           </select>
         </label>
-        <label>
+        <label className="form-label">
           Type
           <select value={sessionType} onChange={(e) => setSessionType(e.target.value as TrainingSessionType)}>
             {SESSION_TYPES.map((row) => (
@@ -490,7 +490,7 @@ function SessionModal({
             ))}
           </select>
         </label>
-        <label>
+        <label className="form-label">
           Notes (optional)
           <textarea value={notes} maxLength={500} onChange={(e) => setNotes(e.target.value)} />
         </label>
@@ -529,7 +529,7 @@ function ReasonModal({
           if (reason.trim()) onSubmit(reason.trim());
         }}
       >
-        <label>
+        <label className="form-label">
           {label}
           <textarea value={reason} onChange={(e) => setReason(e.target.value)} required />
         </label>
@@ -567,7 +567,7 @@ function ReturnModal({
           if (reason.trim()) onSubmit(reason.trim(), [...flagged]);
         }}
       >
-        <label>
+        <label className="form-label">
           What needs correcting?
           <textarea value={reason} onChange={(e) => setReason(e.target.value)} required />
         </label>

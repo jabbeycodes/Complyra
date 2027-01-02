@@ -132,7 +132,7 @@ export default function AssignTrainingModal({
         </p>
       ) : (
         <form onSubmit={handleSubmit}>
-          <label>
+          <label className="form-label">
             Staff member
             <select
               value={userId}
@@ -147,7 +147,7 @@ export default function AssignTrainingModal({
               ))}
             </select>
           </label>
-          <label>
+          <label className="form-label">
             Site
             <select
               value={siteId}
@@ -162,7 +162,7 @@ export default function AssignTrainingModal({
               ))}
             </select>
           </label>
-          <label>
+          <label className="form-label">
             Individual (adds section 6 for this person)
             <select
               value={individualId}
@@ -176,13 +176,23 @@ export default function AssignTrainingModal({
               ))}
             </select>
           </label>
-          <button
-            className="button primary touch"
-            type="submit"
-            disabled={!enabled}
-          >
-            Generate checklist
-          </button>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="button"
+              onClick={onClose}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            <button
+              className="button primary touch"
+              type="submit"
+              disabled={!enabled}
+            >
+              Generate checklist
+            </button>
+          </div>
         </form>
       )}
     </Modal>
