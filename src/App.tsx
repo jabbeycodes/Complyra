@@ -229,7 +229,7 @@ import OperatorHome from "./features/operator/OperatorHome";
 import OperatorAgencies from "./features/operator/OperatorAgencies";
 import OperatorSettings from "./features/operator/OperatorSettings";
 import OperatorBottomNav from "./features/operator/OperatorBottomNav";
-import { OPERATOR_NAV } from "./features/operator/operatorNav";
+import { OPERATOR_NAV, type AgencyView } from "./features/operator/operatorNav";
 import { menuPageFor, NAV_GROUPS, navGroupStartsOpen } from "./data/navGroups";
 import NavGroup from "./navigation/NavGroup";
 import ResetPasswordControl from "./features/ResetPasswordControl";
@@ -685,6 +685,8 @@ function WorkspaceApp() {
   // Tasks marked there. A task's chart used to mark People instead.
   const [taskPage, setTaskPage] = useState<string | null>(null);
   const [operatorAgencyId, setOperatorAgencyId] = useState<string | null>(null);
+  /** The list a Platform number opened; the menu opens the whole list. */
+  const [agencyView, setAgencyView] = useState<AgencyView | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const demoMode = isDemoSession(session);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -1453,6 +1455,7 @@ function WorkspaceApp() {
     if (next === "Extraction review") setExtractionUploadId(null);
     if (next === "Controlled counts") setCountSiteId(null);
     setAssignmentsStaffId(null);
+    setAgencyView(null);
     setPage(next);
     setStatus(nextStatus);
     setQuery("");
@@ -3596,10 +3599,19 @@ function WorkspaceApp() {
                 </>
               )}
               {page === "Platform" && (
-                <OperatorHome session={session} onNavigate={navigate} onSaved={notify} />
+                <OperatorHome
+                  session={session}
+                  onNavigate={navigate}
+                  onOpenAgencies={(view) => {
+                    navigate("Agencies");
+                    setAgencyView(view);
+                  }}
+                  onSaved={notify}
+                />
               )}
               {page === "Agencies" && (
                 <OperatorAgencies
+                  initialView={agencyView}
                   onSaved={notify}
                   onOpenSettings={(id) => {
                     setOperatorAgencyId(id);
