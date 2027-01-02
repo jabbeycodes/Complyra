@@ -14,6 +14,8 @@
  *   SUPABASE_URL=… SUPABASE_ANON_KEY=… npm run seed:evergreen-showcase -- --files on-file.json
  *                                                              uploads the files as the demo administrator
  *   … npm run seed:evergreen-showcase -- --staff on-file.json  after the SQL: the steps only staff can do
+ *
+ * On the hosted project the demo staff are read-only: open the demo first (docs/public-demo.md).
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";

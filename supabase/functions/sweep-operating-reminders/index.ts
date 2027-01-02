@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { agencyClock } from "../../../src/data/operatingReminders.ts";
 import { sweepAgencies } from "./sweep.ts";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 /**
  * sweep-operating-reminders — missing Shift notes, unmarked doses, and
@@ -84,6 +85,7 @@ Deno.serve(async (req) => {
     });
     const { data: { user } } = await caller.auth.getUser();
     if (user) {
+      if (await demoWritesLocked(caller)) return fail(DEMO_READ_ONLY_MESSAGE, 403);
       const today = agencyClock(new Date()).today;
       const { data: membership } = await admin
         .from("memberships")

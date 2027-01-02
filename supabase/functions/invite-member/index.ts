@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { accountLink, sendAccountLinkEmail } from "../_shared/account-link.ts";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -70,6 +71,11 @@ Deno.serve(async (request) => {
     if (!bearer) return json({ error: "Sign in to invite an employee." }, 401);
     const { data: { user }, error: authError } = await db.auth.getUser(bearer);
     if (authError || !user) return json({ error: "Sign in to invite an employee." }, 401);
+    const caller = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: `Bearer ${bearer}` } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    if (await demoWritesLocked(caller)) return json({ error: DEMO_READ_ONLY_MESSAGE }, 403);
 
     const agencyId = input.agencyId;
     const username = typeof input.username === "string" ? input.username.trim().toLowerCase() : "";
