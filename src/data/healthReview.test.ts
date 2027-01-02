@@ -84,6 +84,17 @@ test("a nurse sees it, says what they did, and it clears", async () => {
   assert.ok(activity[0].detail.startsWith(`${nurse.fullName} reviewed`));
 });
 
+test("a normal record and a completed review cannot be signed off", async () => {
+  const { api, person, saved } = await demo();
+  const normalEntry = await api.addHealthTrackEntry(person.id, {
+    kind: "vitals", occurredOn: "2027-01-01", details: { timeOfDay: "09:00", ...normal },
+  });
+  await api.signIn(login(DEMO_NURSE_USERNAME));
+  await assert.rejects(() => api.reviewHealthTrackEntry(normalEntry.id, "Seen"), /does not need review/);
+  await api.reviewHealthTrackEntry(saved.id, "Called the nurse.");
+  await assert.rejects(() => api.reviewHealthTrackEntry(saved.id, "Seen twice"), /does not need review/);
+});
+
 test("a voided record leaves the list and is not reviewed", async () => {
   const { api, person, saved } = await demo();
   await api.signIn(login(DEMO_NURSE_USERNAME));
