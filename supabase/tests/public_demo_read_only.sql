@@ -88,12 +88,12 @@ exception when others then
   return case when sqlstate = 'ZZ001' then 'saved' else sqlstate end;
 end;
 $$;
-select is(pg_temp.storage_request('1', pg_temp.add_file('1')), 'P0001', 'a demo file upload is refused');
+select is(pg_temp.storage_request('1', pg_temp.add_file('1')), '25006', 'a demo file upload is refused');
 select is(pg_temp.storage_request('2', pg_temp.add_file('1')), 'saved', 'a tester can add a file');
 select is(pg_temp.storage_request('3', pg_temp.add_file('2')), 'saved', 'another agency can add a file');
 select is(pg_temp.storage_request('3', pg_temp.add_file('1')), '42501', 'and still cannot reach the demo agency');
 insert into storage.objects (bucket_id, name) values ('agency-assets', 'agency/ad000000-0000-0000-0000-000000000001/kept.png');
-select is(pg_temp.storage_request('1', $$update storage.objects set metadata = '{}' where name like 'agency/ad000000-%'$$), 'P0001', 'a demo file replacement is refused');
+select is(pg_temp.storage_request('1', $$update storage.objects set metadata = '{}' where name like 'agency/ad000000-%'$$), '25006', 'a demo file replacement is refused');
 
 -- 3. The Auth server changes sign-ins without the hook or the policies.
 select throws_ok($$update auth.users set encrypted_password = 'visitor' where id = 'dd000000-0000-0000-0000-000000000001'$$, '25006', null, 'nobody changes the demo password');

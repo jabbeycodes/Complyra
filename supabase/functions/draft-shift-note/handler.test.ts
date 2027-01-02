@@ -68,6 +68,7 @@ function client(tables: Rows, log: LogEntry[], who: string, errors: Record<strin
 }
 
 const callerTables: Rows = {
+  "rpc:demo_writes_locked": [false],
   individuals: [{ id: IND, agency_id: AG, site_id: "site-1", full_name: "Indy Sample", status: "active" }],
   isp_programs: [{ id: PROG, agency_id: AG, individual_id: IND, status: "approved", goal_service: "Indy will brush", scoring_method_id: "m1" }],
   isp_program_tasks: [

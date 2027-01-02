@@ -8,6 +8,8 @@ export const DEMO_READ_ONLY_MESSAGE = "This is the shared demo, so changes are n
 
 /** PostgreSQL's read_only_sql_transaction. */
 const READ_ONLY = "25006";
+/** Storage replaces that refusal with its own sentence and drops the code. */
+const STORAGE_READ_ONLY = /read-only mode/i;
 
 export function isReadOnlyRefusal(error: { code?: string } | null | undefined) {
   return error?.code === READ_ONLY;
@@ -23,13 +25,15 @@ export function demoReadOnlyFetch(send: typeof fetch = (...args) => fetch(...arg
     const response = await send(input, init);
     if (response.ok) return response;
     const url = input instanceof Request ? input.url : String(input);
-    const rest = url.indexOf("/rest/v1/");
-    if (rest < 0) return response;
+    const service = /^(.*)\/(rest|storage)\/v1\//.exec(url);
+    if (!service) return response;
     const refusal = await response.clone().json().catch(() => null);
-    if (!isReadOnlyRefusal(refusal)) return response;
-    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    headers.set("Content-Type", "application/json");
-    const locked = await send(`${url.slice(0, rest)}/rest/v1/rpc/demo_writes_locked`, { method: "POST", headers, body: "{}" })
+    const readOnly = service[2] === "rest" ? isReadOnlyRefusal(refusal) : STORAGE_READ_ONLY.test(refusal?.message ?? "");
+    if (!readOnly) return response;
+    const sent = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    const headers = new Headers({ "Content-Type": "application/json" });
+    for (const name of ["apikey", "Authorization"]) if (sent.has(name)) headers.set(name, sent.get(name)!);
+    const locked = await send(`${service[1]}/rest/v1/rpc/demo_writes_locked`, { method: "POST", headers, body: "{}" })
       .then((answer) => (answer.ok ? answer.json() : false))
       .catch(() => false);
     if (locked !== true) return response;

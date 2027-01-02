@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { HostedApi } from '../src/data/hostedApi';
 import { AGENCY_ID } from '../src/data/seed';
+import { demoReadOnlyFetch } from '../src/data/demoReadOnly';
 import { DEMO_PASSWORD } from '../src/data/types';
 import { waitForFunctions } from '../src/testSupport/functionReadiness';
 
@@ -27,7 +28,10 @@ const PLAIN = /shared demo/i;
 
 export async function verifyDemoReadOnly(config: Backend) {
   assert.match(config.DB_URL, /@(127\.0\.0\.1|localhost):/, 'Only the disposable local backend may be tested');
-  const connect = () => createClient(config.API_URL, config.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  // Wrapped as the app's own client is (src/data/index.ts).
+  const connect = () => createClient(config.API_URL, config.ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: demoReadOnlyFetch() },
+  });
   const service = createClient(config.API_URL, config.SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const sql = (text: string) => execFileSync('psql', [config.DB_URL, '-v', 'ON_ERROR_STOP=1', '-qAtc', text], { encoding: 'utf8' }).trim();
   const problems: string[] = [];
@@ -53,7 +57,8 @@ export async function verifyDemoReadOnly(config: Backend) {
   const before = await service.from('sites').select('id,name').eq('agency_id', AGENCY_ID).order('id').limit(1).single();
   assert.ifError(before.error);
   const rename = (client: SupabaseClient, name: string) => client.from('sites').update({ name }).eq('id', before.data.id).select('id');
-  check((await rename(demo, 'Changed by a visitor')).error?.code === '25006', 'a visitor renamed a house');
+  const renamed = await rename(demo, 'Changed by a visitor');
+  check(renamed.error?.code === '25006' && PLAIN.test(renamed.error.message), `a visitor renaming a house: ${renamed.error?.message ?? 'was saved'}`);
   const after = await service.from('sites').select('name').eq('id', before.data.id).single();
   check(after.data?.name === before.data.name, 'the house name on file changed');
   await service.from('sites').update({ name: before.data.name }).eq('id', before.data.id);

@@ -89,14 +89,14 @@ $$;
 revoke all on function public.require_live_auth_session() from public;
 grant execute on function public.require_live_auth_session() to anon, authenticated, service_role;
 
--- 2. Files. Raises instead of answering false, so the person reads why. Not
--- with 25006: Storage swaps that code's message for its own.
+-- 2. Files. Raises instead of answering false, so the app can tell the demo's
+-- refusal from a permission one (src/data/demoReadOnly.ts).
 create or replace function private.demo_files_open()
 returns boolean language plpgsql stable security definer set search_path = ''
 as $$
 begin
   if private.demo_account_locked(auth.uid()) then
-    raise exception using errcode = 'P0001', message = 'This is the shared demo, so changes are not saved.';
+    raise sqlstate '25006' using message = 'This is the shared demo, so changes are not saved.';
   end if;
   return true;
 end;

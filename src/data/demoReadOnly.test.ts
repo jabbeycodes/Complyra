@@ -35,6 +35,21 @@ test("a refused save on the shared demo says so in plain words", async () => {
   assert.doesNotMatch(DEMO_READ_ONLY_MESSAGE, /transaction|execute|SQL/i);
 });
 
+test("a refused file on the shared demo says the same", async () => {
+  // Storage answers a read-only refusal in its own words, without the code.
+  const words = "The database is currently in read-only mode. Please try again later.";
+  const upload = (locked: boolean) => {
+    const serve: typeof fetch = async (input) =>
+      String(input).endsWith("/rpc/demo_writes_locked") ? answer(locked) : answer({ statusCode: "503", error: "x", message: words }, 503);
+    return createClient("http://backend.test", "anon", {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: demoReadOnlyFetch(serve) },
+    }).storage.from("agency-assets").upload("a.png", new Blob(["x"]));
+  };
+  assert.equal((await upload(true)).error?.message, DEMO_READ_ONLY_MESSAGE);
+  assert.equal((await upload(false)).error?.message, words);
+});
+
 test("a database that stopped saving for another reason is not called a demo", async () => {
   // Supabase also answers 25006 to everyone when a project runs out of disk.
   const { client } = backend(false);
