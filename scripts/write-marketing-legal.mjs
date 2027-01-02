@@ -13,7 +13,7 @@ const mark = `<svg class="brand-mark" aria-hidden="true" viewBox="0 0 120 120" f
           </g>
         </svg>`;
 
-function page({ path, title, description, heading, current, body }) {
+function page({ path, title, description, heading, current, body, updated = "September 14, 2026" }) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -54,7 +54,7 @@ function page({ path, title, description, heading, current, body }) {
     <article class="legal-card">
       <p class="kicker">ComplyRer</p>
       <h1>${heading}</h1>
-      <p class="updated">Effective September 14, 2026 · Last updated September 14, 2026</p>
+      <p class="updated">Effective September 14, 2026 · Last updated ${updated}</p>
       ${body}
     </article>
   </main>
@@ -105,6 +105,7 @@ const pages = [
     current: "Privacy",
     title: "Privacy Policy — ComplyRer",
     heading: "Privacy Policy",
+    updated: "December 29, 2026",
     description:
       "How ComplyRer collects, uses, and protects personal information for the marketing site and the hosted compliance workspace.",
     body: `
@@ -126,6 +127,9 @@ const pages = [
       <p><strong>Demo requests.</strong> Name, work email, agency name, the workflow you want to review, and the time of the request. Optional fields you type in the form. We use a hidden honeypot field to ignore obvious spam.</p>
       <p><strong>Accounts and workspace data.</strong> When an agency is set up, we store provider codes, usernames, role memberships, site assignments, and the operational records the agency enters (plans, training, delegations, acknowledgments, certificates, and related evidence metadata). Hosted file uploads are stored in a private bucket scoped to the agency.</p>
       <p><strong>Technical logs.</strong> IP address, user agent, timestamps, and request identifiers needed to operate TLS, stop abuse, and debug failures. We aim to keep document contents and secrets out of application logs.</p>
+      <p><strong>Device identifier.</strong> The app makes a random identifier for each installation and records it with sign-ins, sign-outs and signatures, as part of the audit trail for care records. It is not an advertising identifier.</p>
+      <p><strong>Location.</strong> If an agency locks clock-in to its houses, the app reads the device’s location when a staff member clocks in or out, to confirm they are at the house. It also reads it when an administrator chooses to set a house’s map pin from where they are standing. It is never read at any other time or in the background. The position that decided a clock-in or clock-out is kept as evidence in restricted storage; managers see the distance from the house, not the position. Staff can decline to share their location and still clock in; their manager sees that no location was shared. When an administrator looks up a house on the map, that house’s street address is sent to the US Census Bureau’s public address lookup.</p>
+      <p><strong>Dictation.</strong> Where dictation is offered, speech is turned into text on the device. The audio is not sent to us or to anyone else.</p>
       <p><strong>Cookies.</strong> The marketing pages do not set advertising cookies. The product uses cookies or local storage only as needed to keep a signed-in session and remember UI state such as a dismissed demo tour.</p>
 
       <h2>Health information and HIPAA</h2>
@@ -149,6 +153,7 @@ const pages = [
       <ul>
         <li><strong>Cloudflare</strong> — hosts the marketing site and the web application.</li>
         <li><strong>Supabase</strong> — authentication, Postgres with row-level security, and private file storage for hosted workspaces.</li>
+        <li><strong>Google Cloud (Vertex AI)</strong> — only for agencies where AI is turned on, which is off by default. When a staff member uploads a care plan (PCSP) or physician order, its text, or pictures of its pages if it is a scan, is sent to Google’s Gemini model through Vertex AI to suggest tasks and details that staff then review. Where shift-note drafting is also turned on, the words a staff member types or dictates for a draft are sent the same way with the person’s goal and plan tasks; names on file are first replaced with role words. Nothing is sent to Google while AI is off, and it is not turned on for personal health information until a Google HIPAA Business Associate Addendum is in place.</li>
       </ul>
       <p>We may disclose information if required by law, to protect a person from serious harm, or to defend a legal claim. We do not sell personal information or share it for cross-context behavioral advertising.</p>
 
@@ -159,7 +164,7 @@ const pages = [
       <p>Transport is encrypted (HTTPS). Hosted databases use deny-by-default row-level security and agency scoping. Uploaded source files are stored privately, not in a public bucket. Privileged product actions are written to an append-only audit log. Details and customer responsibilities are on the <a href="/security">Security</a> page.</p>
 
       <h2>Your rights</h2>
-      <p>You may request access, correction, or deletion of personal information we hold about you, or ask us to close an account. Agency administrators control workforce accounts inside their tenant. For App Store / Play users, account deletion is requested through the agency administrator or by emailing <a href="mailto:privacy@complyrer.com">privacy@complyrer.com</a>. We will need enough information to verify the request and will not delete records an agency is legally required to keep unless the agency directs us to do so.</p>
+      <p>You may request access, correction, or deletion of personal information we hold about you, or ask us to close an account. Agency administrators control workforce accounts inside their tenant. In the app, you can delete your own account under Settings, Your account, Delete my account: your sign-in and personal details are removed, and records you already signed stay with your agency as the law requires. You can also ask your agency administrator or email <a href="mailto:privacy@complyrer.com">privacy@complyrer.com</a>. We will need enough information to verify the request and will not delete records an agency is legally required to keep unless the agency directs us to do so.</p>
       <p>You may also lodge a complaint with your data protection authority. U.S. state privacy rights (access, deletion, opt-out of sale—we do not sell) can be exercised at the same email.</p>
 
       <h2>Children</h2>

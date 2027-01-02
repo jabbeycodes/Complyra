@@ -20,7 +20,7 @@ The website ignores all of this: every native path checks `isNativeApp()` first.
 
 ## How the phone app differs from the phone website
 
-- **Files:** a web view cannot download. Exports, PDFs and "Open PCSP" open the system share sheet. Files are written to the app's private cache; each new one replaces the last, and the folder is emptied when the app starts.
+- **Files:** a web view cannot download. Exports, PDFs and "Open PCSP" open the system share sheet. Files are written to the app's private cache; each new one replaces the last, and the folder is emptied when the app starts. On iPhone the file is also deleted as soon as the share sheet or print dialog closes.
 - **Printing:** the page print buttons (House Card, MAR month, mileage, spending, performance) open the system print dialog through the `PagePrinter` plugin in the native projects.
 - **Back button (Android):** closes an open sheet or dialog, then goes back, then leaves the app.
 - **Links people share** (consent signing, kiosk) use `https://secure.complyrer.com`, not the app's local address.
@@ -58,7 +58,7 @@ After changing `public/favicon.svg`, run `npm run mobile:icons`.
 ## Apple requirements already built
 
 - **Delete my account:** Settings → Your account (phone: avatar → Settings). Signs the person out everywhere, removes their sign-in (Supabase soft delete in the `delete-account` function), ends their memberships and clears their email, username and saved signature. Records they signed stay with the agency under their name. Refused for an agency's only administrator, the platform owner and the shared demo agency.
-- **Privacy manifest:** `ios/App/App/PrivacyInfo.xcprivacy` (no tracking; name, email, phone, health records, photos and other content, all for app functionality). Answer App Store Connect's privacy questions the same way.
+- **Privacy manifest:** `ios/App/App/PrivacyInfo.xcprivacy` (no tracking; name, email, phone, user ID, device ID, precise location at clock-in, clock-out and house-pin setup, health records, photos and other content, all for app functionality). Answer App Store Connect's privacy questions the same way.
 - **Encryption:** `ITSAppUsesNonExemptEncryption` is false (HTTPS only), so uploads skip the export question.
 - **iPhone only** for now (`TARGETED_DEVICE_FAMILY = 1`): no iPad review or iPad screenshots.
 - Camera and photo prompts are worded in `ios/App/App/Info.plist`.
@@ -66,5 +66,7 @@ After changing `public/favicon.svg`, run `npm run mobile:icons`.
 ## Before the first store submission (owner steps)
 
 - **Deploy first:** the `20261204234000_account_deletion.sql` migration and the `delete-account` function must be live before the app build goes to review.
-- **Reviewer sign-in:** "Explore the interactive demo" opens the fictional Evergreen agency. Also make one throwaway account in a separate test agency, with a second administrator, so the reviewer can try Delete my account; put its provider code, username and password in the review notes.
+- **Reviewer sign-in:** store builds show no demo button or demo password. Run `npm run seed:app-review` (docs/app-store.md §4a) for an Evergreen reviewer login. Also make one throwaway account in a separate test agency, with a second administrator, so the reviewer can try Delete my account; put its provider code, username and password in the review notes.
 - No HIPAA-certified or "compliant" claims in store text.
+
+For the App Store checklist, listing copy and assets, see [docs/app-store.md](./app-store.md).

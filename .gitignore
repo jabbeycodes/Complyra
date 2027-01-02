@@ -26,6 +26,8 @@ android/local.properties
 *.keystore
 *.p12
 *.mobileprovision
+# App Store Connect API keys (AuthKey_XXXX.p8). Never commit these.
+*.p8
 
 # Screenshot folders written by e2e specs during a run (wave7a/wave7k chart + phone shots).
 wave*-shots/
