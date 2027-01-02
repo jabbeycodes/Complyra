@@ -7,7 +7,13 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    // Page loads are answered from the static files unless listed here, so an
+    // /api address opened in a browser would get the app instead of a 404.
+    // Leave /site, /privacy, /terms and /security out: they are served from
+    // their own files, and sending them to the Worker first loops forever
+    // (the Worker asks for /privacy.html, which redirects to /privacy).
+    "run_worker_first": ["/api", "/api/*"]
   },
   // qa-*: one test address per role, so a saved login for one QA seat cannot
   // fill in for another. Same app, same sign-in, same access rules. List them
