@@ -22913,11 +22913,13 @@ export class LocalApi implements ComplyraApi {
     }
     upload.status = "approved";
     // Parity with approve_extraction(): a reviewed, SIGNED annual physician
-    // order restarts the 12-month physician-orders renewal.
+    // order restarts the 12-month physician-orders renewal. Signature
+    // status fails closed — only an explicit true counts as signed; an
+    // absent or null signature_present leaves the renewal alone.
     let renewalId: string | null = null;
     if (upload.documentType === "annual_physician_order") {
       const data = (extraction.extractedData ?? {}) as import("./documents").AnnualPhysicianOrderExtraction;
-      const signed = data.physician?.signature_present !== false;
+      const signed = data.physician?.signature_present === true;
       if (signed) {
         const today = centralTodayIso();
         const orderOn = isoDateOrNull(data.order_date);
@@ -24489,6 +24491,23 @@ export class LocalApi implements ComplyraApi {
         r.agencyId === row.agencyId &&
         r.kind === "physician_orders",
     );
+    // Parity with record_physician_order_signed(): the letter can only
+    // close against signed evidence actually filed on this Individual's
+    // physician-orders renewal — the filed copy must exist and belong to
+    // the same agency and the same Individual. (The hosted RPC also
+    // requires the copy to postdate the printing; the demo store keeps
+    // no upload timestamp, so that one check is hosted-only.)
+    const fileId = renewal?.fileId ?? null;
+    if (!renewal || !fileId) {
+      throw new Error("File the signed copy on the physician orders renewal before recording the letter as signed.");
+    }
+    const file = (this.store.db.chartFiles ?? []).find((f) => f.id === fileId);
+    if (!file || file.agencyId !== row.agencyId || file.individualId !== row.individualId) {
+      throw new Error("The signed copy on file does not belong to this Individual.");
+    }
+    if (file.evidenceKind !== "physician_orders") {
+      throw new Error("The signed copy is not filed as physician order evidence.");
+    }
     for (const item of row.items) {
       upsertLocalPhysicianOrder(this.store, {
         agencyId: row.agencyId,
@@ -24504,9 +24523,24 @@ export class LocalApi implements ComplyraApi {
     }
     row.status = "signed";
     row.signedOn = signedOn;
-    row.signedFileId = renewal?.fileId ?? null;
+    row.signedFileId = fileId;
     row.signedByPhysician = (signedBy ?? row.physician.name).trim().slice(0, 200) || null;
     row.updatedAt = new Date().toISOString();
+    // The signed letter is what renews the annual orders, so the dates move
+    // with it and not when the scan is filed.
+    const documentTitle = file.title ?? file.name;
+    const renewed = applyRenewalUpload(renewal, { uploadedOn: signedOn, documentTitle, evidenceKind: "physician_orders", fileId });
+    this.store.db.clinicalRenewals = this.store.db.clinicalRenewals.map((r) => (r.id === renewal.id ? renewed : r));
+    if (renewed.lastUploadedOn !== renewal.lastUploadedOn || renewed.nextDueOn !== renewal.nextDueOn) {
+      log(
+        this.store,
+        session,
+        "renewal.renewed",
+        `${session.fullName} renewed ${renewal.title} (completed ${signedOn}) with ${documentTitle}`,
+        "clinical_renewal",
+        renewal.id,
+      );
+    }
     logDocumentAudit(this.store, {
       agencyId: session.agencyId,
       uploadId: null,

@@ -6,16 +6,15 @@
  *
  * The letter starts from the Individual's standing orders and the agency's
  * most recent letter wording; managers can change anything and add lines
- * that are not on file. The signed scan is filed through the existing
- * renewal upload (mode "renewal", so the annual due date moves), then the
- * letter is closed and every printed line joins the order list with its
- * signed date.
+ * that are not on file. The signed scan is filed as evidence on the
+ * renewal, then the letter is closed: every printed line joins the order
+ * list with its signed date and the annual due date moves, all in one save.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { FileSignature, Plus, Printer, Trash2, Upload } from "lucide-react";
 import { useData } from "../../data/DataProvider";
 import { can } from "../../data/status";
-import { canUploadRenewal } from "../../data/planStack";
+import { canUploadRenewal, validateRenewalUpload } from "../../data/planStack";
 import { centralTodayIso } from "../../data/menuRecords";
 import { openPrintable, runPrintable } from "../../data/openFile";
 import { formatDate } from "../../components";
@@ -81,6 +80,9 @@ export default function PhysicianOrderLetterPanel({
   const [signedOn, setSignedOn] = useState(centralTodayIso());
   const [signedBy, setSignedBy] = useState("");
   const [scan, setScan] = useState<File | null>(null);
+  // The scan already filed for this letter, so trying again after a failed
+  // close does not file it twice. A new scan, date or printing files again.
+  const filed = useRef<{ scan: File; key: string } | null>(null);
 
   const openButtonId = useId();
   const returnFocus = useReturnFocus(busy);
@@ -246,24 +248,39 @@ export default function PhysicianOrderLetterPanel({
       setError("Choose the signed copy to upload.");
       return;
     }
+    const key = `${open.id} ${open.printedAt} ${signedOn}`;
     const done = await run(async () => {
-      // 1. File the scan on the renewal; mode "renewal" moves the due date.
-      await api.uploadRenewalEvidence({
-        renewalId,
-        evidenceKind: "physician_orders",
-        documentTitle: `Signed physician orders ${signedOn}`,
-        uploadedOn: signedOn,
-        file: scan,
-        mode: "renewal",
-      });
-      // 2. Close the letter; its lines join the order list as signed.
-      return api.recordPhysicianOrderSigned(open.id, signedOn, signedBy.trim() || undefined);
+      // Checked before anything is stored.
+      validateRenewalUpload({ mode: "renewal", uploadedOn: signedOn }, centralTodayIso());
+      // 1. File the scan. As evidence, it leaves the due date alone.
+      if (filed.current?.scan !== scan || filed.current.key !== key) {
+        await api.uploadRenewalEvidence({
+          renewalId,
+          evidenceKind: "physician_orders",
+          documentTitle: `Signed physician orders ${signedOn}`,
+          file: scan,
+          mode: "evidence",
+        });
+        filed.current = { scan, key };
+      }
+      // 2. Close the letter; its lines join the order list as signed and
+      //    the renewal moves to a year after the signing date.
+      try {
+        return await api.recordPhysicianOrderSigned(open.id, signedOn, signedBy.trim() || undefined);
+      } catch (err) {
+        throw new Error(
+          `The signed copy is filed, but the letter could not be confirmed as closed. ${(err as Error).message} If it is still open here, choose Upload signed copy to try again.`,
+        );
+      }
     });
     if (done) {
       setScan(null);
       await load();
       await onSigned();
       await refresh();
+    } else {
+      // Someone may have closed or reprinted it meanwhile.
+      await load();
     }
   }
 
