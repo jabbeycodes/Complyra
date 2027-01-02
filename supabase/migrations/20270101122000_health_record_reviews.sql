@@ -183,6 +183,13 @@ begin
   if v_entry.voided_at is not null then
     raise exception 'This health record was voided.' using errcode = 'P0001';
   end if;
+  -- A sign-off is meaningful only while this record's latest alert awaits one.
+  if not exists (
+    select 1 from public.health_entries_to_review(v_entry.agency_id, v_entry.individual_id) pending
+    where pending.id = v_entry.id
+  ) then
+    raise exception 'This health record does not need review.' using errcode = 'P0001';
+  end if;
   if v_note = '' then
     raise exception 'Say what was done about this record.' using errcode = 'P0001';
   end if;
