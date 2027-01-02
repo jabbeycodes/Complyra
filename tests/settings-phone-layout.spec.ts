@@ -135,3 +135,19 @@ for (const { view, width } of [{ view: "mobile", width: 390 }, { view: "desktop"
     expect(await spills(page)).toEqual([]);
   });
 }
+
+test("#112: the warning is in view when Settings is opened from the menu with its groups closed (#53)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await goToSettings(page, "desktop");
+  await page.evaluate(() => void (location.hash = "#/mileage"));
+  await expect(page.getByRole("heading", { level: 1, name: "Mileage" })).toBeVisible();
+  const open = page.locator(".sidebar .nav-group-toggle[aria-expanded='true']");
+  while ((await open.count()) > 0) await open.first().click();
+  await page.locator(".sidebar").getByRole("button", { name: "Settings", exact: true }).click();
+  const section = page.getByRole("region", { name: "Sample workspace" });
+  await expect(section.getByText("Fictional records only")).toBeVisible();
+  await expect(section.getByRole("button", { name: "Reset sample workspace" })).toBeHidden();
+  // Settings is in no group, so the menu stays as the reader left it.
+  await expect(page.locator(".sidebar .nav-group-toggle").first()).toBeVisible();
+  await expect(open).toHaveCount(0);
+});
