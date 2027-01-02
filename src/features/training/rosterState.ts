@@ -22,6 +22,19 @@ export function siteReadyLine(
   ].filter(Boolean).join(" ");
 }
 
+/** The house's sentence for someone who may read only their own training record. */
+export function ownReadyLine(
+  { onStaffList, read, hasChecklist, ready }: { onStaffList: boolean; read: boolean; hasChecklist: boolean; ready: boolean },
+  siteName: string,
+): string {
+  if (!onStaffList) return `You are not on the staff list for ${siteName}.`;
+  if (!read) return "Your training record could not be read.";
+  if (!hasChecklist) return `You have no in-home checklist at ${siteName} yet.`;
+  return ready
+    ? `You are ready to work in-ratio at ${siteName}.`
+    : `You are not ready to work in-ratio at ${siteName} yet.`;
+}
+
 /**
  * Wave 7S (simulation batches 75/76 + batch 103 / Pass 7 roll-up): the
  * Training page's clearance verdict is derived from the staff roster
