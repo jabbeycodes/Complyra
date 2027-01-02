@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(18);
+select plan(20);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -45,6 +45,28 @@ select throws_ok($$update ger_reports set status='submitted', reporter_signature
   '23514', null, 'a field cannot be blanked in the same save');
 select lives_ok($$update ger_reports set investigation_required=investigation_required, witnesses='None' where id='f1030000-0000-0000-0000-000000000001'$$, 'an unfinished draft still saves');
 select lives_ok($$update ger_reports set status='submitted', reporter_signature='Test Staff' where id='f1030000-0000-0000-0000-000000000001'$$, 'a complete report is submitted');
+
+reset role;
+-- The shared demo sign-in (#720) is held per request, not per table, so an event report's sign-off is
+-- covered without a policy of its own. One request as the API makes it; always
+-- undone; answers 'saved' or the code that refused it.
+create function pg_temp.demo_request(p_user text, p_sql text) returns text language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('role','authenticated','sub',p_user)::text, true);
+  set local role authenticated;
+  perform public.require_live_auth_session();
+  execute p_sql;
+  raise exception 'saved' using errcode = 'ZZ001';
+exception when others then
+  return case when sqlstate = 'ZZ001' then 'saved' else sqlstate end;
+end;
+$$;
+select is(pg_temp.demo_request('d1030000-0000-0000-0000-000000000001', $q$update public.ger_reports set status='returned', review_note='Say where.', reviewed_by_user_id='d1030000-0000-0000-0000-000000000001' where id='f1030000-0000-0000-0000-000000000001'$q$), 'saved', 'a manager outside the demo reviews a report');
+insert into private.demo_agencies (agency_id) values ('a1030000-0000-0000-0000-000000000001');
+select is(pg_temp.demo_request('d1030000-0000-0000-0000-000000000001', $q$update public.ger_reports set status='returned', review_note='Say where.', reviewed_by_user_id='d1030000-0000-0000-0000-000000000001' where id='f1030000-0000-0000-0000-000000000001'$q$), '25006', 'the same manager in the shared demo cannot');
+delete from private.demo_agencies where agency_id = 'a1030000-0000-0000-0000-000000000001';
+
+set local role authenticated;
 
 -- 2. Review time ---------------------------------------------------------
 select pg_temp.act_as('d1030000-0000-0000-0000-000000000001');
