@@ -30,6 +30,7 @@ import {
   responseSchemaFor,
   toTrackableItems,
 } from "./extraction.ts";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 /**
  * extract-pcsp — AI document-ingestion for PCSPs and annual physician
@@ -174,6 +175,7 @@ Deno.serve(async (req) => {
     error: userError,
   } = await caller.auth.getUser();
   if (userError || !user) return json({ error: "Not signed in" }, 401);
+  if (await demoWritesLocked(caller)) return json({ error: DEMO_READ_ONLY_MESSAGE, code: "demo_read_only" }, 403);
 
   let body: Record<string, unknown>;
   try {

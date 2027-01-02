@@ -232,6 +232,8 @@ for (const width of [1440, 390]) {
         await expect(nav.getByRole("button", { name: other, exact: true })).not.toHaveAttribute("aria-current", "page");
       }
     } else {
+      // Admin starts closed for a program manager (#53).
+      await page.locator(".nav-group-toggle", { hasText: "Admin" }).click();
       await page.getByRole("button", { name: "Staff", exact: true }).click();
     }
     const [current, off, everyone] = await statusCounts(page);

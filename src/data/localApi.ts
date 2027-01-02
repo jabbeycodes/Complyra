@@ -1142,6 +1142,10 @@ export interface ComplyraApi {
   /** T664: turn sign-in back on. accessEnded = their own access end date has passed. */
   reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<import("./staffDeactivation").StaffReactivation>;
   watchSessionLoss?(onLoss: () => void): () => void;
+  /** Runs when roles, rules or settings on screen turn out to have been changed elsewhere. */
+  watchReferenceData?(onChange: () => void): () => void;
+  /** Another tab saved something: read roles, rules and settings again. */
+  forgetReferenceData?(): void;
   listPendingAgencies(): Promise<PendingAgency[]>;
   /** Operator only: every agency, any status (for the Rules console). */
   listAgencies(): Promise<PendingAgency[]>;

@@ -11,6 +11,7 @@ import {
   trainingSignaturePatch,
   type LegacyTrainingChecklist,
 } from "./legacyTrainingChecklist.ts";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 /**
  * apply-signature — the server-side authority for the e-signature ceremony.
@@ -203,6 +204,7 @@ Deno.serve(async (req) => {
     error: userError,
   } = await caller.auth.getUser();
   if (userError || !user) return fail("Not signed in", 401);
+  if (await demoWritesLocked(caller)) return fail(DEMO_READ_ONLY_MESSAGE, 403, "demo_read_only");
 
   let body: Record<string, unknown>;
   try {
