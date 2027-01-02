@@ -52,6 +52,9 @@ drop policy if exists operator_lifecycle_read on public.operator_agency_lifecycl
 create policy operator_lifecycle_read on public.operator_agency_lifecycle
 for select to authenticated using ((select private.is_platform_admin()));
 
+-- Family viewer accounts are kept out of every table, this one included.
+select private.apply_viewer_guard_all();
+
 create or replace function private.forbid_lifecycle_mutation()
 returns trigger language plpgsql set search_path = ''
 as $$
