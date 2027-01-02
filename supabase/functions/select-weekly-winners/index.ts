@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 /**
  * select-weekly-winners — the Sunday recognition scheduler.
@@ -31,7 +32,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  * changes nothing and reports already_decided.
  *
  * Authorization: the service_role key (external cron) OR a member holding
- * recognition.manage (administrator, compliance_admin, program managers
+ * recognition.manage (administrator, program managers
  * per the canonical templates; per-agency customized templates are honored).
  * JWT callers are scoped to the agencies where they hold the permission.
  *
@@ -47,6 +48,18 @@ const cors = {
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
 };
+
+/** Today's date in America/Chicago (the agency day), as YYYY-MM-DD. */
+function centralTodayIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${read("year")}-${read("month")}-${read("day")}`;
+}
 
 const HM_ROLE_KEY = "house_manager";
 const DSP_ROLE_KEY = "dsp";
@@ -177,7 +190,7 @@ Deno.serve(async (req) => {
   }
 
   // -- Authorization: service_role key OR a member holding ---------------
-  // -- recognition.manage (administrator, compliance_admin, PM, program
+  // -- recognition.manage (administrator, PM, program
   // -- manager per the canonical templates). JWT callers are scoped to the
   // -- agencies where they hold the permission.
   const authHeader = req.headers.get("Authorization") ?? "";
@@ -187,7 +200,7 @@ Deno.serve(async (req) => {
   if (!bearer) return fail("Missing authorization", 401);
 
   const admin = createClient(url, service);
-  const today = toIsoDate(new Date());
+  const today = centralTodayIso();
   let authorized = false;
   let actor = "service_role";
   // Agencies this caller may run selection for (service_role: unrestricted).
@@ -202,6 +215,7 @@ Deno.serve(async (req) => {
       data: { user },
     } = await caller.auth.getUser();
     if (user) {
+      if (await demoWritesLocked(caller)) return fail(DEMO_READ_ONLY_MESSAGE, 403);
       const { data: mrows } = await admin
         .from("memberships")
         .select("agency_id, role_key, expires_on")
@@ -410,10 +424,13 @@ Deno.serve(async (req) => {
     const individualIds = [...new Set(((equipment ?? []) as Row[]).map((e) => str(e.individual_id)))];
     const individualSite = new Map<string, string>();
     if (individualIds.length > 0) {
+      // T456: a discharged person's equipment is not the house's to check
+      // (their chart is read-only and no month log opens for it).
       const { data: individuals } = await admin
         .from("individuals")
         .select("id, site_id")
-        .in("id", individualIds);
+        .in("id", individualIds)
+        .eq("status", "active");
       for (const i of (individuals ?? []) as Row[]) {
         individualSite.set(str(i.id), str(i.site_id));
       }

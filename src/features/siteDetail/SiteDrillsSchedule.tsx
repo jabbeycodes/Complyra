@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { useData } from "../../data/DataProvider";
-import { todayIso } from "../../data/chart";
-import { openPrintable } from "../../data/openFile";
+import { centralTodayIso } from "../../data/menuRecords";
+import { runPrintable } from "../../data/openFile";
 import { drillExportScopeLabel, drillScheduleYearSummary } from "../../data/drillSchedule";
 import type { EmergencyDrill } from "../../data/monthlyChecks";
 import DrillScheduleGrid from "./DrillScheduleVisual";
@@ -30,8 +30,8 @@ export default function SiteDrillsSchedule({
   drills,
 }: SiteDrillsScheduleProps) {
   const { api } = useData();
-  const year = Number(todayIso().slice(0, 4));
-  const currentMonth = Number(todayIso().slice(5, 7));
+  const year = Number(centralTodayIso().slice(0, 4));
+  const currentMonth = Number(centralTodayIso().slice(5, 7));
   const [monthFilter, setMonthFilter] = useState<number | "all">("all");
   const [busy, setBusy] = useState<"download" | "print" | null>(null);
   const [error, setError] = useState("");
@@ -53,12 +53,11 @@ export default function SiteDrillsSchedule({
     setBusy(mode);
     setError("");
     try {
-      const file = await api.downloadDrillSchedule({
+      await runPrintable(mode, () => api.downloadDrillSchedule({
         siteId,
         year,
         month: monthFilter === "all" ? null : monthFilter,
-      });
-      await openPrintable(file.name, file.blob, mode);
+      }));
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not prepare the drills document.",

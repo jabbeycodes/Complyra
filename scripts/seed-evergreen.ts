@@ -1,6 +1,8 @@
 /**
  * Seeds the fictional Evergreen Care tenant into a hosted Supabase project.
- * Requires SUPABASE_SERVICE_ROLE_KEY. Never put that key in VITE_* or the browser.
+ * Requires SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_ANON_KEY for the steps done signed in as staff.
+ * For a fresh database. To refresh one that is already seeded, run seed:evergreen-showcase:
+ * its finalized audits are locked, so the roster repair here stops on a second run. Never put that key in VITE_* or the browser.
  *
  * A second real agency can be inserted later with a different agency_code.
  * This script only creates Evergreen. If hosted houses were renamed to
@@ -10,17 +12,20 @@ import { createClient } from "@supabase/supabase-js";
 import { AGENCY_ID, createEvergreenSeed } from "../src/data/seed.ts";
 import { isHostedRosterRename } from "../src/data/evergreenSiteAddress.ts";
 import { siteFactsFrom } from "../src/data/siteReview.ts";
+import { seedEvergreenShowcase } from "./seed-evergreen-showcase.ts";
 import { repairEvergreenSiteLocality } from "./repair-site-addresses.ts";
 import { requirementStatusToDb } from "../src/data/status.ts";
 import { DEMO_PASSWORD } from "../src/data/types.ts";
+import { getsDemoPassword } from "../src/data/operatorLogin.ts";
 
 const url =
   process.env.SUPABASE_URL ??
   process.env.VITE_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-if (!serviceKey || !url) {
-  console.error("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY before seeding.");
+const publicKey = process.env.SUPABASE_ANON_KEY;
+if (!serviceKey || !url || !publicKey) {
+  console.error("Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_ANON_KEY before seeding.");
   process.exit(1);
 }
 
@@ -81,12 +86,14 @@ async function setAuthPassword(userId: string, input: {
   fullName: string;
   jobTitle: string;
   homeAgencyId: string;
-}) {
-  // Always write the password + email identity. createUser with a fixed UUID
-  // can leave auth.identities empty, which makes signInWithPassword fail.
+}, password: string | undefined) {
+  // Demo accounts: always write the password + email identity. createUser with
+  // a fixed UUID can leave auth.identities empty, which makes
+  // signInWithPassword fail. The operator (password undefined) keeps the
+  // private password it already has.
   const { error } = await admin.auth.admin.updateUserById(userId, {
     email: input.email,
-    password: DEMO_PASSWORD,
+    ...(password ? { password } : {}),
     email_confirm: true,
     user_metadata: authMetadata(input),
   });
@@ -100,11 +107,15 @@ async function ensureAuthUser(input: {
   fullName: string;
   jobTitle: string;
   homeAgencyId: string;
+  demoLogin: boolean;
 }): Promise<string> {
+  // The operator is created without a password: Supabase Auth then makes a
+  // random one nobody sees. Set the real one with `npm run seed:repair-operator`.
+  const password = input.demoLogin ? DEMO_PASSWORD : undefined;
   const { data, error } = await admin.auth.admin.createUser({
     id: input.id,
     email: input.email,
-    password: DEMO_PASSWORD,
+    ...(password ? { password } : {}),
     email_confirm: true,
     user_metadata: authMetadata(input),
   });
@@ -118,7 +129,7 @@ async function ensureAuthUser(input: {
       throw new Error(`auth ${input.email}: already exists but could not be loaded`);
     }
   }
-  await setAuthPassword(userId, input);
+  await setAuthPassword(userId, input, password);
   return userId;
 }
 
@@ -144,6 +155,7 @@ async function main() {
       fullName: profile.fullName,
       jobTitle: profile.jobTitle,
       homeAgencyId: profile.homeAgencyId,
+      demoLogin: getsDemoPassword(profile),
     });
     authIdBySeedId.set(profile.id, authId);
   }
@@ -368,11 +380,14 @@ async function main() {
     );
   }
 
+  // Medications, schedule, training, annuals, photos and the rest of the walkthrough.
+  await seedEvergreenShowcase(admin, url, publicKey);
+
   console.log(
     `Seeded Evergreen Care (${AGENCY_ID}). Demo login: agency EVERGREEN-MO / sarah.mitchell / ${DEMO_PASSWORD}`,
   );
   console.log(
-    `Operator login: agency COMPLYRER-MO / platform.owner / ${DEMO_PASSWORD}`,
+    "Operator login (COMPLYRER-MO / platform.owner) keeps its private password. Set or change it with npm run seed:repair-operator.",
   );
   console.log("Demo roster repair:", JSON.stringify(roster));
 }

@@ -1,6 +1,9 @@
+import { plainText } from "../../data/plainText";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { CarFront, Download, Pencil, Printer, Trash2 } from "lucide-react";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Empty, PageHeading, formatDate } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
 import { useData } from "../../data/DataProvider";
 import { hasPermission } from "../../data/permissions";
 import { downloadBlob } from "../../data/openFile";
@@ -29,9 +32,10 @@ import {
 import type { MileageYearlySummary, MileageAgencyYearlySummary } from "../../data/mileage";
 import type { MileageTrip, MileageTripView } from "../../data/types";
 import { individualsAtSite } from "../../data/dashboard";
-import { todayIso } from "../../data/chart";
+import { centralTodayIso } from "../../data/menuRecords";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
 import "./mileage.css";
+import { personLabel } from "../../components/personLabel";
 
 interface FormState {
   tripDate: string;
@@ -47,7 +51,7 @@ interface FormState {
 
 function emptyForm(): FormState {
   return {
-    tripDate: todayIso(),
+    tripDate: centralTodayIso(),
     odometerStart: "",
     odometerEnd: "",
     riderIds: [],
@@ -81,10 +85,13 @@ function canDownloadMonthly(
 export default function MileagePage() {
   const { api, session, workspace, refresh } = useData();
   const [siteId, setSiteId] = useState("");
-  const [month, setMonth] = useState(() => monthKeyOf(todayIso()));
+  const [month, setMonth] = useState(() => monthKeyOf(centralTodayIso()));
   const [tab, setTab] = useState<"weekly" | "monthly" | "yearly">("monthly");
-  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [year, setYear] = useState(() => Number(centralTodayIso().slice(0, 4)));
   const [trips, setTrips] = useState<MileageTripView[]>([]);
+  // Empty-states journey: which home + month the trips list answered for,
+  // so "no trips" is only said once that list has loaded.
+  const [tripsFor, setTripsFor] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formErrors, setFormErrors] = useState<string[]>([]);
@@ -110,7 +117,7 @@ export default function MileagePage() {
     agencyStateCode(null, session?.agencyCode),
   );
   const showYearly = canViewYearlySummary(session);
-  /** Admin backfill: administrators, compliance admins, and house managers
+  /** Admin backfill: administrators and house managers
    * may log a forgotten trip out of sequence. Regular staff never see it. */
   const showBackfill = canBackfillMileage(session);
   const people = useMemo(
@@ -162,7 +169,10 @@ export default function MileagePage() {
     api
       .listMileageTrips(activeSiteId, month)
       .then((rows) => {
-        if (live) setTrips(rows);
+        if (live) {
+          setTrips(rows);
+          setTripsFor(`${activeSiteId}|${month}`);
+        }
       })
       .catch((err) => {
         if (live) setError((err as Error).message);
@@ -291,7 +301,14 @@ export default function MileagePage() {
   }
 
   async function removeTrip(tripId: string) {
-    if (!window.confirm("Remove this mileage trip? This cannot be undone.")) return;
+    if (
+      !(await confirmDialog({
+        title: "Remove this mileage trip?",
+        body: "This cannot be undone.",
+      }))
+    ) {
+      return;
+    }
     setError("");
     try {
       await api.deleteMileageTrip(tripId);
@@ -409,6 +426,7 @@ export default function MileagePage() {
         };
         const doc = buildMileageYearPdf({
           agencyName: session?.agencyName ?? "Agency",
+          logoDataUrl: workspace?.branding.logoUrl ?? null,
           siteName: "All sites",
           year,
           people: orderedPeople,
@@ -424,6 +442,7 @@ export default function MileagePage() {
       const yearlySite = sites.find((site) => site.id === yearlyScope);
       const doc = buildMileageYearPdf({
         agencyName: session?.agencyName ?? "Agency",
+        logoDataUrl: workspace?.branding.logoUrl ?? null,
         siteName: yearlySiteName,
         year,
         people: scopedPeople.map((person) => ({ id: person.id, name: person.name })),
@@ -450,6 +469,7 @@ export default function MileagePage() {
     try {
       const doc = buildMileageWeekPdf({
         agencyName: session?.agencyName ?? "Agency",
+        logoDataUrl: workspace?.branding.logoUrl ?? null,
         siteName: activeSite?.name ?? "Home",
         monthKey: month,
         people: people.map((person) => ({ id: person.id, name: person.name })),
@@ -486,6 +506,7 @@ export default function MileagePage() {
       );
       const doc = buildMileageMonthPdf({
         agencyName: session?.agencyName ?? "Agency",
+        logoDataUrl: workspace?.branding.logoUrl ?? null,
         siteName: activeSite?.name ?? "Home",
         monthKey: month,
         people: people.map((person) => ({ id: person.id, name: person.name })),
@@ -508,11 +529,24 @@ export default function MileagePage() {
 
   const canDownloadSheets = canDownloadMonthly(session);
 
-  function sheetActions(kind: "weekly" | "monthly") {
+  // No home in scope: nothing loads, so nothing is pending.
+  const tripsReady = !activeSiteId || tripsFor === `${activeSiteId}|${month}`;
+
+  // T656: the toolbar and the sheet both carry these buttons, so only the
+  // toolbar's copy (always shown first) explains the blank sheet.
+  function sheetActions(kind: "weekly" | "monthly", explainBlank = false) {
     const printLabel = kind === "weekly" ? "Print weekly" : "Print monthly";
     const pdfLabel = kind === "weekly" ? "Weekly PDF" : "Monthly PDF";
     return (
       <div className="mileage-sheet-actions">
+        {/* Empty-states journey: at zero trips Print and PDF still work (a
+            blank sheet is a real paper log to fill by hand), but they say
+            so instead of looking like a ready report. */}
+        {explainBlank && tripsReady && trips.length === 0 && (
+          <p className="quiet-note mileage-no-print">
+            No trips logged for {monthLabel(month)}: these give a blank sheet to fill in by hand.
+          </p>
+        )}
         <button
           className="button"
           onClick={() => printSheet(kind)}
@@ -538,34 +572,29 @@ export default function MileagePage() {
       <PageHeading title="Mileage" />
       {error && <p className="form-error mileage-no-print">{error}</p>}
 
-      <div className="tabs mileage-no-print" role="tablist" aria-label="Mileage views">
-        <button
-          role="tab"
-          aria-selected={tab === "monthly"}
-          className={tab === "monthly" ? "selected" : ""}
-          onClick={() => setTab("monthly")}
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
+      <TabsList className="tabs mileage-no-print" aria-label="Mileage views">
+        <TabsTab
+          value="monthly"
+          className={({ selected }) => (selected ? "selected" : "")}
         >
           Monthly log
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "weekly"}
-          className={tab === "weekly" ? "selected" : ""}
-          onClick={() => setTab("weekly")}
+        </TabsTab>
+        <TabsTab
+          value="weekly"
+          className={({ selected }) => (selected ? "selected" : "")}
         >
           Weekly sheet
-        </button>
+        </TabsTab>
         {showYearly && (
-          <button
-            role="tab"
-            aria-selected={tab === "yearly"}
-            className={tab === "yearly" ? "selected" : ""}
-            onClick={() => setTab("yearly")}
+          <TabsTab
+            value="yearly"
+            className={({ selected }) => (selected ? "selected" : "")}
           >
             Yearly summary
-          </button>
+          </TabsTab>
         )}
-      </div>
+      </TabsList>
 
       <div className="mileage-toolbar mileage-no-print">
         {tab === "yearly" ? (
@@ -625,12 +654,12 @@ export default function MileagePage() {
             <span className="mileage-toolbar-stat">
               {summary.tripCount} trip{summary.tripCount === 1 ? "" : "s"} · {summary.totalMiles} mi
             </span>
-            {sheetActions(tab)}
+            {sheetActions(tab, true)}
           </>
         )}
       </div>
 
-      {tab === "weekly" && (
+      <TabsPanel value="weekly">
         <section className="panel mileage-print-weekly" aria-label="Weekly mileage sheet">
           <div className="mileage-sheet-head">
             <h2>Weekly sheet — {monthLabel(month)}</h2>
@@ -663,9 +692,10 @@ export default function MileagePage() {
             </table>
           </div>
         </section>
-      )}
+      </TabsPanel>
 
-      {tab === "yearly" && showYearly && (
+      {showYearly && (
+      <TabsPanel value="yearly">
         <>
           <section className="panel" aria-label={`Yearly mileage summary ${year}`}>
             <h2>
@@ -778,9 +808,10 @@ export default function MileagePage() {
           </section>
 
         </>
+      </TabsPanel>
       )}
 
-      {tab === "monthly" && (
+      <TabsPanel value="monthly">
         <>
           <section className="panel mileage-no-print" aria-label={editingId ? "Edit trip" : "Log a trip"}>
             <h2>
@@ -849,7 +880,7 @@ export default function MileagePage() {
                       checked={form.riderIds.includes(person.id)}
                       onChange={() => toggleRider(person.id)}
                     />
-                    {person.name}
+                    {personLabel(person, people)}
                   </label>
                 ))}
               </fieldset>
@@ -900,7 +931,9 @@ export default function MileagePage() {
               </h2>
               {sheetActions("monthly")}
             </div>
-            {trips.length === 0 ? (
+            {!tripsReady && !error ? (
+              <Empty loading title="Loading trips…" />
+            ) : trips.length === 0 ? (
               <Empty title="No trips logged" text="Log the first trip for this month above." />
             ) : (
               <div className="table-scroll">
@@ -941,7 +974,7 @@ export default function MileagePage() {
                             <td key={person.id}>{shareById[person.id] ?? "—"}</td>
                           ))}
                           <td>{trip.reason}</td>
-                          <td>{trip.signatureName}</td>
+                          <td>{plainText(trip.signatureName)}</td>
                           <td className="mileage-row-actions mileage-no-print">
                             <button
                               className="icon-button"
@@ -984,7 +1017,8 @@ export default function MileagePage() {
             )}
           </section>
         </>
-      )}
+      </TabsPanel>
+      </Tabs>
     </div>
   );
 }

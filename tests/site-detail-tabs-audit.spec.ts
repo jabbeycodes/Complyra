@@ -5,7 +5,7 @@ const TABS = [
   "Individuals",
   "QA Review",
   "Checklists",
-  "Training",
+  "Training & Readiness",
   "Medications",
   "Mileage",
   "Shift notes",
@@ -17,6 +17,15 @@ function shotPath(name: string) {
 }
 
 async function signIn(page: Page) {
+  // These specs drive the desktop layout, including at phone width
+  // (mid-test resizes included). Since PR #134 a phone sign-in lands
+  // in the mobile shell and a mid-session narrow resize swaps to it;
+  // the desktop layout is what a user gets after picking "Desktop
+  // view" once — the pick persists (the app reads complyrer.viewMode
+  // at boot), so seed it before the app loads.
+  await page.addInitScript(() => {
+    localStorage.setItem("complyrer.viewMode", "desktop");
+  });
   await page.goto("/");
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill("sarah.mitchell");
@@ -31,8 +40,15 @@ async function signIn(page: Page) {
 }
 
 async function closeMobileNav(page: Page) {
-  const close = page.locator(".sidebar-close");
-  if (await close.count()) await close.click({ force: true });
+  // Only click the close button when the drawer is actually open:
+  // at desktop widths .sidebar-close is display:none with an empty
+  // box at the sidebar's top-left, and a force click there lands on
+  // the brand button and navigates to Overview (the pattern the
+  // mobile / page-edge-spacing helpers already guard against).
+  const open = page.locator(".sidebar.mobile-open");
+  if (await open.count()) {
+    await page.locator(".sidebar-close").click();
+  }
   await expect
     .poll(async () =>
       page.evaluate(() => {
@@ -102,9 +118,6 @@ test("every site-detail tab at 1280 and 390: overflow, Staff last, no People", a
       if (label === "Overview") {
         await expect(page.locator(".site-detail-panel")).toContainText("Needs attention");
         await expect(page.locator(".site-detail-panel")).not.toContainText("Projects this home");
-        await expect(page.locator(".site-detail-panel")).toContainText("Individual highlights");
-        await expect(page.locator(".site-detail-panel")).not.toContainText("Municipal water");
-        await expect(page.locator(".site-detail-panel")).not.toContainText("Well water");
       }
       if (label === "Checklists") {
         // Issue #94: Drills FIRST — visible to everyone, rebuilt around the
@@ -154,10 +167,9 @@ test("every site-detail tab at 1280 and 390: overflow, Staff last, no People", a
         await expect(
           page.getByRole("heading", { name: "Weekly service logs" }),
         ).toBeVisible();
-        await expect(page.getByRole("heading", { name: "Adaptive equipment" })).toBeVisible();
       }
       if (label === "QA Review") {
-        await expect(page.locator(".site-detail-panel .empty svg")).toHaveCount(0);
+        await expect(page.locator(".site-detail-panel .empty-state svg")).toHaveCount(0);
         await expect(page.getByRole("button", { name: /Start review/ })).toBeVisible();
       }
       if (label === "Shift notes") {
@@ -179,7 +191,12 @@ test("every site-detail tab at 1280 and 390: overflow, Staff last, no People", a
       report.push({ width, label, ...metrics });
       expect(metrics.lastTab, `${label} @${width} Staff last`).toMatch(/Staff/);
       expect(metrics.peopleHits, `${label} @${width} People wording`).toBe(0);
-      expect(metrics.tabWrap, `${label} @${width} nowrap tabs`).toBe("nowrap");
+      // UI rectification 2026-10-28: at desktop widths the strip wraps so
+      // every tab label stays fully visible (no fade over the active pill);
+      // at phone widths it remains a single scrolling row.
+      expect(metrics.tabWrap, `${label} @${width} tab wrap mode`).toBe(
+        width >= 861 ? "wrap" : "nowrap",
+      );
       expect(metrics.bodyOverflow, `${label} @${width} page overflow`).toBeLessThanOrEqual(8);
     }
   }

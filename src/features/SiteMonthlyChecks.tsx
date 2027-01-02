@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { Badge, DueChip } from "../components";
-import { todayIso } from "../data/chart";
+import { centralTodayIso } from "../data/menuRecords";
 import {
   asMonthlyCollections,
   availableMonths,
@@ -23,8 +23,9 @@ import {
   type MonthlyTone,
   type SafetyLine,
 } from "../data/monthlyChecks";
-import { openPrintable } from "../data/openFile";
+import { openPrintable, printableWithin } from "../data/openFile";
 import { useData } from "../data/DataProvider";
+import { SITE_MONTHLY_SECTION } from "../data/taskQueue";
 
 function badgeFor(tone: MonthlyTone) {
   if (tone === "current") return "Compliant";
@@ -35,8 +36,11 @@ function badgeFor(tone: MonthlyTone) {
 export default function SiteMonthlyChecks({
   siteId,
   showDrills = true,
+  startMonth,
 }: {
   siteId: string;
+  /** The month a task opened the checks for; otherwise this month. */
+  startMonth?: string;
   /**
    * Issue #94: the site-detail Checklists tab leads with the new Emergency
    * Drills Schedule section, so the monthly drill logging block can be hidden
@@ -46,8 +50,8 @@ export default function SiteMonthlyChecks({
   showDrills?: boolean;
 }) {
   const { api, session, workspace, refresh } = useData();
-  const today = todayIso();
-  const [monthKey, setMonthKey] = useState(monthKeyFrom(today));
+  const today = centralTodayIso();
+  const [monthKey, setMonthKey] = useState(startMonth ?? monthKeyFrom(today));
   const [error, setError] = useState("");
   if (!session || !workspace) return null;
 
@@ -91,7 +95,7 @@ export default function SiteMonthlyChecks({
   if (!site) return null;
 
   return (
-    <section className="panel site-monthly" aria-labelledby="site-monthly-heading">
+    <section className="panel site-monthly" id={SITE_MONTHLY_SECTION} aria-labelledby="site-monthly-heading">
       <div className="panel-heading">
         <div>
           <h2 id="site-monthly-heading">Monthly home checks · {site.name}</h2>
@@ -130,11 +134,11 @@ export default function SiteMonthlyChecks({
               disabled={!drillsDone}
               onClick={() =>
                 run(async () => {
-                  const file = await api.downloadMonthlyCheck({
+                  const file = await printableWithin(() => api.downloadMonthlyCheck({
                     kind: "drills",
                     id: siteId,
                     monthKey,
-                  });
+                  }));
                   await openPrintable(file.name, file.blob, "download");
                 })
               }
@@ -173,11 +177,11 @@ export default function SiteMonthlyChecks({
               disabled={!safetyDone}
               onClick={() =>
                 run(async () => {
-                  const file = await api.downloadMonthlyCheck({
+                  const file = await printableWithin(() => api.downloadMonthlyCheck({
                     kind: "safety",
                     id: siteId,
                     monthKey,
-                  });
+                  }));
                   await openPrintable(file.name, file.blob, "download");
                 })
               }
@@ -196,13 +200,11 @@ export default function SiteMonthlyChecks({
         </div>
       </div>
 
-      <div className="monthly-people-summary">
-        <h3>Adaptive equipment</h3>
-        {people.some((person) =>
-          workspace.monthly.equipment.some(
-            (item) => item.individualId === person.id && item.active,
-          ),
-        ) ? (
+      {people.some((person) =>
+        workspace.monthly.equipment.some((item) => item.individualId === person.id && item.active),
+      ) && (
+        <div className="monthly-people-summary">
+          <h3>Adaptive equipment this month</h3>
           <ul>
             {people.map((person) => {
               const view = equipmentViewForPerson(
@@ -221,10 +223,8 @@ export default function SiteMonthlyChecks({
               );
             })}
           </ul>
-        ) : (
-          <p className="muted">No adaptive equipment</p>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -333,7 +333,7 @@ function SafetyForm({
   onSave: (lines: SafetyLine[]) => void;
 }) {
   const [draft, setDraft] = useState(lines);
-  const today = todayIso();
+  const today = centralTodayIso();
   const grouped = useMemo(() => SAFETY_LINE_DEFS, []);
 
   function patch(key: SafetyLine["key"], next: Partial<SafetyLine>) {

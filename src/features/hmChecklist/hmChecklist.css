@@ -10,10 +10,10 @@
 }
 
 .checklist-item {
-  border: 1px solid #e4ddd2;
+  border: 1px solid var(--color-h-e4ddd2);
   border-radius: 12px;
   padding: 12px 14px;
-  background: #fffdf9;
+  background: var(--color-h-fffdf9);
 }
 
 .checklist-item-row {
@@ -25,7 +25,7 @@
 .checklist-number {
   flex: 0 0 28px;
   font-weight: 700;
-  color: #5f5145;
+  color: var(--color-h-5f5145);
 }
 
 .checklist-prompt {
@@ -40,16 +40,16 @@
   margin-left: 8px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #eef3e6;
-  color: #2f462e;
-  font-size: 11px;
+  background: var(--color-h-eef3e6);
+  color: var(--color-h-2f462e);
+  font-size: 13px;
   font-weight: 700;
   vertical-align: middle;
 }
 
 .answer-segment {
   display: inline-flex;
-  border: 1px solid #d8cfc0;
+  border: 1px solid var(--color-h-d8cfc0);
   border-radius: 8px;
   overflow: hidden;
   flex-shrink: 0;
@@ -57,24 +57,38 @@
 
 .answer-option {
   border: 0;
-  background: #fff;
+  background: var(--color-h-fff);
   padding: 7px 14px;
   font-size: 13px;
   font-weight: 700;
-  color: #5f5145;
+  color: var(--color-h-5f5145);
   cursor: pointer;
 }
 
 .answer-option + .answer-option {
-  border-left: 1px solid #d8cfc0;
+  border-left: 1px solid var(--color-h-d8cfc0);
 }
 
 .answer-option.selected {
-  background: #2f462e;
-  color: #fff;
+  background: var(--color-h-2f462e);
+  color: var(--color-h-fff);
 }
 
 .answer-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+/* UI SDK slice 9: each radio button is followed by its visually-hidden
+ * input, so the adjacent-sibling border rule above no longer matches;
+ * this replicates it for the SDK structure. A disabled radio reports
+ * data-disabled instead of the disabled attribute, so the disabled
+ * styling above is replicated for it too. */
+.answer-segment > [data-slot="radio"]:not(:first-child) {
+  border-left: 1px solid var(--color-h-d8cfc0);
+}
+
+.answer-option[data-disabled] {
   cursor: not-allowed;
   opacity: 0.75;
 }
@@ -88,14 +102,14 @@
   margin: 8px 0 0 38px;
   font-size: 13px;
   font-style: italic;
-  color: #5f5145;
+  color: var(--color-h-5f5145);
 }
 
 .service-log-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border: 1px dashed #d8cfc0;
+  border: 1px dashed var(--color-h-d8cfc0);
   border-radius: 12px;
   padding: 14px;
   margin-bottom: 16px;
@@ -114,7 +128,7 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  border-bottom: 1px solid #efe9dd;
+  border-bottom: 1px solid var(--color-h-efe9dd);
   padding-bottom: 8px;
 }
 
@@ -125,7 +139,7 @@
 
 .attestation {
   font-style: italic;
-  border-left: 3px solid #2f462e;
+  border-left: 3px solid var(--color-h-2f462e);
   padding-left: 12px;
   margin: 0 0 16px;
 }
@@ -153,8 +167,12 @@
   flex-wrap: wrap;
 }
 
-.muted {
-  color: #5f5145;
+/* The checklist feature's muted tone. This was named `.muted` and lost
+   the cascade to the global `.muted` in styles.css on every element —
+   dead code. As `.hm-muted` it applies to the feature's own elements
+   only; the global `.muted` elsewhere is unchanged. */
+.hm-muted {
+  color: var(--color-h-5f5145);
   font-size: 13px;
 }
 
@@ -167,6 +185,110 @@
   }
 }
 
+/* Phone width (mobile-shell deep link). The item row is a flex row whose
+   prompt has a zero flex basis, so at phone width the Y/N/N-A segment sat
+   beside the prompt and squeezed it into a narrow column; the prompt now
+   takes the first row and the segment drops below it. The service-log
+   rows stack, and the past-weeks table becomes label/value rows instead
+   of a wide table in a scroll box. Desktop above 860px is untouched. */
+@media (max-width: 860px) {
+  .checklist-item-row {
+    flex-wrap: wrap;
+  }
+  .checklist-prompt {
+    flex: 1 1 calc(100% - 38px);
+  }
+  .answer-segment {
+    margin-left: 38px;
+  }
+  .answer-option {
+    min-height: 44px;
+    padding: 10px 18px;
+    font-size: 14px;
+  }
+  .checklist-note {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .service-log-form .input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .service-log-form .form-row > label {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .service-log-list li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .service-log-list .cell-sub {
+    margin-left: 0;
+    white-space: normal;
+  }
+  [data-tour="hm-checklist"] .button {
+    min-height: 44px;
+  }
+  [data-tour="hm-checklist"] input,
+  [data-tour="hm-checklist"] select,
+  [data-tour="hm-checklist"] textarea {
+    font-size: 16px;
+  }
+  /* Sticky sign-and-submit shortcut: the real signature block stays at
+     the foot of the form; this bar (rendered only when the signed-in
+     user can sign an unsubmitted checklist) scrolls it into view. */
+  [data-tour="hm-checklist"] {
+    padding-bottom: 84px;
+  }
+  .checklist-sticky-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: var(--color-h-fffdf9);
+    border-top: 1px solid var(--color-h-e4ddd2);
+  }
+  .checklist-sticky-bar .button {
+    width: 100%;
+    min-height: 48px;
+  }
+}
+
+/* T582: in the mobile view the bottom navigation stays on this page, so
+   the sign-&-submit shortcut floats just above it as a full-width button
+   instead of replacing it with a desktop-style footer bar. */
+.app-shell.mobile-context .checklist-sticky-bar {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(var(--nav-clear) + 2px);
+  z-index: 34;
+  max-width: 728px;
+  margin: 0 auto;
+  padding: 0;
+  background: transparent;
+  border-top: 0;
+}
+.app-shell.mobile-context .checklist-sticky-bar .button {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 999px;
+  box-shadow: 0 10px 26px rgba(36, 30, 24, 0.22);
+}
+.app-shell.mobile-context [data-tour="hm-checklist"] {
+  padding-bottom: 84px;
+}
+
+/* The sticky bar never appears on desktop widths. */
+@media (min-width: 861px) {
+  .checklist-sticky-bar {
+    display: none;
+  }
+}
+
 /* Weekly rollover success banner — solid colors, no gradients. */
 .rollover-notice {
   display: flex;
@@ -174,12 +296,127 @@
   min-height: 44px;
   padding: 12px 16px;
   margin: 0 0 16px;
-  background: #dafbe1;
-  border: 1px solid #9ed9a8;
-  border-left: 5px solid #1a7f37;
+  background: var(--color-h-dafbe1);
+  border: 1px solid var(--color-h-9ed9a8);
+  border-left: 5px solid var(--color-h-1a7f37);
   border-radius: 8px;
-  color: #1a5c28;
+  color: var(--color-h-1a5c28);
   font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
+}
+
+/* T551/T553 — answered/total and the in-app answers viewer. Large type,
+   plain words, answer text never colour alone. */
+.checklist-answered-count {
+  font-weight: 700;
+}
+
+.checklist-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.checklist-answers .panel-heading {
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.checklist-answers h2:focus {
+  outline: 2px solid var(--color-h-1a7f37);
+  outline-offset: 4px;
+}
+
+.checklist-answers-summary {
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.checklist-answers-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.checklist-answers-list {
+  margin: 0 0 20px;
+  padding-left: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.checklist-answers-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-h-e4ddd2);
+  border-radius: 10px;
+  background: var(--color-h-fffdf9);
+  line-height: 1.45;
+}
+
+.checklist-answers-answer {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.checklist-answers-list li.is-blank .checklist-answers-answer {
+  font-style: italic;
+  color: var(--color-h-5f5145);
+}
+
+.checklist-answers-note {
+  grid-column: 1 / -1;
+  color: var(--color-h-5f5145);
+}
+
+@media (max-width: 640px) {
+  .checklist-answers-list {
+    padding-left: 20px;
+  }
+  .checklist-answers-list li {
+    grid-template-columns: 1fr;
+  }
+  .checklist-answers-answer {
+    white-space: normal;
+  }
+}
+
+/* T578: Past weeks reads as one card per week on a phone through the shared
+   stacking (layout.css + narrowLayout.ts, which takes each label from the
+   table's own header). The page used to hard-code its labels by column
+   position; when "Answered" was added they slid one column off ("Due" read
+   "26 of 26 answered"). The action buttons keep whole words and wrap as
+   buttons, never letter by letter. */
+.checklist-past-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.checklist-past-actions .button {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  min-height: 44px;
+}
+
+/* T636: in the mobile view and on phones the row and viewer actions are
+   full-width, finger-sized buttons sharing the line, not small pills. */
+.app-shell.mobile-context :is(.checklist-row-actions, .checklist-answers-actions) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.app-shell.mobile-context .checklist-row-actions {
+  margin-top: 8px;
+}
+.app-shell.mobile-context :is(.checklist-row-actions, .checklist-answers-actions) .button {
+  width: 100%;
+  min-height: 48px;
+  font-size: 15px;
+  white-space: nowrap;
 }
