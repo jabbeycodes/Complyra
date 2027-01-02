@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 /**
  * select-weekly-winners — the Sunday recognition scheduler.
@@ -214,6 +215,7 @@ Deno.serve(async (req) => {
       data: { user },
     } = await caller.auth.getUser();
     if (user) {
+      if (await demoWritesLocked(caller)) return fail(DEMO_READ_ONLY_MESSAGE, 403);
       const { data: mrows } = await admin
         .from("memberships")
         .select("agency_id, role_key, expires_on")

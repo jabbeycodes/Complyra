@@ -35,17 +35,13 @@ function line(topicId: string, n: number, individual?: { id: string; name: strin
   const topic = TRAINING_TOPIC_BY_ID[topicId];
   return {
     id: `req-${n}`,
-    agencyId: "agency-1",
     userId: STAFF,
     topicId,
     individualId: individual?.id ?? null,
     siteId: SITE,
     source: "checklist",
-    planVersionId: null,
-    delegationId: null,
     status: "pending",
     dueOn: "2026-12-20",
-    createdAt: "2026-12-01T00:00:00Z",
     topicTitle: individual ? topic.title.replaceAll("[Individual]", individual.name) : topic.title,
     section: topic.section,
     perIndividual: Boolean(individual),
