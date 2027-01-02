@@ -128,10 +128,7 @@ async function assertAllFourRefused(
   );
   await assert.rejects(
     () =>
-      api.recordPrnFollowup(fx.lorazepam.medicationId, {
-        indication: "Anxiety",
-        result: "Calmer after 20 minutes",
-      }),
+      api.recordPrnFollowup("any-dose", { result: "Calmer after 20 minutes" }),
     CLEARANCE,
     "recordPrnFollowup refused",
   );
@@ -194,10 +191,8 @@ test("LocalApi: the cleared demo DSP records doses normally", async () => {
     pills: 1,
     reason: "Agitation at bedtime",
   });
-  await fx.api.recordPrnFollowup(fx.lorazepam.medicationId, {
-    indication: "Anxiety",
-    result: "Calmer after 20 minutes",
-  });
+  const [dose] = await fx.api.listPrnDoses(fx.ellis.id);
+  await fx.api.recordPrnFollowup(dose.id, { result: "Calmer after 20 minutes" });
   await fx.api.addMedDoseException({
     medicationId: fx.keppra,
     kind: "wasted",

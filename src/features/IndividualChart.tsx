@@ -153,6 +153,7 @@ import { buildShiftNotesPdf, shiftNotesFileName } from "../pdf/shiftNotesPdf";
 import DelegationFormDetail from "./delegations/DelegationFormDetail";
 // LIFEPATH-P6: med inventory countdown panel (minimal hook — inventory only)
 import MedInventoryCard from "./medInventory/MedInventoryCard";
+import PrnDoseResult from "./PrnDoseResult";
 import ControlledMedicationControl from "./controlledCounts/ControlledMedicationControl";
 import { DeliveryForm } from "./medInventory/DeliveryForm";
 // Issue #80: ISP / PCSP task config + shift-note entry.
@@ -226,7 +227,6 @@ export default function IndividualChart({
   // HIPAA audit controls: the server keeps a record of who opened this chart.
   useRecordChartView(api, individualId, Boolean(session && stack && person));
   const [error, setError] = useState("");
-  const [followup, setFollowup] = useState<Record<string, { indication: string; result: string }>>({});
   // LIFEPATH-P3: which delegation's form detail is open (template toggle lives there).
   const [formDelegationId, setFormDelegationId] = useState<string | null>(null);
   // Issue #80: ISP data (hook must run before the early return below).
@@ -1426,52 +1426,6 @@ export default function IndividualChart({
                         <Pill size={16} /> Log dose
                       </button>
                     </form>
-                    <form
-                      className="stack"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        const draft = followup[med.id] ?? { indication: "", result: "" };
-                        void run(() =>
-                          api.recordPrnFollowup(med.id, draft).then(() => {
-                            setFollowup((prev) => ({ ...prev, [med.id]: { indication: "", result: "" } }));
-                          }),
-                        );
-                      }}
-                    >
-                      <label>
-                        Why {med.name} was given
-                        <input
-                          value={followup[med.id]?.indication ?? ""}
-                          onChange={(event) =>
-                            setFollowup((prev) => ({
-                              ...prev,
-                              [med.id]: {
-                                indication: event.target.value,
-                                result: prev[med.id]?.result ?? "",
-                              },
-                            }))
-                          }
-                        />
-                      </label>
-                      <label>
-                        What you saw after
-                        <input
-                          value={followup[med.id]?.result ?? ""}
-                          onChange={(event) =>
-                            setFollowup((prev) => ({
-                              ...prev,
-                              [med.id]: {
-                                indication: prev[med.id]?.indication ?? "",
-                                result: event.target.value,
-                              },
-                            }))
-                          }
-                        />
-                      </label>
-                      <button className="button secondary" type="submit">
-                        Record follow-up
-                      </button>
-                    </form>
                   </div>
                 )}
                 {med.kind === "prn" && medLogs.length > 0 && (
@@ -1486,9 +1440,12 @@ export default function IndividualChart({
                           {log.pills === 1 ? "" : "s"} ·{" "}
                           {log.reason || "No reason recorded"} · by{" "}
                           {log.givenByName || "staff"}
-                          {log.followUp
-                            ? ` · Follow-up: ${log.followUp}`
-                            : ""}
+                          <PrnDoseResult
+                            log={log}
+                            medicationName={med.name}
+                            canRecord={canLogPrnDose(session.roleKey) && !medLocked}
+                            onSaved={async () => setPrnLogs(await api.listPrnDoses(individualId))}
+                          />
                         </li>
                       ))}
                     </ul>

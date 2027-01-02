@@ -137,6 +137,25 @@ export interface MarMonth {
   };
 }
 
+/**
+ * Issue #100: what happened after a PRN dose. The recorded result leads, then
+ * the follow-up note typed when the dose was given, named so nobody takes one for the other.
+ */
+export function prnAfterText(log: Pick<PrnDoseLog, "result" | "followUp">): string | null {
+  const result = log.result?.trim();
+  const note = log.followUp?.trim();
+  return [result && note ? result.replace(/\.+$/, "") : result, note && `Follow-up note: ${note}`]
+    .filter(Boolean)
+    .join(". ") || null;
+}
+
+/** The month's PRN doses, oldest first. */
+export function prnDoseLines(month: string, logs: PrnDoseLog[]): PrnDoseLog[] {
+  return logs
+    .filter((log) => log.givenOn.startsWith(`${month}-`))
+    .sort((a, b) => a.givenAt.localeCompare(b.givenAt));
+}
+
 export const MAR_CELL_LABEL: Record<MarCellStatus, string> = {
   given: "Given",
   missed: "Missed",
@@ -440,7 +459,7 @@ export function buildMarMonth(input: BuildMarMonthInput): MarMonth {
           .filter(Boolean)
           .join(" ");
         const detail = given
-          .map((log) => `PRN given by ${log.givenByName || "staff"}: ${log.reason}`)
+          .map((log) => `PRN given by ${log.givenByName || "staff"}: ${log.reason}. ${log.result?.trim() ? `Result: ${log.result.trim()}` : "Result: not recorded"}`)
           .join("; ");
         return {
           date,

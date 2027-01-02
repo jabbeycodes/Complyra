@@ -60,6 +60,7 @@ import {
   type MarPassMed,
 } from "./mar";
 import MarMonthGrid from "../MarMonthGrid";
+import PrnDoseResult from "../PrnDoseResult";
 import { AllergyLine, MedFactLines, MedFacts } from "../MedVerify";
 import { MedAllergyFlag, MedAllergyTag, confirmGiven } from "../medAllergy";
 import { isAllergyConflictError, mustNotGive } from "../../data/medicationAllergy";
@@ -1413,14 +1414,21 @@ export default function MobileMar({
                     .filter((log) => log.medicationId === item.medicationId)
                     .slice(0, 5)
                     .map((log) => (
-                      <p key={log.id}>
+                      <div key={log.id}>
+                      <p>
                         {log.givenOn} · {formatCentralTime(log.givenAt)} —{" "}
                         {formatPillCount(log.pills)} pill
                         {log.pills === 1 ? "" : "s"} ·{" "}
                         {log.reason || "No reason recorded"} · by{" "}
                         {log.givenByName || "staff"}
-                        {log.followUp ? ` · Follow-up: ${log.followUp}` : ""}
                       </p>
+                      <PrnDoseResult
+                        log={log}
+                        medicationName={item.medicationName}
+                        canRecord={canPrn}
+                        onSaved={reload}
+                      />
+                      </div>
                     ))}
                 </div>
               )}

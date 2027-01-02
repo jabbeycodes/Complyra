@@ -1,0 +1,51 @@
+.prn-result {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.prn-result .prn-result-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.prn-result-line svg {
+  flex: none;
+  margin-top: 2px;
+}
+.prn-result-line.is-done svg {
+  color: #3f5c3b;
+}
+.prn-result-line.is-open {
+  font-weight: 600;
+}
+.prn-result-line.is-open svg {
+  color: #8b5e3c;
+}
+.prn-result-button,
+.prn-result-actions .button {
+  min-height: 48px;
+}
+.prn-result-button {
+  justify-self: start;
+}
+.prn-result-form {
+  display: grid;
+  gap: 8px;
+}
+.prn-result-form label {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.prn-result-form textarea {
+  width: 100%;
+  min-height: 72px;
+  font: inherit;
+  font-size: 16px;
+}
+.prn-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

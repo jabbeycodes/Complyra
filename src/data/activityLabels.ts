@@ -46,6 +46,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   "medication.dose_exception": "Medication dose exception recorded",
   "medication.prn": "PRN medication given",
   "medication.prn_effectiveness": "PRN medication effectiveness recorded",
+  "medication.prn_effectiveness_earlier": "Earlier PRN dose effectiveness recorded",
   "medication.prn_followup": "PRN medication follow-up recorded",
   "medication.refusal_review": "Medication refusal reviewed",
   "medication_order.script_missing_flagged": "Medication order missing its prescription",

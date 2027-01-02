@@ -219,9 +219,9 @@ describe("MAR Day outcomes (rendered)", () => {
     });
   }
 
-  async function type(input: HTMLInputElement | null, value: string) {
+  async function type(input: HTMLInputElement | HTMLTextAreaElement | null, value: string) {
     assert.ok(input, "expected an input");
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!;
     await React.act(async () => {
       setter.call(input, value);
       input!.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
@@ -319,6 +319,39 @@ describe("MAR Day outcomes (rendered)", () => {
     assert.ok(text.includes("Headache, asked for it"), text);
     assert.ok((container.textContent ?? "").includes("PRN dose logged · Reliefol"));
 
+    await React.act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("#100: a PRN dose asks for its result, keeps it, and shows who wrote it", async () => {
+    const results: unknown[][] = [];
+    const { api } = stubApi([prnView()], []);
+    const doses = await api.listPrnDoses("ind-1");
+    doses.push({
+      id: "dose-1", agencyId: "a", individualId: "ind-1", medicationId: "med-prn", givenAt: new Date().toISOString(),
+      givenOn: TODAY, pills: 1, reason: "Headache", followUp: "Check at 3", givenByName: "Dee Staff", givenByUserId: "u1", remainingAfter: 4,
+    });
+    const asking = new Proxy(api, {
+      get: (target, prop) => prop === "recordPrnFollowup"
+        ? async (...args: unknown[]) => {
+            results.push(args);
+            Object.assign(doses[0], { result: (args[1] as Call).result, resultByName: "Hollis Manager", resultAt: new Date().toISOString() });
+          }
+        : Reflect.get(target, prop),
+    });
+    const { container, root } = await mount(asking);
+    const section = container.querySelector(".mar-prn")!;
+    assert.match(section.textContent ?? "", /Result not recorded/);
+    assert.match(section.textContent ?? "", /Follow-up note: Check at 3/);
+    await press(buttonIn(section, "Record result"), "Record result");
+    const save = buttonIn(section, "Save result") as HTMLButtonElement;
+    assert.equal(save.disabled, true, "a result needs words");
+    await type(section.querySelector(".prn-result textarea"), "Headache gone");
+    await press(buttonIn(section, "Save result"), "Save result");
+    assert.deepEqual(results, [["dose-1", { result: "Headache gone" }]]);
+    assert.match(section.textContent ?? "", /Result: Headache gone/);
+    assert.match(section.textContent ?? "", /Hollis Manager/);
+    assert.ok(!/Result not recorded/.test(section.textContent ?? ""));
     await React.act(async () => root.unmount());
     container.remove();
   });
