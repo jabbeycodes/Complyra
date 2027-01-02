@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(23);
+select plan(25);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -41,6 +41,25 @@ insert into medications(id,agency_id,individual_id,name,kind,pills_per_day,remai
 insert into prn_dose_logs(id,agency_id,medication_id,logged_on,logged_at,pills_used,remaining_after,logged_by,reason) values
  ('fa010000-0000-0000-0000-000000000001','a1010000-0000-0000-0000-000000000001','f1010000-0000-0000-0000-000000000001',current_date,now() - interval '3 hours',1,19,'Test Nurse','Headache'),
  ('fa010000-0000-0000-0000-000000000002','a1010000-0000-0000-0000-000000000001','f1010000-0000-0000-0000-000000000001',current_date,now() - interval '1 hour',1,18,'Test Nurse','Headache');
+
+-- The shared demo sign-in (#720) is held per request, not per table, so a PRN result is
+-- covered without a policy of its own. One request as the API makes it; always
+-- undone; answers 'saved' or the code that refused it.
+create function pg_temp.demo_request(p_user text, p_sql text) returns text language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('role','authenticated','sub',p_user)::text, true);
+  set local role authenticated;
+  perform public.require_live_auth_session();
+  execute p_sql;
+  raise exception 'saved' using errcode = 'ZZ001';
+exception when others then
+  return case when sqlstate = 'ZZ001' then 'saved' else sqlstate end;
+end;
+$$;
+select is(pg_temp.demo_request('d1010000-0000-0000-0000-000000000001', $q$select public.record_prn_result('fa010000-0000-0000-0000-000000000001','Better')$q$), 'saved', 'a nurse outside the demo records a result');
+insert into private.demo_agencies (agency_id) values ('a1010000-0000-0000-0000-000000000001');
+select is(pg_temp.demo_request('d1010000-0000-0000-0000-000000000001', $q$select public.record_prn_result('fa010000-0000-0000-0000-000000000001','Better')$q$), '25006', 'the same nurse in the shared demo cannot');
+delete from private.demo_agencies where agency_id = 'a1010000-0000-0000-0000-000000000001';
 
 select has_column('prn_dose_logs','result','a dose has a place for its result');
 select ok(not has_function_privilege('anon','public.record_prn_result(uuid,text)','execute'), 'signed-out callers cannot write one');
