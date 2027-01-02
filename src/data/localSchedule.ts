@@ -1,4 +1,5 @@
 import { shiftSpanOnServiceDate } from "./dueItems";
+import type { HrShift } from "./hr";
 
 const HR_KEY = "complyrer.hr.v1";
 const OPEN_KEY = "complyra.openShifts.v1";
@@ -21,15 +22,20 @@ type StoredShift = {
 };
 
 /** Shifts created from an open-shift pickup in this page, including when storage is off. */
-const claimed = new Map<string, StoredShift[]>();
+const claimed = new Map<string, HrShift[]>();
 
-export function rememberClaimedShift(agencyId: string, shift: StoredShift): void {
+export function rememberClaimedShift(agencyId: string, shift: HrShift): void {
   const rows = claimed.get(agencyId) ?? [];
-  if (!rows.some((row) => row.id === shift.id)) rows.push(shift);
-  claimed.set(agencyId, rows);
+  claimed.set(agencyId, [...rows.filter((row) => row.id !== shift.id), shift]);
 }
 
-export function claimedCoverageShifts(agencyId: string): StoredShift[] {
+export function forgetClaimedShift(agencyId: string, shiftId: string): void {
+  const remaining = claimedCoverageShifts(agencyId).filter((row) => row.id !== shiftId);
+  if (remaining.length) claimed.set(agencyId, remaining);
+  else claimed.delete(agencyId);
+}
+
+export function claimedCoverageShifts(agencyId: string): HrShift[] {
   return claimed.get(agencyId) ?? [];
 }
 
@@ -60,6 +66,7 @@ export function readLocalCoverage(
   const byId = new Map<string, LocalCoverageShift>();
   const add = (shift: StoredShift, staffName = "Staff") => {
     if (!shift.id || !shift.startsAt || !shift.endsAt) return;
+    byId.delete(shift.id);
     if (shift.siteId && shift.siteId !== siteId) return;
     if (shift.status === "cancelled") return;
     if (!touches(shift.startsAt, shift.endsAt, serviceDate)) return;
@@ -72,6 +79,7 @@ export function readLocalCoverage(
     });
   };
 
+  for (const shift of claimedCoverageShifts(agencyId)) add(shift);
   const hr = readJson(HR_KEY);
   const agency = hr?.[agencyId];
   if (agency && typeof agency === "object") {
@@ -79,8 +87,6 @@ export function readLocalCoverage(
       for (const shift of bucket?.shifts ?? []) add(shift);
     }
   }
-  for (const shift of claimed.get(agencyId) ?? []) add(shift);
-
   const openRoot = readJson(OPEN_KEY);
   const openBucket = openRoot?.[agencyId] as { shifts?: Array<StoredShift & { kind?: string }> } | undefined;
   for (const shift of openBucket?.shifts ?? []) {
@@ -89,4 +95,24 @@ export function readLocalCoverage(
     add({ ...shift, staffId: null, status: "published" }, "Open");
   }
   return [...byId.values()];
+}
+
+/**
+ * T558: true once this house has ever had a (not cancelled) shift in the
+ * demo schedule — assigned, claimed or an open posting. A house on a
+ * schedule owes no note on a day nobody is scheduled; a house that has
+ * never been scheduled keeps the assigned-DSP fallback.
+ */
+export function siteHasLocalSchedule(agencyId: string, siteId: string): boolean {
+  const mine = (shift: StoredShift) =>
+    Boolean(shift.id) && (!shift.siteId || shift.siteId === siteId) && shift.status !== "cancelled";
+  if (claimedCoverageShifts(agencyId).some((shift) => mine(shift))) return true;
+  const agency = readJson(HR_KEY)?.[agencyId];
+  if (agency && typeof agency === "object") {
+    for (const bucket of Object.values(agency as Record<string, { shifts?: StoredShift[] }>)) {
+      if ((bucket?.shifts ?? []).some(mine)) return true;
+    }
+  }
+  const openBucket = readJson(OPEN_KEY)?.[agencyId] as { shifts?: StoredShift[] } | undefined;
+  return (openBucket?.shifts ?? []).some(mine);
 }

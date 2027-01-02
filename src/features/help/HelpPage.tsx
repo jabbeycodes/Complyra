@@ -5,7 +5,14 @@
  * delegations, mileage, weekly checklists, certificates, documents), an FAQ,
  * and where to get support. Plain Complyrer wording; English only.
  */
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
 import { PageHeading } from "../../components";
+import { sectionClickHandler } from "../sectionLinks";
+import { FIRST_STEPS } from "../firstSteps/firstSteps";
 import "./help.css";
 
 const SECTIONS: {
@@ -14,6 +21,14 @@ const SECTIONS: {
   points: string[];
 }[] = [
   {
+    id: "first-steps",
+    title: "Setting up a new agency",
+    points: [
+      ...FIRST_STEPS.map((step, index) => `${index + 1}. ${step.title}. ${step.detail}`),
+      "Administrators see these steps on their first page, with a button for each, until all five are done.",
+    ],
+  },
+  {
     id: "training",
     title: "Training checklists",
     points: [
@@ -21,7 +36,7 @@ const SECTIONS: {
       "Generating builds the full in-home checklist for that staffer: sections 1–5 for the site, section 6 for an individual if you pick one. Lines that already exist are skipped, never duplicated.",
       "Staff initial each line (or mark it N/A with a reason) using their adopted e-signature. Adopt it once under your profile — after that, initialing is one tap.",
       "When every line is done, the house manager countersigns the sheet. After countersign, the sheet locks; changes need a correction request.",
-      "The in-ratio gate: 20 hours of training with 8 hours alongside the house manager before working alone. Anyone short of the gate appears under “Not cleared to work alone”.",
+      "The in-ratio gate: every checklist line initialed or marked N/A, none overdue, and the sheet signed by the staffer and countersigned by the house manager. Training hours are recorded on the profile. Anyone not yet through the gate appears under “Not cleared to work alone”.",
     ],
   },
   {
@@ -86,7 +101,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "What does “Not cleared to work alone” mean?",
-    a: "The staffer has not met the in-ratio gate yet: 20 hours of training including 8 hours alongside the house manager, with every checklist line initialed or marked N/A and the sheet countersigned. Open their profile to see exactly what is missing.",
+    a: "The staffer has not met the in-ratio gate yet: every checklist line initialed or marked N/A, none overdue, and the sheet signed and countersigned. Open their profile to see exactly what is missing.",
   },
   {
     q: "I signed the wrong thing. Can it be fixed?",
@@ -137,14 +152,25 @@ export default function HelpPage({
         <ul>
           {SECTIONS.map((section) => (
             <li key={section.id}>
-              <a href={`#help-${section.id}`}>{section.title}</a>
+              {/* In-page scroll: a plain hash href would be read by the
+                  app router as a page key and leave Help entirely. */}
+              <a
+                href={`#help-${section.id}`}
+                onClick={sectionClickHandler(`help-${section.id}`)}
+              >
+                {section.title}
+              </a>
             </li>
           ))}
           <li>
-            <a href="#help-faq">Frequently asked questions</a>
+            <a href="#help-faq" onClick={sectionClickHandler("help-faq")}>
+              Frequently asked questions
+            </a>
           </li>
           <li>
-            <a href="#help-support">Where to get support</a>
+            <a href="#help-support" onClick={sectionClickHandler("help-support")}>
+              Where to get support
+            </a>
           </li>
         </ul>
       </nav>
@@ -166,10 +192,12 @@ export default function HelpPage({
       <section id="help-faq" className="panel" aria-label="Frequently asked questions">
         <h2>Frequently asked questions</h2>
         {FAQS.map((faq, i) => (
-          <details key={i} className="help-faq">
-            <summary>{faq.q}</summary>
-            <p>{faq.a}</p>
-          </details>
+          <Collapsible key={i} className="help-faq">
+            <CollapsibleTrigger>{faq.q}</CollapsibleTrigger>
+            <CollapsiblePanel keepMounted>
+              <p>{faq.a}</p>
+            </CollapsiblePanel>
+          </Collapsible>
         ))}
       </section>
       <section id="help-support" className="panel" aria-label="Where to get support">

@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(31);
+select plan(34);
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 insert into agencies(id,name,agency_code,state_code,status) values
  ('a7000000-0000-0000-0000-000000000001','Consent test agency','CONSENT-MO','MO','active');
@@ -31,7 +31,7 @@ create temp table packet_values(existing_id uuid,first_id uuid,second_id uuid,to
 grant all on packet_values to authenticated,service_role;
 insert into packet_values(choices,signer,evidence) values(
  '{"rights":"yes","information":"yes","participation":"yes","photograph":"no","medications":"yes","emergency":"yes","outings":"yes","law_enforcement":"yes","media":"group"}',
- jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',current_date::text,'accepted',true),
+ jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',(now() at time zone 'America/Chicago')::date::text,'accepted',true),
  jsonb_build_object('name','Signed packet.pdf','mime','application/pdf','base64',encode(convert_to('%PDF-1.7 test','UTF8'),'base64')));
 select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='public.consent_packets'::regclass),'Packet RLS enabled and forced');
 select ok((select relrowsecurity and relforcerowsecurity from pg_class where oid='private.consent_packet_tokens'::regclass),'Token RLS enabled and forced');
@@ -40,8 +40,8 @@ select ok(not has_function_privilege('authenticated','public.complete_consent_pa
 select ok(not has_table_privilege('anon','private.consent_packet_tokens','SELECT'),'No public token enumeration');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
-update packet_values set first_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Jordan Lee','effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'outstandingAfterDays',7));
-update packet_values set second_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Another signer','effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'outstandingAfterDays',7));
+update packet_values set first_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Jordan Lee','effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'outstandingAfterDays',7));
+update packet_values set second_id=create_consent_packet(jsonb_build_object('individualId','e7000000-0000-0000-0000-000000000001','signerName','Another signer','effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'outstandingAfterDays',7));
 select generate_consent_packet(first_id) from packet_values;
 select generate_consent_packet(second_id) from packet_values;
 update packet_values set token=send_consent_packet(first_id,14),second_token=send_consent_packet(second_id,14);
@@ -52,7 +52,7 @@ select throws_ok($$update consent_packets set status='filed'$$,'42501',null,'Dir
 update packet_values set existing_id=save_consent(null,jsonb_build_object(
  'individualId','e7000000-0000-0000-0000-000000000001','typeId','media','covers','No public media permission.',
  'giver','individual','giverName','Individual One','relationship','Self','outcome','none',
- 'signedOn',current_date::text,'effectiveOn',current_date::text,'reviewOn',(current_date+365)::text,'supersedesId',null));
+ 'signedOn',(now() at time zone 'America/Chicago')::date::text,'effectiveOn',(now() at time zone 'America/Chicago')::date::text,'reviewOn',((now() at time zone 'America/Chicago')::date+365)::text,'supersedesId',null));
 select activate_consent(existing_id) from packet_values;
 
 reset role;
@@ -71,6 +71,16 @@ select throws_ok($$select complete_consent_packet_token(token,choices,signer,evi
 select throws_ok($$select read_consent_packet_token(token) from packet_values$$,'42501',null,'Used token cannot reopen packet');
 reset role;
 select is((select status from consent_packets where id=(select second_id from packet_values)),'sent','Another packet remains untouched');
+-- Evidence size ceiling: 4 MB decoded bytes (founder instruction, 2026-11-02;
+-- migration 20261031300000). repeat('QUJD',1398102) decodes to 4,194,306 bytes.
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d7000000-0000-0000-0000-000000000001"}',true);
+select throws_ok($$select file_paper_consent_packet(second_id,choices,signer||jsonb_build_object('sections',(select jsonb_build_object('booklet',jsonb_build_object('outcome','signed','printedName','Individual One','signature','Individual One','reviewedBy','Staff One','reason','','witness','','signedOn',d,'checked',true))
+ ||(select jsonb_object_agg(k,jsonb_build_object('printedName','Jordan Lee','authority','Guardian','authorityOther','','signature','Jordan Lee','witness','Taylor Witness','signedOn',d,'checked',true)) from unnest(array['rights','information','services','media']) k)
+ from (select (now() at time zone 'America/Chicago')::date::text d) x)),jsonb_build_object('name','big.pdf','mime','application/pdf','base64',repeat('QUJD',1398102))) from packet_values$$,'P0001','Attach signed evidence up to 4 MB.','Oversized packet evidence refused at 4 MB');
+select is((select status from consent_packets where id=(select second_id from packet_values)),'sent','Refused oversized filing leaves packet untouched');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
 select is((select count(*)::int from individual_consents where packet_id=(select first_id from packet_values)),9,'All nine packet items tracked');
 select is((select supersedes_id from individual_consents where packet_id=(select first_id from packet_values) and type_id='media'),(select existing_id from packet_values),'Packet completion supersedes the pre-existing current media decision');
 select is((select count(*)::int from individual_consents where type_id='media' and private.consent_current(id)),1,'Packet leaves exactly one current media version');
@@ -89,9 +99,10 @@ select is((select count(*)::int from private.consent_packet_tokens where packet_
 update consent_packets set sent_at=now()-interval '10 days' where id=(select second_id from packet_values);
 select private.sweep_packet_alerts('a7000000-0000-0000-0000-000000000001',false);
 select private.sweep_packet_alerts('a7000000-0000-0000-0000-000000000001',false);
-select is((select count(*)::int from notifications where agency_id='a7000000-0000-0000-0000-000000000001' and type='consent.packet_outstanding'),3,'Outstanding packet alerts dedupe');
+select is((select count(*)::int from notifications where agency_id='a7000000-0000-0000-0000-000000000001' and type='consent.packet_outstanding'),4,'Outstanding packet alerts dedupe');
 select is((select count(*)::int from notifications where agency_id='a7000000-0000-0000-0000-000000000001' and type='consent.packet_outstanding' and user_id='d7000000-0000-0000-0000-000000000001'),1,'Outstanding packet targets home manager');
 select is((select count(*)::int from notifications where agency_id='a7000000-0000-0000-0000-000000000001' and type='consent.packet_outstanding' and role_key='program_manager'),1,'Outstanding packet broadcasts to Program Managers');
+select is((select count(*)::int from notifications where agency_id='a7000000-0000-0000-0000-000000000001' and type='consent.packet_outstanding' and role_key='administrator'),1,'Outstanding packet alerts administrators');
 select is((select count(*)::int from notifications where agency_id='a7000000-0000-0000-0000-000000000001' and type='consent.packet_outstanding' and role_key='nurse'),1,'Packet containing medication decision alerts nurses');
 select * from finish();
 rollback;

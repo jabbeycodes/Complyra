@@ -11,7 +11,7 @@ import {
   shiftBlocksForSite,
   type SiteDueItem,
 } from "./dueItems";
-import { reminderSlot, prnFollowupStillOpen } from "./lateness";
+import { prnFollowupStillOpen } from "./lateness";
 import { normalizeSiteFacts } from "./siteReview";
 import type { OperatingRules } from "./rules";
 import type { AloneTimeWindow } from "./types";
@@ -47,6 +47,30 @@ export function reminderRecipientIds(
     if (membership.expiresOn && membership.expiresOn < today) continue;
     if (!roles.includes(membership.role)) continue;
     if (membership.siteId && membership.siteId !== siteId) continue;
+    ids.add(membership.userId);
+  }
+  return [...ids];
+}
+
+/**
+ * The house managers of ONE home: active house_manager memberships anchored
+ * to that site. Unlike reminderRecipientIds, a house_manager membership
+ * with no home site does NOT count — a house manager's reach is their home,
+ * so a site-less HM membership receives nothing here rather than every
+ * home's notices. Used where a notice belongs to a home's own managers
+ * (medication order expiry), addressed per user because a house_manager
+ * role broadcast would reach every home in the agency.
+ */
+export function houseManagerRecipientIds(
+  memberships: ReminderMembership[],
+  siteId: string,
+  today: string,
+): string[] {
+  const ids = new Set<string>();
+  for (const membership of memberships) {
+    if (membership.role !== "house_manager") continue;
+    if (membership.siteId !== siteId) continue;
+    if (membership.expiresOn && membership.expiresOn < today) continue;
     ids.add(membership.userId);
   }
   return [...ids];
@@ -97,10 +121,9 @@ export function agencyClock(now: Date, timeZone = AGENCY_TIME_ZONE) {
 
 export function operatingReminderNotices(input: {
   now: Date;
-  unrecordedReminderMinutes: number;
   prnReminderRepeatMinutes: number;
   prnFollowupMinutes: number;
-  /** Dedupe day. The signed-in app leaves this empty and uses the UTC date. */
+  /** Dedupe day for notes and unmarked doses. Falls back to the UTC date. */
   noteDay?: string;
   sites: Array<{
     id: string;
@@ -119,9 +142,7 @@ export function operatingReminderNotices(input: {
   }>;
 }): OperatingNotice[] {
   const notices: OperatingNotice[] = [];
-  const medSlot = reminderSlot(input.now.getTime(), input.unrecordedReminderMinutes);
-  const prnSlot = reminderSlot(input.now.getTime(), input.prnReminderRepeatMinutes);
-  const noteDay = input.noteDay ?? input.now.toISOString().slice(0, 10);
+  const noteDay = input.noteDay ?? agencyClock(input.now).today;
   for (const site of input.sites) {
     const overdue = site.items.filter((item) => item.kind === "medication" && item.severity === "overdue");
     if (overdue.length > 0) {
@@ -137,7 +158,7 @@ export function operatingReminderNotices(input: {
           deepLink: "/meds",
           entityId: site.id,
           entityType: "medication",
-          dedupeKey: `med.unrecorded:${site.id}:${userId}:${medSlot}`,
+          dedupeKey: unmarkedDoseDedupeKey(site.id, userId, noteDay),
         });
       }
     }
@@ -184,11 +205,108 @@ export function operatingReminderNotices(input: {
         deepLink: "/meds",
         entityId: followup.medicationId,
         entityType: "medication",
-        dedupeKey: `med.prn_repeat:${followup.medicationId}:${userId}:${prnSlot}`,
+        dedupeKey: prnRepeatDedupeKey(followup.medicationId, userId, followup.createdAt),
       });
     }
   }
   return notices;
+}
+
+/** True when a site's freshly computed due items include an overdue dose. */
+export function siteHasOverdueMedDose(items: SiteDueItem[]): boolean {
+  return items.some((item) => item.kind === "medication" && item.severity === "overdue");
+}
+
+/**
+ * Wave 7M — a queued "Unmarked medication" bell row retires once the sweep
+ * has verified the site it names currently has no overdue unmarked dose
+ * (the dose was marked, by anyone). Rows for sites the sweep could not
+ * load are never retired on a guess: the site id must be in the verified
+ * clear set the same listNotifications call computed.
+ */
+export function medUnrecordedRowRetired(
+  row: { type: string; entityId: string | null },
+  clearSiteIds: ReadonlySet<string>,
+): boolean {
+  return row.type === "med.unrecorded" && row.entityId != null && clearSiteIds.has(row.entityId);
+}
+
+/**
+ * Simulation batch 199: one notice per PRN dose per recipient. The key names
+ * the dose event, not the reminder slot: a slot-keyed notice minted a fresh
+ * row for every recipient every interval while a follow-up stayed open.
+ */
+export function prnRepeatDedupeKey(medicationId: string, userId: string, givenAt: string): string {
+  return `med.prn_repeat:${medicationId}:${userId}:${new Date(givenAt).toISOString()}`;
+}
+
+/**
+ * The repeat reminder lives on that one row: if the recipient read it and the
+ * follow-up is still open a full interval later, the same row goes unread again.
+ */
+export function prnNoticeRearmDue(readAt: string | null | undefined, now: Date, repeatMinutes: number): boolean {
+  return Boolean(readAt) && now.getTime() >= Date.parse(readAt as string) + repeatMinutes * 60_000;
+}
+
+export function prnNoticeKeys(notices: OperatingNotice[]): string[] {
+  return notices.filter((notice) => notice.type === "med.prn_repeat").map((notice) => notice.dedupeKey);
+}
+
+/**
+ * Retest batches 277-293: one row per home, per recipient, per agency day (62
+ * rows in one bell). The notice summarizes a home's unmarked doses, so that is
+ * its event. The old key ended in a reminder slot and minted a new row every
+ * interval while a dose stayed unmarked.
+ */
+export function unmarkedDoseDedupeKey(siteId: string, userId: string, day: string): string {
+  return `med.unrecorded:${siteId}:${userId}:${day}`;
+}
+
+/** The current wording for each live unmarked-dose row, which the sweep refreshes. */
+export function unmarkedDoseRefreshes(notices: OperatingNotice[]): Array<{ dedupe_key: string; body: string }> {
+  return notices
+    .filter((notice) => notice.type === "med.unrecorded")
+    .map((notice) => ({ dedupe_key: notice.dedupeKey, body: notice.body }));
+}
+
+/**
+ * The local store's copy of rearm_unmarked_dose_notices: refresh the wording,
+ * make the row unread again once the recipient read it a full interval ago,
+ * and retire the recipient's unread row for this home from an earlier day.
+ * Returns true when anything changed.
+ */
+export function refreshUnmarkedDoseRows<
+  Row extends {
+    type: string;
+    userId?: string | null;
+    entityId?: string | null;
+    dedupeKey?: string | null;
+    body: string;
+    readAt?: string | null;
+    createdAt: string;
+  },
+>(rows: Row[], notice: OperatingNotice, now: Date, repeatMinutes: number): boolean {
+  let changed = false;
+  for (const row of rows) {
+    if (row.type !== "med.unrecorded" || row.userId !== notice.userId || row.entityId !== notice.entityId) continue;
+    if (row.dedupeKey !== notice.dedupeKey) {
+      if (!row.readAt) {
+        row.readAt = now.toISOString();
+        changed = true;
+      }
+      continue;
+    }
+    if (row.body !== notice.body) {
+      row.body = notice.body;
+      changed = true;
+    }
+    if (prnNoticeRearmDue(row.readAt, now, repeatMinutes)) {
+      row.readAt = null;
+      row.createdAt = now.toISOString();
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 export interface UnattendedAgencyInput {
@@ -216,9 +334,21 @@ export interface UnattendedAgencyInput {
     startsAt: string;
     endsAt: string;
   }>;
+  /**
+   * T558: homes that run on a schedule (have ever had a shift). There, a day
+   * with no shift owes no note. Omitted: a home with no shift today keeps
+   * the assigned-DSP fallback (the pre-T558 behaviour).
+   */
+  scheduledSiteIds?: string[];
   aloneTime: AloneTimeWindow[];
   medications: Array<{ id: string; name: string; individualId: string; kind: string; strength: string }>;
-  doseTimes: Array<{ medicationId: string; doseTimes: string[] }>;
+  /** T119: firstDose* = the activated order's first scheduled dose (null = no cutoff). */
+  doseTimes: Array<{
+    medicationId: string;
+    doseTimes: string[];
+    firstDoseDate?: string | null;
+    firstDoseTime?: string | null;
+  }>;
   marks: Array<{ medicationId: string; doseDate: string; doseTime: string; status: string }>;
   /**
    * Hosted and the unattended job treat medication.prn and
@@ -233,6 +363,17 @@ export interface UnattendedAgencyInput {
  * Central. The signed-in bell keeps its own clock and calls
  * operatingReminderNotices directly.
  */
+/**
+ * T558: the schedule a home's note detector reads. A home on a schedule gets
+ * its list even when empty (an empty day owes no note); a home never
+ * scheduled gets undefined, so its assigned DSPs still owe the notes.
+ */
+function shiftsForSite(input: UnattendedAgencyInput, siteId: string) {
+  const mine = (input.scheduledShifts ?? []).filter((shift) => shift.siteId === siteId);
+  if (mine.length > 0) return mine;
+  return input.scheduledSiteIds?.includes(siteId) ? mine : undefined;
+}
+
 export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[] {
   const clock = dueItemClock(input.now);
   const timeZone = input.timeZone ?? clock.timeZone;
@@ -269,19 +410,24 @@ export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[
           noteDate: note.noteDate.slice(0, 10),
           hrShiftId: note.hrShiftId ?? null,
         })),
-      scheduledShifts: (input.scheduledShifts ?? []).filter((shift) => shift.siteId === site.id),
+      scheduledShifts: shiftsForSite(input, site.id),
       aloneTime: input.aloneTime.filter((window) => peopleIds.has(window.individualId)),
     });
     const doses = input.medications
       .filter((med) => med.kind === "scheduled" && peopleIds.has(med.individualId))
-      .map((med) => ({
-        individualId: med.individualId,
-        individualName: people.find((person) => person.id === med.individualId)?.name ?? "",
-        medicationId: med.id,
-        medName: med.name,
-        strength: med.strength,
-        doseTimes: input.doseTimes.find((row) => row.medicationId === med.id)?.doseTimes ?? [],
-      }))
+      .map((med) => {
+        const schedule = input.doseTimes.find((row) => row.medicationId === med.id);
+        return {
+          individualId: med.individualId,
+          individualName: people.find((person) => person.id === med.individualId)?.name ?? "",
+          medicationId: med.id,
+          medName: med.name,
+          strength: med.strength,
+          doseTimes: schedule?.doseTimes ?? [],
+          firstDoseDate: schedule?.firstDoseDate ?? null,
+          firstDoseTime: schedule?.firstDoseTime ?? null,
+        };
+      })
       .filter((dose) => dose.doseTimes.length > 0);
     const medItems = computeMedDueItems({
       doseDate: clock.doseDate,
@@ -323,7 +469,6 @@ export function noticesForAgency(input: UnattendedAgencyInput): OperatingNotice[
   return operatingReminderNotices({
     now: input.now,
     noteDay: clock.noteDay,
-    unrecordedReminderMinutes: input.rules.unrecordedReminderMinutes,
     prnReminderRepeatMinutes: input.rules.prnReminderRepeatMinutes,
     prnFollowupMinutes: input.rules.prnFollowupMinutes,
     sites,

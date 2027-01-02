@@ -49,10 +49,19 @@ test("house manager Overview has no coverage board and is scoped to their home",
     .allTextContents();
   expect(options.map((o) => o.trim())).toEqual(["All sites", "Willow House"]);
 
-  // Every number on the page is their home's: 11 active requirements for
-  // Willow House, not the agency-wide 22.
-  await expect(page.getByText("11 active requirements").first()).toBeVisible();
-  await expect(page.getByText("22 active requirements")).toHaveCount(0);
+  // Every number on the page is their home's: Willow House's combined
+  // population — 12 requirements (1 awaiting review) + 18 consents = 30
+  // requirements and consents — not the agency-wide 60. T44 (Phase 7
+  // denominator call): pending-review items count in the denominator as
+  // not yet complete, so the pool is 30 (was 29 "active" before #422),
+  // and the score's basis says so in plain words.
+  await expect(
+    page.getByText("30 requirements and consents", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText("19 of 30 requirements and consents complete (63%). 1 waiting for review counts as not yet complete.").first(),
+  ).toBeVisible();
+  await expect(page.getByText(/\b60 requirements and consents/)).toHaveCount(0);
 
   // The program-site card row is just their home.
   const grid = page.locator(".site-score-grid");
@@ -122,13 +131,15 @@ test("house manager runs weekly coverage from inside their home's page", async (
   await expect(range).not.toHaveText(rangeBefore ?? "");
   const firstDay = board.locator(".coverage-day").first();
   await firstDay.getByRole("button", { name: "Add someone" }).click();
-  await board.getByLabel("Who is working").selectOption("__open__");
-  await board.getByRole("button", { name: "Save coverage" }).click();
+  // The add/change form opens in a dialog over the board.
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Who is working").selectOption("__open__");
+  await dialog.getByRole("button", { name: "Save coverage" }).click();
   await expect(
-    board.getByText("Posted. A PRN takes it from Open Shifts"),
+    board.getByText("Posted. Staff with the signed in-home training for this house can take it from Open Shifts."),
   ).toBeVisible({ timeout: 10_000 });
   await expect(
-    firstDay.getByText("Open for a PRN", { exact: true }),
+    firstDay.getByText("Posted, waiting for someone", { exact: true }),
   ).toBeVisible();
 });
 

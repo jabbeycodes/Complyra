@@ -28,6 +28,55 @@ export const ORDER_REVIEW_LEAD_DAYS = 14;
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** D61: largest prescription (script) upload, matching the care-plan-docs bucket limit. */
+export const PRESCRIPTION_MAX_BYTES = 10 * 1024 * 1024;
+const PRESCRIPTION_NAME_RE = /\.(pdf|png|jpe?g)$/i;
+const PRESCRIPTION_MIME = new Set(["application/pdf", "image/png", "image/jpeg"]);
+
+/**
+ * D61: the script must be a PDF, or a photo / scan of the paper
+ * prescription (PNG or JPG), no bigger than 10 MB. Throws a plain-words
+ * message otherwise.
+ */
+export function assertPrescriptionUpload(file: File) {
+  const mime = (file.type || "").toLowerCase();
+  if (!(PRESCRIPTION_MIME.has(mime) || (!mime && PRESCRIPTION_NAME_RE.test(file.name)))) {
+    throw new Error("Upload the prescription (script) as a PDF, PNG, or JPG.");
+  }
+  if (file.size > PRESCRIPTION_MAX_BYTES) {
+    throw new Error("The prescription (script) file is larger than 10 MB. Upload a smaller scan.");
+  }
+}
+
+/**
+ * D61: the refusal shown when an order without a script is activated —
+ * names what is missing in plain words. The database trigger raises the
+ * same sentence.
+ */
+export function missingScriptMessage(medicationName: string) {
+  return `This order cannot be activated yet: the prescription (script) for ${medicationName} has not been uploaded. Upload the script, then activate.`;
+}
+
+/**
+ * T613: an ACTIVE order with no script on file. The database now refuses
+ * every path into active without a script, so only orders activated before
+ * scripts were required (D61) can be in this state. They are flagged, not
+ * deactivated — doses keep recording — until an RN uploads the script.
+ */
+export function orderActiveWithoutScript(
+  order: Pick<MedicationOrder, "status" | "prescriptionFileId">,
+) {
+  return order.status === "active" && !order.prescriptionFileId;
+}
+
+export const ACTIVE_WITHOUT_SCRIPT_TEXT =
+  "Script missing. This order was activated before scripts were required, so it stays active and doses keep recording. An RN needs to upload the prescription (script).";
+
+/** D61: is this order still waiting for its prescription (script)? */
+export function orderNeedsScript(order: Pick<MedicationOrder, "prescriptionFileId">) {
+  return !order.prescriptionFileId;
+}
+
 export interface ValidatedOrderDraft {
   medicationName: string;
   dose: string;
@@ -40,6 +89,34 @@ export interface ValidatedOrderDraft {
   prescriberName: string;
   reason: string;
 }
+
+/**
+ * T94: the allergy-override + discard fields every order carries, empty.
+ * Spread into new orders, and used to backfill local rows saved by an
+ * older build (before those fields existed).
+ */
+export const EMPTY_ORDER_SAFETY_FIELDS: Pick<
+  MedicationOrder,
+  | "allergyOverrideReason"
+  | "allergyOverrideBy"
+  | "allergyOverrideByName"
+  | "allergyOverrideAt"
+  | "allergyOverrideAllergens"
+  | "discardedBy"
+  | "discardedByName"
+  | "discardedAt"
+  | "discardReason"
+> = {
+  allergyOverrideReason: "",
+  allergyOverrideBy: null,
+  allergyOverrideByName: "",
+  allergyOverrideAt: null,
+  allergyOverrideAllergens: [],
+  discardedBy: null,
+  discardedByName: "",
+  discardedAt: null,
+  discardReason: "",
+};
 
 /** Normalize + sort HH:MM dose times, dropping blanks and duplicates. */
 export function normalizeScheduleTimes(times: readonly string[] | undefined): string[] {
@@ -135,6 +212,34 @@ export function orderNeedsReview(
   return orderExpiry(order, today, leadDays) !== "ok";
 }
 
+const BOARD_LABEL_DATE = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/**
+ * The order-expiry line for a MAR medication fed by an order, worded the
+ * way the expiry notice describes it: "Order expires Nov 2, 2026" while
+ * the review date is approaching, "Order expired Oct 30, 2026" once it has
+ * passed. Null when the order needs no review attention (or the med has
+ * no dated active order) — the medication board renders this next to the
+ * supply line so an expiring order is visible where doses are worked, not
+ * only on the orders worklist. Text, never color alone.
+ */
+export function orderExpiryBoardLabel(
+  order: Pick<MedicationOrder, "status" | "endReviewDate">,
+  today = todayIso(),
+): string | null {
+  const expiry = orderExpiry(order, today);
+  if (expiry === "ok" || !order.endReviewDate) return null;
+  const when = BOARD_LABEL_DATE.format(
+    new Date(`${order.endReviewDate.slice(0, 10)}T12:00:00Z`),
+  );
+  return expiry === "expired" ? `Order expired ${when}` : `Order expires ${when}`;
+}
+
 /**
  * The medication-row shape an activated scheduled order projects onto the MAR.
  * PRN orders project a PRN medication (no auto-countdown, no dose times); a
@@ -162,19 +267,56 @@ export function projectOrderToMedication(
   };
 }
 
+/** The active order behind a medication, by either link; null when none is. */
+export function activeOrderFor(
+  med: { id: string; sourceOrderId?: string | null },
+  orders: readonly MedicationOrder[],
+): MedicationOrder | null {
+  const source = orders.find((order) => order.id === med.sourceOrderId);
+  if (source) return source.status === "active" ? source : null;
+  return orders.find((order) => order.medicationId === med.id && order.status === "active") ?? null;
+}
+
 /**
- * Whether a medication row still belongs on the MAR. A medication fed by an
- * order drops off the MAR once that order is discontinued; legacy / seed
- * medications with no source order always stay. This is what makes the MAR
- * medication list derive from the active orders.
+ * Whether a medication row still belongs on the MAR (and every other
+ * active-med surface — chart board, inventory, forecasts — which all
+ * funnel through this rule). The order link is written in BOTH directions
+ * at activation (medication.sourceOrderId and order.medicationId), and
+ * either one governs:
+ *
+ *  - Source-order link: a medication fed by an order stays only while
+ *    that order is active (the original rule).
+ *  - Order-claim link: an order that was activated against this row
+ *    claims it via medicationId. If claiming orders exist and none is
+ *    active, the med's course has ended — even when the row's own
+ *    sourceOrderId was never written (rows created before the link
+ *    existed, or by an older build). This was the batch 24 defect: the
+ *    order read "Discontinued" while its claimed row, missing the
+ *    back-link, stayed active on the chart, the board, and both
+ *    forecasts, and kept accepting counts.
+ *
+ * Legacy / seed medications claimed by no order always stay. Draft
+ * orders never claim a row (medicationId is written only at activation),
+ * so a claim is proof the order actually fed the med.
  */
 export function medicationStaysOnMar(
-  med: { sourceOrderId?: string | null },
-  orders: readonly Pick<MedicationOrder, "id" | "status">[] | undefined,
+  med: { id?: string; sourceOrderId?: string | null },
+  orders:
+    | readonly Pick<MedicationOrder, "id" | "status" | "medicationId">[]
+    | undefined,
 ): boolean {
-  if (!med.sourceOrderId) return true;
-  const order = (orders ?? []).find((o) => o.id === med.sourceOrderId);
-  return !order || order.status === "active";
+  const list = orders ?? [];
+  if (med.sourceOrderId) {
+    const source = list.find((o) => o.id === med.sourceOrderId);
+    if (source) return source.status === "active";
+  }
+  if (med.id) {
+    const claims = list.filter((o) => o.medicationId === med.id);
+    if (claims.length > 0) {
+      return claims.some((o) => o.status === "active");
+    }
+  }
+  return true;
 }
 
 export const RECONCILIATION_TRIGGER_LABEL: Record<ReconciliationTrigger, string> = {

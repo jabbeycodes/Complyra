@@ -5,25 +5,39 @@
  * database functions in 20260925150000_open_shifts.sql.
  */
 
-import { useEffect, useMemo, useState } from "react";
-import { Check, Send, X } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, Check, CircleSlash, Plus, Send, Users, X } from "lucide-react";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { Empty } from "../../components";
+import { confirmDialog } from "../../components/ConfirmDialog";
+import { AppSelect } from "../../components/AppSelect";
+import { DataContext } from "../../data/DataProvider";
 import type { SessionUser } from "../../data/types";
+import { centralTodayIso } from "../../data/menuRecords";
 import {
+  blockerHelp,
+  cancelPostingQuestion,
+  candidateReason,
   describeOpenShiftWhen,
   isOpenForResponses,
+  nothingAvailableText,
+  postedNotice,
   permanentWeeklyHours,
   shiftHours,
   slotsLeft,
   validateOpenShiftInput,
   type HrOpenShift,
   type HrOpenShiftResponse,
+  type OpenShiftCandidate,
+  type OpenShiftEligibility,
   type OpenShiftInput,
   type OpenShiftKind,
   type OpenShiftPickupMode,
 } from "../../data/openShifts";
 import type { OpenShiftStore } from "../../data/openShiftStore";
 import { STAFFING_DAY_LABELS } from "../../data/hr";
+import { pageVisible } from "../../data/status";
+import { routeHash } from "../../navigation/routes";
 import {
   describePickupHours,
   formatHours,
@@ -31,7 +45,12 @@ import {
   workWeekRangeLabel,
   type OvertimeLines,
 } from "../../data/rules";
+import OrderForm, { useReturnFocus } from "../medicationOrders/OrderForm";
+import { refreshScheduleActivity } from "../coverage/scheduleActivityLog";
 import { useOvertimeLines } from "./useOvertimeLines";
+
+/** The button that opens the form, where focus returns when it closes. */
+const POST_COVERAGE_ID = "post-coverage";
 
 interface SiteOption {
   id: string;
@@ -51,7 +70,8 @@ function errMessage(err: unknown, fallback: string): string {
 }
 
 function todayStamp(d = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  // The agency day (America/Chicago), never the device-local day.
+  return centralTodayIso(d);
 }
 
 /** Local date + "HH:MM" start/end → ISO instants; an earlier end runs to the next day. */
@@ -113,6 +133,7 @@ export function OpenShiftsTab({
   /** Tests pass lines directly; the live tab loads the agency's settings. */
   overtimeLines?: OvertimeLines;
 }) {
+  const refreshWorkspace = useContext(DataContext)?.refresh ?? null;
   const loadedLines = useOvertimeLines(session);
   const lines = overtimeLines ?? loadedLines;
   const flagHours = overtimeFlagHours(lines);
@@ -123,33 +144,38 @@ export function OpenShiftsTab({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [posting, setPosting] = useState(false);
+  const returnFocus = useReturnFocus(busy);
 
-  // Post form
-  const [kind, setKind] = useState<OpenShiftKind>("temporary");
-  const [siteId, setSiteId] = useState(session.siteId ?? sites[0]?.id ?? "");
-  const [agencyWide, setAgencyWide] = useState(false);
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState(todayStamp(new Date(Date.now() + 86_400_000)));
-  const [start, setStart] = useState("14:30");
-  const [end, setEnd] = useState("22:30");
-  const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
-  const [effectiveFrom, setEffectiveFrom] = useState(todayStamp(new Date(Date.now() + 7 * 86_400_000)));
-  const [pickupMode, setPickupMode] = useState<OpenShiftPickupMode>("approval");
-  const [slots, setSlots] = useState(1);
-  const [notes, setNotes] = useState("");
-
+  // T650: null = the reasons could not be read; the list then shows as before.
+  const [eligibility, setEligibility] = useState<OpenShiftEligibility[] | null>(null);
+  const [candidates, setCandidates] = useState<Record<string, OpenShiftCandidate[] | null>>({});
   const canPost = canPostSite || canPostAgency;
+  // Wave 6 item 3: auditors are read-only — they can see open shifts but
+  // cannot pick up, bid on, or decline them (the store refuses too).
+  const readOnlyAuditor = session.roleKey === "auditor";
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? "Program site";
 
+  // A save reloads the list without holding the buttons, so two reloads can
+  // overlap. Only the newest one is shown.
+  const loadTicket = useRef(0);
   const load = () => {
+    const ticket = ++loadTicket.current;
     setLoading(true);
-    Promise.all([store.listOpenShifts(), store.listResponses()])
-      .then(([s, r]) => {
+    Promise.all([
+      store.listOpenShifts(),
+      store.listResponses(),
+      store.listEligibility?.().catch(() => null) ?? null,
+    ])
+      .then(([s, r, e]) => {
+        if (ticket !== loadTicket.current) return;
         setShifts(s);
         setResponses(r);
+        setEligibility(e);
         setLoading(false);
       })
       .catch((err) => {
+        if (ticket !== loadTicket.current) return;
         setError(errMessage(err, "Could not load open shifts."));
         setLoading(false);
       });
@@ -160,12 +186,34 @@ export function OpenShiftsTab({
     responses.find((r) => r.openShiftId === shiftId && r.staffId === session.userId);
 
   const now = new Date();
+  const ruleById = new Map((eligibility ?? []).map((row) => [row.shift.id, row]));
+  const answered = (shiftId: string) => {
+    const row = mine(shiftId);
+    return row?.response === "picked_up" || row?.decision === "approved";
+  };
   const available = shifts.filter(
-    (s) => s.postedBy !== session.userId && isOpenForResponses(s, now),
+    (s) =>
+      s.postedBy !== session.userId &&
+      isOpenForResponses(s, now) &&
+      (answered(s.id) || !ruleById.get(s.id)?.blocker),
+  );
+  // T650: postings this person's record keeps them from taking, with why.
+  const notYet = (readOnlyAuditor ? [] : eligibility ?? []).filter(
+    (row) =>
+      row.blocker !== null &&
+      row.shift.postedBy !== session.userId &&
+      isOpenForResponses(row.shift, now) &&
+      !answered(row.shift.id),
   );
   const managed = shifts.filter(
     (s) => s.postedBy === session.userId || (s.audience === "agency" ? canPostAgency : canPostSite),
   );
+
+  const nothing = nothingAvailableText({
+    blocked: notYet.length,
+    ownOpen: shifts.filter((s) => s.postedBy === session.userId && isOpenForResponses(s, now)).length,
+    canPost: canPostSite,
+  });
 
   const run = async (fn: () => Promise<string | void>) => {
     setBusy(true);
@@ -175,11 +223,30 @@ export function OpenShiftsTab({
       const message = await fn();
       if (message) setNotice(message);
       load();
+      // X7 (d): a posting or a filled shift has a new Activity entry.
+      void refreshScheduleActivity(refreshWorkspace);
     } catch (err) {
       setError(errMessage(err, "Something went wrong. Try again."));
     } finally {
       setBusy(false);
     }
+  };
+
+  const loadCandidates = async (shiftId: string) => {
+    const rows = (await store.listCandidates?.(shiftId).catch(() => null)) ?? null;
+    setCandidates((prev) => ({ ...prev, [shiftId]: rows }));
+    return rows;
+  };
+
+  // T650: name what cancelling does before it happens.
+  const cancelPosting = async (shift: HrOpenShift) => {
+    const waiting = responses.filter((r) => r.openShiftId === shift.id && r.response === "requested" && !r.decision).length;
+    const confirmed = await confirmDialog(cancelPostingQuestion(shift, siteName(shift.siteId), waiting));
+    if (!confirmed) return;
+    await run(async () => {
+      await store.cancelOpenShift(shift.id);
+      return `${shift.title} was cancelled. Anyone already assigned keeps the shift.`;
+    });
   };
 
   const respond = (shift: HrOpenShift, response: "pick_up" | "decline") =>
@@ -190,44 +257,26 @@ export function OpenShiftsTab({
       return `You declined ${shift.title}.`;
     });
 
-  const draft: OpenShiftInput = useMemo(() => {
-    const window = kind === "temporary" ? temporaryWindow(date, start, end) : null;
-    return {
-      siteId,
-      kind,
-      audience: kind === "permanent" && agencyWide ? "agency" : "site",
-      title,
-      startsAt: window?.startsAt ?? null,
-      endsAt: window?.endsAt ?? null,
-      days,
-      windowStart: start,
-      windowEnd: end,
-      effectiveFrom,
-      notes,
-      slots,
-      pickupMode: kind === "permanent" ? "approval" : pickupMode,
-    };
-  }, [siteId, kind, agencyWide, title, date, start, end, days, effectiveFrom, notes, slots, pickupMode]);
+  // Cancel, Escape and a saved post all go back to the button that opened it.
+  const closeForm = () => {
+    returnFocus(POST_COVERAGE_ID);
+    setPosting(false);
+    setError("");
+  };
 
-  const draftHours =
-    kind === "temporary"
-      ? draft.startsAt && draft.endsAt ? shiftHours(draft.startsAt, draft.endsAt) : 0
-      : permanentWeeklyHours(days, start, end);
-
-  const post = () =>
+  const post = (draft: OpenShiftInput) =>
     run(async () => {
       const problems = validateOpenShiftInput(draft);
       if (problems.length) throw new Error(problems.join(" "));
-      await store.postOpenShift(draft);
-      setTitle("");
-      setNotes("");
+      const id = await store.postOpenShift(draft);
+      closeForm();
+      // T650: say who the posting actually reached, not who it was meant for.
+      const people = await loadCandidates(id);
+      if (people) return postedNotice(people);
       return draft.audience === "agency"
         ? "Posted to everyone in the agency. Eligible staff were notified."
-        : `Posted. Staff trained at ${siteName(siteId)} were notified.`;
+        : `Posted. Staff trained at ${siteName(draft.siteId)} were notified.`;
     });
-
-  const toggleDay = (d: number) =>
-    setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort((a, b) => a - b)));
 
   return (
     <section className="hub-card" aria-label="Open shifts">
@@ -235,14 +284,17 @@ export function OpenShiftsTab({
       <p className="hub-sub">
         Pick up or bid on coverage your managers post. {describePickupHours(lines)}
       </p>
-      {error && <div className="hub-error" role="alert">{error}</div>}
+      {error && !posting && <div className="hub-error" role="alert">{error}</div>}
+      {readOnlyAuditor && (
+        <p className="hub-sub">Auditors can view open shifts but cannot pick up, bid on, or decline them.</p>
+      )}
       {notice && <div className="hub-status approved" role="status" style={{ marginBottom: 12 }}>{notice}</div>}
 
       <h3>Available to you</h3>
       {loading ? (
         <p>Loading…</p>
       ) : available.length === 0 ? (
-        <Empty title="No open shifts right now" text="When a manager posts coverage you can take, it shows here and you get a notification." mark="quiet" />
+        <Empty title={nothing.title} text={nothing.text} mark="quiet" />
       ) : (
         <ul className="hub-list">
           {available.map((s) => {
@@ -262,7 +314,7 @@ export function OpenShiftsTab({
                   </span>
                   {status && <span className={`hub-status ${status.cls}`} style={{ marginTop: 6 }}>{status.text}</span>}
                 </div>
-                {!taken && (
+                {!readOnlyAuditor && !taken && (
                   <div className="hub-form-actions" style={{ margin: 0 }}>
                     <button
                       className="hub-btn primary"
@@ -285,119 +337,59 @@ export function OpenShiftsTab({
         </ul>
       )}
 
+      {!loading && notYet.length > 0 && (
+        <>
+          <h3 style={{ marginTop: 24 }}>Open, but not to you yet</h3>
+          <ul className="hub-list" aria-label="Open shifts you cannot take yet">
+            {notYet.map(({ shift, siteName: name, blocker }) => (
+              <li className="hub-list-item" key={shift.id}>
+                <div className="hub-item-main">
+                  <span className="hub-item-title">{shift.title} · {name ?? siteName(shift.siteId)}</span>
+                  <span className="hub-item-sub">{describeOpenShiftWhen(shift)} · {kindLabel(shift)}</span>
+                  <span className="open-shift-why">
+                    <CircleSlash size={18} aria-hidden="true" /> {blockerHelp(blocker ?? "")}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       {canPost && (
         <>
-          <div className="hub-inline-form" style={{ marginTop: 24, marginBottom: 20 }}>
-            <h3>Post coverage</h3>
-            <div className="hub-form">
-              <label>
-                Type
-                <select id="open-shift-kind" value={kind} onChange={(e) => setKind(e.target.value as OpenShiftKind)}>
-                  <option value="temporary">Temporary: one shift</option>
-                  <option value="permanent">Permanent: every week</option>
-                </select>
-              </label>
-              <label>
-                Program site
-                <select id="open-shift-site" value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-                  {sites.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </label>
-              {kind === "permanent" && canPostAgency && (
-                <label>
-                  Who can apply
-                  <select id="open-shift-audience" value={agencyWide ? "agency" : "site"} onChange={(e) => setAgencyWide(e.target.value === "agency")}>
-                    <option value="site">Staff trained at this site</option>
-                    <option value="agency">Everyone in the agency</option>
-                  </select>
-                </label>
+          <p className="open-shift-pointer">
+            <CalendarDays size={18} aria-hidden="true" />
+            <span>
+              Hours that read &ldquo;Open&rdquo; or &ldquo;Not covered&rdquo; on Scheduling are not offered to staff until you post them.{" "}
+              {pageVisible(session, "Scheduling") && (
+                <a href={routeHash({ page: "Scheduling" })}>See uncovered hours on Scheduling</a>
               )}
-              <label className="hub-form-wide">
-                Name
-                <input id="open-shift-title" value={title} placeholder="Evening 2:30–10:30" onChange={(e) => setTitle(e.target.value)} />
-              </label>
-              <div className="hub-form-wide">
-                <span className="hub-sub">Usual shifts</span>
-                <div className="hub-chip-row" role="group" aria-label="Usual shift times">
-                  {SHIFT_PRESETS.map((p) => (
-                    <button
-                      type="button"
-                      key={p.label}
-                      className="hub-chip"
-                      aria-pressed={start === p.start && end === p.end}
-                      onClick={() => {
-                        setStart(p.start);
-                        setEnd(p.end);
-                        if (!title.trim()) setTitle(p.label);
-                      }}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {kind === "temporary" ? (
-                <label>
-                  Date
-                  <input id="open-shift-date" type="date" value={date} min={todayStamp()} onChange={(e) => setDate(e.target.value)} />
-                </label>
-              ) : (
-                <label>
-                  Starts on
-                  <input id="open-shift-effective" type="date" value={effectiveFrom} min={todayStamp()} onChange={(e) => setEffectiveFrom(e.target.value)} />
-                </label>
-              )}
-              <label>
-                Start time
-                <input id="open-shift-start" type="time" value={start} onChange={(e) => setStart(e.target.value)} />
-              </label>
-              <label>
-                End time
-                <input id="open-shift-end" type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
-              </label>
-              {kind === "permanent" && (
-                <div className="hub-form-wide">
-                  <span className="hub-sub">Days</span>
-                  <div className="hub-chip-row" role="group" aria-label="Days of the week">
-                    {STAFFING_DAY_LABELS.map((label, d) => (
-                      <button type="button" key={label} className="hub-chip" aria-pressed={days.includes(d)} onClick={() => toggleDay(d)}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {kind === "temporary" && (
-                <label>
-                  How it&rsquo;s filled
-                  <select id="open-shift-mode" value={pickupMode} onChange={(e) => setPickupMode(e.target.value as OpenShiftPickupMode)}>
-                    <option value="approval">Bids: I choose who gets it</option>
-                    <option value="first_come">First come, first served</option>
-                  </select>
-                </label>
-              )}
-              <label>
-                Staff needed
-                <input id="open-shift-slots" type="number" min={1} max={10} value={slots} onChange={(e) => setSlots(Number(e.target.value))} />
-              </label>
-              <label className="hub-form-wide">
-                Notes (optional)
-                <textarea id="open-shift-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </label>
-              <p className="hub-form-wide hub-sub">
-                {kind === "temporary"
-                  ? `${draftHours || 0} hours. Anyone who would go past ${formatHours(flagHours)} hours that week (${weekRange}) sends a bid for your approval instead of taking it.`
-                  : `${draftHours} hours a week. Permanent shifts are always bids; approving one adds it to that person's recurring schedule.`}
-              </p>
-            </div>
-            <div className="hub-form-actions">
-              <button className="hub-btn primary" disabled={busy} onClick={post}>
-                <Send size={16} /> Post shift
+            </span>
+          </p>
+          {posting ? (
+            <PostCoverageForm
+              session={session}
+              sites={sites}
+              canPostAgency={canPostAgency}
+              flagHours={flagHours}
+              weekRange={weekRange}
+              busy={busy}
+              error={error}
+              onPost={post}
+              onClose={closeForm}
+            />
+          ) : (
+            <div className="hub-form-actions" style={{ marginTop: 24, marginBottom: 20 }}>
+              <button id={POST_COVERAGE_ID} className="hub-btn primary" onClick={() => {
+                setError("");
+                setNotice("");
+                setPosting(true);
+              }}>
+                <Plus size={18} /> Post coverage
               </button>
             </div>
-          </div>
+          )}
 
           <h3>Your postings</h3>
           {managed.length === 0 ? (
@@ -464,12 +456,17 @@ export function OpenShiftsTab({
                     <p className="hub-sub" style={{ margin: "8px 0 0" }}>
                       {declined.length > 0 ? `Declined: ${declined.map((r) => r.staffName).join(", ")}` : "No declines yet."}
                     </p>
+                    {open && s.id in candidates && (
+                      <CandidateList rows={candidates[s.id]} siteName={siteName(s.siteId)} />
+                    )}
                     {s.status === "open" && open && (
                       <div className="hub-form-actions">
-                        <button className="hub-btn" disabled={busy} onClick={() => run(async () => {
-                          await store.cancelOpenShift(s.id);
-                          return `${s.title} was cancelled. Anyone already assigned keeps the shift.`;
-                        })}>
+                        {store.listCandidates && !candidates[s.id] && (
+                          <button className="hub-btn" disabled={busy} onClick={() => void loadCandidates(s.id)}>
+                            <Users size={16} /> Who can take this?
+                          </button>
+                        )}
+                        <button className="hub-btn" disabled={busy} onClick={() => void cancelPosting(s)}>
                           <X size={16} /> Cancel posting
                         </button>
                       </div>
@@ -482,5 +479,257 @@ export function OpenShiftsTab({
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * The post form. It is mounted only while open, so Cancel leaves nothing
+ * behind and the next one starts fresh.
+ */
+function PostCoverageForm({
+  session,
+  sites,
+  canPostAgency,
+  flagHours,
+  weekRange,
+  busy,
+  error,
+  onPost,
+  onClose,
+}: {
+  session: SessionUser;
+  sites: SiteOption[];
+  canPostAgency: boolean;
+  flagHours: number;
+  weekRange: string;
+  busy: boolean;
+  error: string;
+  onPost: (draft: OpenShiftInput) => void;
+  onClose: () => void;
+}) {
+  const [kind, setKind] = useState<OpenShiftKind>("temporary");
+  // T650: never start on a house the person did not pick. Their own home,
+  // or the only one there is; otherwise they choose.
+  const [siteId, setSiteId] = useState(
+    session.siteId && sites.some((s) => s.id === session.siteId)
+      ? session.siteId
+      : sites.length === 1 ? sites[0].id : "",
+  );
+  const [agencyWide, setAgencyWide] = useState(false);
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState(todayStamp(new Date(Date.now() + 86_400_000)));
+  const [start, setStart] = useState("14:30");
+  const [end, setEnd] = useState("22:30");
+  const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [effectiveFrom, setEffectiveFrom] = useState(todayStamp(new Date(Date.now() + 7 * 86_400_000)));
+  const [pickupMode, setPickupMode] = useState<OpenShiftPickupMode>("approval");
+  const [slots, setSlots] = useState(1);
+  const [notes, setNotes] = useState("");
+
+  const draft: OpenShiftInput = useMemo(() => {
+    const window = kind === "temporary" ? temporaryWindow(date, start, end) : null;
+    return {
+      siteId,
+      kind,
+      audience: kind === "permanent" && agencyWide ? "agency" : "site",
+      title,
+      startsAt: window?.startsAt ?? null,
+      endsAt: window?.endsAt ?? null,
+      days,
+      windowStart: start,
+      windowEnd: end,
+      effectiveFrom,
+      notes,
+      slots,
+      pickupMode: kind === "permanent" ? "approval" : pickupMode,
+    };
+  }, [siteId, kind, agencyWide, title, date, start, end, days, effectiveFrom, notes, slots, pickupMode]);
+
+  const draftHours =
+    kind === "temporary"
+      ? draft.startsAt && draft.endsAt ? shiftHours(draft.startsAt, draft.endsAt) : 0
+      : permanentWeeklyHours(days, start, end);
+  // What it opened with, so Escape asks only when something was entered.
+  const [initial] = useState(() => JSON.stringify(draft));
+
+  // A preset reads as pressed exactly while the (independently editable)
+  // start/end fields equal its times; the ToggleGroup value derives from
+  // the fields, never the other way round.
+  const activePreset = SHIFT_PRESETS.find((p) => p.start === start && p.end === end);
+
+  return (
+    <OrderForm
+      as="div"
+      className="hub-inline-form"
+      label="Post coverage"
+      busy={busy}
+      unsaved={JSON.stringify(draft) !== initial}
+      onClose={onClose}
+    >
+      <h3>Post coverage</h3>
+      <div className="hub-form">
+        <label className="hub-form-wide">
+          Name
+          <input id="open-shift-title" value={title} placeholder="Evening 2:30–10:30" onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label>
+          Type
+          <AppSelect
+            id="open-shift-kind"
+            value={kind}
+            onChange={(next) => setKind(next as OpenShiftKind)}
+            options={[
+              { value: "temporary", label: "Temporary: one shift" },
+              { value: "permanent", label: "Permanent: every week" },
+            ]}
+          />
+        </label>
+        <label>
+          Program site
+          <AppSelect
+            id="open-shift-site"
+            value={siteId}
+            onChange={setSiteId}
+            options={[
+              ...(sites.length > 1 ? [{ value: "", label: "Choose a program site" }] : []),
+              ...sites.map((s) => ({ value: s.id, label: s.name })),
+            ]}
+          />
+        </label>
+        {kind === "permanent" && canPostAgency && (
+          <label>
+            Who can apply
+            <AppSelect
+              id="open-shift-audience"
+              value={agencyWide ? "agency" : "site"}
+              onChange={(next) => setAgencyWide(next === "agency")}
+              options={[
+                { value: "site", label: "Staff trained at this site" },
+                { value: "agency", label: "Everyone in the agency" },
+              ]}
+            />
+          </label>
+        )}
+        <div className="hub-form-wide">
+          <span className="hub-sub">Usual shifts</span>
+          <ToggleGroup
+            className="hub-chip-row"
+            aria-label="Usual shift times"
+            deselectable={false}
+            value={activePreset ? [activePreset.label] : []}
+            onValueChange={(next) => {
+              const preset = SHIFT_PRESETS.find((p) => p.label === next[0]);
+              if (!preset) return;
+              setStart(preset.start);
+              setEnd(preset.end);
+              if (!title.trim()) setTitle(preset.label);
+            }}
+          >
+            {SHIFT_PRESETS.map((p) => (
+              <Toggle key={p.label} value={p.label} className="hub-chip">
+                {p.label}
+              </Toggle>
+            ))}
+          </ToggleGroup>
+        </div>
+        {kind === "temporary" ? (
+          <label>
+            Date
+            <input id="open-shift-date" type="date" value={date} min={todayStamp()} onChange={(e) => setDate(e.target.value)} />
+          </label>
+        ) : (
+          <label>
+            Starts on
+            <input id="open-shift-effective" type="date" value={effectiveFrom} min={todayStamp()} onChange={(e) => setEffectiveFrom(e.target.value)} />
+          </label>
+        )}
+        <label>
+          Start time
+          <input id="open-shift-start" type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label>
+          End time
+          <input id="open-shift-end" type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+        {kind === "permanent" && (
+          <div className="hub-form-wide">
+            <span className="hub-sub">Days</span>
+            <ToggleGroup
+              className="hub-chip-row"
+              aria-label="Days of the week"
+              multiple
+              value={days.map(String)}
+              onValueChange={(next) =>
+                setDays(next.map(Number).sort((a, b) => a - b))
+              }
+            >
+              {STAFFING_DAY_LABELS.map((label, d) => (
+                <Toggle key={label} value={String(d)} className="hub-chip">
+                  {label}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          </div>
+        )}
+        {kind === "temporary" && (
+          <label>
+            How it&rsquo;s filled
+            <AppSelect
+              id="open-shift-mode"
+              value={pickupMode}
+              onChange={(next) => setPickupMode(next as OpenShiftPickupMode)}
+              options={[
+                { value: "approval", label: "Bids: I choose who gets it" },
+                { value: "first_come", label: "First come, first served" },
+              ]}
+            />
+          </label>
+        )}
+        <label>
+          Staff needed
+          <input id="open-shift-slots" type="number" min={1} max={10} value={slots} onChange={(e) => setSlots(Number(e.target.value))} />
+        </label>
+        <label className="hub-form-wide">
+          Notes (optional)
+          <textarea id="open-shift-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </label>
+        <p className="hub-form-wide hub-sub">
+          {kind === "temporary"
+            ? `${draftHours || 0} hours. Anyone who would go past ${formatHours(flagHours)} hours that week (${weekRange}) sends a bid for your approval instead of taking it.`
+            : `${draftHours} hours a week. Permanent shifts are always bids; approving one adds it to that person's recurring schedule.`}
+        </p>
+      </div>
+      {error && <div className="hub-error" role="alert">{error}</div>}
+      <div className="hub-form-actions phone-form-actions clear-of-nav">
+        <button className="hub-btn primary" disabled={busy} onClick={() => onPost(draft)}>
+          <Send size={16} /> Post shift
+        </button>
+        <button className="hub-btn" disabled={busy} onClick={onClose}>Cancel</button>
+      </div>
+    </OrderForm>
+  );
+}
+
+/** T650: who a posting reached, and what keeps the others from taking it. */
+function CandidateList({ rows, siteName }: { rows: OpenShiftCandidate[] | null; siteName: string }) {
+  if (rows === null) {
+    return <p className="hub-sub" role="status">Who can take this could not be read. Try again.</p>;
+  }
+  if (rows.length === 0) {
+    return (
+      <p className="open-shift-why" role="status">
+        <CircleSlash size={18} aria-hidden="true" /> Nobody can take it yet: no other staff work at or have the signed in-home training for {siteName}.
+      </p>
+    );
+  }
+  return (
+    <ul className="open-shift-candidates" aria-label="Who can take this shift">
+      {rows.map((row) => (
+        <li key={row.staffId}>
+          {row.blocker ? <CircleSlash size={18} aria-hidden="true" /> : <Check size={18} aria-hidden="true" />}
+          <strong>{row.staffName}</strong> {candidateReason(row)}
+        </li>
+      ))}
+    </ul>
   );
 }

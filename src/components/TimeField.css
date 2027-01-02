@@ -1,0 +1,68 @@
+/* Typed time field with a spinner (X9b). The input keeps the host
+   form's own input styles; the earlier/later steppers sit beside it as
+   full tap targets (never over the text), so the field fits phone cards
+   and the 48px rule the chart and appointment forms are held to. */
+.time-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.time-field input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.time-field-step {
+  flex: 0 0 var(--tap-min, 48px);
+  display: grid;
+  place-items: center;
+  width: var(--tap-min, 48px);
+  min-height: var(--tap-min, 48px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--color-h-faf6ef);
+  color: var(--color-h-4a4036);
+  cursor: pointer;
+}
+.time-field-step:hover {
+  background: var(--color-h-f3e6dc);
+}
+/* The problem, in words, on its own line under the box and steppers. */
+.time-field .field-error {
+  flex: 1 0 100%;
+}
+/* "Is 2:45 AM or PM?": one full tap target for each answer. */
+.time-field-ask {
+  flex: 1 0 100%;
+  display: flex;
+  gap: 8px;
+}
+.time-field-ask button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--tap-min, 48px);
+  padding: 8px;
+  border: 1px solid var(--moss);
+  border-radius: 12px;
+  background: var(--color-h-faf6ef);
+  color: var(--moss);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.time-field-ask button:hover {
+  background: var(--color-h-f3e6dc);
+}
+.time-field input[type="text"][aria-invalid="true"] {
+  border-color: var(--color-status-missing);
+}
+/* Fields sharing a form row stay level while one of them has a problem. */
+.renewal-upload:has(.time-field .field-error) > label {
+  align-self: start;
+}

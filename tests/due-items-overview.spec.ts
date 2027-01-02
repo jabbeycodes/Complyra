@@ -45,7 +45,10 @@ test("Overview due items show missing Shift notes + unmarked meds with craft cop
   await expect(panel).toContainText("Missing Shift note");
   await expect(panel).toContainText("Morgan · Day · 6:00 a.m.–2:00 p.m.");
   await expect(panel).toContainText("Needed from Alex Morgan");
-  await expect(panel).toContainText("Based on assigned house staff.");
+  // T558 (mobile remainders): Cedar runs on a schedule (its coverage board
+  // below has the week's shifts), so the never-scheduled line must NOT show
+  // here — the owed note follows the shift, not the assignment list.
+  await expect(panel).not.toContainText("No one is on the schedule at this home yet");
   // #76 — unmarked medication row. This row only renders in this form
   // when the sample clock is read on the agency's Central clock: the
   // fixtures pin now carries an explicit -05:00 offset, because a
@@ -54,10 +57,14 @@ test("Overview due items show missing Shift notes + unmarked meds with craft cop
   // the in-window "Due now" row instead of the past-window one).
   await expect(panel).toContainText("Unmarked medication");
   await expect(panel).toContainText("Window ended 9:00 a.m. · still not marked");
-  // Hero "Due items" count mirrors the list length (2 rows).
+  const rows = panel.locator(".due-item-row");
+  await expect(rows.getByText("Weekly checklist", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("Loading due items…", { exact: true })).toHaveCount(0);
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(2);
   await expect(
-    page.locator(".site-hero-stat").filter({ hasText: "Due items" }),
-  ).toContainText("2");
+    page.locator(".site-hero-stat").filter({ hasText: "Due items" }).locator("strong"),
+  ).toHaveText(String(count));
   await page.screenshot({ path: shotPath("cedar-overview-due-items.png") });
 });
 
@@ -90,6 +97,35 @@ test("Individual chart carries the alone-time editor and MAR check-off", async (
   await expect(mar).toContainText("Levetiracetam", { timeout: 8_000 });
   await expect(mar.getByRole("button", { name: "Given" }).first()).toBeVisible();
   await expect(mar.getByRole("button", { name: "On hold" }).first()).toBeVisible();
-  await expect(mar).not.toContainText("Lorazepam"); // PRN never appears
+  // T617: PRN meds are never scheduled dose rows; they live only in the
+  // MAR Day's PRN section, with "Log PRN dose".
+  const prnSection = mar.locator(".mar-prn");
+  await expect(prnSection).toContainText("Lorazepam");
+  await expect(prnSection.getByRole("button", { name: "Log PRN dose" })).toBeVisible();
+  await expect(
+    mar.locator(".mar-row:not(.mar-prn-row)", { hasText: "Lorazepam" }),
+  ).toHaveCount(0);
   await mar.screenshot({ path: shotPath("ellis-chart-mar.png") });
+});
+
+test("Site Overview shows the latest in-progress QA review with its decided count", async ({ page }) => {
+  await signIn(page);
+  const sidebar = page.locator(".sidebar");
+  await sidebar.getByRole("button", { name: "QA Review", exact: true }).click();
+  const newReview = page.locator(".qa-new-audit");
+  await newReview.getByRole("combobox").first().selectOption({ label: "Cedar House" });
+  await newReview.getByLabel("Year").fill("2027");
+  await page.getByRole("button", { name: "Start review", exact: true }).click();
+  await page.getByRole("button", { name: /Home environment/ }).click();
+  // #434: the QA answers read Available / Not available / Not applicable
+  // (stored yes / no / na); exact keeps "Available" off "Not available".
+  const yes = page.locator(".qa-item:not(.qa-item--locked)").first().getByRole("button", { name: "Available", exact: true });
+  await yes.click();
+  await expect(yes).toHaveAttribute("aria-pressed", "true");
+
+  await sidebar.getByRole("button", { name: "Sites & programs", exact: true }).click();
+  await page.locator(".location-card", { hasText: "Cedar" }).first().click();
+  const qaStat = page.locator(".site-hero-stat").filter({ hasText: "QA review" });
+  await expect(qaStat.locator("strong")).toHaveText(/^In progress · [1-9]\d* of \d+ decided$/);
+  await expect(qaStat).toContainText("2027");
 });

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ComplyRerWordmark } from "../brand/ComplyrerBrand";
 import { LockKeyhole } from "lucide-react";
 import { useData } from "../data/DataProvider";
+import PasswordField from "../components/PasswordField";
 
 export default function ChangePasswordScreen() {
   const { session, changePassword, signOut } = useData();
@@ -10,6 +11,9 @@ export default function ChangePasswordScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const selfProvisionedAdmin = session?.agencyProvisionedBy === "self" && session.roleKey === "administrator";
+  const currentPasswordLabel = selfProvisionedAdmin ? "Current password" : "Temporary password";
+  const currentPasswordDescription = currentPasswordLabel.toLowerCase();
 
   return (
     <div className="login-shell">
@@ -19,13 +23,27 @@ export default function ChangePasswordScreen() {
         </div>
         <h1>Choose your own password</h1>
         <p>
-          {session?.fullName}, your administrator created a temporary password
-          for {session?.agencyCode} / {session?.username}. You must replace it
-          before opening the workspace.
+          {selfProvisionedAdmin
+            ? "Change the password you chose for your agency setup"
+            : "Replace the temporary password for your account"} ({session?.agencyCode} / {session?.username}) before opening the workspace.
         </p>
         <form
+          noValidate
           onSubmit={async (e) => {
             e.preventDefault();
+            if (busy) return;
+            if (!currentPassword) {
+              setError(`Enter your ${currentPasswordDescription}.`);
+              return;
+            }
+            if (nextPassword.length < 8) {
+              setError("Use at least 8 characters for your new password.");
+              return;
+            }
+            if (nextPassword === currentPassword) {
+              setError(`Choose a new password different from your ${currentPasswordDescription}.`);
+              return;
+            }
             if (nextPassword !== confirmPassword) {
               setError("The new passwords do not match.");
               return;
@@ -41,38 +59,30 @@ export default function ChangePasswordScreen() {
             }
           }}
         >
-          <label className="form-label">
-            Temporary password
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              required
-            />
-          </label>
-          <label className="form-label">
-            New password
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={nextPassword}
-              onChange={(e) => setNextPassword(e.target.value)}
-              minLength={8}
-              required
-            />
-          </label>
-          <label className="form-label">
-            Confirm new password
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              minLength={8}
-              required
-            />
-          </label>
+          <PasswordField
+            label={currentPasswordLabel}
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            autoComplete="current-password"
+            required
+          />
+          <PasswordField
+            label="New password"
+            value={nextPassword}
+            onChange={setNextPassword}
+            autoComplete="new-password"
+            minLength={8}
+            required
+          />
+          <PasswordField
+            label="Confirm new password"
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            autoComplete="new-password"
+            minLength={8}
+            required
+          />
+          <p className="form-help">Use at least 8 characters and a password different from your {currentPasswordDescription}.</p>
           {error && (
             <p className="inline-error" role="alert">
               {error}

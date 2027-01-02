@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
   ISP_SHIFTS,
   canEditShiftNoteRow,
   clocksFromShiftLabel,
+  currentNoteShift,
+  isLateShiftNote,
+  openingDateFor,
+  LATE_SHIFT_NOTE_LABEL,
   shiftDurationMinutes,
+  shiftNoteTimingProblem,
   waiverServiceNames,
   type IspProgramView,
+  type IspScoringMethod,
   type ShiftNoteView,
 } from "../../data/shiftNotes";
 import {
@@ -15,29 +22,45 @@ import {
   canSeeShiftNotes,
 } from "../../data/permissions";
 import SignatureAdoption from "../signatures/SignatureAdoption";
+import { AppSelect } from "../../components/AppSelect";
 import { useIspData } from "../isp/useIspData";
+import { ispEntryUnlocked, levelsForTask, planScaleNames, scoreCaption } from "../../data/ispConfiguration";
+import { canAddPlanGoal, emptyEntriesText, planGoalSectionId, planPeriodText } from "../../data/ispPlanDay";
+import { shiftClockFromFacts } from "../../data/dueItems";
+import { PlanGoalList, PlanGoals, PlanScoring, PlanToday, PlanTodayLine, TaskGoalLine, usePlanDay } from "../isp/IspPlanParts";
 import MobilePeopleList from "./MobilePeopleList";
+import AiDraftPanel from "../isp/AiDraftPanel";
+import FallPromptList from "../ger/FallPromptList";
+import { useAiDraftLink } from "../isp/useAiDraftLink";
+import { noteQuestion, noteValues } from "../isp/noteLeave";
+import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
+import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import MobileSiteNotes from "./MobileSiteNotes";
 import { PersonHeader } from "./MobileMar";
+import { openRecordOn } from "./openRecord";
 import type { WorkspaceIndividual } from "./types";
 import { centralTodayIso, formatDoseTime } from "./mar";
 import {
   groupNotesByDay,
   noteTimeText,
   orderPlans,
-  planPeriodText,
   planStatus,
 } from "./isp";
+import { leavePage } from "../../navigation/leaveGuard";
+import type { ChartPerson } from "../../navigation/routes";
 
 /** Read view: the same grouped sections as the entry form, as label/value rows. */
 export function NoteReadView({
   note,
   levelCaption,
   individualName,
+  program,
 }: {
   note: ShiftNoteView;
   levelCaption: (levelId: string) => string;
   individualName?: string;
+  /** The plan the note was written against, to show each task's goal. */
+  program?: IspProgramView;
 }) {
   return (
     <div className="msh-read">
@@ -65,7 +88,10 @@ export function NoteReadView({
         <h4>Collection details</h4>
         <div className="msh-read-row">
           <span>Date (Central)</span>
-          <strong>{note.noteDate}</strong>
+          <strong>
+            {note.noteDate}
+            {isLateShiftNote(note) ? ` · ${LATE_SHIFT_NOTE_LABEL}` : ""}
+          </strong>
         </div>
         <div className="msh-read-row">
           <span>Shift and time</span>
@@ -83,13 +109,17 @@ export function NoteReadView({
       <section className="msh-read-section">
         <h4>Task scores</h4>
         {note.scores.length === 0 && <p className="msh-empty">No tasks scored.</p>}
-        {note.scores.map((score) => (
+        {note.scores.map((score) => {
+          const task = program?.tasks.find((row) => row.id === score.taskId);
+          return (
           <div key={score.id} className="msh-read-row stack">
             <span>{score.taskTitle}</span>
+            {task && program && <TaskGoalLine task={task} program={program} />}
             <strong>{levelCaption(score.levelId)}</strong>
             {score.comment && <small>{score.comment}</small>}
           </div>
-        ))}
+          );
+        })}
       </section>
       <section className="msh-read-section">
         <h4>Overall comment</h4>
@@ -108,6 +138,7 @@ function EntryForm({
   initial,
   onSaved,
   onCancel,
+  methods = [],
 }: {
   api: ComplyraApi;
   session: SessionUser;
@@ -117,13 +148,12 @@ function EntryForm({
   initial?: ShiftNoteView;
   onSaved: () => void;
   onCancel: () => void;
+  /** Agency scoring methods: a configured task scores on its own scale. */
+  methods?: IspScoringMethod[];
 }) {
-  const levels = useMemo(
-    () =>
-      [...(program.scoringMethod?.levels ?? [])].sort(
-        (a, b) => a.sortOrder - b.sortOrder,
-      ),
-    [program],
+  const allMethods = useMemo(
+    () => (program.scoringMethod ? [program.scoringMethod, ...methods] : methods),
+    [program, methods],
   );
   const shiftOptions = useMemo(() => {
     const base: string[] = [...ISP_SHIFTS];
@@ -132,16 +162,19 @@ function EntryForm({
     }
     return base;
   }, [initial]);
-  const seededClock = clocksFromShiftLabel(initial?.shift ?? shiftOptions[0] ?? "");
+  // A new entry opens on the shift running now, dated the day it began (T801).
+  const [openedAt] = useState(() => new Date());
+  const [opening] = useState(() => (initial ? null : currentNoteShift(shiftOptions, openedAt)));
+  const seededClock = opening ?? clocksFromShiftLabel(initial?.shift ?? shiftOptions[0] ?? "");
 
-  const [noteDate, setNoteDate] = useState(
-    initial?.noteDate ?? centralTodayIso(),
-  );
-  const [shift, setShift] = useState(initial?.shift ?? shiftOptions[0] ?? "");
+  // Null until someone picks a date; a half-typed one is "".
+  const [pickedDate, setNoteDate] = useState<string | null>(initial?.noteDate ?? null);
+  const [shift, setShift] = useState(initial?.shift ?? opening?.shift ?? shiftOptions[0] ?? "");
   const [beginTime, setBeginTime] = useState(
     initial?.beginTime || seededClock?.begin || "",
   );
   const [endTime, setEndTime] = useState(initial?.endTime || seededClock?.end || "");
+  const noteDate = pickedDate ?? openingDateFor(opening, beginTime, openedAt);
   const [location, setLocation] = useState(initial?.location || siteName);
   const [waiverService, setWaiverService] = useState(
     initial?.waiverService || waiverServiceNames()[0] || "",
@@ -165,6 +198,7 @@ function EntryForm({
   const [error, setError] = useState("");
 
   const duration = shiftDurationMinutes(beginTime, endTime);
+  const timingProblem = shiftNoteTimingProblem({ noteDate, beginTime });
   const isNew = !initial;
   // Mirrors the desktop entry gate (and the API's progress-note rule): a new
   // entry cannot be saved until the plan carries its goal/outcome text.
@@ -190,12 +224,36 @@ function EntryForm({
     noteDate.length > 0 &&
     shift.trim().length > 0 &&
     duration !== null &&
+    !timingProblem &&
     waiverServiceNames().includes(waiverService) &&
     summary.trim().length > 0 &&
     (!isNew || signatureUrl.length > 0) &&
     !goalMissing &&
     !busy;
 
+  // AI Phase 2: the draft this new entry is being written from (see useAiDraftLink).
+  const aiLink = useAiDraftLink({
+    api,
+    individualId: person.id,
+    programId: program.id,
+    summary,
+    setSummary,
+    scores,
+    setScores,
+    checkText: summary + " " + scores.map((score) => score.comment).join(" "),
+    knownNames: [
+      { name: person.name, role: "individual" },
+      { name: session.fullName, role: "staff" },
+    ],
+  });
+  const aiDraftId = aiLink.aiDraftId;
+  const entered = noteValues({ noteDate, shift, beginTime, endTime, location, waiverService, summary, scores }, !isNew);
+  const [opened] = useState(entered);
+  const [spoken, setSpoken] = useState("");
+  const { closeSaved, onFocus } = useLeaveCheck({
+    question: sameValues(opened, entered) && spoken.trim() === "" ? null : noteQuestion(!isNew, "entry"),
+    busy,
+  });
   const setScore = (
     taskId: string,
     patch: Partial<{ levelId: string; comment: string }>,
@@ -227,8 +285,9 @@ function EntryForm({
         summary,
         timeSpentMinutes: duration,
         scores: scores.filter((score) => score.levelId.length > 0),
+        ...(aiDraftId && isNew ? { aiDraftId } : {}),
       });
-      onSaved();
+      closeSaved(onSaved);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -238,6 +297,7 @@ function EntryForm({
   return (
     <form
       className="msh-form"
+      onFocus={onFocus}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSave) void save();
@@ -275,10 +335,9 @@ function EntryForm({
         </label>
         <label className="msh-field">
           <span>Shift</span>
-          <select
+          <AppSelect
             value={shift}
-            onChange={(event) => {
-              const next = event.target.value;
+            onChange={(next) => {
               setShift(next);
               if (!initial) {
                 const clocks = clocksFromShiftLabel(next);
@@ -288,13 +347,11 @@ function EntryForm({
                 }
               }
             }}
-          >
-            {shiftOptions.map((option) => (
-              <option key={option} value={option}>
-                {option}
-              </option>
-            ))}
-          </select>
+            options={shiftOptions.map((option) => ({
+              value: option,
+              label: option,
+            }))}
+          />
         </label>
         <div className="msh-field-pair">
           <label className="msh-field">
@@ -319,6 +376,11 @@ function EntryForm({
             ? `Duration: ${duration} minutes`
             : "Enter a start and end time to compute the duration."}
         </p>
+        {timingProblem && (
+          <p className="msh-duration" role="alert">
+            {timingProblem}
+          </p>
+        )}
         <label className="msh-field">
           <span>Location</span>
           <input
@@ -329,18 +391,35 @@ function EntryForm({
         </label>
         <label className="msh-field">
           <span>Waiver service</span>
-          <select
+          <AppSelect
             value={waiverService}
-            onChange={(event) => setWaiverService(event.target.value)}
-          >
-            {waiverServiceNames().map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => setWaiverService(next)}
+            options={waiverServiceNames().map((name) => ({
+              value: name,
+              label: name,
+            }))}
+          />
         </label>
       </section>
+
+      {isNew && (
+        <section className="msh-form-section">
+          <AiDraftPanel
+            api={api}
+            individualId={person.id}
+            programId={program.id}
+            tasks={program.tasks.map((task) => ({ id: task.id, title: task.title }))}
+            currentSummary={summary}
+            onUseSummary={(text, mode) => setSummary((prev) => mergeDraftIntoSummary(prev, text, mode))}
+            onUseScore={(taskId, levelId, comment) => setScore(taskId, { levelId, ...(comment ? { comment } : {}) })}
+            onDraftUsed={aiLink.onDraftUsed}
+            onDiscardInserted={aiLink.discardInserted}
+            inserted={aiLink.hasInserted}
+            onWords={setSpoken}
+            variant="mobile"
+          />
+        </section>
+      )}
 
       <section className="msh-form-section">
         <h4>Task scores</h4>
@@ -349,29 +428,32 @@ function EntryForm({
         )}
         {program.tasks.map((task) => {
           const draft = scores.find((score) => score.taskId === task.id);
+          const levels = levelsForTask(task, program, allMethods);
           return (
             <div key={task.id} className="msh-task">
               <p className="msh-task-title">{task.title}</p>
+              <TaskGoalLine task={task} program={program} />
               {task.instructions && (
                 <p className="msh-task-instructions">{task.instructions}</p>
               )}
-              <div className="msh-segmented" role="group" aria-label={`Score for ${task.title}`}>
+              <ToggleGroup
+                className="msh-segmented"
+                aria-label={`Score for ${task.title}`}
+                value={draft?.levelId ? [draft.levelId] : []}
+                onValueChange={(next) =>
+                  setScore(task.id, { levelId: next[0] ?? "" })
+                }
+              >
                 {levels.map((level) => (
-                  <button
+                  <Toggle
                     key={level.id}
-                    type="button"
-                    className={draft?.levelId === level.id ? "active" : ""}
-                    aria-pressed={draft?.levelId === level.id}
-                    onClick={() =>
-                      setScore(task.id, {
-                        levelId: draft?.levelId === level.id ? "" : level.id,
-                      })
-                    }
+                    value={level.id}
+                    className={({ pressed }) => (pressed ? "active" : "")}
                   >
                     {level.caption}
-                  </button>
+                  </Toggle>
                 ))}
-              </div>
+              </ToggleGroup>
               <label className="msh-field">
                 <span>Comment for this task</span>
                 <input
@@ -397,6 +479,11 @@ function EntryForm({
             rows={4}
           />
         </label>
+        {aiLink.namesInNote.length > 0 && (
+            <p className="ai-draft-names" role="status">
+              This entry names someone. ISP notes use She, her roommate or staff — please take the name out before you save.
+            </p>
+          )}
       </section>
 
       <section className="msh-form-section">
@@ -435,7 +522,7 @@ function EntryForm({
         </p>
       )}
       <div className="msh-form-actions">
-        <button type="button" className="msh-button secondary" onClick={onCancel}>
+        <button type="button" className="msh-button secondary" onClick={() => leavePage(onCancel)}>
           Back
         </button>
         <button type="submit" className="msh-button primary" disabled={!canSave}>
@@ -464,6 +551,7 @@ export default function MobileIsp({
   people,
   siteId,
   siteName,
+  site,
   initialPersonId,
   onOpenChart,
   onFormActiveChange,
@@ -476,8 +564,10 @@ export default function MobileIsp({
   people: WorkspaceIndividual[];
   siteId: string;
   siteName: string;
+  /** The home's shift clock and staffing, for when an entry is due. */
+  site?: Parameters<typeof shiftClockFromFacts>[0] & { staffed24h?: boolean };
   initialPersonId?: string | null;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson, sectionId?: string) => void;
   /** Lets the shell hide its bottom navigation while the entry form is open. */
   onFormActiveChange?: (active: boolean) => void;
   /**
@@ -495,7 +585,14 @@ export default function MobileIsp({
   const [personId, setPersonId] = useState<string | null>(
     initialPersonId ?? null,
   );
-  const [step, setStep] = useState<IspStep>(initialPersonId ? "plans" : "people");
+  const shellView = onBack ? "quicklog" : "isp";
+  const [step, setStep] = useState<IspStep>(() =>
+    initialPersonId
+      ? "plans"
+      : openRecordOn("openShiftNote", shellView) && canSeeShiftNotes(session.roleKey)
+        ? "history"
+        : "people",
+  );
   const [programId, setProgramId] = useState<string | null>(null);
   const [selectedNote, setSelectedNote] = useState<ShiftNoteView | null>(null);
   const [editing, setEditing] = useState(false);
@@ -513,6 +610,18 @@ export default function MobileIsp({
   const program =
     data?.programs.find((row) => row.id === programId) ?? null;
   const canEnter = canEnterShiftNotes(session.roleKey);
+  const dayOf = usePlanDay({
+    api,
+    session,
+    individualId: personId,
+    shiftClock: site && shiftClockFromFacts(site),
+    staffed24h: site?.staffed24h !== false,
+  });
+  const today = program && data ? dayOf(program, data.notes) : null;
+  const addGoal =
+    program && person && canAddPlanGoal(program, session)
+      ? () => onOpenChart({ individualId: person.id }, planGoalSectionId(program))
+      : undefined;
 
   const entries = useMemo(() => {
     if (!data || !programId) return [];
@@ -525,10 +634,14 @@ export default function MobileIsp({
     [entries, todayIso],
   );
 
-  const levelCaption = (levelId: string): string => {
-    const levels = program?.scoringMethod?.levels ?? [];
-    return levels.find((level) => level.id === levelId)?.caption ?? "Scored";
-  };
+  const levelCaption = (levelId: string) => scoreCaption(levelId, program, data?.scoringMethods ?? []);
+  // ISP workflow P1: a published configuration opens entry only after this
+  // person acknowledged the plan and tasks (the database enforces it too).
+  const entryUnlocked = program
+    ? ispEntryUnlocked(program, program.acknowledgements ?? [], session.userId)
+    : false;
+  const [acknowledging, setAcknowledging] = useState(false);
+  const [ackError, setAckError] = useState("");
 
   if (step === "history") {
     return (
@@ -538,6 +651,7 @@ export default function MobileIsp({
         siteId={siteId}
         siteName={siteName}
         people={people}
+        view={shellView}
         onBack={() => setStep("people")}
         onCreateEntry={(personId) => {
           setPersonId(personId);
@@ -596,16 +710,19 @@ export default function MobileIsp({
       <button
         type="button"
         className="msh-text-button"
-        onClick={() => {
-          setPersonId(null);
-          setProgramId(null);
-          setSelectedNote(null);
-          setStep("people");
-        }}
+        onClick={() =>
+          leavePage(() => {
+            setPersonId(null);
+            setProgramId(null);
+            setSelectedNote(null);
+            setStep("people");
+          })
+        }
       >
         ‹ All Individuals
       </button>
       <PersonHeader person={person} onOpenChart={onOpenChart} />
+      {step !== "form" && <FallPromptList api={api} session={session} people={[person]} refreshKey={data} />}
 
       {loading && <p className="msh-empty">Loading plans…</p>}
       {error && (
@@ -621,6 +738,8 @@ export default function MobileIsp({
           )}
           {orderPlans(data.programs, todayIso).map((row) => {
             const status = planStatus(row, todayIso);
+            const day = dayOf(row, data.notes);
+            const scales = planScaleNames(row, data.scoringMethods);
             return (
               <button
                 key={row.id}
@@ -637,8 +756,9 @@ export default function MobileIsp({
                   <small className="msh-status-text">
                     {status.text} · {row.tasks.length} task
                     {row.tasks.length === 1 ? "" : "s"}
-                    {row.scoringMethod ? ` · ${row.scoringMethod.name}` : ""}
+                    {scales ? ` · ${scales}` : ""}
                   </small>
+                  {day && <PlanTodayLine day={day} />}
                 </span>
                 <span className="msh-chevron" aria-hidden="true">
                   ›
@@ -662,7 +782,39 @@ export default function MobileIsp({
           <p className="msh-section-note">
             {planPeriodText(program)} · {planStatus(program, todayIso).text}
           </p>
-          {canEnter && planStatus(program, todayIso).selectable && (
+          {today && <PlanToday day={today} />}
+          <PlanScoring program={program} methods={data?.scoringMethods ?? []} />
+          {canEnter && planStatus(program, todayIso).selectable && !entryUnlocked && (
+            <div className="msh-ack" role="region" aria-label="Acknowledge the plan">
+              <p className="msh-ack-status">
+                <span aria-hidden="true">●</span> Acknowledge before you enter data
+              </p>
+              <PlanGoalList program={program} onAddGoal={addGoal} />
+              {ackError && <p className="msh-error" role="alert">{ackError}</p>}
+              <div className="clear-of-nav">
+                <button
+                  type="button"
+                  className="msh-button primary block"
+                  disabled={acknowledging}
+                  onClick={async () => {
+                    setAcknowledging(true);
+                    setAckError("");
+                    try {
+                      await api.acknowledgeIspProgram(program.id);
+                      await reload();
+                    } catch (err) {
+                      setAckError((err as Error).message ?? "Could not record the acknowledgement.");
+                    } finally {
+                      setAcknowledging(false);
+                    }
+                  }}
+                >
+                  {acknowledging ? "Saving…" : "I have read the plan and tasks"}
+                </button>
+              </div>
+            </div>
+          )}
+          {canEnter && planStatus(program, todayIso).selectable && entryUnlocked && (
             <button
               type="button"
               className="msh-button primary block"
@@ -675,8 +827,11 @@ export default function MobileIsp({
               Create entry
             </button>
           )}
-          {entryGroups.length === 0 && (
-            <p className="msh-empty">No entries yet for this plan.</p>
+          {!(canEnter && planStatus(program, todayIso).selectable && !entryUnlocked) && (
+            <PlanGoals program={program} onAddGoal={addGoal} />
+          )}
+          {entryGroups.length === 0 && data && (
+            <p className="msh-empty">{emptyEntriesText(program, data.notes.length, todayIso)}</p>
           )}
           {entryGroups.map((group) => (
             <div key={group.dateIso} className="msh-day-group">
@@ -699,6 +854,9 @@ export default function MobileIsp({
                       <strong>
                         {note.staffName}
                         {note.staffTitle ? ` · ${note.staffTitle}` : ""}
+                        {isLateShiftNote(note)
+                          ? ` · ${LATE_SHIFT_NOTE_LABEL}`
+                          : ""}
                       </strong>
                       <small>{noteTimeText(note, formatDoseTime)}</small>
                       <small>
@@ -726,7 +884,7 @@ export default function MobileIsp({
           >
             ‹ All entries
           </button>
-          <NoteReadView note={selectedNote} levelCaption={levelCaption} />
+          <NoteReadView note={selectedNote} levelCaption={levelCaption} program={program} />
           {canEditShiftNoteRow(session.roleKey, session.userId, selectedNote) &&
           canEnter ? (
             <button
@@ -754,6 +912,7 @@ export default function MobileIsp({
           person={person}
           program={program}
           siteName={siteName}
+          methods={data?.scoringMethods ?? []}
           initial={editing ? (selectedNote ?? undefined) : undefined}
           onCancel={() => setStep(editing ? "read" : "entries")}
           onSaved={() => {

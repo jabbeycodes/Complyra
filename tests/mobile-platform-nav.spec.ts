@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtures";
 
 // Platform-wide bottom navigation + collapsed-by-default sidebar, on the
 // regular (desktop-layout) pages in mobile view. The mobile shell has its
@@ -35,12 +35,8 @@ async function signIn(page: Page, username: string) {
 async function toShellHome(page: Page) {
   // Multi-home users land on the home picker first; single-home users
   // skip straight in.
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: /Cedar House/ }).click();
-  } catch {
-    // Already in the shell home.
   }
   await expect(
     page.getByRole("heading", { name: "Today at Cedar House" }),
@@ -49,9 +45,9 @@ async function toShellHome(page: Page) {
 
 async function toDeepLinkedPage(page: Page) {
   // A tile tap deep-links from the shell into the regular page under the
-  // mobile pick: the desktop layout in a mobile context — "‹ Mobile
-  // home" return bar on top, .mobile-context on the shell, the platform
-  // pill at the bottom.
+  // mobile pick: the desktop layout in a mobile context — one top bar
+  // carrying the "Home" return, .mobile-context on the shell, the
+  // platform pill at the bottom.
   await page.getByRole("button", { name: /Appointments/ }).first().click();
   await expect(page.locator(".breadcrumb strong")).toHaveText(
     "Appointments",
@@ -106,6 +102,15 @@ test("platform nav: Overview — sidebar starts collapsed, scroll-collapse cycle
 }) => {
   await signIn(page, "sarah.mitchell");
   await toShellHome(page);
+  // The suite pins the clock (tests/fixtures.ts), and a pinned clock
+  // freezes CSS transitions in this Chromium build — the drawer's
+  // 0.2s close transition would hang mid-flight and the geometry
+  // assertions below would measure a half-closed drawer. Kill
+  // transitions, as the other drawer specs do, so the assertions
+  // measure the end states the product actually settles into.
+  await page.addStyleTag({
+    content: "* { transition: none !important; animation: none !important; }",
+  });
   await toDeepLinkedPage(page);
   await drawerTo(page, "Overview");
 
@@ -138,7 +143,9 @@ test("platform nav: Overview — sidebar starts collapsed, scroll-collapse cycle
   // The pill is here, expanded, carrying the role's destinations.
   const nav = page.getByRole("navigation", { name: "Mobile" });
   await expect(nav).toBeVisible();
-  for (const label of ["Home", "Tasks", "Meds", "People", "More"]) {
+  // No Meds destination: medications live under Health (founder
+  // directive 2026-10-31, PR #189).
+  for (const label of ["Home", "Tasks", "People", "More"]) {
     await expect(
       nav.getByRole("button", { name: label, exact: true }),
     ).toBeVisible();
@@ -182,25 +189,27 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   await drawerTo(page, "Appointments");
   await expect(nav).toBeVisible();
 
-  // The Weekly checklist's sticky sign-&-submit bar owns the bottom on
-  // that screen — the pill stays away entirely.
+  // T582: the Weekly checklist keeps the pill (hiding it read as leaving
+  // the phone view); its sign-&-submit bar floats above the pill.
   await drawerTo(page, "Weekly checklist");
-  await expect(page.locator(".checklist-sticky-bar")).toBeVisible();
-  await expect(nav).toHaveCount(0);
+  const bar = page.locator(".checklist-sticky-bar");
+  await expect(bar).toBeVisible();
+  await expect(nav).toBeVisible();
+  const barBox = await bar.boundingBox();
+  const navBox = await nav.boundingBox();
+  expect(barBox && navBox && barBox.y + barBox.height <= navBox.y).toBeTruthy();
 
-  // Back in the shell (the deep link's "‹ Mobile home" return bar), the
-  // MAR flow and the ISP entry form own their bottoms too — no pill
-  // there either.
+  // Back in the shell (the deep link's "Home" return in the top bar), the
+  // shell's own pill is on EVERY screen — the MAR flow and the ISP entry
+  // form included (batches 28-30, PR #206: shellBottomNavVisible).
   await page.locator(".mobile-return-bar").click();
   await expect(
     page.getByRole("heading", { name: "Today at Cedar House" }),
   ).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: /Medications/ }).first().click();
-  await expect(
-    page.getByText("Pick the person whose medications"),
-  ).toBeVisible();
-  await expect(nav).toHaveCount(0);
-  await page.getByRole("button", { name: "‹ Home" }).click();
+  await openMobileMar(page);
+  await expect(nav).toBeVisible();
+  // T658: Medications' own back button goes to Health.
+  await nav.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: /ISP Data/ }).first().click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await page
@@ -210,7 +219,7 @@ test("platform nav: present on Individuals and Appointments, absent where the bo
   await expect(
     page.getByRole("heading", { name: "Task scores" }),
   ).toBeVisible();
-  await expect(nav).toHaveCount(0);
+  await expect(nav).toBeVisible();
 });
 
 test("platform nav destinations land in the shell at the right view", async ({
@@ -250,7 +259,10 @@ test("explicit Desktop pick and desktop width: true desktop layout, no platform 
   await toShellHome(page);
   await page.getByRole("button", { name: /Account menu/ }).click();
   await page.getByRole("menuitem", { name: /Desktop view/ }).click();
-  await expect(page.locator(".breadcrumb strong")).toHaveText("Overview", {
+  // Batch 28 (PR #206): the switch keeps the screen + house — from Cedar's
+  // shell home it lands on Cedar's Site detail, not a stale Overview.
+  // NAV-AUDIT: the breadcrumb now names the site (Sites & programs › Cedar House).
+  await expect(page.locator(".breadcrumb strong")).toHaveText("Cedar House", {
     timeout: 30_000,
   });
   await expect(page.locator(".app-shell")).not.toHaveClass(/mobile-context/);
@@ -261,7 +273,7 @@ test("explicit Desktop pick and desktop width: true desktop layout, no platform 
 
   // At desktop width the same layout is simply docked, as before.
   await page.setViewportSize({ width: 1280, height: 1050 });
-  await expect(page.locator(".breadcrumb strong")).toHaveText("Overview", {
+  await expect(page.locator(".breadcrumb strong")).toHaveText("Cedar House", {
     timeout: 60_000,
   });
   await expect(page.locator(".app-shell")).not.toHaveClass(/mobile-context/);
@@ -274,4 +286,93 @@ test("explicit Desktop pick and desktop width: true desktop layout, no platform 
     page.getByRole("navigation", { name: "Mobile" }),
   ).toHaveCount(0);
   await expect(page.locator(".mobile-return-bar")).toHaveCount(0);
+});
+
+test("a page opened from the phone has one bar on top, not three", async ({
+  page,
+}) => {
+  await signIn(page, "sarah.mitchell");
+  await toShellHome(page);
+  await toDeepLinkedPage(page);
+  // The way back sits inside the top bar; no separate demo banner.
+  await expect(page.locator(".topbar .mobile-return-bar")).toBeVisible();
+  await expect(page.locator(".demo-banner")).toHaveCount(0);
+  const top = await page.locator(".topbar").boundingBox();
+  expect(top!.y).toBeLessThan(20);
+  await page.getByRole("button", { name: "Back to mobile home" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Today at Cedar House" }),
+  ).toBeVisible();
+});
+
+test("a link to a page opens that page on the phone, not the home picker", async ({
+  page,
+}) => {
+  await signIn(page, "melissa.grant");
+  await page.getByText("Select your home").waitFor({ timeout: 30_000 });
+  await page.evaluate(() => {
+    window.location.hash = "#/appointments";
+  });
+  await expect(page.locator(".breadcrumb strong")).toHaveText(
+    "Appointments",
+    { timeout: 30_000 },
+  );
+  await expect(page.locator(".mobile-return-bar")).toBeVisible();
+});
+
+// Founder order (2026-12-09): the phone dock carries a Dashboard tab next
+// to Home for the roles that have a Dashboard page (PR #430). It routes
+// to that page, takes the selection, and roles without a Dashboard keep
+// the four-item dock. Every tab stays a 48px+ target.
+test("dock: Dashboard tab beside Home routes to the Dashboard page", async ({ page }) => {
+  await signIn(page, "sarah.mitchell");
+  await toShellHome(page);
+  const nav = page.getByRole("navigation", { name: "Mobile" });
+  const labels = await nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => el.getAttribute("aria-label")),
+  );
+  expect(labels).toEqual(["Home", "Dashboard", "Tasks", "People", "More"]);
+  for (const box of await nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON()),
+  )) {
+    expect(box.width).toBeGreaterThanOrEqual(48);
+    expect(box.height).toBeGreaterThanOrEqual(48);
+  }
+  // Readable names (PR #569): 13px or larger, each inside its own tab at 390px.
+  const names = () => nav.locator(".msh-nav-item").evaluateAll((els) =>
+    els.map((el) => {
+      const label = el.querySelector(".msh-nav-label")!;
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        size: parseFloat(getComputedStyle(label).fontSize),
+        spill: range.getBoundingClientRect().width - el.getBoundingClientRect().width,
+      };
+    }),
+  );
+  const readable = async () => {
+    for (const name of await names()) {
+      expect(name.size).toBeGreaterThanOrEqual(13);
+      expect(name.spill).toBeLessThanOrEqual(0.5);
+    }
+  };
+  await readable();
+  await nav.getByRole("button", { name: "Dashboard", exact: true }).click();
+  await expect(page).toHaveURL(/#\/dashboard/, { timeout: 30_000 });
+  await readable();
+  await expect(page.locator(".breadcrumb strong")).toHaveText("Dashboard");
+  await expect(
+    page
+      .getByRole("navigation", { name: "Mobile" })
+      .getByRole("button", { name: "Dashboard", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+});
+
+test("dock: a role without a Dashboard page keeps four tabs", async ({ page }) => {
+  await signIn(page, "alex.morgan");
+  await toShellHome(page);
+  const nav = page.getByRole("navigation", { name: "Mobile" });
+  await expect(nav.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Dashboard", exact: true })).toHaveCount(0);
+  await expect(nav.locator(".msh-nav-item")).toHaveCount(4);
 });

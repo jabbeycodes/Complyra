@@ -3,14 +3,13 @@
    print block at the bottom swaps the whole chart for the monthly
    statement (body flag set by the print button, house-card style). */
 
-/* Wide chart section: spans every chart-grid column, the same treatment
-   .health-widget gets in styles.css. The ledger grammar (stats strip,
+/* Wide chart section: takes a whole chart-grid row. The ledger grammar (stats strip,
    entry form grid, totals, table) is laid out at panel width — in a
    half-width chart column it clipped instead of reflowing. The card's
    own padding still comes from .chart-widget (16px / --panel-inline),
    so the content keeps the sibling cards' inset rhythm. */
-.personal-spending {
-  grid-column: 1 / -1;
+.chart-grid > .personal-spending {
+  flex-basis: 100%;
 }
 
 /* The screen wrapper is the widget's grid item; without this its
@@ -85,6 +84,7 @@
 
 .personal-spending .ps-notice {
   font-weight: 600;
+  margin: 10px 0;
 }
 
 .personal-spending .ps-error {
@@ -162,6 +162,17 @@
   color: var(--purple-dark);
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* Edit and Void sit side by side, so each is its own full-size target. */
+.personal-spending .ps-row-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.personal-spending .ps-row-actions .ps-link-button {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
 }
 
 .personal-spending .ps-actions {

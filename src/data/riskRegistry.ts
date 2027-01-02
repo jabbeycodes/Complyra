@@ -14,6 +14,7 @@
  * tables. Until then, the built-in delegation source yields nothing — the
  * registry never invents risks.
  */
+import { agencyDay } from "./agencyDay";
 
 export type RiskSeverity = "critical" | "warning" | "info";
 
@@ -77,10 +78,14 @@ export interface RiskContext {
   medications: Array<{
     id: string;
     medName: string;
+    /** The Individual the med belongs to — med names repeat across
+     * people, so a stock claim without the person is unidentifiable. */
+    personName?: string;
     siteName: string;
     siteId: string;
     daysRemaining: number | null;
-    status: "low" | "critical" | "out";
+    /** "unknown" = no count to rely on; it is not a stock claim. */
+    status: "low" | "critical" | "out" | "unknown";
   }>;
   requirements: Array<{
     id: string;
@@ -144,7 +149,7 @@ const certificatesSource: RiskSource = {
         title: `${cert.staffName} — ${cert.kind} ${cert.daysRemaining < 0 ? "expired" : "expiring"}`,
         detail:
           cert.daysRemaining < 0
-            ? `Expired ${daysLabel(cert.daysRemaining)} ago. Upload a renewed certificate to restore clearance.`
+            ? `Expired ${daysLabel(cert.daysRemaining)} ago. A renewed certificate must be on file to restore clearance.`
             : `Expires in ${cert.daysRemaining}d (${cert.expiresOn}). Renew now to avoid a compliance gap.`,
         dueOn: cert.expiresOn,
         daysRemaining: cert.daysRemaining,
@@ -167,7 +172,7 @@ const checklistsSource: RiskSource = {
         sourceLabel: "Weekly checklists",
         severity: "critical" as RiskSeverity,
         title: `Weekly checklist ${row.late ? "late" : "open"} — ${row.siteName}`,
-        detail: `Week of ${row.weekOf}${row.dueAt ? ` was due ${row.dueAt.slice(0, 10)}` : " has no due date set"}. Submit it to close the gap.`,
+        detail: `Week of ${row.weekOf}${row.dueAt ? ` was due ${agencyDay(row.dueAt)}` : " has no due date set"}. Submit it to close the gap.`,
         dueOn: row.dueAt,
         siteId: row.siteId,
         siteName: row.siteName,
@@ -207,12 +212,13 @@ const medicationsSource: RiskSource = {
       source: "medications",
       sourceLabel: "Medication supply",
       severity: (row.status === "out" ? "critical" : "warning") as RiskSeverity,
-      title: `${row.medName} — ${row.status === "out" ? "out of stock" : "low stock"} (${row.siteName})`,
+      title: `${row.medName} — ${row.status === "unknown" ? "needs a count" : row.status === "out" ? "out of stock" : "low stock"} (${row.personName ? `${row.personName} · ` : ""}${row.siteName})`,
       detail:
         row.daysRemaining == null
-          ? "No supply projection available. Count the stock to get a forecast."
+          ? "How much is left is not known. Count it and record the count."
           : `About ${row.daysRemaining}d of supply left. Reorder now.`,
       daysRemaining: row.daysRemaining,
+      personName: row.personName,
       siteId: row.siteId,
       siteName: row.siteName,
       deepLink: "/meds",
@@ -230,7 +236,9 @@ const requirementsSource: RiskSource = {
       sourceLabel: "Requirements",
       severity: "critical" as RiskSeverity,
       title: `${row.title} — ${row.status.toLowerCase()}`,
-      detail: `${row.person} · ${row.site}. Record the completion or update the due date.`,
+      // The lists add the person and home after the detail, so the
+      // detail itself doesn't repeat them (page audit, 2026-12-01).
+      detail: "Record the completion or update the due date.",
       personName: row.person === "Site-wide" ? undefined : row.person,
       siteName: row.site,
       deepLink: "/requirements",

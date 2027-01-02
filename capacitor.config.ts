@@ -22,6 +22,12 @@ const config: CapacitorConfig = {
     : {
         androidScheme: "https",
       },
+  plugins: {
+    // The app's CSS already pads for the notch and system bars with env().
+    // style LIGHT = dark clock and icons. The app is always warm paper, so on
+    // a phone in dark mode the default gave a white clock on beige.
+    SystemBars: { insetsHandling: "native", style: "LIGHT" },
+  },
 };
 
 export default config;

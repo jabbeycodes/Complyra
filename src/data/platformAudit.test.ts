@@ -35,7 +35,7 @@ test('audit: invalid medication quantities never mutate stored stock', async () 
   for (const count of [NaN, Infinity, -1]) {
     await assert.rejects(() => api.recordMedDelivery({ medicationId: med.id, remainingPills: count, pillsPerDay: 0 }));
   }
-  await assert.rejects(() => api.logPrnDose(med.id, before + 1), /exceeds/);
+  await assert.rejects(() => api.logPrnDose(med.id, { pills: before + 1, reason: "Audit probe" }), /exceeds/);
   assert.equal(med.remainingPills, before);
 });
 test('audit: private corrective actions are visible only to management and assigned staff', async () => {
@@ -49,7 +49,9 @@ test('audit: private corrective actions are visible only to management and assig
   assert.equal(rows.some(r => r.id === privateAction.id), false);
   assert.equal(rows.some(r => r.id === assigned.id), true);
 });
-test('audit: site history uses saved quarterly audits and omits other homes', async () => {
+test('audit: site history uses saved quarterly audits and omits other homes', async (t) => {
+  // The demo data dates its own audits in the current quarter; keep them in 2026 too.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-16T20:30:00Z') });
   const { store, api } = setup();
   await api.signIn(login('sarah.mitchell'));
   const site = store.db.sites.find(s => s.name === 'Cedar House')!;

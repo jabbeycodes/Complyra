@@ -2,6 +2,8 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select plan(8);
+-- The fixtures are older than the points ledger.
+create or replace function private.lateness_started_at() returns timestamptz language sql immutable as $$select '2020-01-01'::timestamptz$$;
 
 insert into agencies (id, name, agency_code, state_code, status) values
  ('a5100000-0000-0000-0000-000000000001','Kiosk agency','KIOSK-MO','MO','active');
@@ -27,6 +29,8 @@ insert into hr_kiosk_tokens (agency_id, site_id, token_hash, active) values
   'c5100000-0000-0000-0000-000000000001',
   encode(digest('kiosk-token', 'sha256'), 'hex'),
   true);
+insert into hr_shifts (agency_id, site_id, staff_id, title, starts_at, ends_at, status, created_by) values
+ ('a5100000-0000-0000-0000-000000000001','c5100000-0000-0000-0000-000000000001','d5100000-0000-0000-0000-000000000001','Day','2026-10-15 14:00:00+00','2026-10-15 22:00:00+00','published','d5100000-0000-0000-0000-000000000001');
 insert into hr_punches (
   agency_id, site_id, staff_id, kind, punched_at, source, created_by, verification_method
 ) values
@@ -57,7 +61,7 @@ select is(
     'late-on-time'
   ),
   false,
-  'A clock-in inside 15 minutes does not cost a point'
+  'A shift start the staff member does not have reports no point'
 );
 
 select is(
@@ -69,7 +73,7 @@ select is(
     'late-kiosk-1'
   ),
   true,
-  'A clock-in 20 minutes late records a point'
+  'A clock-in 20 minutes late has a point'
 );
 
 select is(
@@ -80,14 +84,14 @@ select is(
     '2026-10-15 14:20:00+00',
     'late-kiosk-1'
   ),
-  false,
-  'The same clock-in does not record a second point'
+  true,
+  'Asking again reports the same point'
 );
 
 reset role;
 
 select is(
-  (select count(*) from notifications where dedupe_key = 'late-kiosk-1'),
+  (select count(*) from notifications where title = 'Late clock-in'),
   1::bigint,
   'One late clock-in notice is stored'
 );

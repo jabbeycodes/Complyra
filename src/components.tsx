@@ -1,5 +1,13 @@
-import { useEffect, useRef } from "react";
+import { agencyDay } from "./data/agencyDay";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from "@ui-sdk/react/dialog";
 import {
   X,
   ChevronRight,
@@ -10,6 +18,9 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { Requirement, Status } from "./domain";
+import { AppSelect } from "./components/AppSelect";
+import { reportFailedPhoto } from "./data/photoLinks";
+import { initials } from "./data/plainText";
 export function Badge({ status }: { status: string }) {
   return (
     <span className={`badge ${status.toLowerCase().replaceAll(" ", "-")}`}>
@@ -30,14 +41,12 @@ export function Avatar({
   /** Uploaded portrait when present; initials stay the fallback. */
   src?: string | null;
 }) {
-  const initials = name
-    .split(" ")
-    .map((x) => x[0])
-    .slice(0, 2)
-    .join("");
+  // A photo link can expire while a page stays open: fall back to initials.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const photo = src && src !== failedSrc ? src : null;
   return (
-    <span className={`avatar ${color} ${small ? "small" : ""} ${src ? "has-photo" : ""}`}>
-      {src ? <img src={src} alt="" /> : initials}
+    <span className={`avatar ${color} ${small ? "small" : ""} ${photo ? "has-photo" : ""}`}>
+      {photo ? <img src={photo} alt="" onError={() => { setFailedSrc(photo); reportFailedPhoto(photo); }} /> : initials(name)}
     </span>
   );
 }
@@ -46,62 +55,92 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  side = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** Slides in from the right edge (a record's detail beside its list); full-screen on phones. */
+  side?: boolean;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  // Callers mount Modal only while it is open, so the Dialog is controlled
+  // open for its whole life and every dismissal ui-sdk offers (Escape,
+  // backdrop press, the close button) routes to the caller's onClose,
+  // which unmounts it. The parts keep the house markup and classes; the
+  // title part wires the dialog's accessible name to the visible heading.
+  // There is no trigger for ui-sdk to return focus to, so the element
+  // focused at first render (before the dialog takes focus) is captured
+  // and handed back as the content's finalFocus.
+  const [returnFocusTo] = useState<HTMLElement | null>(() =>
+    typeof document !== "undefined"
+      ? (document.activeElement as HTMLElement | null)
+      : null,
+  );
+  // Unmount is how every close lands (onClose removes Modal), which can
+  // outrun the Dialog's own focus return; restore it here so focus never
+  // falls to <body> — the native <dialog> did this itself on removal.
   useEffect(() => {
-    const el = ref.current;
-    el?.showModal();
-    return () => el?.close();
-  }, []);
+    return () => {
+      if (returnFocusTo?.isConnected) returnFocusTo.focus();
+    };
+  }, [returnFocusTo]);
   return (
-    <dialog
-      ref={ref}
-      className={`modal ${wide ? "wide" : ""}`}
-      onCancel={onClose}
-      onClick={(e) => {
-        if (e.target === ref.current) onClose();
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
-      aria-label={title}
     >
-      <div className="modal-head">
-        <h2>{title}</h2>
-        <button
-          className="icon-button"
-          onClick={onClose}
-          aria-label="Close dialog"
-        >
-          <X size={20} />
-        </button>
-      </div>
-      <div className="modal-body">{children}</div>
-    </dialog>
+      <DialogBackdrop className="modal-backdrop" />
+      <DialogContent
+        className={`modal ${wide ? "wide" : ""} ${side ? "side" : ""}`}
+        finalFocus={() => returnFocusTo}
+      >
+        <div className="modal-head">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogClose className="icon-button" aria-label="Close dialog">
+            <X size={20} />
+          </DialogClose>
+        </div>
+        <div className="modal-body">{children}</div>
+      </DialogContent>
+    </Dialog>
   );
 }
 export function Empty({
-  title = "No matching requirements",
+  title = "No requirements to show",
   text,
-  mark = "check",
+  mark = "quiet",
   actions,
+  loading = false,
 }: {
   title?: string;
   text?: string;
-  /** "check" is the all-clear empty. Filed-nothing states must use quiet/none. */
+  /**
+   * T629: "check" is the all-clear empty and must be asked for explicitly,
+   * only where the page has checked the whole scope and found nothing owed.
+   * The default is "quiet": a filtered-empty, nothing-filed-yet or loading
+   * state must never wear the all-clear check.
+   */
   mark?: "check" | "quiet" | "none";
   actions?: ReactNode;
+  /** Still fetching: announced politely and never drawn as a result. */
+  loading?: boolean;
 }) {
+  const shownMark = loading ? "none" : mark;
   return (
-    <div className={`empty${mark === "none" ? " empty-bare" : ""}${mark === "quiet" ? " empty-quiet" : ""}`}>
-      {mark !== "none" && (
-        <span aria-hidden="true">{mark === "check" ? <Check size={26} /> : null}</span>
+    <div
+      className={`empty-state${shownMark === "none" ? " empty-state-bare" : ""}${shownMark === "quiet" ? " empty-state-quiet" : ""}`}
+      role={loading ? "status" : undefined}
+      aria-busy={loading ? "true" : undefined}
+    >
+      {shownMark !== "none" && (
+        <span aria-hidden="true">{shownMark === "check" ? <Check size={26} /> : null}</span>
       )}
       <h3>{title}</h3>
       {text ? <p>{text}</p> : null}
-      {actions ? <div className="empty-actions">{actions}</div> : null}
+      {actions ? <div className="empty-state-actions">{actions}</div> : null}
     </div>
   );
 }
@@ -131,12 +170,15 @@ export function RequirementTable({
   items,
   onSelect,
   compact = false,
+  empty,
 }: {
   items: Requirement[];
   onSelect: (r: Requirement) => void;
   compact?: boolean;
+  /** T630: the scope-aware empty state the page builds (what is filtered, how to clear it). */
+  empty?: ReactNode;
 }) {
-  if (!items.length) return <Empty />;
+  if (!items.length) return <>{empty ?? <Empty />}</>;
   return (
     <div className="table-scroll">
       <table>
@@ -204,13 +246,13 @@ export function RequirementTable({
   );
 }
 export function formatDate(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDay(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
   });
 }
 export function formatDateLong(date: string) {
-  return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", {
+  return new Date(`${agencyDay(date)}T12:00:00`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -218,7 +260,7 @@ export function formatDateLong(date: string) {
 }
 
 export function dateParts(date: string) {
-  const parsed = new Date(`${date.slice(0, 10)}T12:00:00`);
+  const parsed = new Date(`${agencyDay(date)}T12:00:00`);
   return {
     month: parsed.toLocaleDateString("en-US", { month: "short" }),
     day: String(parsed.getDate()),
@@ -256,8 +298,9 @@ export function FilterBar({
 }: {
   query: string;
   setQuery: (s: string) => void;
-  status: string;
-  setStatus: (s: string) => void;
+  /** Leave out status/setStatus when the page's tabs already filter by status. */
+  status?: string;
+  setStatus?: (s: string) => void;
   count: number;
   statuses?: string[];
 }) {
@@ -274,13 +317,13 @@ export function FilterBar({
       </div>
       <div className="filter-right">
         <span>{count} results</span>
+        {status !== undefined && setStatus && (<>
         <SlidersHorizontal size={16} />
-        <select
-          aria-label="Filter by status"
+        <AppSelect
+          ariaLabel="Filter by status"
           value={status}
-          onChange={(e) => setStatus(e.target.value)}
-        >
-          {(
+          onChange={setStatus}
+          options={
             statuses ?? [
               "All statuses",
               "Compliant",
@@ -290,10 +333,9 @@ export function FilterBar({
               "Expired",
               "Pending review",
             ]
-          ).map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
+          }
+        />
+        </>)}
       </div>
     </div>
   );
