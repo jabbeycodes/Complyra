@@ -826,6 +826,14 @@ import {
   siteReviewFileName,
 } from "../pdf/siteReviewPdf";
 import {
+  CLINICAL_RENEWAL_COLUMNS,
+  EMERGENCY_DRILL_COLUMNS,
+  EQUIPMENT_MONTH_LOG_COLUMNS,
+  HOME_SAFETY_REPORT_COLUMNS,
+  MEDICATION_COLUMNS,
+  OBLIGATION_COLUMNS,
+  OBLIGATION_SIGNATURE_COLUMNS,
+  TRAINING_CHECKLIST_COLUMNS,
   mapAdaptiveEquipment,
   mapAppointment,
   mapConsultationForm,
@@ -4110,43 +4118,43 @@ export class HostedApi implements ComplyraApi {
       assignmentsRes,
       appointmentsRes,
     ] = await Promise.all([
-      this.client.from("sites").select("*").eq("agency_id", agencyId),
+      this.client.from("sites").select(SITE_COLUMNS).eq("agency_id", agencyId),
       this.reference.read(agencyId, "programs", () => this.client.from("programs").select("*").eq("agency_id", agencyId)),
-      this.client.from("individuals").select("*").eq("agency_id", agencyId),
-      this.client.from("profiles").select("*"),
-      this.client.from("memberships").select("*").eq("agency_id", agencyId),
-      this.client.from("documents").select("*").eq("agency_id", agencyId),
+      this.client.from("individuals").select(INDIVIDUAL_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("profiles").select(PROFILE_COLUMNS),
+      this.client.from("memberships").select("user_id, role, role_key, site_id, expires_on").eq("agency_id", agencyId),
+      this.client.from("documents").select(DOCUMENT_COLUMNS).eq("agency_id", agencyId),
       this.client.from("document_versions").select("*").eq("agency_id", agencyId),
       readRequirements(),
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
-      this.client.from("acknowledgment_rows").select("*").eq("agency_id", agencyId),
+      this.client.from("acknowledgment_rows").select(ACK_ROW_COLUMNS).eq("agency_id", agencyId),
       this.activityRows(agencyId, {}, []),
       this.agencyRoles(agencyId),
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
-      this.client.from("individual_profiles").select("*").eq("agency_id", agencyId),
-      this.client.from("obligations").select("*").eq("agency_id", agencyId),
-      this.client.from("obligation_signatures").select("*").eq("agency_id", agencyId),
+      this.client.from("individual_profiles").select("individual_id, profile").eq("agency_id", agencyId),
+      this.client.from("obligations").select(OBLIGATION_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("obligation_signatures").select(OBLIGATION_SIGNATURE_COLUMNS).eq("agency_id", agencyId),
       this.client.from("packet_submissions").select("*").eq("agency_id", agencyId),
-      this.client.from("clinical_renewals").select("*").eq("agency_id", agencyId),
+      this.client.from("clinical_renewals").select(CLINICAL_RENEWAL_COLUMNS).eq("agency_id", agencyId),
       this.client
         .from("chart_files")
         .select("*")
         .eq("agency_id", agencyId)
         .eq("kind", "renewal")
         .order("created_at", { ascending: true }),
-      this.client.from("medications").select("*").eq("agency_id", agencyId),
-      this.client.from("training_checklists").select("*").eq("agency_id", agencyId),
+      this.client.from("medications").select(MEDICATION_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("training_checklists").select(TRAINING_CHECKLIST_COLUMNS).eq("agency_id", agencyId),
       this.reference.read(agencyId, "monthlyDue", () =>
         this.client.from("agency_monthly_due").select("*").eq("agency_id", agencyId).maybeSingle()),
       this.client.from("adaptive_equipment").select("*").eq("agency_id", agencyId),
-      this.client.from("equipment_month_logs").select("*").eq("agency_id", agencyId),
-      this.client.from("emergency_drills").select("*").eq("agency_id", agencyId),
-      this.client.from("home_safety_reports").select("*").eq("agency_id", agencyId),
-      this.client.from("site_facts").select("*").eq("agency_id", agencyId),
+      this.client.from("equipment_month_logs").select(EQUIPMENT_MONTH_LOG_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("emergency_drills").select(EMERGENCY_DRILL_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("home_safety_reports").select(HOME_SAFETY_REPORT_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("site_facts").select("site_id, facts").eq("agency_id", agencyId),
       this.client.from("site_reviews").select("*").eq("agency_id", agencyId),
       this.reference.read(agencyId, "branding", () =>
         this.client.from("agency_branding").select("*").eq("agency_id", agencyId).maybeSingle()),
-      this.client.from("staff_assignments").select("*").eq("agency_id", agencyId),
+      this.client.from("staff_assignments").select("user_id, site_id, individual_id, starts_on, ends_on").eq("agency_id", agencyId),
       this.client.from("appointments").select("*").eq("agency_id", agencyId),
     ]);
 
@@ -4188,7 +4196,7 @@ export class HostedApi implements ComplyraApi {
     // is. When that changed since the kept copy was read (a move, a discharge,
     // access given or taken away), the copy is not this person's to see.
     const readable = JSON.stringify([individualsRes.data, sitesRes.data].map((rows) =>
-      (rows ?? []).map((row) => `${row.id} ${row.site_id ?? ""} ${row.status ?? ""}`).sort()));
+      (rows ?? []).map((row: Record<string, unknown>) => `${row.id} ${row.site_id ?? ""} ${row.status ?? ""}`).sort()));
     let requirementsRes = requirementsKept;
     const readWith = this.requirementsReadWith.get(requirementsRes);
     if (readWith !== undefined && readWith !== readable) {
@@ -4303,11 +4311,11 @@ export class HostedApi implements ComplyraApi {
     if (mayHaveAddedRows) {
       const [renewalsFresh, checklistsFresh, equipmentLogsFresh, drillsFresh, safetyFresh, reviewsFresh] =
         await Promise.all([
-          this.client.from("clinical_renewals").select("*").eq("agency_id", agencyId),
-          this.client.from("training_checklists").select("*").eq("agency_id", agencyId),
-          this.client.from("equipment_month_logs").select("*").eq("agency_id", agencyId),
-          this.client.from("emergency_drills").select("*").eq("agency_id", agencyId),
-          this.client.from("home_safety_reports").select("*").eq("agency_id", agencyId),
+          this.client.from("clinical_renewals").select(CLINICAL_RENEWAL_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("training_checklists").select(TRAINING_CHECKLIST_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("equipment_month_logs").select(EQUIPMENT_MONTH_LOG_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("emergency_drills").select(EMERGENCY_DRILL_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("home_safety_reports").select(HOME_SAFETY_REPORT_COLUMNS).eq("agency_id", agencyId),
           this.client.from("site_reviews").select("*").eq("agency_id", agencyId),
         ]);
       for (const result of [
@@ -9813,7 +9821,7 @@ export class HostedApi implements ComplyraApi {
   private async individualRecord(individualId: string): Promise<IndividualRecord | null> {
     const { data: row } = await this.client
       .from("individuals")
-      .select("*")
+      .select(INDIVIDUAL_COLUMNS)
       .eq("id", individualId)
       .maybeSingle();
     return row ? mapIndividual(row) : null;
@@ -10042,7 +10050,7 @@ export class HostedApi implements ComplyraApi {
     if (!userIds.length) return [];
     const { data: obligationRows } = await this.client
       .from("obligations")
-      .select("*")
+      .select("id, kind, mode, title, enabled")
       .eq("individual_id", individualId);
     const lines = trainingLinesFromObligations((obligationRows ?? []).map(mapObligation));
     const { data: existing } = await this.client
@@ -20572,6 +20580,7 @@ function mapHouseGpsPin(
   };
 }
 
+const SITE_COLUMNS = "id, agency_id, program_id, name, address, phone_clock_enabled";
 function mapSite(row: Record<string, unknown>): SiteRecord {
   return {
     id: row.id as string,
@@ -20583,6 +20592,7 @@ function mapSite(row: Record<string, unknown>): SiteRecord {
   };
 }
 
+const INDIVIDUAL_COLUMNS = "id, agency_id, site_id, full_name, date_of_birth, status";
 function mapIndividual(row: Record<string, unknown>): IndividualRecord {
   return {
     id: row.id as string,
@@ -20595,6 +20605,8 @@ function mapIndividual(row: Record<string, unknown>): IndividualRecord {
   };
 }
 
+const PROFILE_COLUMNS =
+  "id, full_name, email, job_title, username, hired_on, supervisor_id, active, deactivated_at";
 function mapProfile(row: Record<string, unknown>) {
   return {
     id: row.id as string,
@@ -20613,6 +20625,7 @@ function mapProfile(row: Record<string, unknown>) {
   };
 }
 
+const DOCUMENT_COLUMNS = "id, agency_id, individual_id, title, kind";
 function mapDocument(row: Record<string, unknown>): DocumentRecord {
   return {
     id: row.id as string,
@@ -20848,6 +20861,8 @@ function mapAgencyRoles(agencyId: string, rows: Record<string, unknown>[]): Agen
   });
 }
 
+const ACK_ROW_COLUMNS =
+  "id, agency_id, packet_id, user_id, staff_name, added_manually, add_reason, opened_at, signed_at, signature_name, signature_mark";
 function mapAckRow(row: Record<string, unknown>): AcknowledgmentRow {
   return {
     id: row.id as string,
