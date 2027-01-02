@@ -1286,6 +1286,24 @@ export function canViewTrainingRoster(session: {
   );
 }
 
+/**
+ * Who may read a colleague's certificates: certificates.manage, hr.view_staff,
+ * or the auditor's read path. Narrower than canViewTrainingRoster: a program
+ * manager or nurse reads training records but not certificates. Everyone reads
+ * their own (H-19).
+ */
+export function canReadStaffCertificates(session: {
+  roleKey: string;
+  role?: string;
+  permissions?: Partial<PermissionMap>;
+}): boolean {
+  return (
+    hasPermission(session, "certificates.manage") ||
+    hasPermission(session, "hr.view_staff") ||
+    canReadAsAuditor(session)
+  );
+}
+
 /** Issue #80 — who may read shift notes (entry visibility is the approve gate). */
 export function canSeeShiftNotes(roleKey: string) {
   return [

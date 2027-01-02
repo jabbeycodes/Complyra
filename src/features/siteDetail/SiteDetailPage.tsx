@@ -28,7 +28,7 @@ import { useData } from "../../data/DataProvider";
 import { can, pageVisible } from "../../data/status";
 import { canAccessSite, individualsAtSite } from "../../data/dashboard";
 import { PLACEMENTS_NOT_IN_ACCESS, canReadPlacements } from "../../data/siteCapacity";
-import { canEnterShiftNotes } from "../../data/permissions";
+import { canEnterShiftNotes, canReadStaffCertificates } from "../../data/permissions";
 import { shiftClockFromFacts, shiftScheduleSummary, type SiteDueItem, type SiteDueItemsResult } from "../../data/dueItems";
 import { QA_SECTIONS, type QaAudit } from "../../data/qaAudit";
 import {
@@ -188,7 +188,8 @@ interface TrainingRow {
   name: string;
   role: string;
   profile: StaffTrainingProfile | null;
-  expiringCerts: StaffCertificate[];
+  /** null = their certificates did not load; empty too when they are not the viewer's to read. */
+  expiringCerts: StaffCertificate[] | null;
   failed: boolean;
 }
 
@@ -331,6 +332,7 @@ export default function SiteDetailPage({
   const { checks, again: readChecksAgain } = useHouseChecks(siteScoreIds, { enabled: hasAccess });
   const houseTiles = hasAccess ? checks.get(siteId) ?? [] : [];
 
+  const readsCertificates = !!session && canReadStaffCertificates(session);
   const loadTab = useCallback(
     async (tabId: SiteDetailTabId, monthKey: string) => {
       if (!hasAccess) return;
@@ -345,11 +347,16 @@ export default function SiteDetailPage({
             const rows: TrainingRow[] = await Promise.all(
               siteStaff.map(async (member) => {
                 try {
+                  // F-723-2: certificates have a narrower read rule than training
+                  // records, so they are asked for only when the viewer may read
+                  // them, and losing them never loses the training record.
                   const [profile, certs] = await Promise.all([
                     api.getStaffTrainingProfile(member.id),
-                    api.listCertificates(member.id),
+                    readsCertificates || member.id === session?.userId
+                      ? api.listCertificates(member.id).catch(() => null)
+                      : [],
                   ]);
-                  const expiring = certs
+                  const expiring = certs && certs
                     .filter((c) => {
                       const days = Math.round(
                         (new Date(c.expiresOn).getTime() - Date.now()) / 86400000,
@@ -402,6 +409,7 @@ export default function SiteDetailPage({
       api,
       hasAccess,
       session,
+      readsCertificates,
       siteId,
       siteStaff,
       delegations,
@@ -1564,6 +1572,9 @@ export default function SiteDetailPage({
               {!trainingRows?.length && (
                 <Empty mark="none" title="No staff" text="No staff are assigned to this home." />
               )}
+              {!!trainingRows?.length && !readsCertificates && (
+                <p className="muted">Other staff's certificates are not part of your access, so they are not shown here.</p>
+              )}
               {!!trainingRows?.length && (
                 <ul className="record-list">
                   {trainingRows.map((row) => (
@@ -1581,7 +1592,10 @@ export default function SiteDetailPage({
                                 ? " · not cleared for in-ratio"
                                 : ""}
                             </p>
-                            {row.expiringCerts.length > 0 && (
+                            {row.expiringCerts === null && (
+                              <p className="muted">Certificates could not be loaded.</p>
+                            )}
+                            {!!row.expiringCerts?.length && (
                               <p className="muted">
                                 {row.expiringCerts.length} certificate
                                 {row.expiringCerts.length === 1 ? "" : "s"} expiring within 60 days
