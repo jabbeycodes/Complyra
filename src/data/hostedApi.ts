@@ -826,6 +826,14 @@ import {
   siteReviewFileName,
 } from "../pdf/siteReviewPdf";
 import {
+  CLINICAL_RENEWAL_COLUMNS,
+  EMERGENCY_DRILL_COLUMNS,
+  EQUIPMENT_MONTH_LOG_COLUMNS,
+  HOME_SAFETY_REPORT_COLUMNS,
+  MEDICATION_COLUMNS,
+  OBLIGATION_COLUMNS,
+  OBLIGATION_SIGNATURE_COLUMNS,
+  TRAINING_CHECKLIST_COLUMNS,
   mapAdaptiveEquipment,
   mapAppointment,
   mapConsultationForm,
@@ -4110,43 +4118,43 @@ export class HostedApi implements ComplyraApi {
       assignmentsRes,
       appointmentsRes,
     ] = await Promise.all([
-      this.client.from("sites").select("*").eq("agency_id", agencyId),
+      this.client.from("sites").select(SITE_COLUMNS).eq("agency_id", agencyId),
       this.reference.read(agencyId, "programs", () => this.client.from("programs").select("*").eq("agency_id", agencyId)),
-      this.client.from("individuals").select("*").eq("agency_id", agencyId),
-      this.client.from("profiles").select("*"),
-      this.client.from("memberships").select("*").eq("agency_id", agencyId),
-      this.client.from("documents").select("*").eq("agency_id", agencyId),
+      this.client.from("individuals").select(INDIVIDUAL_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("profiles").select(PROFILE_COLUMNS),
+      this.client.from("memberships").select("user_id, role, role_key, site_id, expires_on").eq("agency_id", agencyId),
+      this.client.from("documents").select(DOCUMENT_COLUMNS).eq("agency_id", agencyId),
       this.client.from("document_versions").select("*").eq("agency_id", agencyId),
       readRequirements(),
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
-      this.client.from("acknowledgment_rows").select("*").eq("agency_id", agencyId),
+      this.client.from("acknowledgment_rows").select(ACK_ROW_COLUMNS).eq("agency_id", agencyId),
       this.activityRows(agencyId, {}, []),
       this.agencyRoles(agencyId),
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
-      this.client.from("individual_profiles").select("*").eq("agency_id", agencyId),
-      this.client.from("obligations").select("*").eq("agency_id", agencyId),
-      this.client.from("obligation_signatures").select("*").eq("agency_id", agencyId),
+      this.client.from("individual_profiles").select("individual_id, profile").eq("agency_id", agencyId),
+      this.client.from("obligations").select(OBLIGATION_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("obligation_signatures").select(OBLIGATION_SIGNATURE_COLUMNS).eq("agency_id", agencyId),
       this.client.from("packet_submissions").select("*").eq("agency_id", agencyId),
-      this.client.from("clinical_renewals").select("*").eq("agency_id", agencyId),
+      this.client.from("clinical_renewals").select(CLINICAL_RENEWAL_COLUMNS).eq("agency_id", agencyId),
       this.client
         .from("chart_files")
         .select("*")
         .eq("agency_id", agencyId)
         .eq("kind", "renewal")
         .order("created_at", { ascending: true }),
-      this.client.from("medications").select("*").eq("agency_id", agencyId),
-      this.client.from("training_checklists").select("*").eq("agency_id", agencyId),
+      this.client.from("medications").select(MEDICATION_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("training_checklists").select(TRAINING_CHECKLIST_COLUMNS).eq("agency_id", agencyId),
       this.reference.read(agencyId, "monthlyDue", () =>
         this.client.from("agency_monthly_due").select("*").eq("agency_id", agencyId).maybeSingle()),
       this.client.from("adaptive_equipment").select("*").eq("agency_id", agencyId),
-      this.client.from("equipment_month_logs").select("*").eq("agency_id", agencyId),
-      this.client.from("emergency_drills").select("*").eq("agency_id", agencyId),
-      this.client.from("home_safety_reports").select("*").eq("agency_id", agencyId),
-      this.client.from("site_facts").select("*").eq("agency_id", agencyId),
+      this.client.from("equipment_month_logs").select(EQUIPMENT_MONTH_LOG_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("emergency_drills").select(EMERGENCY_DRILL_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("home_safety_reports").select(HOME_SAFETY_REPORT_COLUMNS).eq("agency_id", agencyId),
+      this.client.from("site_facts").select("site_id, facts").eq("agency_id", agencyId),
       this.client.from("site_reviews").select("*").eq("agency_id", agencyId),
       this.reference.read(agencyId, "branding", () =>
         this.client.from("agency_branding").select("*").eq("agency_id", agencyId).maybeSingle()),
-      this.client.from("staff_assignments").select("*").eq("agency_id", agencyId),
+      this.client.from("staff_assignments").select("user_id, site_id, individual_id, starts_on, ends_on").eq("agency_id", agencyId),
       this.client.from("appointments").select("*").eq("agency_id", agencyId),
     ]);
 
@@ -4188,7 +4196,7 @@ export class HostedApi implements ComplyraApi {
     // is. When that changed since the kept copy was read (a move, a discharge,
     // access given or taken away), the copy is not this person's to see.
     const readable = JSON.stringify([individualsRes.data, sitesRes.data].map((rows) =>
-      (rows ?? []).map((row) => `${row.id} ${row.site_id ?? ""} ${row.status ?? ""}`).sort()));
+      (rows ?? []).map((row: Record<string, unknown>) => `${row.id} ${row.site_id ?? ""} ${row.status ?? ""}`).sort()));
     let requirementsRes = requirementsKept;
     const readWith = this.requirementsReadWith.get(requirementsRes);
     if (readWith !== undefined && readWith !== readable) {
@@ -4299,15 +4307,16 @@ export class HostedApi implements ComplyraApi {
           home_safety_reports: safetyRes.data ?? [],
           site_reviews: reviewsRes.data ?? [],
         },
+        staffing: { assignments: assignmentsRes.data ?? [], memberships },
       });
     if (mayHaveAddedRows) {
       const [renewalsFresh, checklistsFresh, equipmentLogsFresh, drillsFresh, safetyFresh, reviewsFresh] =
         await Promise.all([
-          this.client.from("clinical_renewals").select("*").eq("agency_id", agencyId),
-          this.client.from("training_checklists").select("*").eq("agency_id", agencyId),
-          this.client.from("equipment_month_logs").select("*").eq("agency_id", agencyId),
-          this.client.from("emergency_drills").select("*").eq("agency_id", agencyId),
-          this.client.from("home_safety_reports").select("*").eq("agency_id", agencyId),
+          this.client.from("clinical_renewals").select(CLINICAL_RENEWAL_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("training_checklists").select(TRAINING_CHECKLIST_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("equipment_month_logs").select(EQUIPMENT_MONTH_LOG_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("emergency_drills").select(EMERGENCY_DRILL_COLUMNS).eq("agency_id", agencyId),
+          this.client.from("home_safety_reports").select(HOME_SAFETY_REPORT_COLUMNS).eq("agency_id", agencyId),
           this.client.from("site_reviews").select("*").eq("agency_id", agencyId),
         ]);
       for (const result of [
@@ -9568,6 +9577,7 @@ export class HostedApi implements ComplyraApi {
       individualProfiles: Map<string, IndividualProfile>;
       equipment: AdaptiveEquipment[];
       firstRead: SetupRows;
+      staffing: StaffingRows;
     },
   ): Promise<boolean> {
     try {
@@ -9586,17 +9596,21 @@ export class HostedApi implements ComplyraApi {
       individualProfiles: Map<string, IndividualProfile>;
       equipment: AdaptiveEquipment[];
       firstRead: SetupRows;
+      staffing: StaffingRows;
     },
   ): Promise<boolean> {
     let firstReadMissedRows = false;
+    const holds = (table: keyof SetupRows, wanted: Record<string, unknown>[]) =>
+      holdsEvery(input.firstRead[table], wanted, SETUP_KEYS[table]);
     const expect = (table: keyof SetupRows, wanted: Record<string, unknown>[]) => {
-      if (!holdsEvery(input.firstRead[table], wanted, SETUP_KEYS[table])) firstReadMissedRows = true;
+      if (!holds(table, wanted)) firstReadMissedRows = true;
     };
     // Monthly cycles open on the agency's Central date, never the UTC
     // date — a UTC-month cycle created at 7 p.m. Central would displace
     // the still-open previous month in the personal task queue.
     const monthKey = monthKeyFrom(centralTodayIso());
     const writableSites = input.sites.filter((site) => canAccessSite(session, site.id));
+    // Each write below is sent only when the first read lacks a row it would add.
     if (canCompleteMonthly(session.roleKey)) {
       const drillsPayload = writableSites.flatMap((site) =>
         drillsForMonth(monthKey).map((drillType) => ({
@@ -9613,7 +9627,7 @@ export class HostedApi implements ComplyraApi {
         })),
       );
       expect("emergency_drills", drillsPayload);
-      if (drillsPayload.length) {
+      if (!holds("emergency_drills", drillsPayload)) {
         const { error } = await this.client
           .from("emergency_drills")
           .upsert(drillsPayload, { onConflict: SETUP_KEYS.emergency_drills, ignoreDuplicates: true });
@@ -9626,7 +9640,7 @@ export class HostedApi implements ComplyraApi {
         lines: blankSafetyLines(),
       }));
       expect("home_safety_reports", safetyPayload);
-      if (safetyPayload.length) {
+      if (!holds("home_safety_reports", safetyPayload)) {
         const { error } = await this.client
           .from("home_safety_reports")
           .upsert(safetyPayload, { onConflict: SETUP_KEYS.home_safety_reports, ignoreDuplicates: true });
@@ -9644,7 +9658,7 @@ export class HostedApi implements ComplyraApi {
           comments: "",
         }));
       expect("equipment_month_logs", logsPayload);
-      if (logsPayload.length) {
+      if (!holds("equipment_month_logs", logsPayload)) {
         const { error } = await this.client
           .from("equipment_month_logs")
           .upsert(logsPayload, { onConflict: SETUP_KEYS.equipment_month_logs, ignoreDuplicates: true });
@@ -9669,7 +9683,7 @@ export class HostedApi implements ComplyraApi {
         };
       });
       expect("site_reviews", reviewsPayload);
-      if (reviewsPayload.length) {
+      if (!holds("site_reviews", reviewsPayload)) {
         const { error } = await this.client
           .from("site_reviews")
           .upsert(reviewsPayload, { onConflict: SETUP_KEYS.site_reviews, ignoreDuplicates: true });
@@ -9677,13 +9691,19 @@ export class HostedApi implements ComplyraApi {
       }
     }
     if (this.canSetupChartRows(session.roleKey)) {
+      // Someone whose rows the first read already held needs no lookups of
+      // their own. Anything it lacked is looked up and added as usual.
       // Each Individual is independent: set them up side by side, not one
       // after another (four Individuals took ~4 seconds serially).
       await Promise.all(
         input.individuals.map(async (person) => {
-          expect("clinical_renewals",
-            await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn));
-          expect("training_checklists", await this.ensureTrainingChecklists(session, person.id));
+          if (!holds("clinical_renewals", renewalKeys(defaultRenewals(session.agencyId, person.id)))) {
+            expect("clinical_renewals",
+              await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn));
+          }
+          if (!holds("training_checklists", checklistKeys(person.id, trainingRoster(input.staffing, person.id, person.siteId)))) {
+            expect("training_checklists", await this.ensureTrainingChecklists(session, person.id));
+          }
         }),
       );
     }
@@ -9803,7 +9823,7 @@ export class HostedApi implements ComplyraApi {
   private async individualRecord(individualId: string): Promise<IndividualRecord | null> {
     const { data: row } = await this.client
       .from("individuals")
-      .select("*")
+      .select(INDIVIDUAL_COLUMNS)
       .eq("id", individualId)
       .maybeSingle();
     return row ? mapIndividual(row) : null;
@@ -9893,32 +9913,15 @@ export class HostedApi implements ComplyraApi {
     individualId: string,
     siteId: string,
   ): Promise<string[]> {
-    const today = todayIso();
-    const ids = new Set<string>();
     const { data: assignments } = await this.client
       .from("staff_assignments")
       .select("user_id, individual_id, site_id, starts_on, ends_on")
       .eq("agency_id", session.agencyId);
-    for (const assignment of assignments ?? []) {
-      const active =
-        String(assignment.starts_on).slice(0, 10) <= today &&
-        (!assignment.ends_on || String(assignment.ends_on).slice(0, 10) >= today);
-      if (!active) continue;
-      if (assignment.individual_id === individualId || assignment.site_id === siteId) {
-        ids.add(assignment.user_id as string);
-      }
-    }
     const { data: memberships } = await this.client
       .from("memberships")
       .select("user_id, site_id, expires_on")
       .eq("agency_id", session.agencyId);
-    const left = new Set<string>();
-    for (const membership of memberships ?? []) {
-      if (accessEnded(membership.expires_on as string | null, centralTodayIso())) left.add(membership.user_id as string);
-      else if (membership.site_id === siteId) ids.add(membership.user_id as string);
-    }
-    // T664: an open house assignment does not outlive the person's access.
-    return [...ids].filter((id) => !left.has(id));
+    return trainingRoster({ assignments: assignments ?? [], memberships: memberships ?? [] }, individualId, siteId);
   }
 
   private async syncObligationRoster(
@@ -10002,7 +10005,7 @@ export class HostedApi implements ComplyraApi {
       .eq("individual_id", individualId);
     const have = new Set((existing ?? []).map((row) => String(row.kind)));
     const defaults = defaultRenewals(session.agencyId, individualId, enrolledOn || centralTodayIso());
-    const wanted = defaults.map((row) => ({ individual_id: individualId, kind: row.kind }));
+    const wanted = renewalKeys(defaults);
     const missing = defaults.filter((row) => !have.has(row.kind));
     if (!missing.length) return wanted;
     const { error } = await this.client.from("clinical_renewals").upsert(
@@ -10032,7 +10035,7 @@ export class HostedApi implements ComplyraApi {
     if (!userIds.length) return [];
     const { data: obligationRows } = await this.client
       .from("obligations")
-      .select("*")
+      .select("id, kind, mode, title, enabled")
       .eq("individual_id", individualId);
     const lines = trainingLinesFromObligations((obligationRows ?? []).map(mapObligation));
     const { data: existing } = await this.client
@@ -10043,7 +10046,7 @@ export class HostedApi implements ComplyraApi {
     const { data: profiles } = await this.client.from("profiles").select("id, full_name").in("id", userIds);
     const nameById = new Map((profiles ?? []).map((entry) => [entry.id as string, String(entry.full_name)]));
     const roster = userIds.filter((userId) => nameById.has(userId));
-    const wanted = roster.map((userId) => ({ individual_id: individualId, staff_user_id: userId }));
+    const wanted = checklistKeys(individualId, roster);
     const toInsert = roster
       .filter((userId) => !have.has(userId))
       .map((userId) => ({
@@ -20537,6 +20540,38 @@ function holdsEvery(rows: Record<string, unknown>[], wanted: Record<string, unkn
   return wanted.every((row) => held.has(keyOf(row)));
 }
 
+const renewalKeys = (renewals: ClinicalRenewal[]) =>
+  renewals.map((row) => ({ individual_id: row.individualId, kind: row.kind }));
+const checklistKeys = (individualId: string, userIds: string[]) =>
+  userIds.map((userId) => ({ individual_id: individualId, staff_user_id: userId }));
+
+interface StaffingRows {
+  assignments: Record<string, unknown>[];
+  memberships: Record<string, unknown>[];
+}
+
+/** Everyone who should have a training checklist for this person today. */
+function trainingRoster({ assignments, memberships }: StaffingRows, individualId: string, siteId: string): string[] {
+  const today = todayIso();
+  const ids = new Set<string>();
+  for (const assignment of assignments) {
+    const active =
+      String(assignment.starts_on).slice(0, 10) <= today &&
+      (!assignment.ends_on || String(assignment.ends_on).slice(0, 10) >= today);
+    if (!active) continue;
+    if (assignment.individual_id === individualId || assignment.site_id === siteId) {
+      ids.add(assignment.user_id as string);
+    }
+  }
+  const left = new Set<string>();
+  for (const membership of memberships) {
+    if (accessEnded(membership.expires_on as string | null, centralTodayIso())) left.add(membership.user_id as string);
+    else if (membership.site_id === siteId) ids.add(membership.user_id as string);
+  }
+  // T664: an open house assignment does not outlive the person's access.
+  return [...ids].filter((id) => !left.has(id));
+}
+
 /** D71: one row of public.list_site_gps_pins. */
 function mapHouseGpsPin(
   row: Record<string, unknown>,
@@ -20562,6 +20597,7 @@ function mapHouseGpsPin(
   };
 }
 
+const SITE_COLUMNS = "id, agency_id, program_id, name, address, phone_clock_enabled";
 function mapSite(row: Record<string, unknown>): SiteRecord {
   return {
     id: row.id as string,
@@ -20573,6 +20609,7 @@ function mapSite(row: Record<string, unknown>): SiteRecord {
   };
 }
 
+const INDIVIDUAL_COLUMNS = "id, agency_id, site_id, full_name, date_of_birth, status";
 function mapIndividual(row: Record<string, unknown>): IndividualRecord {
   return {
     id: row.id as string,
@@ -20585,6 +20622,8 @@ function mapIndividual(row: Record<string, unknown>): IndividualRecord {
   };
 }
 
+const PROFILE_COLUMNS =
+  "id, full_name, email, job_title, username, hired_on, supervisor_id, active, deactivated_at";
 function mapProfile(row: Record<string, unknown>) {
   return {
     id: row.id as string,
@@ -20603,6 +20642,7 @@ function mapProfile(row: Record<string, unknown>) {
   };
 }
 
+const DOCUMENT_COLUMNS = "id, agency_id, individual_id, title, kind";
 function mapDocument(row: Record<string, unknown>): DocumentRecord {
   return {
     id: row.id as string,
@@ -20838,6 +20878,8 @@ function mapAgencyRoles(agencyId: string, rows: Record<string, unknown>[]): Agen
   });
 }
 
+const ACK_ROW_COLUMNS =
+  "id, agency_id, packet_id, user_id, staff_name, added_manually, add_reason, opened_at, signed_at, signature_name, signature_mark";
 function mapAckRow(row: Record<string, unknown>): AcknowledgmentRow {
   return {
     id: row.id as string,
