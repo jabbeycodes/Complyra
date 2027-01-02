@@ -1,15 +1,17 @@
 /** Every agency on the platform: find one, review it, open its settings, or set up another. */
 import { useState } from "react";
-import { Building2, Settings } from "lucide-react";
+import { Building2, Pause, Play, Settings } from "lucide-react";
 import { Badge, Modal, PageHeading } from "../../components";
 import { AgencySetupForm } from "../PlatformConsole";
+import type { OperatorAgency } from "../../data/types";
+import AgencyReviewDialog from "./AgencyReviewDialog";
 import PendingReview from "./PendingReview";
 import { formatAgencyDate } from "../../data/agencyTime";
 import { agencyCounts, filterAgencies, type AgencyFilter, type KindFilter } from "./operatorNav";
 import { useAgencies } from "./useAgencies";
 import "./operator.css";
 
-const STATUS_LABEL = { active: "Active", pending: "Waiting", rejected: "Rejected" } as const;
+const STATUS_LABEL = { active: "Active", pending: "Waiting", rejected: "Rejected", suspended: "Suspended" } as const;
 const KIND_LABEL = { customer: "Customer", demo: "Demo", internal: "Complyrer's own" } as const;
 
 export default function OperatorAgencies({
@@ -19,10 +21,11 @@ export default function OperatorAgencies({
   onOpenSettings: (agencyId: string) => void;
   onSaved: (message: string) => void;
 }) {
-  const { agencies, error, load, review } = useAgencies(onSaved);
+  const { agencies, error, load, review, setAccess } = useAgencies(onSaved);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<AgencyFilter>("all");
   const [kind, setKind] = useState<KindFilter>("all");
+  const [switching, setSwitching] = useState<OperatorAgency | null>(null);
   const [adding, setAdding] = useState(false);
   const counts = agencyCounts(agencies ?? []);
   const rows = filterAgencies(agencies ?? [], query, filter, kind);
@@ -30,6 +33,7 @@ export default function OperatorAgencies({
     ["all", "All", counts.total],
     ["pending", "Waiting", counts.pending],
     ["active", "Active", counts.active],
+    ["suspended", "Suspended", counts.suspended],
     ["rejected", "Rejected", counts.rejected],
   ];
   const kinds: [KindFilter, string][] = [
@@ -105,12 +109,35 @@ export default function OperatorAgencies({
                       <Settings size={16} aria-hidden /> Settings
                     </button>
                   )}
+                  {agency.kind !== "internal" && agency.status !== "rejected" && (
+                    <button
+                      className="button"
+                      type="button"
+                      aria-label={`${agency.status === "suspended" ? "Reactivate" : "Suspend"} ${agency.name}`}
+                      onClick={() => setSwitching(agency)}
+                    >
+                      {agency.status === "suspended"
+                        ? <><Play size={16} aria-hidden /> Reactivate</>
+                        : <><Pause size={16} aria-hidden /> Suspend</>}
+                    </button>
+                  )}
                 </span>
               </li>
             ),
           )}
         </ul>
       </section>
+      {switching && (
+        <AgencyReviewDialog
+          agency={switching}
+          step={switching.status === "suspended" ? "reactivate" : "suspend"}
+          onSave={(reason) => setAccess(switching, switching.status === "suspended" ? "active" : "suspended", reason)}
+          onClose={(tried) => {
+            setSwitching(null);
+            if (tried) void load();
+          }}
+        />
+      )}
       {adding && (
         <Modal title="Set up an agency for a provider" onClose={() => setAdding(false)}>
           <AgencySetupForm

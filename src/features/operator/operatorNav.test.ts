@@ -52,7 +52,7 @@ test("the phone bar marks the current page, and More owns the rest", () => {
 
 test("counts and filters cover every agency status", () => {
   const rows = [agency("a", "active", "Evergreen"), agency("b", "pending", "Maplewood"), agency("c", "rejected", "Old Oak")];
-  assert.deepEqual(agencyCounts(rows), { active: 1, pending: 1, rejected: 1, total: 3 });
+  assert.deepEqual(agencyCounts(rows), { active: 1, pending: 1, rejected: 1, suspended: 0, total: 3 });
   assert.deepEqual(filterAgencies(rows, "", "pending").map((r) => r.id), ["b"]);
   assert.deepEqual(filterAgencies(rows, "ever", "all").map((r) => r.id), ["a"]);
   assert.deepEqual(filterAgencies(rows, "c-mo", "all").map((r) => r.id), ["c"]);
@@ -60,7 +60,7 @@ test("counts and filters cover every agency status", () => {
 
 test("the demo and Complyrer's own agency are listed but not counted as customers", () => {
   const rows = [agency("a", "active"), agency("b", "active", "Demo", "demo"), agency("c", "active", "Complyrer", "internal"), agency("d", "pending")];
-  assert.deepEqual(agencyCounts(customersOnly(rows)), { active: 1, pending: 1, rejected: 0, total: 2 });
+  assert.deepEqual(agencyCounts(customersOnly(rows)), { active: 1, pending: 1, rejected: 0, suspended: 0, total: 2 });
   assert.deepEqual(filterAgencies(rows, "", "all").length, 4);
   assert.deepEqual(filterAgencies(rows, "", "active", "customer").map((r) => r.id), ["a"]);
   assert.deepEqual(filterAgencies(rows, "", "all", "demo").map((r) => r.id), ["b"]);

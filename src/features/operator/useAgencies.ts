@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useData } from "../../data/DataProvider";
-import type { AgencyDecision } from "../../data/agencyReview";
+import type { AgencyAccess, AgencyDecision } from "../../data/agencyReview";
 import type { OperatorAgency, PendingAgency } from "../../data/types";
 
 /** Every agency on the platform, and the review decision. */
@@ -26,5 +26,12 @@ export function useAgencies(onSaved: (message: string) => void) {
     // Saved: a failed reload must not read as a failed decision.
     await Promise.all([load(), refresh().catch(() => undefined)]);
   }
-  return { agencies, error, load, review };
+
+  /** Suspend or reactivate. Throws like review(). */
+  async function setAccess(agency: PendingAgency, access: AgencyAccess, reason: string) {
+    await api.setAgencyAccess(agency.id, access, reason);
+    onSaved(`${agency.agencyCode} is ${access === "suspended" ? "suspended" : "active again"}.`);
+    await load();
+  }
+  return { agencies, error, load, review, setAccess };
 }

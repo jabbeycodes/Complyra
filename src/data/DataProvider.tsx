@@ -172,7 +172,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       api.watchSessionLoss?.(() => {
         if (!signingOut.current) markSessionEnded();
         clearSession();
-      }),
+      }, () => readChanged.current()),
     [api, clearSession],
   );
 

@@ -32,7 +32,7 @@ export const customersOnly = (agencies: OperatorAgency[]) => agencies.filter((a)
 
 export function agencyCounts(agencies: PendingAgency[]) {
   const count = (status: PendingAgency["status"]) => agencies.filter((a) => a.status === status).length;
-  return { active: count("active"), pending: count("pending"), rejected: count("rejected"), total: agencies.length };
+  return { active: count("active"), pending: count("pending"), rejected: count("rejected"), suspended: count("suspended"), total: agencies.length };
 }
 
 export function filterAgencies(agencies: OperatorAgency[], query: string, status: AgencyFilter, kind: KindFilter = "all") {

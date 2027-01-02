@@ -83,7 +83,7 @@ import {
   roleLabel,
 } from "./status";
 import type { ComplyraApi, NotificationListOptions, DischargedIndividualView, QaAuditSummary, WorkspaceView } from "./localApi";
-import { agencyReviewReason, type AgencyDecision } from "./agencyReview";
+import { AGENCY_SUSPENDED_CODE, agencyReviewReason, type AgencyAccess, type AgencyDecision } from "./agencyReview";
 import type {
   AcknowledgmentPacket,
   AcknowledgmentRow,
@@ -3396,12 +3396,15 @@ export class HostedApi implements ComplyraApi {
     return messageSearchHits(threads, rows, text, (userId) => names.get(userId) ?? "");
   }
 
-  watchSessionLoss(onLoss: () => void) {
+  /** onAccessChange: the agency was suspended, or reactivated, while this tab was open. */
+  watchSessionLoss(onLoss: () => void, onAccessChange?: () => void) {
     let stopped = false;
     let checking = false;
     let hadSession = false;
+    let suspended = false;
     const loseSession = () => {
       hadSession = false;
+      suspended = false;
       onLoss();
     };
     const { data: { subscription } } = this.client.auth.onAuthStateChange((event, session) => {
@@ -3420,7 +3423,14 @@ export class HostedApi implements ComplyraApi {
         }
         hadSession = true;
         const { data, error } = await this.client.rpc("password_session_active");
-        if (stopped || (data !== false && !isEndedSessionError(error))) return;
+        if (stopped) return;
+        const refused = error?.code === AGENCY_SUSPENDED_CODE;
+        if (refused !== suspended && (refused || !error)) {
+          suspended = refused;
+          this.forgetSession();
+          onAccessChange?.();
+        }
+        if (data !== false && !isEndedSessionError(error)) return;
         const { data: after } = await this.client.auth.getSession();
         if (stopped || after.session?.access_token !== before.session.access_token) return;
         loseSession();
@@ -3918,6 +3928,19 @@ export class HostedApi implements ComplyraApi {
     });
     throwIf(error, "Could not update that agency.");
     this.forgetSession();
+  }
+
+  async setAgencyAccess(agencyId: string, access: AgencyAccess, reason: string) {
+    const session = await this.requireSession();
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can suspend agencies.");
+    }
+    const { error } = await this.client.rpc("operator_set_agency_access", {
+      p_agency_id: agencyId,
+      p_status: access,
+      p_reason: agencyReviewReason(reason),
+    });
+    throwIf(error, "Could not update that agency.");
   }
 
   async searchActivity(session: SessionUser, text: string): Promise<Activity[]> {
@@ -10264,7 +10287,7 @@ export class HostedApi implements ComplyraApi {
         ? agency.provisioned_by
         : undefined,
       agencyStatus:
-        agency?.status === "pending" || agency?.status === "rejected"
+        agency?.status === "pending" || agency?.status === "rejected" || agency?.status === "suspended"
           ? agency.status
           : "active",
     };

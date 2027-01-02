@@ -1,7 +1,7 @@
 .operator { --muted: #5f5142; }
 .operator .muted { font-size: 0.875rem; color: var(--muted); }
 .operator .panel + .panel { margin-top: 20px; }
-.operator .op-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 20px; }
+.operator .op-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 12px; margin: 0 0 20px; }
 .operator .op-stats > div { background: var(--white); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
 .operator .op-stats dt { color: var(--muted); font-size: 0.875rem; }
 .operator .op-stats dd { margin: 2px 0 0; font-size: 1.5rem; font-weight: 700; }
