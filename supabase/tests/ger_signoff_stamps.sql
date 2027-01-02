@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(16);
+select plan(18);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -58,6 +58,10 @@ update ger_reports set status='approved', review_note='ok', reviewed_by_user_id=
 select is((select reviewed_at from ger_reports where id='f1030000-0000-0000-0000-000000000001'), now(), 'an approval with no time sent is stamped too');
 
 -- 3. Closing time and who ------------------------------------------------
+update ger_reports set resolved_by_user_id='d1030000-0000-0000-0000-000000000003', resolved_at='2020-01-01'
+ where id='f1030000-0000-0000-0000-000000000001';
+select is((select resolved_by_user_id is null and resolved_at is null from ger_reports where id='f1030000-0000-0000-0000-000000000001'),
+  true, 'a closer and time cannot be planted before resolution');
 select lives_ok($$update ger_reports set resolution_status='resolved', closure_note='Healed.', resolved_by_user_id='d1030000-0000-0000-0000-000000000001', resolved_at='2020-01-01' where id='f1030000-0000-0000-0000-000000000001'$$, 'a manager closes it with an old time');
 select is((select resolved_at from ger_reports where id='f1030000-0000-0000-0000-000000000001'), now(), 'the closing carries the database''s time');
 select is((select resolved_by_user_id::text from ger_reports where id='f1030000-0000-0000-0000-000000000001'), 'd1030000-0000-0000-0000-000000000001', 'and the person who closed it');
@@ -68,6 +72,10 @@ update ger_reports set resolved_at='2018-01-01', resolved_by_user_id='d1030000-0
 select is((select resolved_by_user_id::text || ' ' || (resolved_at = now())::text from ger_reports where id='f1030000-0000-0000-0000-000000000001'), 'd1030000-0000-0000-0000-000000000001 true', 'a second manager cannot take over the original sign-off');
 update ger_reports set resolution_status='in_progress' where id='f1030000-0000-0000-0000-000000000001';
 select is((select resolution_status from ger_reports where id='f1030000-0000-0000-0000-000000000001'), 'in_progress', 'it can still be reopened');
+update ger_reports set resolved_by_user_id='d1030000-0000-0000-0000-000000000003', resolved_at='2017-01-01'
+ where id='f1030000-0000-0000-0000-000000000001';
+select is((select resolved_by_user_id::text || ' ' || (resolved_at = now())::text from ger_reports where id='f1030000-0000-0000-0000-000000000001'),
+  'd1030000-0000-0000-0000-000000000001 true', 'reopening cannot rewrite the earlier sign-off');
 reset role;
 select * from finish();
 rollback;
