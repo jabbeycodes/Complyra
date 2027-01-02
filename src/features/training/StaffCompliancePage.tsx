@@ -1392,7 +1392,7 @@ function InitialLineModal({
           });
         }}
       >
-        <label>
+        <label className="form-label">
           Date trained
           <input
             type="date"
@@ -1402,7 +1402,7 @@ function InitialLineModal({
             required
           />
         </label>
-        <label>
+        <label className="form-label">
           Trainer (from staff roster — free-text names are not accepted)
           <select
             value={trainerUserId}
@@ -1423,7 +1423,7 @@ function InitialLineModal({
             self-training and may be reviewed.
           </p>
         )}
-        <label>
+        <label className="form-label">
           Training method
           <select value={method} onChange={(e) => setMethod(e.target.value as TrainingMethod | "")}>
             <option value="">—</option>
@@ -1434,7 +1434,7 @@ function InitialLineModal({
             ))}
           </select>
         </label>
-        <label>
+        <label className="form-label">
           Hours of training
           <input
             type="number"
@@ -1445,11 +1445,11 @@ function InitialLineModal({
             onChange={(e) => setHoursTotal(Number(e.target.value))}
           />
         </label>
-        <p className="muted">
+        <p className="form-help">
           One training line covers up to {TRAINING_LINE_MAX_HOURS} hours — a full training day.
           Longer training goes on separately dated lines.
         </p>
-        <label>
+        <label className="form-label">
           Hours with the house manager
           <input
             type="number"
@@ -1459,19 +1459,19 @@ function InitialLineModal({
             onChange={(e) => setHoursWithHm(Number(e.target.value))}
           />
         </label>
-        <label>
+        <label className="form-label">
           Competency demonstrated (optional)
           <textarea value={competencyText} onChange={(e) => setCompetencyText(e.target.value)} />
         </label>
-        <label>
+        <label className="form-label">
           Observer / validator (optional)
           <input value={observerName} onChange={(e) => setObserverName(e.target.value)} />
         </label>
-        <label>
+        <label className="form-label">
           Evidence reference (optional)
           <input value={evidenceRef} onChange={(e) => setEvidenceRef(e.target.value)} />
         </label>
-        <label>
+        <label className="form-label">
           Renewal rule, e.g. “annual” (optional)
           <input value={renewalRule} onChange={(e) => setRenewalRule(e.target.value)} />
         </label>
@@ -1513,7 +1513,7 @@ function WaiveLineModal({
           onSubmit(reason);
         }}
       >
-        <label>
+        <label className="form-label">
           N/A reason
           <textarea value={reason} onChange={(e) => setReason(e.target.value)} required />
         </label>
@@ -1548,7 +1548,7 @@ function RequestCorrectionModal({
           onSubmit(reason);
         }}
       >
-        <label>
+        <label className="form-label">
           Correction reason (required)
           <textarea value={reason} onChange={(e) => setReason(e.target.value)} required />
         </label>
