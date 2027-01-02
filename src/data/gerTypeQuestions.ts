@@ -5,7 +5,7 @@
  * Every question starts blank and "No" is an answer, so a report never says
  * something nobody checked. A draft may leave them blank; submitting may not.
  */
-import type { GerEventType } from "./ger";
+import type { GerEventType, GerStatus } from "./ger";
 
 /** Answers by question key. A key that is absent was not answered. */
 export type GerTypeDetails = Record<string, string>;
@@ -22,12 +22,22 @@ export interface GerAsk {
   told?: string;
 }
 
+// An unseen fall is handled as a possible head injury, so a blank Witnesses box is not enough.
+const SEEN: GerAsk = {
+  key: "seen", label: "Did anyone see the fall?", options: ["Yes, it was witnessed", "No, they were found", "No, they told staff"],
+};
 const INJURY: GerAsk = { key: "injury", label: "What is the injury?", hint: "For example: bruise, cut, swelling" };
 const BODY_PART: GerAsk = { key: "bodyPart", label: "Where on the body?", hint: "For example: left knee" };
 const HURT: GerAsk = {
   key: "hurt", label: "Were they hurt?", options: ["Yes", "No", "Not sure"], then: { Yes: [INJURY, BODY_PART] },
 };
 const HEAD: GerAsk = { key: "head", label: "Did they hit their head?", options: ["Yes", "No", "Not sure"] };
+// What staff did, not what they should do: no protocol is implied, and "None" is an answer.
+const HEAD_CHECKS: readonly GerAsk[] = [
+  { key: "headChecks", label: "What was done to check for a head injury, and when?", hint: "If nothing was done, write None." },
+  { key: "headWho", label: "Who checked them, and who was told about their head?", hint: "Names and roles. If nobody, write Nobody." },
+];
+const FALL_HEAD: GerAsk = { ...HEAD, then: { Yes: HEAD_CHECKS, "Not sure": HEAD_CHECKS } };
 const VITALS: GerAsk = {
   key: "vitals", label: "Were vital signs checked?", options: ["Yes", "No"],
   then: {
@@ -49,7 +59,7 @@ const GUARDIAN: GerAsk = {
 };
 
 const GER_TYPE_ASKS: Partial<Record<GerEventType, readonly GerAsk[]>> = {
-  Fall: [HURT, HEAD, VITALS, NURSE, GUARDIAN],
+  Fall: [SEEN, HURT, FALL_HEAD, VITALS, NURSE, GUARDIAN],
   Injury: [INJURY, BODY_PART, HEAD, VITALS, NURSE, GUARDIAN],
   "Medication issue": [
     {
@@ -124,16 +134,21 @@ export function gerKeptDetails(type: GerEventType, details: GerTypeDetails | und
 const isBlank = (type: GerEventType, details: GerTypeDetails | undefined) =>
   Object.keys(gerKeptDetails(type, details)).length === 0;
 
-/** Question and answer pairs for the report. Who was told is in gerToldLines. */
-export function gerDetailRows(type: GerEventType, details: GerTypeDetails | undefined): [string, string][] {
+/**
+ * Question and answer pairs for the report. Who was told is in gerToldLines.
+ * Submitting needs every answer, so a blank on a filed report is a question
+ * added since; on a draft or a returned report it is still to be answered.
+ */
+export function gerDetailRows(type: GerEventType, details: GerTypeDetails | undefined, status: GerStatus): [string, string][] {
   const asks = gerAsksFor(type);
   if (asks.length === 0) return [];
   // Filed before these questions were asked.
   if (isBlank(type, details)) return [[`${type} questions`, "Not recorded"]];
+  const blank = status === "submitted" || status === "approved" ? "Not recorded" : "Not answered";
   return asks
     .filter((ask) => !ask.told)
     .flatMap((ask) => [ask, ...gerFollowUps(ask, details)])
-    .map((ask) => [ask.label, answerOf(details, ask) || "Not answered"]);
+    .map((ask) => [ask.label, answerOf(details, ask) || blank]);
 }
 
 /** "Nurse or doctor — Pat Nurse, 3:20 PM", one line for each person asked about. */

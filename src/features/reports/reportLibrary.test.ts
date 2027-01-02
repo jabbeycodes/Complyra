@@ -178,7 +178,7 @@ test("T663: the event reports PDF lists filed reports for the home and dates, ne
   const person = workspace.individuals.find((row) => row.siteId === site.id)!;
   const file = async (eventDate: string, description: string, submit: boolean) => {
     const saved = await api.createGerReport({
-      siteId: site.id, individualId: person.id, eventDate, eventTime: "", location: "", eventType: "Fall", typeDetails: { ...ANSWERED_FALL, head: "Yes" }, severity: "Low",
+      siteId: site.id, individualId: person.id, eventDate, eventTime: "", location: "", eventType: "Fall", typeDetails: { ...ANSWERED_FALL, head: "Yes", headChecks: "Looked for bumps", headWho: "Nurse told" }, severity: "Low",
       description, immediateActions: "", reporterName: "House Manager", reporterSignature: "House Manager", reporterDate: eventDate,
     });
     if (submit) await api.submitGerReport(saved.id);
@@ -191,6 +191,8 @@ test("T663: the event reports PDF lists filed reports for the home and dates, ne
   assert.match(text, /^%PDF/);
   assert.match(text, /FILEDINRANGE/);
   assert.match(text, /Did they hit their head\? Yes/, "T836: the answers print with the report");
+  assert.match(text, /Did anyone see the fall\? Yes, it was witnessed/);
+  assert.match(text, /What was done to check for a head injury, and when\? Looked for bumps/);
   assert.doesNotMatch(text, /STILLADRAFT|OUTOFRANGE/);
   assert.match(result.name, /event-reports-2024-03-01-to-2024-03-31\.pdf$/);
 });
