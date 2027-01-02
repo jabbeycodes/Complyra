@@ -32,6 +32,7 @@
  * validation, gates, alert targets, range math, row mappers.
  */
 
+import type { HealthTrackReview } from "./healthReview";
 import { centralTodayIso } from "./menuRecords";
 import type { SessionUser } from "./types";
 
@@ -336,6 +337,8 @@ export interface HealthTrackVoidedView extends HealthTrackEntry {
 export interface HealthTrackAudit {
   versions: HealthTrackVersionView[];
   voided: HealthTrackVoidedView[];
+  /** PR #105: what was done about records that raised an alert, newest first. Null when it could not be read. */
+  reviews?: HealthTrackReview[] | null;
 }
 
 // ───────────────────────────── Permission gates ─────────────────────────────
@@ -399,6 +402,7 @@ export const HEALTH_TRACK_ACTIVITY_ACTIONS = {
   recorded: "health_track_entry.recorded",
   edited: "health_track_entry.edited",
   voided: "health_track_entry.voided",
+  reviewed: "health_track_entry.reviewed",
 } as const;
 
 export function healthTrackActivityDetail(input: {
@@ -414,7 +418,7 @@ export function healthTrackActivityDetail(input: {
   const what = `a ${label} health record${day ? ` dated ${day}` : ""}`;
   const reason = (input.reason ?? "").trim();
   if (input.change === "recorded") return `${who} recorded ${what}`;
-  const verb = input.change === "edited" ? "edited" : "voided";
+  const verb = input.change;
   return `${who} ${verb} ${what}${reason ? ` — reason: ${reason}` : ""}`;
 }
 

@@ -875,6 +875,7 @@ import {
   type BehaviorPlan,
   type BehaviorPlanDraft,
 } from "./behavior";
+import { canReviewHealthEntries, healthReviewState, validateHealthReviewNote } from "./healthReview";
 import {
   canCorrectHealthTrackEntry,
   canRecordHealthEntry,
@@ -2126,6 +2127,10 @@ export interface ComplyraApi {
     kind?: HealthTrackKind;
   }): Promise<HealthTrackAudit>;
   /** Correct an entry with a stated reason; the replaced version is kept. */
+  /** PR #105: records that raised an alert and that nobody has reviewed yet. Empty for people who cannot review. */
+  listHealthEntriesToReview(input?: { individualId?: string }): Promise<HealthTrackEntry[]>;
+  /** Say what was done about one of them. */
+  reviewHealthTrackEntry(id: string, note: string): Promise<void>;
   correctHealthTrackEntry(
     id: string,
     draft: HealthTrackEntryDraft,
@@ -17457,6 +17462,70 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
+  async listHealthEntriesToReview(input: { individualId?: string } = {}): Promise<HealthTrackEntry[]> {
+    const session = assertSession(this.store);
+    if (!canReviewHealthEntries(session)) return [];
+    const reviews = this.store.db.healthTrackReviews ?? [];
+    const readable = new Set(
+      this.store.db.individuals
+        .filter((person) =>
+          person.agencyId === session.agencyId && !isDischarged(person) &&
+          (session.roleKey === "nurse" || canReadIndividual(session, person, this.store.db.assignments, this.store.db.individuals)))
+        .map((person) => person.id),
+    );
+    return this.healthTrackEntriesOf()
+      .filter((row) =>
+        readable.has(row.individualId) &&
+        (!input.individualId || row.individualId === input.individualId) &&
+        healthReviewState(
+          row,
+          this.healthTrackEntryHistoryOf().filter((version) => version.entryId === row.id),
+          reviews.filter((review) => review.entryId === row.id),
+        ) === "open")
+      .map((row) => ({ ...row, recordedByName: this.healthProfileName(row.recordedByUserId) }))
+      .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async reviewHealthTrackEntry(id: string, note: string): Promise<void> {
+    const session = assertSession(this.store);
+    const entry = this.healthTrackEntriesOf().find((row) => row.id === id && row.agencyId === session.agencyId);
+    if (!canReviewHealthEntries(session)) throw new Error("You do not have permission to do that.");
+    if (!entry) throw new Error("Health record not found.");
+    accessibleIndividualForCorrection(this.store, session, entry.individualId);
+    if (entry.voidedAt) throw new Error("This health record was voided.");
+    if (healthReviewState(
+      entry,
+      this.healthTrackEntryHistoryOf().filter((version) => version.entryId === entry.id),
+      (this.store.db.healthTrackReviews ?? []).filter((review) => review.entryId === entry.id),
+    ) !== "open") throw new Error("This health record does not need review.");
+    const refusal = validateHealthReviewNote(note);
+    if (refusal) throw new Error(refusal);
+    (this.store.db.healthTrackReviews ??= []).unshift({
+      id: crypto.randomUUID(),
+      entryId: entry.id,
+      agencyId: entry.agencyId,
+      individualId: entry.individualId,
+      note: note.trim(),
+      reviewedByUserId: session.userId,
+      reviewedByName: session.fullName,
+      reviewedAt: new Date().toISOString(),
+    });
+    log(
+      this.store,
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.reviewed,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "reviewed",
+        kind: entry.kind,
+        occurredOn: entry.occurredOn,
+      }),
+      "health_track_entry",
+      entry.id,
+    );
+    await persistMeta(this.store);
+  }
+
   async getHealthTrackAudit(input: {
     individualId: string;
     kind?: HealthTrackKind;
@@ -17483,7 +17552,9 @@ export class LocalApi implements ComplyraApi {
         recordedByName: this.healthProfileName(row.recordedByUserId),
         voidedByName: this.healthProfileName(row.voidedByUserId),
       }));
-    return { versions, voided };
+    const reviews = (this.store.db.healthTrackReviews ?? [])
+      .filter((row) => row.agencyId === session.agencyId && row.individualId === input.individualId);
+    return { versions, voided, reviews };
   }
 
   async correctHealthTrackEntry(

@@ -42,6 +42,8 @@ import {
   shownHealthDetails,
 } from "./kindFields";
 import { sameValues, useLeaveCheck } from "./leaveCheck";
+import { canReviewHealthEntries, healthReviewState } from "../../data/healthReview";
+import { HealthReviewForm, HealthReviewedLine } from "./HealthReview";
 
 /**
  * Health trackers on the Individual chart: immunizations, lab results,
@@ -213,6 +215,8 @@ export default function HealthTrackSection({
 
   const [voidTarget, setVoidTarget] = useState<HealthTrackEntry | null>(null);
   const [voidReason, setVoidReason] = useState("");
+  const [reviewFor, setReviewFor] = useState<string | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
   const [historyOpenFor, setHistoryOpenFor] = useState<string | null>(null);
   const [voidedOpen, setVoidedOpen] = useState(false);
   // What the new entry's fields held before and after typing. A form put back
@@ -250,6 +254,7 @@ export default function HealthTrackSection({
       setAudit({
         versions: Array.isArray(trail?.versions) ? trail.versions : [],
         voided: Array.isArray(trail?.voided) ? trail.voided : [],
+        reviews: Array.isArray(trail?.reviews) ? trail.reviews : null,
       });
     } catch (err) {
       if (quiet || !newest()) return;
@@ -297,7 +302,13 @@ export default function HealthTrackSection({
           body: "The record stays on the list. The reason you typed will not be kept.",
           confirmLabel: "Leave without voiding",
         }
-      : null;
+      : reviewFor !== null && reviewNote.trim() !== ""
+        ? {
+            title: "Leave without saving the review?",
+            body: "The record still needs review. What you typed will not be kept.",
+            confirmLabel: "Leave without saving",
+          }
+        : null;
   const { leave, leaveWith, onFocus } = useLeaveCheck({
     question: entryUnsaved
       ? {
@@ -356,6 +367,7 @@ export default function HealthTrackSection({
     setError("");
     setNotice("");
     setVoidTarget(null);
+    setReviewFor(null);
     setEditing(entry);
     setEditOccurredOn(entry.occurredOn);
     setEditDetails({ ...entry.details });
@@ -368,8 +380,35 @@ export default function HealthTrackSection({
     setError("");
     setNotice("");
     setEditing(null);
+    setReviewFor(null);
     setVoidTarget(entry);
     setVoidReason("");
+  };
+
+  const startReview = (entry: HealthTrackEntry) => {
+    setError("");
+    setNotice("");
+    setEditing(null);
+    setVoidTarget(null);
+    setReviewNote("");
+    setReviewFor(entry.id);
+  };
+
+  const saveReview = (entry: HealthTrackEntry) => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    api
+      .reviewHealthTrackEntry(entry.id, reviewNote)
+      .then(() => {
+        setReviewFor(null);
+        setNotice(`Reviewed: ${entry.title}. Your note is kept with the record.`);
+        return load();
+      })
+      .catch((err) =>
+        setError(`Review not saved. ${err instanceof Error ? err.message : "Something went wrong — try again."}`),
+      )
+      .finally(() => setBusy(false));
   };
 
   const printFile = async () => {
@@ -421,6 +460,7 @@ export default function HealthTrackSection({
           resetForm(next, resting.occurredOn);
           setEditing(null);
           setVoidTarget(null);
+          setReviewFor(null);
           setNotice("");
           setError("");
           setLoaded(false);
@@ -726,6 +766,10 @@ export default function HealthTrackSection({
               entry.kind === "infection" && entry.details.confirmedPositive === "yes";
             const versions = versionsByEntry.get(entry.id) ?? [];
             const canChange = canEditHealthTrackEntryRow(session, entry);
+            const reviews = audit.reviews?.filter((row) => row.entryId === entry.id) ?? [];
+            // Unknown while the reviews could not be read: say nothing rather than guess.
+            const needsReview = Array.isArray(audit.reviews) && healthReviewState(entry, versions, reviews) === "open";
+            const canReview = needsReview && canReviewHealthEntries(session);
             return (
               <li key={entry.id} className="record-row health-entry">
                 <div className="health-entry-main">
@@ -745,6 +789,17 @@ export default function HealthTrackSection({
                     {versions.length > 0 &&
                       ` · Edited ${formatHealthDateTime(versions[0].replacedAt)} by ${versions[0].replacedByName}`}
                   </p>
+                  {reviews.map((review) => <HealthReviewedLine key={review.id} review={review} />)}
+                  {canReview && reviewFor === entry.id && (
+                    <HealthReviewForm
+                      entry={entry}
+                      note={reviewNote}
+                      onNote={setReviewNote}
+                      busy={busy}
+                      onSave={() => saveReview(entry)}
+                      onCancel={() => setReviewFor(null)}
+                    />
+                  )}
                   {versions.length > 0 && (
                     <Collapsible
                       className="health-entry-history"
@@ -765,6 +820,7 @@ export default function HealthTrackSection({
                   )}
                 </div>
                 <div className="health-entry-side">
+                {needsReview && <Badge status="Needs review" />}
                 {overdue && <Badge status="Overdue" />}
                 {entry.flaggedAbnormal && <Badge status="Flagged abnormal" />}
                 {positive && <Badge status="Confirmed positive" />}
@@ -790,6 +846,17 @@ export default function HealthTrackSection({
                   entry.details.bloodPresent === "yes" && (
                     <Badge status="Blood noted" />
                   )}
+                {canReview && reviewFor !== entry.id && (
+                  <button
+                    type="button"
+                    className="button"
+                    aria-label={`Mark reviewed: ${entry.title}, ${whenLabel(entry)}`}
+                    disabled={busy}
+                    onClick={() => leaveWith(openFormQuestion, () => startReview(entry))}
+                  >
+                    Mark reviewed
+                  </button>
+                )}
                 {canChange && (
                   <span className="health-entry-actions">
                     <button

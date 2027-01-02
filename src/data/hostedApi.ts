@@ -695,6 +695,7 @@ import {
   type BehaviorPlan,
   type BehaviorPlanDraft,
 } from "./behavior";
+import { canReviewHealthEntries, healthReviewFromRow, validateHealthReviewNote } from "./healthReview";
 import {
   buildHealthTrackRow,
   canCorrectHealthTrackEntry,
@@ -14934,6 +14935,47 @@ export class HostedApi implements ComplyraApi {
     );
   }
 
+  /** The database picks the records: the rule needs every version and review, not just what is on screen. */
+  async listHealthEntriesToReview(input: { individualId?: string } = {}): Promise<HealthTrackEntry[]> {
+    const session = await this.requireSession();
+    if (!canReviewHealthEntries(session)) return [];
+    const { data, error } = await this.client.rpc("health_entries_to_review", {
+      p_agency_id: session.agencyId,
+      p_individual_id: input.individualId ?? null,
+    });
+    throwIf(error, "Could not load the health records to review.");
+    const rows = ((data ?? []) as Record<string, unknown>[]).map(healthTrackEntryFromRow);
+    const names = await this.profileNames(rows.map((row) => row.recordedByUserId).filter(Boolean));
+    return rows.map((row) => ({ ...row, recordedByName: names.get(row.recordedByUserId) || "Staff member" }));
+  }
+
+  async reviewHealthTrackEntry(id: string, note: string): Promise<void> {
+    const session = await this.requireSession();
+    if (!canReviewHealthEntries(session)) throw new Error("You do not have permission to do that.");
+    const refusal = validateHealthReviewNote(note);
+    if (refusal) throw new Error(refusal);
+    const { data: row } = await this.client
+      .from("health_track_entries")
+      .select("kind, occurred_on")
+      .eq("id", id)
+      .maybeSingle();
+    const { error } = await this.client.rpc("review_health_track_entry", { p_entry_id: id, p_note: note.trim() });
+    throwIf(error, "Could not save the review.");
+    const entry = (row ?? null) as { kind?: string; occurred_on?: string } | null;
+    await this.auditAfterSave(
+      session,
+      HEALTH_TRACK_ACTIVITY_ACTIONS.reviewed,
+      healthTrackActivityDetail({
+        actorName: session.fullName,
+        change: "reviewed",
+        kind: entry?.kind as HealthTrackKind,
+        occurredOn: String(entry?.occurred_on ?? ""),
+      }),
+      "health_track_entry",
+      id,
+    );
+  }
+
   async getHealthTrackAudit(input: {
     individualId: string;
     kind?: HealthTrackKind;
@@ -14973,9 +15015,18 @@ export class HostedApi implements ComplyraApi {
         ...voided.map((row) => row.recordedByUserId ?? ""),
       ].filter(Boolean),
     );
+    // Read apart, so a database without the table yet still shows the history.
+    const reviewRead = await this.client
+      .from("health_track_reviews")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", input.individualId)
+      .order("reviewed_at", { ascending: false });
+    const reviews = reviewRead.error ? null : ((reviewRead.data ?? []) as Record<string, unknown>[]).map(healthReviewFromRow);
     const nameOf = (id: string | null | undefined) =>
       (id && names.get(id)) || "Staff member";
     return {
+      reviews,
       versions: versions.map((row) => ({
         ...row,
         replacedByName: nameOf(row.replacedByUserId),
