@@ -84,3 +84,22 @@ test("an administrator can disable automatic sign-out with the kiosk safety note
   await expect(warning(page)).toHaveCount(0);
   await expect(restoredSettings).toBeVisible();
 });
+
+test("text entered without a key press keeps the session, and it still ends once the entry stops", async ({ page }) => {
+  await signIn(page);
+  await page.evaluate(() => void (location.hash = "#/plans/00000000-0000-4000-8000-000000000101"));
+  await page.getByRole("button", { name: "New shift note" }).click();
+  const note = page.locator("form.overview-editor", { hasText: "Counts toward" }).locator("textarea").first();
+  await note.click();
+  // Dictation and a phone's own pickers send the text alone, as insertText does.
+  for (const words of ["Ate breakfast. ", "Walked to the park. ", "Called family. ", "Rested."]) {
+    await page.clock.fastForward(10 * MINUTE);
+    await page.keyboard.insertText(words);
+  }
+  await expect(note).toHaveValue("Ate breakfast. Walked to the park. Called family. Rested.");
+  await expect(warning(page)).toHaveCount(0);
+
+  await page.clock.fastForward(30 * MINUTE + 1_000);
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
