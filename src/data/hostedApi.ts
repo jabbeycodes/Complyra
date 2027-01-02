@@ -4307,6 +4307,7 @@ export class HostedApi implements ComplyraApi {
           home_safety_reports: safetyRes.data ?? [],
           site_reviews: reviewsRes.data ?? [],
         },
+        staffing: { assignments: assignmentsRes.data ?? [], memberships },
       });
     if (mayHaveAddedRows) {
       const [renewalsFresh, checklistsFresh, equipmentLogsFresh, drillsFresh, safetyFresh, reviewsFresh] =
@@ -9586,6 +9587,7 @@ export class HostedApi implements ComplyraApi {
       individualProfiles: Map<string, IndividualProfile>;
       equipment: AdaptiveEquipment[];
       firstRead: SetupRows;
+      staffing: StaffingRows;
     },
   ): Promise<boolean> {
     try {
@@ -9604,11 +9606,14 @@ export class HostedApi implements ComplyraApi {
       individualProfiles: Map<string, IndividualProfile>;
       equipment: AdaptiveEquipment[];
       firstRead: SetupRows;
+      staffing: StaffingRows;
     },
   ): Promise<boolean> {
     let firstReadMissedRows = false;
+    const holds = (table: keyof SetupRows, wanted: Record<string, unknown>[]) =>
+      holdsEvery(input.firstRead[table], wanted, SETUP_KEYS[table]);
     const expect = (table: keyof SetupRows, wanted: Record<string, unknown>[]) => {
-      if (!holdsEvery(input.firstRead[table], wanted, SETUP_KEYS[table])) firstReadMissedRows = true;
+      if (!holds(table, wanted)) firstReadMissedRows = true;
     };
     // Monthly cycles open on the agency's Central date, never the UTC
     // date — a UTC-month cycle created at 7 p.m. Central would displace
@@ -9695,13 +9700,19 @@ export class HostedApi implements ComplyraApi {
       }
     }
     if (this.canSetupChartRows(session.roleKey)) {
+      // Someone whose rows the first read already held needs no lookups of
+      // their own. Anything it lacked is looked up and added as usual.
       // Each Individual is independent: set them up side by side, not one
       // after another (four Individuals took ~4 seconds serially).
       await Promise.all(
         input.individuals.map(async (person) => {
-          expect("clinical_renewals",
-            await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn));
-          expect("training_checklists", await this.ensureTrainingChecklists(session, person.id));
+          if (!holds("clinical_renewals", renewalKeys(defaultRenewals(session.agencyId, person.id)))) {
+            expect("clinical_renewals",
+              await this.ensureClinicalRenewals(session, person.id, input.individualProfiles.get(person.id)?.enrolledOn));
+          }
+          if (!holds("training_checklists", checklistKeys(person.id, trainingRoster(input.staffing, person.id, person.siteId)))) {
+            expect("training_checklists", await this.ensureTrainingChecklists(session, person.id));
+          }
         }),
       );
     }
@@ -9911,32 +9922,15 @@ export class HostedApi implements ComplyraApi {
     individualId: string,
     siteId: string,
   ): Promise<string[]> {
-    const today = todayIso();
-    const ids = new Set<string>();
     const { data: assignments } = await this.client
       .from("staff_assignments")
       .select("user_id, individual_id, site_id, starts_on, ends_on")
       .eq("agency_id", session.agencyId);
-    for (const assignment of assignments ?? []) {
-      const active =
-        String(assignment.starts_on).slice(0, 10) <= today &&
-        (!assignment.ends_on || String(assignment.ends_on).slice(0, 10) >= today);
-      if (!active) continue;
-      if (assignment.individual_id === individualId || assignment.site_id === siteId) {
-        ids.add(assignment.user_id as string);
-      }
-    }
     const { data: memberships } = await this.client
       .from("memberships")
       .select("user_id, site_id, expires_on")
       .eq("agency_id", session.agencyId);
-    const left = new Set<string>();
-    for (const membership of memberships ?? []) {
-      if (accessEnded(membership.expires_on as string | null, centralTodayIso())) left.add(membership.user_id as string);
-      else if (membership.site_id === siteId) ids.add(membership.user_id as string);
-    }
-    // T664: an open house assignment does not outlive the person's access.
-    return [...ids].filter((id) => !left.has(id));
+    return trainingRoster({ assignments: assignments ?? [], memberships: memberships ?? [] }, individualId, siteId);
   }
 
   private async syncObligationRoster(
@@ -10020,7 +10014,7 @@ export class HostedApi implements ComplyraApi {
       .eq("individual_id", individualId);
     const have = new Set((existing ?? []).map((row) => String(row.kind)));
     const defaults = defaultRenewals(session.agencyId, individualId, enrolledOn || centralTodayIso());
-    const wanted = defaults.map((row) => ({ individual_id: individualId, kind: row.kind }));
+    const wanted = renewalKeys(defaults);
     const missing = defaults.filter((row) => !have.has(row.kind));
     if (!missing.length) return wanted;
     const { error } = await this.client.from("clinical_renewals").upsert(
@@ -10061,7 +10055,7 @@ export class HostedApi implements ComplyraApi {
     const { data: profiles } = await this.client.from("profiles").select("id, full_name").in("id", userIds);
     const nameById = new Map((profiles ?? []).map((entry) => [entry.id as string, String(entry.full_name)]));
     const roster = userIds.filter((userId) => nameById.has(userId));
-    const wanted = roster.map((userId) => ({ individual_id: individualId, staff_user_id: userId }));
+    const wanted = checklistKeys(individualId, roster);
     const toInsert = roster
       .filter((userId) => !have.has(userId))
       .map((userId) => ({
@@ -20553,6 +20547,38 @@ function holdsEvery(rows: Record<string, unknown>[], wanted: Record<string, unkn
   const keyOf = (row: Record<string, unknown>) => key.split(",").map((column) => String(row[column])).join("|");
   const held = new Set(rows.map(keyOf));
   return wanted.every((row) => held.has(keyOf(row)));
+}
+
+const renewalKeys = (renewals: ClinicalRenewal[]) =>
+  renewals.map((row) => ({ individual_id: row.individualId, kind: row.kind }));
+const checklistKeys = (individualId: string, userIds: string[]) =>
+  userIds.map((userId) => ({ individual_id: individualId, staff_user_id: userId }));
+
+interface StaffingRows {
+  assignments: Record<string, unknown>[];
+  memberships: Record<string, unknown>[];
+}
+
+/** Everyone who should have a training checklist for this person today. */
+function trainingRoster({ assignments, memberships }: StaffingRows, individualId: string, siteId: string): string[] {
+  const today = todayIso();
+  const ids = new Set<string>();
+  for (const assignment of assignments) {
+    const active =
+      String(assignment.starts_on).slice(0, 10) <= today &&
+      (!assignment.ends_on || String(assignment.ends_on).slice(0, 10) >= today);
+    if (!active) continue;
+    if (assignment.individual_id === individualId || assignment.site_id === siteId) {
+      ids.add(assignment.user_id as string);
+    }
+  }
+  const left = new Set<string>();
+  for (const membership of memberships) {
+    if (accessEnded(membership.expires_on as string | null, centralTodayIso())) left.add(membership.user_id as string);
+    else if (membership.site_id === siteId) ids.add(membership.user_id as string);
+  }
+  // T664: an open house assignment does not outlive the person's access.
+  return [...ids].filter((id) => !left.has(id));
 }
 
 /** D71: one row of public.list_site_gps_pins. */
