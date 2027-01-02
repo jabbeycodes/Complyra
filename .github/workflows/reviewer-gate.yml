@@ -39,7 +39,8 @@ jobs:
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           python3 - <<'PYEOF'
-          import json, os, re, sys, urllib.request
+          import http.client, json, os, re, sys, time
+          import urllib.error, urllib.request
 
           token = os.environ["GH_TOKEN"]
           repo = os.environ["GH_REPO"]
@@ -61,7 +62,30 @@ jobs:
               print("no PR number resolved; skipping")
               sys.exit(0)
 
+          # GitHub's API has short outages: one 503 once failed this job. Wait and
+          # ask again only when GitHub answers 5xx or cannot be reached. Any other
+          # error still fails at once, and a lasting outage still fails the job
+          # with no status posted. Posting twice is safe: same verdict, same head,
+          # and runs for one PR never overlap. Four 60-second timeouts plus these
+          # waits fit inside timeout-minutes.
+          RETRY_WAITS = (3, 9, 27)
+
           def api(method, path, body=None):
+              for wait in RETRY_WAITS:
+                  try:
+                      return api_once(method, path, body)
+                  except urllib.error.HTTPError as err:
+                      if err.code < 500:
+                          raise
+                      fault = err
+                  except (urllib.error.URLError, http.client.HTTPException,
+                          ConnectionError, TimeoutError) as err:
+                      fault = err
+                  print("%s %s: %r; trying again in %ds" % (method, path, fault, wait))
+                  time.sleep(wait)
+              return api_once(method, path, body)
+
+          def api_once(method, path, body):
               data = json.dumps(body).encode() if body is not None else None
               req = urllib.request.Request(
                   "https://api.github.com" + path, data=data, method=method,
