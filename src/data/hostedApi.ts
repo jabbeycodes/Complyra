@@ -184,6 +184,12 @@ import {
   validateSessionInput,
 } from "../features/training/inHomeSheet";
 import { createRulesStore } from "./rulesStore";
+import {
+  profileHomeIds,
+  profilePersonIds,
+  readTrainingProfileRows,
+  type TrainingProfileRows,
+} from "./trainingProfileBatch";
 import { readAgencyRules, referenceCacheFor, type ReferenceCache, type ReferenceKind } from "./referenceCache";
 import {
   LOGIN_FAILED_MESSAGE,
@@ -10892,7 +10898,55 @@ export class HostedApi implements ComplyraApi {
     ) {
       this.requirePermission(session, "hr.view_staff");
     }
-    return this.staffTrainingProfileFor(session, userId);
+    return this.sharedTrainingProfile(session, userId);
+  }
+
+  /** Profiles asked for in the same moment, by agency and viewer. */
+  private trainingGroups = new Map<
+    string,
+    { userIds: Set<string>; profiles: Promise<Map<string, Promise<StaffTrainingProfile>>> }
+  >();
+
+  /**
+   * Screens ask for every staff member's profile at once. Those calls wait for
+   * the end of the current turn and are read together (trainingProfileBatch).
+   * Nothing is kept: each group is read after everyone in it has asked.
+   */
+  private async sharedTrainingProfile(session: SessionUser, userId: string): Promise<StaffTrainingProfile> {
+    const key = `${session.agencyId}|${session.userId}`;
+    let group = this.trainingGroups.get(key);
+    if (!group) {
+      const userIds = new Set<string>();
+      const profiles = new Promise((resolve) => setTimeout(resolve, 0)).then(() => {
+        this.trainingGroups.delete(key);
+        return this.staffTrainingProfilesFor(session, [...userIds]);
+      });
+      group = { userIds, profiles };
+      this.trainingGroups.set(key, group);
+    }
+    group.userIds.add(userId);
+    return (await group.profiles).get(userId)!;
+  }
+
+  private async staffTrainingProfilesFor(
+    session: SessionUser,
+    userIds: string[],
+  ): Promise<Map<string, Promise<StaffTrainingProfile>>> {
+    const today = centralTodayIso();
+    // One person is read as before. So is everyone when the group read is
+    // refused, so that each person's own read decides what they get.
+    const rows =
+      userIds.length > 1
+        ? await readTrainingProfileRows(this.client, session.agencyId, userIds, TRAINING_LINE_COLUMNS).catch(() => null)
+        : null;
+    return new Map(
+      userIds.map((userId) => [
+        userId,
+        rows
+          ? this.trainingProfileFrom(userId, rows.get(userId)!, today)
+          : this.staffTrainingProfileFor(session, userId),
+      ]),
+    );
   }
 
   /**
@@ -10915,15 +10969,11 @@ export class HostedApi implements ComplyraApi {
       .eq("user_id", userId)
       .order("created_at", { ascending: true });
     throwIf(reqError, "Could not load training lines.");
-    const requirements = (reqRows ?? []).map((row) => this.mapTrainingLine(row));
-    const requirementIds = requirements.map((row) => row.id);
+    const requirements = (reqRows ?? []) as Record<string, unknown>[];
+    const requirementIds = requirements.map((row) => String(row.id));
     const { data: signoffRows } = requirementIds.length
       ? await this.client.from("training_signoffs").select("*").in("requirement_id", requirementIds)
       : { data: [] as Record<string, unknown>[] };
-    const signoffs = ((signoffRows ?? []) as Record<string, unknown>[]).map((row) =>
-      this.mapTrainingSignoff(row),
-    );
-    const signoffsByRequirement = new Map(signoffs.map((row) => [row.requirementId, row]));
     // The in-home checklists on Individuals' charts — the same
     // training_checklists rows the chart's "Assigned staff" card shows and
     // the signing flow writes. Read here so the profile reflects them
@@ -10938,38 +10988,11 @@ export class HostedApi implements ComplyraApi {
             .eq("agency_id", session.agencyId)
             .eq("staff_user_id", userId);
     throwIf(checklistError, "Could not load chart training checklists.");
-    const chartRows = ((checklistRows ?? []) as Record<string, unknown>[]).map((row) =>
-      mapTrainingChecklist(row),
-    );
-    const individualIds = [
-      ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
-    ] as string[];
-    const lookupIds = [...new Set([...individualIds, ...chartRows.map((row) => row.individualId)])];
+    const checklists = (checklistRows ?? []) as Record<string, unknown>[];
+    const lookupIds = profilePersonIds({ requirements, checklists });
     const { data: people } = lookupIds.length
       ? await this.client.from("individuals").select("id, full_name, site_id").in("id", lookupIds)
-      : { data: [] as { id: string; full_name: string; site_id: string | null }[] };
-    const peopleRows = (people ?? []) as { id: string; full_name: string; site_id: string | null }[];
-    const individualNames = new Map(peopleRows.map((row) => [row.id, row.full_name]));
-    const chartChecklists = chartChecklistViews(
-      chartRows,
-      new Map(
-        peopleRows.map((row) => [row.id, { fullName: row.full_name, siteId: row.site_id ?? null }]),
-      ),
-    );
-    const views: TrainingRequirementView[] = [];
-    for (const requirement of requirements) {
-      views.push(
-        await this.p2RequirementView(requirement, signoffsByRequirement, individualNames, today),
-      );
-    }
-    const { data: counterRows } = await this.client
-      .from("training_countersignatures")
-      .select("*")
-      .eq("agency_id", session.agencyId)
-      .eq("user_id", userId);
-    const countersignatures = ((counterRows ?? []) as Record<string, unknown>[]).map((row) =>
-      this.mapTrainingCountersignature(row),
-    );
+      : { data: [] as Record<string, unknown>[] };
     const fetchRows = async (table: string) => {
       const { data } = await this.client
         .from(table)
@@ -10978,7 +11001,8 @@ export class HostedApi implements ComplyraApi {
         .eq("user_id", userId);
       return (data ?? []) as Record<string, unknown>[];
     };
-    const [sessionRows, returnRows, recordRows, waiverRows, completionRows] = await Promise.all([
+    const countersignatures = await fetchRows("training_countersignatures");
+    const [sessions, returns, records, waivers, completions] = await Promise.all([
       fetchRows("training_sessions"),
       fetchRows("training_sheet_returns"),
       fetchRows("training_sheet_records"),
@@ -10987,37 +11011,65 @@ export class HostedApi implements ComplyraApi {
       // private.training_hours_of() counts them (D55: recorded, never gating).
       fetchRows("training_course_completions"),
     ]);
-    const sessions = sessionRows.map((row) => this.mapTrainingSession(row));
-    const siteIds = [
-      ...new Set([
-        ...requirements.map((row) => row.siteId).filter(Boolean),
-        ...countersignatures.map((row) => row.siteId),
-        ...sessions.map((row) => row.siteId),
-        ...chartChecklists.map((row) => row.siteId).filter(Boolean),
-      ]),
-    ] as string[];
+    const rows = {
+      requirements, signoffs: (signoffRows ?? []) as Record<string, unknown>[], checklists,
+      people: (people ?? []) as Record<string, unknown>[], countersignatures, sessions, returns, records, waivers, completions,
+    };
+    const siteIds = profileHomeIds(rows);
     const { data: siteRows } = siteIds.length
       ? await this.client.from("sites").select("id, name").in("id", siteIds)
-      : { data: [] as { id: string; name: string }[] };
-    const siteNameById = new Map(
-      ((siteRows ?? []) as { id: string; name: string }[]).map((row) => [row.id, row.name]),
+      : { data: [] as Record<string, unknown>[] };
+    return this.trainingProfileFrom(
+      userId,
+      { ...rows, fullName, sites: (siteRows ?? []) as Record<string, unknown>[] },
+      today,
     );
+  }
+
+  /** One person's profile from their rows, however those were read. */
+  private async trainingProfileFrom(
+    userId: string,
+    rows: TrainingProfileRows,
+    today: string,
+  ): Promise<StaffTrainingProfile> {
+    const requirements = rows.requirements.map((row) => this.mapTrainingLine(row));
+    const signoffsByRequirement = new Map(
+      rows.signoffs.map((row) => this.mapTrainingSignoff(row)).map((row) => [row.requirementId, row]),
+    );
+    const peopleRows = rows.people as { id: string; full_name: string; site_id: string | null }[];
+    const individualNames = new Map(peopleRows.map((row) => [row.id, row.full_name]));
+    const individualIds = [
+      ...new Set(requirements.map((row) => row.individualId).filter(Boolean)),
+    ] as string[];
+    const views: TrainingRequirementView[] = [];
+    for (const requirement of requirements) {
+      views.push(
+        await this.p2RequirementView(requirement, signoffsByRequirement, individualNames, today),
+      );
+    }
     return buildTrainingProfile({
       userId,
-      fullName,
+      fullName: rows.fullName,
       requirements: views,
-      countersignatures,
-      siteNameById,
+      countersignatures: rows.countersignatures.map((row) => this.mapTrainingCountersignature(row)),
+      siteNameById: new Map(
+        (rows.sites as { id: string; name: string }[]).map((row) => [row.id, row.name]),
+      ),
       individualNames: individualIds.map((id) => ({
         id,
         fullName: individualNames.get(id) ?? "Unknown",
       })),
-      sessions,
-      returns: returnRows.map((row) => this.mapTrainingReturn(row)),
-      records: recordRows.map((row) => this.mapTrainingRecord(row)),
-      chartChecklists,
-      hoursWaivers: waiverRows.map((row) => this.mapTrainingHoursWaiver(row)),
-      courseCompletions: completionRows.map((row) => this.mapTrainingCourseCompletion(row)),
+      sessions: rows.sessions.map((row) => this.mapTrainingSession(row)),
+      returns: rows.returns.map((row) => this.mapTrainingReturn(row)),
+      records: rows.records.map((row) => this.mapTrainingRecord(row)),
+      chartChecklists: chartChecklistViews(
+        rows.checklists.map((row) => mapTrainingChecklist(row)),
+        new Map(
+          peopleRows.map((row) => [row.id, { fullName: row.full_name, siteId: row.site_id ?? null }]),
+        ),
+      ),
+      hoursWaivers: rows.waivers.map((row) => this.mapTrainingHoursWaiver(row)),
+      courseCompletions: rows.completions.map((row) => this.mapTrainingCourseCompletion(row)),
     });
   }
 
@@ -11065,8 +11117,7 @@ export class HostedApi implements ComplyraApi {
     const siteNameById = new Map(
       ((siteRows ?? []) as { id: string; name: string }[]).map((row) => [row.id, row.name]),
     );
-    // Read every staff member's training at once (each read is
-    // independent); the list once took ~5 seconds one person at a time.
+    // Asked for together, so they are read together.
     const profiles = await Promise.all(
       entries.map(({ userId }) => this.getStaffTrainingProfile(userId)),
     );

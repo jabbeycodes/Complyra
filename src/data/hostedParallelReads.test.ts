@@ -3,7 +3,7 @@
  * workspace set up each Individual's renewal and training rows one person
  * at a time, and the staff clearance list read each staff member's
  * training one person at a time — about 4 and 5 seconds on the demo
- * agency. Each person is independent, so the requests now overlap.
+ * agency. Setup requests now overlap; the clearance list is one group read.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +15,7 @@ const AGENCY = "agency-1";
 function fakeClient(rowsByTable: Record<string, unknown[]>) {
   const inFlight = new Map<string, number>();
   const maxInFlight = new Map<string, number>();
+  const reads = new Map<string, number>();
   const from = (table: string) => {
     const chain: Record<string, unknown> = {};
     for (const m of [
@@ -26,6 +27,7 @@ function fakeClient(rowsByTable: Record<string, unknown[]>) {
     const settle = async (single: boolean) => {
       const now = (inFlight.get(table) ?? 0) + 1;
       inFlight.set(table, now);
+      reads.set(table, (reads.get(table) ?? 0) + 1);
       maxInFlight.set(table, Math.max(maxInFlight.get(table) ?? 0, now));
       await new Promise((r) => setTimeout(r, 5));
       inFlight.set(table, (inFlight.get(table) ?? 1) - 1);
@@ -63,19 +65,17 @@ function fakeClient(rowsByTable: Record<string, unknown[]>) {
     storage: { from: () => ({ createSignedUrl: async () => ({ data: null, error: null }) }) },
     functions: { invoke: async () => ({ data: null, error: null }) },
   } as unknown as SupabaseClient;
-  return { client, maxInFlight };
+  return { client, maxInFlight, reads };
 }
 
-test("the staff clearance list reads each staff member at the same time", async () => {
+test("the staff clearance list reads every staff member's training at once", async () => {
   const members = ["s1", "s2", "s3", "s4"].map((id) => ({ user_id: id, site_id: null, role_key: "dsp" }));
-  const { client, maxInFlight } = fakeClient({ memberships: members });
+  const { client, reads } = fakeClient({ memberships: members });
   const api = new HostedApi(client);
   const rows = await api.listStaffNeedingClearance();
   assert.equal(rows.length, 4);
-  assert.ok(
-    (maxInFlight.get("training_requirements") ?? 0) > 1,
-    `training reads ran one at a time (max in flight ${maxInFlight.get("training_requirements")})`,
-  );
+  // One read for the whole list (trainingProfileBatch), not one per person.
+  assert.equal(reads.get("training_requirements"), 1);
 });
 
 test("workspace setup prepares each Individual at the same time", async () => {
