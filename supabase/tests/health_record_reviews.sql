@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(28);
+select plan(30);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- 1. Which records raise an alert. src/data/healthReview.test.ts reads these
@@ -124,11 +124,13 @@ select throws_ok($$select pg_temp.review(1,'Seen')$$, '42501', null, 'another ho
 select pg_temp.act_as(4);
 select throws_ok($$select pg_temp.review(1,'Seen')$$, '42501', null, 'an auditor cannot');
 select pg_temp.act_as(2);
-select throws_ok($$select pg_temp.review(1,'  ')$$, 'P0001', 'Say what was done about this record.', 'a note is needed');
+select throws_ok($select pg_temp.review(2,'Seen')$, 'P0001', 'This health record does not need review.', 'a normal record cannot be signed off');
+select throws_ok($select pg_temp.review(1,'  ')$, 'P0001', 'Say what was done about this record.', 'a note is needed');
 select throws_ok($$select pg_temp.review(1,repeat('x',501))$$, 'P0001', null, 'of a readable length');
 select lives_ok($$select pg_temp.review(1,' Called the nurse. ')$$, 'the home''s manager reviews it');
 select is((select note || '|' || reviewed_by_name || '|' || (reviewed_at > now() - interval '1 minute') from health_track_reviews), 'Called the nurse.|House Manager A|true', 'kept with their name and the database''s time');
 select is(pg_temp.waiting(), '4', 'it leaves the list');
+select throws_ok($select pg_temp.review(1,'Seen twice')$, 'P0001', 'This health record does not need review.', 'a completed review cannot be recorded again');
 select throws_ok($$insert into health_track_reviews(agency_id,entry_id,individual_id,note,reviewed_by,reviewed_by_name) select agency_id,id,individual_id,'x',recorded_by_user_id,'Someone' from health_track_entries where right(id::text,1)='4'$$, '42501', null, 'a review cannot be written directly');
 select throws_ok($$update health_track_reviews set note='changed'$$, '42501', null, 'changed');
 select throws_ok($$delete from health_track_reviews$$, '42501', null, 'or deleted');
