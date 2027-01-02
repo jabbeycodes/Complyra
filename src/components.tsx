@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { Requirement, Status } from "./domain";
 import { AppSelect } from "./components/AppSelect";
+import { reportFailedPhoto } from "./data/photoLinks";
 import { initials } from "./data/plainText";
 export function Badge({ status }: { status: string }) {
   return (
@@ -45,7 +46,7 @@ export function Avatar({
   const photo = src && src !== failedSrc ? src : null;
   return (
     <span className={`avatar ${color} ${small ? "small" : ""} ${photo ? "has-photo" : ""}`}>
-      {photo ? <img src={photo} alt="" onError={() => setFailedSrc(photo)} /> : initials(name)}
+      {photo ? <img src={photo} alt="" onError={() => { setFailedSrc(photo); reportFailedPhoto(photo); }} /> : initials(name)}
     </span>
   );
 }

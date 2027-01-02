@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { reportFailedPhoto } from "../../data/photoLinks";
 import { plainText } from "../../data/plainText";
 import { ChevronRight, Search } from "lucide-react";
 import "./peoplePhone.css";
@@ -16,13 +17,14 @@ export function PersonAvatar({
   size?: number;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  if (person.photoUrl && person.photoUrl !== failedSrc) {
+  const photo = person.photoUrl;
+  if (photo && photo !== failedSrc) {
     return (
       <img
         className="msh-avatar"
-        src={person.photoUrl}
+        src={photo}
         alt=""
-        onError={() => setFailedSrc(person.photoUrl ?? null)}
+        onError={() => { setFailedSrc(photo); reportFailedPhoto(photo); }}
         width={size}
         height={size}
         style={{ width: size, height: size }}
