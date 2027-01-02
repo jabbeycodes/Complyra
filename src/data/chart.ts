@@ -1,5 +1,6 @@
 import { ISP_FREQUENCY_LABELS } from "./ispConfiguration";
 import { centralTodayIso } from "./menuRecords";
+import { canViewTrainingRoster, canWaiveTrainingHours, type PermissionMap } from "./permissions";
 import type { ObligationItem, ObligationView } from "./planStack";
 import type { IspProgramView } from "./shiftNotes";
 
@@ -375,6 +376,20 @@ export function canSignTrainingAsHm(roleKey: string) {
  */
 export function canOverseeTraining(roleKey: string) {
   return canSignTrainingAsHm(roleKey);
+}
+
+/**
+ * Who may read a colleague's training record: the roster readers, the roles
+ * that oversee training, and whoever waives training hours (D41: an RN must
+ * reach a shortfall to waive it). Everyone else, a DSP included, reads only
+ * their own.
+ */
+export function canReadStaffTraining(session: {
+  roleKey: string;
+  role?: string;
+  permissions?: Partial<PermissionMap>;
+}): boolean {
+  return canViewTrainingRoster(session) || canOverseeTraining(session.roleKey) || canWaiveTrainingHours(session);
 }
 
 /**

@@ -44,7 +44,7 @@ import HouseCardPanel from "../houseCard/HouseCardPanel";
 import { useConsentScoreInput } from "../consents/useConsentRegister";
 import { consentTalliesFromItems } from "../overview/consentCompliance";
 import { supplyAlertDetail } from "../../data/medInventory";
-import { todayIso } from "../../data/chart";
+import { canReadStaffTraining, todayIso } from "../../data/chart";
 import {
   siteFactRows,
   sortOpenRequirements,
@@ -333,6 +333,7 @@ export default function SiteDetailPage({
   const houseTiles = hasAccess ? checks.get(siteId) ?? [] : [];
 
   const readsCertificates = !!session && canReadStaffCertificates(session);
+  const readsTraining = !!session && canReadStaffTraining(session);
   const loadTab = useCallback(
     async (tabId: SiteDetailTabId, monthKey: string) => {
       if (!hasAccess) return;
@@ -345,7 +346,8 @@ export default function SiteDetailPage({
           }
           if (trainingRows === null) {
             const rows: TrainingRow[] = await Promise.all(
-              siteStaff.map(async (member) => {
+              // Someone who reads only their own training asks for no one else's.
+              siteStaff.filter((member) => readsTraining || member.id === session?.userId).map(async (member) => {
                 try {
                   // F-723-2: certificates have a narrower read rule than training
                   // records, so they are asked for only when the viewer may read
@@ -410,6 +412,7 @@ export default function SiteDetailPage({
       hasAccess,
       session,
       readsCertificates,
+      readsTraining,
       siteId,
       siteStaff,
       delegations,
@@ -1521,6 +1524,7 @@ export default function SiteDetailPage({
                 siteId={siteId}
                 siteName={siteName}
                 rows={trainingRows}
+                ownOnly={!readsTraining}
                 individualIds={siteIndividuals.map((person) => person.id)}
                 plans={siteIndividuals.flatMap((person) => {
                   const plan = workspace?.planStacks.find((row) => row.individualId === person.id)?.carePlan;
@@ -1568,11 +1572,14 @@ export default function SiteDetailPage({
               )}
             </div>
             <div className="panel">
-              <h2>Staff training &amp; certificates</h2>
-              {!trainingRows?.length && (
+              <h2>{readsTraining ? "Staff training & certificates" : "Your training & certificates"}</h2>
+              {!trainingRows?.length && !readsTraining && (
+                <p className="muted">You are not on the staff list for this home.</p>
+              )}
+              {!trainingRows?.length && readsTraining && (
                 <Empty mark="none" title="No staff" text="No staff are assigned to this home." />
               )}
-              {!!trainingRows?.length && !readsCertificates && (
+              {!!trainingRows?.length && readsTraining && !readsCertificates && (
                 <p className="muted">Other staff's certificates are not part of your access, so they are not shown here.</p>
               )}
               {!!trainingRows?.length && (

@@ -716,7 +716,7 @@ import {
   canCorrectDoseMark,
   canLogDoseException,
   canLogPrnDose,
-  canOverseeTraining,
+  canReadStaffTraining,
   CORRECT_UNKNOWN_COUNT_MESSAGE,
   canRecordDelivery,
   canRequestTrainingCorrection,
@@ -3465,12 +3465,7 @@ function assertCan(session: SessionUser, key: PermissionKey) {
  *  (hr.view_staff, the PM, the auditor read path) or a training-oversight
  *  role (batch 25). */
 function assertTrainingRosterRead(session: SessionUser) {
-  // D41: an RN (training.waive_hours) must reach the shortfall to waive it.
-  if (
-    !canViewTrainingRoster(session) &&
-    !canOverseeTraining(session.roleKey) &&
-    !canWaiveTrainingHours(session)
-  ) {
+  if (!canReadStaffTraining(session)) {
     throw new Error("You do not have permission to do that.");
   }
 }
