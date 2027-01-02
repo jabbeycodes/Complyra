@@ -15,7 +15,7 @@ import { prnFollowupStillOpen } from "./lateness";
 import { normalizeSiteFacts } from "./siteReview";
 import type { OperatingRules } from "./rules";
 import type { AloneTimeWindow } from "./types";
-import { shiftNoteDeepLink } from "../features/notifications/notify";
+import { shiftNoteDeepLink, type NotificationRow } from "../features/notifications/notify";
 
 export interface OperatingNotice {
   userId: string;
@@ -218,17 +218,30 @@ export function siteHasOverdueMedDose(items: SiteDueItem[]): boolean {
 }
 
 /**
- * Wave 7M — a queued "Unmarked medication" bell row retires once the sweep
- * has verified the site it names currently has no overdue unmarked dose
- * (the dose was marked, by anyone). Rows for sites the sweep could not
- * load are never retired on a guess: the site id must be in the verified
- * clear set the same listNotifications call computed.
+ * Wave 7M — an "Unmarked medication" notice is answered once the sweep has
+ * verified its home has no overdue unmarked dose (the dose was marked, by
+ * anyone). An answered notice reads as read; it never leaves the list. The
+ * bell paints from a read that has no verdict yet, so dropping rows when the
+ * sweep landed made a whole group and its counts vanish under the reader
+ * until a reload.
+ *
+ * The verdict covers today's doses only, so it answers today's notice only.
+ * Before the morning's first dose is late every home looks clear, which says
+ * nothing about a dose still unmarked yesterday. Homes the sweep could not
+ * load are not in the clear set, so they are never settled on a guess.
  */
-export function medUnrecordedRowRetired(
-  row: { type: string; entityId: string | null },
+export function settleClearedDoseRows(
+  rows: NotificationRow[],
   clearSiteIds: ReadonlySet<string>,
-): boolean {
-  return row.type === "med.unrecorded" && row.entityId != null && clearSiteIds.has(row.entityId);
+  now = new Date(),
+): NotificationRow[] {
+  if (clearSiteIds.size === 0) return rows;
+  const { today } = agencyClock(now);
+  return rows.map((row) =>
+    !row.read_at && row.type === "med.unrecorded" && row.entity_id != null && clearSiteIds.has(row.entity_id) &&
+    agencyClock(new Date(row.created_at)).today === today
+      ? { ...row, read_at: now.toISOString() }
+      : row);
 }
 
 /**

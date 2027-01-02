@@ -190,11 +190,12 @@ test('nurse (hosted): stale-retirement still drops an alert whose consent is now
     assert.ok(!ids.includes('consent-resolved'), 'the media consent is Active, so its stored Missing alert retires');
 });
 
-test('nurse (hosted): Wave 7M retirement and med.unrecorded grouping hold on the unread pass', async () => {
+test('nurse (hosted): a cleared home keeps its earlier notice, and med.unrecorded grouping hold on the unread pass', async () => {
     const { api } = nurseFixture(['site-1']);
     const listed = await api.listNotifications();
-    const ids = listed.map(r => r.id);
-    assert.ok(!ids.includes('unrec-cleared'), 'a cleared site retires its unmarked-dose row even when it loads from the unread pass');
+    const cleared = listed.find(r => r.id === 'unrec-cleared');
+    assert.ok(cleared, 'a cleared home never drops its unmarked-dose row');
+    assert.equal(cleared.read_at, null, 'and a row from an earlier day is not answered by today\'s doses');
     const group = groupNotifications(listed).find(g => g.key === 'med.unrecorded|site|site-3');
     assert.ok(group, 'the open site\'s unmarked rows group');
     assert.equal(group.rows.length, 2);

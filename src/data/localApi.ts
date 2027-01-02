@@ -788,7 +788,7 @@ import {
   type LatenessKind,
   type RecognitionAward,
 } from "./lateness";
-import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeRearmDue, refreshUnmarkedDoseRows, siteHasOverdueMedDose, type ReminderMembership } from "./operatingReminders";
+import { agencyClock, dueItemClock, operatingReminderNotices, prnNoticeRearmDue, refreshUnmarkedDoseRows, settleClearedDoseRows, siteHasOverdueMedDose, type ReminderMembership } from "./operatingReminders";
 import {
   accountabilityDates,
   checklistAccountabilityItems,
@@ -5846,10 +5846,7 @@ export class LocalApi implements ComplyraApi {
       await this.sweepShiftNotices();
       await this.sweepAppointmentReminders();
     }
-    return (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
-      // Wave 7M: an "Unmarked medication" row retires once the sweep in
-      // this same call verified the site has no overdue unmarked dose.
-      .filter((row) => !medUnrecordedRowRetired({ type: row.type, entityId: row.entityId }, medClearSiteIds))
+    const listed = (this.store.db.notifications ?? []).filter(row => !row.type.startsWith('consent.') || canManageConsents(session.roleKey))
       .filter((row) => row.agencyId === session.agencyId &&
       (row.userId === session.userId || (!row.userId && row.roleKey === session.roleKey)))
       .map((row) => ({
@@ -5862,6 +5859,7 @@ export class LocalApi implements ComplyraApi {
       // Wave 4A: newest 100 plus every unread row — unread alerts are
       // never buried past the window by bulk read history.
       .filter((row, index) => index < NOTIFICATION_RECENT_WINDOW || !row.read_at);
+    return settleClearedDoseRows(listed, medClearSiteIds);
   }
 
   async markNotificationsRead(ids: string[]) {

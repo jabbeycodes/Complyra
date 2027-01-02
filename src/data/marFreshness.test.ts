@@ -14,7 +14,8 @@ import { DEMO_PASSWORD } from "./types";
 import { canSeeMeds, todayIso } from "./chart";
 import { centralTodayIso } from "./menuRecords";
 import { alreadyMarkedDoseMessage } from "./dueItems";
-import { medUnrecordedRowRetired } from "./operatingReminders";
+import { settleClearedDoseRows } from "./operatingReminders";
+import type { NotificationRow } from "../features/notifications/notify";
 
 /**
  * Wave 7M — MAR cross-session truth (simulation batches 66–70).
@@ -37,9 +38,9 @@ import { medUnrecordedRowRetired } from "./operatingReminders";
  *     gets DOSE_MARK_CONFLICT, mapped to the same named refusal. In
  *     LocalApi the check-and-write is one synchronous stretch of a
  *     single process, so the same semantics hold without an RPC.
- *  3. The bell's "Unmarked medication" rows never retired. A row now
- *     retires for every viewer once a sweep verifies the site has no
- *     overdue unmarked dose left.
+ *  3. The bell's "Unmarked medication" rows never retired. Today's
+ *     row now reads as read for every viewer once a sweep verifies the
+ *     site has no overdue unmarked dose left.
  */
 
 function login(username: string) {
@@ -111,12 +112,28 @@ test("alreadyMarkedDoseMessage names status, giver, and agency-clock time", () =
   );
 });
 
-test("medUnrecordedRowRetired only retires verified-clear med rows", () => {
+test("settleClearedDoseRows reads today's rows of a verified-clear home, and never drops a row", () => {
   const clear = new Set(["site-cedar"]);
-  assert.equal(medUnrecordedRowRetired({ type: "med.unrecorded", entityId: "site-cedar" }, clear), true);
-  assert.equal(medUnrecordedRowRetired({ type: "med.unrecorded", entityId: "site-willow" }, clear), false);
-  assert.equal(medUnrecordedRowRetired({ type: "med.unrecorded", entityId: null }, clear), false);
-  assert.equal(medUnrecordedRowRetired({ type: "documentation.missing_note", entityId: "site-cedar" }, clear), false);
+  const now = new Date("2027-01-02T13:21:00.000Z"); // 07:21 Central
+  const stored = (id: string, type: string, entityId: string | null, createdAt: string, readAt: string | null = null) =>
+    ({ id, type, entity_id: entityId, created_at: createdAt, read_at: readAt }) as unknown as NotificationRow;
+  const rows = [
+    stored("today", "med.unrecorded", "site-cedar", "2027-01-02T12:00:00.000Z"),
+    // 23:30 Central on Jan 1, though already Jan 2 in UTC.
+    stored("yesterday", "med.unrecorded", "site-cedar", "2027-01-02T05:30:00.000Z"),
+    stored("history", "med.unrecorded", "site-cedar", "2027-01-02T12:00:00.000Z", "2027-01-02T12:30:00.000Z"),
+    stored("other-home", "med.unrecorded", "site-willow", "2027-01-02T12:00:00.000Z"),
+    stored("no-home", "med.unrecorded", null, "2027-01-02T12:00:00.000Z"),
+    stored("other-type", "documentation.missing_note", "site-cedar", "2027-01-02T12:00:00.000Z"),
+  ];
+  const settled = settleClearedDoseRows(rows, clear, now);
+  assert.deepEqual(settled.map((row) => row.id), rows.map((row) => row.id), "every row stays listed");
+  assert.deepEqual(
+    settled.filter((row) => !row.read_at).map((row) => row.id),
+    ["yesterday", "other-home", "no-home", "other-type"],
+    "only today's row is answered by today's doses",
+  );
+  assert.equal(settled[2].read_at, "2027-01-02T12:30:00.000Z", "a real read time is kept");
 });
 
 test("the desktop MAR gate is med visibility: DSPs see it, HR does not", () => {
@@ -415,8 +432,10 @@ test("the bell's unmarked-dose row retires once anyone marks the dose", async ()
 
   await api.signIn(login(DEMO_HM_USERNAME));
   const after = await api.listNotifications();
-  assert.equal(medRowsFor(after, cedar.id).length, 0, "Cedar's row retired once the dose was marked");
-  assert.ok(medRowsFor(after, willow.id).length >= 1, "an unverifiable home's row is never retired on a guess");
+  const cedarAfter = medRowsFor(after, cedar.id);
+  assert.ok(cedarAfter.some((row) => row.id === "wave7m-bell-cedar"), "Cedar's row stays listed");
+  assert.ok(cedarAfter.every((row) => row.read_at), "and stops counting as unread once the dose was marked");
+  assert.ok(medRowsFor(after, willow.id).some((row) => !row.read_at), "an unverifiable home's row is never retired on a guess");
 });
 
 // ─── (b) Second-mark refusal (HostedApi, stubbed client) ──────────────────
