@@ -1638,6 +1638,12 @@ export default function IndividualChart({
                 member.role || roleLabel(member.roleKey),
               ]),
             )}
+            individualIdLabel={profile.dmhId.trim() || "Not on file"}
+            loadBrand={async () => ({
+              agencyName: chartSession.agencyName,
+              agencyIdentity: chartSession.agencyIdentity,
+              logoDataUrl: await imageDataUrlForPdf(workspace?.branding.logoUrl),
+            })}
             onOpenNotes={(...args) =>
               openShiftNotes(...args).catch((failure) => setError((failure as Error).message))}
           />

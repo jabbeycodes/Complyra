@@ -253,6 +253,8 @@ export interface LocalDatabase {
   ispProgramTasks: import("./shiftNotes").IspProgramTask[];
   shiftNotes: import("./shiftNotes").ShiftNote[];
   shiftNoteScores: import("./shiftNotes").ShiftNoteTaskScore[];
+  /** Issue #96: the manager's monthly summaries. Optional so older saves load. */
+  shiftNoteMonthlyReports?: import("./shiftNotes").ShiftNoteMonthlyReport[];
   // ISP WORKFLOW P1: staff acknowledgements of a published ISP Data
   // configuration, and per-person grants of the pipeline permissions
   // (mirrors hr_staff_permission_grants). Optional so older saves load.

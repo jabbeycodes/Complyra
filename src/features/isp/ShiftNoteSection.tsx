@@ -1,6 +1,6 @@
 import { SHIFT_NOTES_PREVIEW, visibleShiftNotes } from "../chartSectionList";
 import type { PlanForReadiness } from "../../data/planStaff";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { Empty } from "../../components";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -45,6 +45,10 @@ import { mergeDraftIntoSummary } from "../../data/aiShiftNote";
 import { useAiDraftLink } from "./useAiDraftLink";
 import { sameValues, useLeaveCheck } from "../healthTrack/leaveCheck";
 import { noteQuestion, noteValues } from "./noteLeave";
+import type { ReportBrand } from "../../pdf/brandHeader";
+
+// Issue #96: read only by those who open it.
+const MonthlyShiftReport = lazy(() => import("./MonthlyShiftReport"));
 
 /**
  * Issue #80 — staff shift-note entry against the active approved ISP program.
@@ -446,9 +450,14 @@ function NoteCard({
   dateOfBirth,
   defaultWaiverService,
   methods = [],
+  editing,
+  setEditing,
 }: {
   note: ShiftNoteView;
   canEdit: boolean;
+  /** Held by the list, which never takes a note off the screen while it is being edited. */
+  editing: boolean;
+  setEditing: (on: boolean) => void;
   api: ComplyraApi;
   individualId: string;
   program: IspProgramView | null;
@@ -463,7 +472,6 @@ function NoteCard({
   defaultWaiverService: string;
   methods?: IspScoringMethod[];
 }) {
-  const [editing, setEditing] = useState(false);
   const times = clinicianTimes(note);
   const shown = {
     ...note,
@@ -650,6 +658,8 @@ export default function ShiftNoteSection({
   onOpenNotes,
   canViewReadiness = false,
   planSignatures,
+  individualIdLabel = "—",
+  loadBrand,
 }: {
   individualId: string;
   data: IspChartData;
@@ -673,6 +683,9 @@ export default function ShiftNoteSection({
   canViewReadiness?: boolean;
   /** The PCSP's signatures, for the readiness line. */
   planSignatures?: PlanForReadiness;
+  /** Issue #96: the Individual's ID and the agency's print header, for the monthly report. */
+  individualIdLabel?: string;
+  loadBrand?: () => Promise<ReportBrand>;
   /** Print or download the selected window. Omitted when the chart has no session. */
   onOpenNotes?: (
     mode: "download" | "print",
@@ -714,7 +727,16 @@ export default function ShiftNoteSection({
   const windowLabel = monthPacket ? formatMonthLabel(windowKey) : printed.coversToday ? "Last 14 days" : "Latest notes on file";
   const months = monthsWithNotes(data.notes);
   const [showAllNotes, setShowAllNotes] = useState(false);
-  const { shown: shownNotes } = visibleShiftNotes(recent, showAllNotes);
+  // Issue #96: the list by shift. Print and Download above keep every shift.
+  const [pickedShift, setPickedShift] = useState("");
+  const shifts = [...new Set(recent.map((note) => note.shift).filter(Boolean))];
+  const shiftShown = shifts.includes(pickedShift) ? pickedShift : "";
+  const listed = shiftShown ? recent.filter((note) => note.shift === shiftShown) : recent;
+  const picked = new Set(visibleShiftNotes(listed, showAllNotes).shown);
+  // A note being edited stays, whatever shift, month or length is picked: its words may not be saved.
+  const [editingIds, setEditingIds] = useState<string[]>([]);
+  const shownNotes = data.notes.filter((note) => picked.has(note) || editingIds.includes(note.id));
+  const [reportOpen, setReportOpen] = useState(false);
 
   return (
     <section className="chart-widget" id="chart-shift-notes" aria-labelledby="shift-notes-heading">
@@ -843,14 +865,29 @@ export default function ShiftNoteSection({
         <div className="isp-notes-list">
           <h3>{windowLabel}</h3>
           <p className="muted">
-            {recent.length} notes, newest first
+            {shiftShown ? `${listed.length} of ${recent.length}` : recent.length} notes, newest first
             {` · ${windowFrom} to ${windowTo}.`}
           </p>
+          {shifts.length > 1 && (
+            <label className="isp-shift-filter">
+              Shift
+              <select value={shiftShown} onChange={(e) => setPickedShift(e.target.value)}>
+                <option value="">All shifts</option>
+                {shifts.map((shift) => (
+                  <option key={shift} value={shift}>
+                    {shift}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {shownNotes.map((note) => (
             <NoteCard
               key={note.id}
               note={note}
               canEdit={canEnter && canEditShiftNoteRow(roleKey, sessionUserId, note)}
+              editing={editingIds.includes(note.id)}
+              setEditing={(on) => setEditingIds((ids) => (on ? [...ids, note.id] : ids.filter((id) => id !== note.id)))}
               api={api}
               individualId={individualId}
               program={data.programs.find((p) => p.id === note.programId) ?? program}
@@ -866,7 +903,7 @@ export default function ShiftNoteSection({
               methods={data.scoringMethods}
             />
           ))}
-          {recent.length > SHIFT_NOTES_PREVIEW && (
+          {listed.length > SHIFT_NOTES_PREVIEW && (
             <button
               type="button"
               className="button isp-notes-more"
@@ -875,11 +912,36 @@ export default function ShiftNoteSection({
             >
               {showAllNotes
                 ? `Show the ${SHIFT_NOTES_PREVIEW} newest only`
-                : `Show all ${recent.length} notes`}
+                : `Show all ${listed.length} notes`}
             </button>
           )}
         </div>
       )}
+      {loadBrand && (reportOpen ? (
+        <Suspense fallback={<p className="muted" role="status">Opening the monthly report…</p>}>
+          <MonthlyShiftReport
+            individualId={individualId}
+            individualName={legalName || "Name not on file"}
+            individualIdLabel={individualIdLabel}
+            siteName={defaultLocation}
+            loadBrand={loadBrand}
+            api={api}
+            runIsp={runIsp}
+            sessionName={staffName}
+            roleKey={roleKey}
+            canWriteSummary={canConfigure}
+            staffTitles={staffTitles ?? {}}
+            refreshKey={data.notes}
+            onClose={() => setReportOpen(false)}
+          />
+        </Suspense>
+      ) : (
+        <div className="chart-actions">
+          <button type="button" className="button" onClick={() => setReportOpen(true)}>
+            Open monthly report
+          </button>
+        </div>
+      ))}
     </section>
   );
 }

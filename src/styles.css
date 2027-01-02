@@ -11493,3 +11493,126 @@ html:has(.app-shell.mobile-context) {
     min-width: 0;
   }
 }
+
+/* Issue #96: monthly shift notes report. Printing uses the PDF, so there are no print rules here. */
+.isp-shift-filter {
+  display: grid;
+  gap: 4px;
+  max-width: 280px;
+}
+.isp-monthly-report {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--white);
+}
+.isp-monthly-report > * {
+  min-width: 0;
+}
+.isp-monthly-report :is(h3, h4, h6) {
+  margin: 0 0 8px;
+}
+.isp-monthly-report h6 {
+  margin-top: 14px;
+  font-size: 14px;
+}
+.isp-report-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.isp-monthly-report :is(.button, input, summary),
+.isp-shift-filter select {
+  min-height: 48px;
+}
+.isp-report-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+.isp-report-fields dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.isp-report-fields dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.isp-report-objectives {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding-left: 22px;
+}
+.isp-monthly-report .table-scroll {
+  overflow-x: auto;
+}
+.isp-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.isp-report-table :is(th, td) {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.isp-report-table thead th {
+  background: var(--sand);
+}
+.isp-report-grid {
+  font-size: 13px;
+}
+.isp-report-grid :is(th, td):not(:first-child) {
+  min-width: 44px;
+  text-align: center;
+}
+.isp-report-grid :is(th, td):first-child {
+  min-width: 160px;
+}
+.isp-report-grid td {
+  white-space: nowrap;
+}
+.isp-report-attestation {
+  font-size: 13px;
+  font-weight: 700;
+}
+.isp-report-narrative {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.isp-report-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.isp-report-status svg {
+  flex: none;
+}
+.isp-monthly-report textarea {
+  width: 100%;
+  min-height: 120px;
+  margin-top: 6px;
+}
+.isp-report-newer {
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--clay);
+  border-radius: 10px;
+}
+.isp-report-earlier summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}

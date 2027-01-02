@@ -418,6 +418,9 @@ import {
   type IspProgramTask,
   type IspProgramView,
   type IspScoringMethod,
+  type ShiftNoteMonthlyReport,
+  type SignedMonthlySummary,
+  MONTHLY_SUMMARY_CHANGED,
   type ShiftNoteView,
   type SiteShiftNoteView,
 } from "./shiftNotes";
@@ -6144,6 +6147,140 @@ export class HostedApi implements ComplyraApi {
       .update({ deleted_at: now, updated_at: now })
       .eq("id", noteId);
     throwIf(updateError, "Could not delete the shift note.");
+  }
+
+  /**
+   * Issue #96 — the monthly summary of an Individual's shift notes. The
+   * database decides who reads and writes it, stamps the signer, and refuses
+   * any change to a signed one except re-opening it.
+   */
+  private mapShiftNoteMonthlyReport(row: Record<string, unknown>): ShiftNoteMonthlyReport {
+    return {
+      id: String(row.id),
+      agencyId: String(row.agency_id),
+      individualId: String(row.individual_id),
+      programId: String(row.program_id ?? ""),
+      month: String(row.month ?? ""),
+      narrative: String(row.narrative ?? ""),
+      signedBy: String(row.signed_by ?? ""),
+      signedByName: String(row.signed_by_name ?? ""),
+      signedByTitle: String(row.signed_by_title ?? ""),
+      signedAt: String(row.signed_at ?? ""),
+      createdBy: String(row.created_by ?? ""),
+      createdByName: String(row.created_by_name ?? ""),
+      createdAt: String(row.created_at ?? ""),
+      updatedAt: String(row.updated_at ?? ""),
+      signedVersions: (row.signed_versions as SignedMonthlySummary[] | null) ?? [],
+    };
+  }
+
+  async getShiftNoteMonthlyReport(individualId: string, monthKey: string) {
+    const session = await this.requireSession();
+    if (!canSeeShiftNotes(session.roleKey) && !canConfigureIspTasks(session.roleKey)) {
+      throw new Error("You do not have access to shift notes.");
+    }
+    const { data, error } = await this.client
+      .from("shift_note_monthly_reports")
+      .select("*")
+      .eq("agency_id", session.agencyId)
+      .eq("individual_id", individualId)
+      .eq("month", monthKey)
+      .maybeSingle();
+    throwIf(error, "Could not load the monthly report.");
+    return data ? this.mapShiftNoteMonthlyReport(data as Record<string, unknown>) : null;
+  }
+
+  /** Writes only over the copy the person was looking at; no row back means it had moved on. */
+  private async updateMonthlyReport(
+    id: string,
+    basedOn: string,
+    patch: Record<string, unknown>,
+    failed: string,
+  ): Promise<ShiftNoteMonthlyReport> {
+    const { data, error } = await this.client
+      .from("shift_note_monthly_reports")
+      .update(patch)
+      .eq("id", id)
+      .eq("updated_at", basedOn)
+      .select("*")
+      .maybeSingle();
+    throwIf(error, failed);
+    if (!data) throw new Error(MONTHLY_SUMMARY_CHANGED);
+    return this.mapShiftNoteMonthlyReport(data as Record<string, unknown>);
+  }
+
+  async saveShiftNoteMonthlyReport(input: Parameters<ComplyraApi["saveShiftNoteMonthlyReport"]>[0]) {
+    const session = await this.requireSession();
+    if (!canConfigureIspTasks(session.roleKey)) {
+      throw new Error("Only a PM or administrator can write the monthly summary.");
+    }
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.monthKey)) throw new Error("Choose a valid month.");
+    const narrative = input.narrative.trim().slice(0, 20000);
+    const existing = await this.getShiftNoteMonthlyReport(input.individualId, input.monthKey);
+    if (existing?.signedAt) throw new Error("This summary is signed. Re-open it before editing.");
+    if ((existing?.updatedAt ?? null) !== input.basedOn) throw new Error(MONTHLY_SUMMARY_CHANGED);
+    if (existing) {
+      return this.updateMonthlyReport(
+        existing.id,
+        existing.updatedAt,
+        { program_id: input.programId, narrative },
+        "Could not save the monthly summary.",
+      );
+    }
+    const { data, error } = await this.client
+      .from("shift_note_monthly_reports")
+      .insert({
+        agency_id: session.agencyId,
+        individual_id: input.individualId,
+        program_id: input.programId,
+        month: input.monthKey,
+        narrative,
+      })
+      .select("*")
+      .single();
+    // 23505: someone else started this month's summary a moment ago.
+    if ((error as { code?: string } | null)?.code === "23505") throw new Error(MONTHLY_SUMMARY_CHANGED);
+    throwIf(error, "Could not save the monthly summary.");
+    return this.mapShiftNoteMonthlyReport(data as Record<string, unknown>);
+  }
+
+  private async monthlyReportToSign(reportId: string, action: string) {
+    const session = await this.requireSession();
+    if (!canConfigureIspTasks(session.roleKey)) {
+      throw new Error(`Only a PM or administrator can ${action} the monthly summary.`);
+    }
+    const { data, error } = await this.client
+      .from("shift_note_monthly_reports")
+      .select("*")
+      .eq("id", reportId)
+      .eq("agency_id", session.agencyId)
+      .single();
+    throwIf(error, "Monthly report not found.");
+    return { session, report: this.mapShiftNoteMonthlyReport(data as Record<string, unknown>) };
+  }
+
+  async signShiftNoteMonthlyReport(reportId: string, basedOn: string) {
+    const { session, report } = await this.monthlyReportToSign(reportId, "sign");
+    if (report.signedAt) throw new Error("This summary is already signed.");
+    if (!report.narrative.trim()) throw new Error("Write the monthly summary before signing it.");
+    // The database puts its own clock and the signer's own name on the signature.
+    return this.updateMonthlyReport(
+      reportId,
+      basedOn,
+      { signed_at: new Date().toISOString(), signed_by_title: session.jobTitle || roleLabel(session.roleKey) },
+      "Could not sign the monthly summary.",
+    );
+  }
+
+  async reopenShiftNoteMonthlyReport(reportId: string) {
+    const { report } = await this.monthlyReportToSign(reportId, "re-open");
+    if (!report.signedAt) throw new Error("This summary is not signed.");
+    return this.updateMonthlyReport(
+      reportId,
+      report.updatedAt,
+      { signed_at: null },
+      "Could not re-open the monthly summary.",
+    );
   }
 
   // ─────────── Menu records (per-Individual food record) ───────────

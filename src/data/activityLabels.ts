@@ -53,6 +53,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   "payroll.period_status": "Payroll period status changed",
   "recognition.award": "Recognition awarded",
   "safety.recorded": "Safety check recorded",
+  "shift_note_report.reopened": "Monthly shift note summary re-opened",
+  "shift_note_report.signed": "Monthly shift note summary signed",
   "site.facts_updated": "Site details updated",
   "timeclock.clock_in": "Clocked in",
   "timeclock.clock_out": "Clocked out",

@@ -179,6 +179,47 @@ export interface SiteShiftNoteView extends ShiftNoteView {
   individualName: string;
 }
 
+/**
+ * Issue #96 — the manager's monthly summary report for an Individual's shift
+ * notes in one calendar month. The narrative is a draft until signed; a
+ * signed report is locked (a PM/administrator may re-open it, which keeps the
+ * signed text). Never deleted.
+ */
+export interface ShiftNoteMonthlyReport {
+  id: string;
+  agencyId: string;
+  individualId: string;
+  programId: string;
+  /** Calendar month as "YYYY-MM". */
+  month: string;
+  /** Manager's narrative summary for the month. */
+  narrative: string;
+  signedBy: string;
+  signedByName: string;
+  signedByTitle: string;
+  /** ISO timestamp of the signature; "" while unsigned. */
+  signedAt: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Each signed text that was later re-opened, oldest first. */
+  signedVersions: SignedMonthlySummary[];
+}
+
+export interface SignedMonthlySummary {
+  narrative: string;
+  signedByName: string;
+  signedByTitle: string;
+  signedAt: string;
+  reopenedByName: string;
+  reopenedAt: string;
+}
+
+/** Said when a save would replace words someone else saved in the meantime. */
+export const MONTHLY_SUMMARY_CHANGED =
+  "Someone else changed this summary after you opened it. Your words were not saved.";
+
 /** The default scoring levels: Yes / No / Refused. */
 export function defaultScoreLevels(): Omit<IspScoreLevel, "id" | "sortOrder">[] {
   return [

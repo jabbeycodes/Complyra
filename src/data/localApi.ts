@@ -281,6 +281,8 @@ import {
   type IspProgramView,
   type IspScoringMethod,
   type ShiftNote,
+  type ShiftNoteMonthlyReport,
+  MONTHLY_SUMMARY_CHANGED,
   type ShiftNoteTaskScore,
   type ShiftNoteView,
   type SiteShiftNoteView,
@@ -1344,6 +1346,32 @@ export interface ComplyraApi {
   }): Promise<string>;
   /** Issue #80 — soft-delete a shift note. Same edit gate as saveShiftNote. */
   deleteShiftNote(noteId: string): Promise<void>;
+  /** Issue #96 — the manager's summary for an Individual's month ("YYYY-MM"), if one was started. */
+  getShiftNoteMonthlyReport(
+    individualId: string,
+    monthKey: string,
+  ): Promise<import("./shiftNotes").ShiftNoteMonthlyReport | null>;
+  /**
+   * Issue #96 — create or update the monthly summary (draft). Program managers
+   * and administrators. `basedOn` is the updatedAt of the copy being edited, or
+   * null when none existed: a save over someone else's newer words is refused.
+   */
+  saveShiftNoteMonthlyReport(input: {
+    individualId: string;
+    programId: string;
+    monthKey: string;
+    narrative: string;
+    basedOn: string | null;
+  }): Promise<import("./shiftNotes").ShiftNoteMonthlyReport>;
+  /** Issue #96 — sign (lock) the saved summary the signer read. Program managers and administrators. */
+  signShiftNoteMonthlyReport(
+    reportId: string,
+    basedOn: string,
+  ): Promise<import("./shiftNotes").ShiftNoteMonthlyReport>;
+  /** Issue #96 — re-open a signed summary; the signed text is kept. Program managers and administrators. */
+  reopenShiftNoteMonthlyReport(
+    reportId: string,
+  ): Promise<import("./shiftNotes").ShiftNoteMonthlyReport>;
   /** AI Phase 2: whether shift-note drafting is on for this agency, and under its cap. */
   getNoteDraftingStatus(): Promise<import("./aiShiftNote").NoteDraftingStatus>;
   /**
@@ -8870,6 +8898,111 @@ export class LocalApi implements ComplyraApi {
     note.deletedAt = new Date().toISOString();
     note.updatedAt = note.deletedAt;
     await persistMeta(this.store);
+  }
+
+  private monthlyReports(): ShiftNoteMonthlyReport[] {
+    return (this.store.db.shiftNoteMonthlyReports ??= []);
+  }
+
+  private monthlyReportToSign(reportId: string, action: string) {
+    const session = assertSession(this.store);
+    if (!canConfigureIspTasks(session.roleKey)) {
+      throw new Error(`Only a PM or administrator can ${action} the monthly summary.`);
+    }
+    const report = this.monthlyReports().find(
+      (row) => row.id === reportId && row.agencyId === session.agencyId,
+    );
+    if (!report) throw new Error("Monthly report not found.");
+    accessibleIndividual(this.store, session, report.individualId);
+    return { session, report };
+  }
+
+  async getShiftNoteMonthlyReport(individualId: string, monthKey: string) {
+    const session = assertSession(this.store);
+    if (!canSeeShiftNotes(session.roleKey) && !canConfigureIspTasks(session.roleKey)) {
+      throw new Error("You do not have access to shift notes.");
+    }
+    accessibleIndividual(this.store, session, individualId);
+    const report = this.monthlyReports().find(
+      (row) => row.agencyId === session.agencyId && row.individualId === individualId && row.month === monthKey,
+    );
+    return report ? structuredClone(report) : null;
+  }
+
+  async saveShiftNoteMonthlyReport(input: Parameters<ComplyraApi["saveShiftNoteMonthlyReport"]>[0]) {
+    const session = assertSession(this.store);
+    if (!canConfigureIspTasks(session.roleKey)) {
+      throw new Error("Only a PM or administrator can write the monthly summary.");
+    }
+    accessibleIndividual(this.store, session, input.individualId);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.monthKey)) throw new Error("Choose a valid month.");
+    const program = this.store.db.ispPrograms.find(
+      (row) => row.id === input.programId && row.agencyId === session.agencyId && row.individualId === input.individualId,
+    );
+    if (!program) throw new Error("ISP program not found.");
+    const existing = this.monthlyReports().find(
+      (row) => row.agencyId === session.agencyId && row.individualId === input.individualId && row.month === input.monthKey,
+    );
+    if (existing?.signedAt) throw new Error("This summary is signed. Re-open it before editing.");
+    if ((existing?.updatedAt ?? null) !== input.basedOn) throw new Error(MONTHLY_SUMMARY_CHANGED);
+    const narrative = input.narrative.trim().slice(0, 20000);
+    // Always later than the last save, so two saves in one instant are still told apart.
+    const now = new Date(Math.max(Date.now(), existing ? Date.parse(existing.updatedAt) + 1 : 0)).toISOString();
+    const report: ShiftNoteMonthlyReport = existing ?? {
+      id: `ismr-${crypto.randomUUID().slice(0, 8)}`,
+      agencyId: session.agencyId,
+      individualId: input.individualId,
+      programId: program.id,
+      month: input.monthKey,
+      narrative,
+      signedBy: "",
+      signedByName: "",
+      signedByTitle: "",
+      signedAt: "",
+      createdBy: session.userId,
+      createdByName: session.fullName,
+      createdAt: now,
+      updatedAt: now,
+      signedVersions: [],
+    };
+    if (!existing) this.monthlyReports().push(report);
+    Object.assign(report, { programId: program.id, narrative, updatedAt: now });
+    await persistMeta(this.store);
+    return structuredClone(report);
+  }
+
+  async signShiftNoteMonthlyReport(reportId: string, basedOn: string) {
+    const { session, report } = this.monthlyReportToSign(reportId, "sign");
+    if (report.signedAt) throw new Error("This summary is already signed.");
+    if (report.updatedAt !== basedOn) throw new Error(MONTHLY_SUMMARY_CHANGED);
+    if (!report.narrative.trim()) throw new Error("Write the monthly summary before signing it.");
+    const now = new Date().toISOString();
+    Object.assign(report, {
+      signedBy: session.userId,
+      signedByName: session.fullName,
+      signedByTitle: session.jobTitle || roleLabel(session.roleKey),
+      signedAt: now,
+      updatedAt: now,
+    });
+    await persistMeta(this.store);
+    return structuredClone(report);
+  }
+
+  async reopenShiftNoteMonthlyReport(reportId: string) {
+    const { session, report } = this.monthlyReportToSign(reportId, "re-open");
+    if (!report.signedAt) throw new Error("This summary is not signed.");
+    const now = new Date().toISOString();
+    report.signedVersions = [...report.signedVersions, {
+      narrative: report.narrative,
+      signedByName: report.signedByName,
+      signedByTitle: report.signedByTitle,
+      signedAt: report.signedAt,
+      reopenedByName: session.fullName,
+      reopenedAt: now,
+    }];
+    Object.assign(report, { signedBy: "", signedByName: "", signedByTitle: "", signedAt: "", updatedAt: now });
+    await persistMeta(this.store);
+    return structuredClone(report);
   }
 
   // ─────────── Menu records (per-Individual food record) ───────────
