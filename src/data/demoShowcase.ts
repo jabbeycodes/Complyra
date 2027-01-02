@@ -661,6 +661,7 @@ function addGerReports(db: LocalDatabase) {
       ],
       witnesses: "Taylor Reed",
       typeDetails: {
+        seen: "Yes, it was witnessed",
         hurt: "No",
         head: "No",
         vitals: "No",

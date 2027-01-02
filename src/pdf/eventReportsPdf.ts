@@ -109,7 +109,7 @@ export function buildEventReportsPdf(input: {
       ["Follow-up", `${followUp}${due}`],
       ["What happened", report.description],
       // A question keeps its own mark: "Were they hurt? Yes".
-      ...gerDetailRows(report.eventType, report.typeDetails),
+      ...gerDetailRows(report.eventType, report.typeDetails, report.status),
       ["What was done", report.immediateActions],
       ["Told", [...gerToldLines(report.eventType, report.typeDetails), ...report.notificationsMade.map((n) => `${n.party}: ${n.name}${n.atTime ? ` (${n.atTime})` : ""}`)].join("; ")],
       ["Reported by", report.reporterName],
