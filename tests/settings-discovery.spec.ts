@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import { test, expect, type Page } from './fixtures';
 
 // Agency-admin slice 4: the Settings page signposts the agency-level
@@ -199,6 +200,51 @@ test("administrator: changes an event deadline, with a reason, and sees what is 
   await rules.getByRole("navigation", { name: "Categories" }).getByRole("button", { name: /^Documentation/ }).click();
   await rules.getByRole("button", { name: /Note grace after shift end/ }).click();
   await expect(page.getByRole("dialog", { name: "Note grace after shift end" }).getByText("0 to 60 minutes")).toBeVisible();
+});
+
+test("administrator: puts settings back to the platform default, on a phone width too", async ({ page }, info) => {
+  await signIn(page);
+  await openSettings(page);
+  await page.getByRole("button", { name: /^Agency rules.*Whole agency/s }).click();
+  const rules = page.getByRole("region", { name: "Agency rules" });
+  const high = rules.getByRole("row", { name: /^High/ });
+  await rules.getByRole("button", { name: "Change High deadlines" }).click();
+  await rules.getByLabel("Approve (hours)").fill("8");
+  await rules.getByLabel("Reason").fill("Agency policy");
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(high).toContainText("8 hours");
+
+  const atPhoneWidths = async (name: string, inView: Locator) => {
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+      await inView.scrollIntoViewIfNeeded();
+      await expect(inView).toBeInViewport();
+      await page.screenshot({ path: info.outputPath(`${name}-${width}.png`), animations: "disabled" });
+    }
+  };
+
+  await rules.getByRole("button", { name: "Change High deadlines" }).click();
+  await rules.getByRole("button", { name: "Use defaults" }).click();
+  await rules.getByLabel("Reason").fill("Back to the default");
+  await atPhoneWidths("deadlines", rules.getByRole("button", { name: "Use defaults" }));
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(high).not.toContainText("8 hours");
+  // Only the deadline that held an override is cleared, and it is not saved as a value.
+  await rules.getByRole("button", { name: "History for High deadlines" }).click();
+  await expect(rules.getByRole("listitem").filter({ hasText: /: High: approve returned to the platform default/ })).toHaveCount(1);
+  await expect(rules.getByText(/High: start follow-up returned|High: close returned/)).toHaveCount(0);
+  await atPhoneWidths("history", rules.getByText(/High: approve returned to the platform default/).first());
+
+  // The single-setting editor resets the same way, and says so.
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await rules.getByRole("navigation", { name: "Categories" }).getByRole("button", { name: /^Documentation/ }).click();
+  await rules.getByRole("button", { name: /Note grace after shift end/ }).click();
+  const editor = page.getByRole("dialog", { name: "Note grace after shift end" });
+  await editor.getByLabel(/^New value|minutes/i).first().fill("45");
+  await editor.getByRole("button", { name: /^Use the default/ }).click();
+  await expect(editor.getByText(/return to the platform default and follow it/)).toBeVisible();
+  await atPhoneWidths("editor", editor.getByText(/return to the platform default and follow it/));
 });
 
 test('Settings Homes and Sites & programs show the same program site count', async ({ page }) => {

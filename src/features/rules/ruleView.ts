@@ -48,26 +48,61 @@ export interface UpcomingChange {
   id: string;
   /** Passed back unchanged when cancelling, so the new row lands on the same instant. */
   effectiveFrom: string;
+  /** The value in force from that time (the platform default for a reset). */
   value: RuleValue;
+  /** True when this change is a reset back to the platform default. */
+  clears: boolean;
+  /** The value in force just before this change. */
   before: RuleValue;
+  /** True when "just before" was no override at all: cancelling must clear, not set. */
+  beforeClears: boolean;
 }
 
 /** Future agency-wide changes that will really change the value, soonest first. */
 export function upcomingChanges(def: RuleDefinition, history: RuleValueRow[], now: Date): UpcomingChange[] {
   const rows = history
-    .filter((r) => r.key === def.key && r.siteId === null && r.value !== null)
-    .sort((a, b) => Date.parse(a.effectiveFrom) - Date.parse(b.effectiveFrom) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    .filter((r) => r.key === def.key && r.siteId === null && (r.value !== null || r.clearsValue))
+    .sort((a, b) => Date.parse(a.effectiveFrom) - Date.parse(b.effectiveFrom) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.seq - b.seq);
   let value: RuleValue = def.platformDefault;
+  let overridden = false;
   const out: UpcomingChange[] = [];
   rows.forEach((r, i) => {
     const at = Date.parse(r.effectiveFrom);
     const next = rows[i + 1];
     if (next && Date.parse(next.effectiveFrom) === at) return; // superseded at the same instant
-    if (at > now.getTime() && !sameValue(r.value, value))
-      out.push({ id: r.id, effectiveFrom: r.effectiveFrom, value: r.value!, before: value });
-    value = r.value!;
+    const nextValue = r.clearsValue ? def.platformDefault : r.value!;
+    const nextOverridden = !r.clearsValue;
+    if (at > now.getTime() && (!sameValue(nextValue, value) || nextOverridden !== overridden))
+      out.push({
+        id: r.id,
+        effectiveFrom: r.effectiveFrom,
+        value: nextValue,
+        clears: r.clearsValue,
+        before: value,
+        beforeClears: !overridden,
+      });
+    value = nextValue;
+    overridden = nextOverridden;
   });
   return out;
+}
+
+export type RuleSave = Pick<SetRuleInput, "key" | "value" | "clearValue">;
+
+/**
+ * What to save when several settings are edited together. A setting put back
+ * with "Use defaults" clears its override, and is skipped when it has none;
+ * writing the default as a value would pin it.
+ */
+export function rulesToSave(
+  edits: { def: RuleDefinition; value: RuleValue; reset: boolean }[],
+  effective: EffectiveRule[],
+): RuleSave[] {
+  return edits.flatMap(({ def, value, reset }): RuleSave[] => {
+    const rule = effective.find((r) => r.key === def.key);
+    if (reset) return rule && rule.source !== "default" ? [{ key: def.key, value: null, clearValue: true }] : [];
+    return sameValue(value, rule?.value ?? def.platformDefault) ? [] : [{ key: def.key, value }];
+  });
 }
 
 /** A warning, never a block: settings that would work against each other. */

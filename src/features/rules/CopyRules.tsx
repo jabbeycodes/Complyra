@@ -48,7 +48,10 @@ export function CopyRules({ agency, sources, effective, store, onClose, onSaved 
     for (const d of chosen) {
       const result = await applyToAgencies(store, [agency.id], {
         key: d.def.key,
-        value: d.valueDiffers ? d.from.value : null,
+        // Copying "follows the platform default" clears this agency's
+        // override; writing the default as a value would pin it.
+        value: d.valueDiffers && d.from.source !== "default" ? d.from.value : null,
+        clearValue: d.valueDiffers && d.from.source === "default" ? true : undefined,
         lock: d.lockDiffers ? d.from.lock : null,
         reason,
       });
