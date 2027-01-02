@@ -1,6 +1,10 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
+import PrintBrandHeader from "../../components/PrintBrandHeader";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
@@ -16,6 +20,7 @@ import {
   closeForMonth,
   computeBalanceCents,
   formatCents,
+  houseCardOpenMonthNote,
   isLowBalance,
   signedAmountCents,
   summarizeHouseCardMonth,
@@ -27,6 +32,7 @@ import {
 import { parseAmountToCents } from "../houseCard/HouseCardPanel";
 import { formatCentralTime, formatIsoDay } from "./mar";
 import MoneyEntrySheet, { HOUSE_CATEGORY_ICONS } from "./MoneyEntrySheet";
+import MobileSheet from "./MobileSheet";
 import {
   blankMoneyValues,
   houseEntryDetail,
@@ -43,6 +49,8 @@ import "../houseCard/houseCard.css";
 export interface MobileHouseCardPerson {
   id: string;
   name: string;
+  /** Tells apart two who share a name. */
+  dateOfBirth?: string;
 }
 
 type SheetRequest =
@@ -109,12 +117,15 @@ export default function MobileHouseCard({
   siteId,
   siteName,
   people,
+  logoDataUrl,
 }: {
   api: ComplyraApi;
   session: SessionUser;
   siteId: string;
   siteName: string;
   people: MobileHouseCardPerson[];
+  /** Agency logo (data URL) for the printed statement header, when one is set. */
+  logoDataUrl?: string | null;
 }) {
   const today = centralTodayIso();
   const currentMonth = today.slice(0, 7);
@@ -138,16 +149,23 @@ export default function MobileHouseCard({
   const canRecord = canRecordHouseCard(session.roleKey);
   const canClose = canCloseHouseCardMonth(session.roleKey);
 
-  const reload = useCallback(async () => {
-    setLoadError("");
+  // Another tab's save reads quietly: a read that fails keeps the ledger and
+  // the forms on screen.
+  const reads = useNewestRead();
+  const reload = useCallback(async (quiet = false) => {
+    const newest = reads.start();
+    if (!quiet) setLoadError("");
     try {
       const [nextEntries, nextCloses] = await Promise.all([
         api.listHouseCardEntries(siteId),
         api.listHouseCardMonthCloses(siteId),
       ]);
+      if (!newest()) return;
       setEntries(nextEntries);
       setCloses(nextCloses);
+      setLoadError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setEntries(null);
       setLoadError(
         err instanceof Error
@@ -155,11 +173,15 @@ export default function MobileHouseCard({
           : "Could not load the house card ledger.",
       );
     }
-  }, [api, siteId]);
+  }, [api, siteId, reads]);
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return reads.drop;
+  }, [reload, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "houseCard") void reload(true);
+  });
 
   const names = useMemo(
     () => new Map(people.map((person) => [person.id, person.name])),
@@ -506,7 +528,7 @@ export default function MobileHouseCard({
           {close ? (
             <p className="hc-close-note">
               <strong>{monthLabel(month)} is closed and signed</strong> by{" "}
-              {close.printedName} on {formatDate(close.signedAt.slice(0, 10))}.
+              {close.printedName} on {formatDate(close.signedAt)}.
               Closing balance at sign-off:{" "}
               {formatCents(close.closingBalanceCents)}.
               {postCloseCount > 0 &&
@@ -514,8 +536,7 @@ export default function MobileHouseCard({
             </p>
           ) : (
             <p className="hc-close-note">
-              {monthLabel(month)} is still open. New entries can be recorded
-              for this month until a manager signs it closed.
+              {houseCardOpenMonthNote(canRecord, monthLabel(month))}
             </p>
           )}
 
@@ -658,22 +679,28 @@ export default function MobileHouseCard({
                             : formatCents(runningBalanceCents)}
                         </td>
                         <td>
-                          {canRecord && !entry.voided && (
+                          {!entry.voided && (
                             <>
-                              <button
-                                type="button"
-                                className="hc-link-button"
-                                onClick={() => openRepeat(entry)}
-                              >
-                                Repeat
-                              </button>{" "}
-                              <button
-                                type="button"
-                                className="hc-link-button"
-                                onClick={() => openVoid(entry)}
-                              >
-                                Void
-                              </button>
+                              {canRecord && (
+                                <button
+                                  type="button"
+                                  className="hc-link-button"
+                                  onClick={() => openRepeat(entry)}
+                                >
+                                  Repeat
+                                </button>
+                              )}{" "}
+                              {/* Voiding is a manager action (batch 9):
+                                  same gate as close-month, not record. */}
+                              {canClose && (
+                                <button
+                                  type="button"
+                                  className="hc-link-button"
+                                  onClick={() => openVoid(entry)}
+                                >
+                                  Void
+                                </button>
+                              )}
                             </>
                           )}
                         </td>
@@ -689,7 +716,7 @@ export default function MobileHouseCard({
             <div className="hc-section">
               <h3>Close {monthLabel(month)}</h3>
               <p className="stack-help">
-                Closing signs the month off as {session.fullName}. After
+                Closing signs the month off as {plainText(session.fullName)}. After
                 closing, new entries cannot be back-dated into this month;
                 corrections stay possible and are marked as post-close
                 corrections.
@@ -699,7 +726,7 @@ export default function MobileHouseCard({
                 <input
                   type="text"
                   value={signature}
-                  placeholder={session.fullName}
+                  placeholder={plainText(session.fullName)}
                   onChange={(e) => setSignature(e.target.value)}
                 />
               </label>
@@ -759,23 +786,18 @@ export default function MobileHouseCard({
         )}
 
         {voidTarget && (
-          <>
-            <button
-              type="button"
-              className="msh-sheet-backdrop"
-              aria-label="Close void form"
-              onClick={() => setVoidTarget(null)}
-            />
-            <div
-              className="msh-sheet mq-sheet"
-              role="dialog"
-              aria-label="Void entry"
-            >
-              <h3 className="msh-sheet-title">
+          <MobileSheet
+            title={
+              <>
                 Void entry — {formatDate(voidTarget.entryDate)} ·{" "}
                 {houseEntryTitle(voidTarget)} ·{" "}
                 {formatCents(voidTarget.amountCents)}
-              </h3>
+              </>
+            }
+            backdropLabel="Close void form"
+            className="mq-sheet"
+            onClose={() => setVoidTarget(null)}
+          >
               <p className="msh-section-note">
                 Voiding never deletes the entry: it stays on the record with
                 your reason and stops counting toward the balance and
@@ -820,14 +842,14 @@ export default function MobileHouseCard({
                   {saving ? "Voiding…" : "Void entry"}
                 </button>
               </div>
-            </div>
-          </>
+          </MobileSheet>
         )}
       </div>
 
       {/* Printed monthly statement — screen-hidden, print-only (same
           markup and body flag as the desktop panel, #150). */}
       <div className="house-card-printout" aria-hidden="true">
+        <PrintBrandHeader agencyName={session.agencyName} logoDataUrl={logoDataUrl} />
         <h1>
           {siteName} — House Card statement
         </h1>
@@ -904,7 +926,7 @@ export default function MobileHouseCard({
             <br />
             Signature: {close.signatureText}
             <br />
-            Date signed: {formatDate(close.signedAt.slice(0, 10))}
+            Date signed: {formatDate(close.signedAt)}
           </p>
         ) : (
           <p>Not yet signed.</p>

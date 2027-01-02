@@ -72,16 +72,6 @@
   color: var(--color-h-dbeafe);
 }
 
-.cc-score-number {
-  font-size: 2.75rem;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.cc-score-number-sm {
-  font-size: 2rem;
-}
-
 .cc-score-band {
   font-size: 1.125rem;
   font-weight: 700;
@@ -168,6 +158,20 @@
   border: 1px solid var(--color-h-e5e7eb);
   border-radius: 0.5rem;
   background: var(--color-h-f9fafb);
+}
+
+/* Phone: the status or date sits above the text so it can't squeeze it (a
+   deadline's title ran under its own "Overdue" label). */
+@media (max-width: 39.99rem) {
+  .cc-item-readiness,
+  .cc-item:has(> .cc-item-date) {
+    flex-direction: column;
+  }
+
+  .cc-item-readiness .cc-item-body,
+  .cc-item:has(> .cc-item-date) .cc-item-body {
+    width: 100%;
+  }
 }
 
 .cc-item-compact {
@@ -327,6 +331,9 @@
   display: grid;
   grid-template-columns: 1fr;
   gap: 0.75rem;
+  /* Cards size to their own content — the default stretch left shorter
+     cards in a row with large bottom voids under their facts line. */
+  align-items: start;
 }
 
 @media (min-width: 40rem) {
@@ -353,13 +360,6 @@
   font-weight: 800;
   color: var(--color-h-111827);
   margin: 0 0 0.375rem;
-}
-
-.cc-card-score {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 0 0 0.25rem;
 }
 
 .cc-card-facts {
@@ -516,3 +516,73 @@
   color: var(--color-h-374151);
   margin-top: 0.375rem;
 }
+
+.audit-source-value { white-space: normal; overflow-wrap: anywhere; margin-inline-start: var(--space-4, 1rem); }
+.cc-item-title.text-button { min-height: 44px; white-space: normal; text-align: start; }
+
+/* Page audit 2026-12-01: Audit Me was painted in a separate blue/grey
+   palette (Tailwind-style #1e3a8a/#111827/#f9fafb) that appears nowhere
+   else in the product. Remap that palette onto the Hallmark tokens for
+   this page only, so every rule above keeps its structure. */
+.cc-wrap {
+  --color-h-1e3a8a: var(--color-moss-deep);
+  --color-h-1e40af: var(--color-accent);
+  --color-h-dbeafe: var(--color-status-good-bg);
+  --color-h-111827: var(--color-ink);
+  --color-h-1f2937: var(--color-ink);
+  --color-h-374151: var(--color-ink-2);
+  --color-h-4b5563: var(--color-muted);
+  --color-h-e5e7eb: var(--color-line);
+  --color-h-d1d5db: var(--color-line);
+  --color-h-f9fafb: var(--color-sheet-soft);
+  --color-h-ffffff: var(--color-sheet);
+  --color-h-b91c1c: var(--color-status-missing);
+  --color-h-fef2f2: var(--color-status-missing-bg);
+  --color-h-b45309: var(--color-status-due);
+  --color-h-fffbeb: var(--color-status-due-bg);
+  --color-h-166534: var(--color-status-good);
+  max-width: none;
+  padding: 0;
+  min-width: 0;
+}
+/* The agency score wears the shared ring, on the same sheet as every card. */
+.cc-wrap .cc-score-card {
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 20px;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card-lg);
+  color: var(--color-ink);
+}
+.cc-wrap .cc-score-label {
+  font: 700 17px var(--font-display);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--color-ink);
+}
+.cc-wrap .cc-score-facts { color: var(--color-muted); }
+/* Ring over legend in a narrow column; side by side where there is room. */
+.cc-wrap .cc-score-card { width: 100%; box-sizing: border-box; }
+.cc-wrap .status-mix { padding: 0; gap: 14px; }
+.cc-wrap .cc-score-card .status-mix,
+.cc-wrap .cc-card .status-mix { flex-direction: column; align-items: stretch; width: 100%; }
+.cc-wrap .cc-card .status-mix { margin: 8px 0 12px; }
+.cc-wrap .cc-section > .status-mix { max-width: 460px; margin-bottom: 12px; }
+.cc-wrap .status-mix-chart { width: 160px; align-self: center; }
+.cc-wrap .cc-card .status-mix-chart { width: 112px; }
+.cc-wrap .status-mix-legend { flex: none; }
+.cc-wrap .cc-section > .status-mix .status-mix-legend { flex: 1; }
+.cc-wrap .status-mix-legend li { font-size: 16px; text-align: left; }
+@media (min-width: 64rem) {
+  /* The title gives way so the card stays beside it; an alert keeps its own row. */
+  .cc-wrap .cc-header > div:not(.cc-score-card) { flex: 1 1 20rem; }
+  .cc-wrap .cc-header > .inline-error { flex: 1 0 100%; }
+  .cc-wrap .cc-score-card { width: 480px; }
+  .cc-wrap .cc-score-card .status-mix { flex-direction: row; align-items: center; gap: 24px; }
+  .cc-wrap .cc-score-card .status-mix-legend { flex: 1; }
+}
+.cc-wrap .cc-title { font-family: var(--font-display); letter-spacing: var(--tracking-display); }
+.cc-wrap .cc-item-title { justify-content: flex-start; text-align: left; }
+.cc-wrap .cc-card { min-width: 0; max-width: 100%; box-sizing: border-box; }

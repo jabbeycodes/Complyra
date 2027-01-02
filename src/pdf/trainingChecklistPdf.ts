@@ -1,14 +1,8 @@
+import { printedSignatureStamp } from "../data/agencyTime";
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { TrainingChecklist } from "../data/chart";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
 import { siteLocationFields, type SiteAddressParts } from "../data/siteAddress";
-
-/** Format an ISO timestamp as "M/D/YY h:mm AM/PM" for signature lines. */
-function formatSignatureTimestamp(iso: string): string {
-  const d = new Date(iso);
-  const date = d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" });
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${date} ${time}`;
-}
 
 export function buildTrainingChecklistPdf(input: {
   agencyName: string;
@@ -16,13 +10,14 @@ export function buildTrainingChecklistPdf(input: {
   siteName: string;
   checklist: TrainingChecklist;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   /** Actual initials per line (lineId -> initials text, e.g. "TSO"). */
   lineInitials?: Record<string, string>;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("In-Home Staff Training Record", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, 54);
   let y = startY;
   doc.setFont("helvetica", "normal");
@@ -70,12 +65,7 @@ export function buildTrainingChecklistPdf(input: {
       doc.setFont("helvetica", "normal");
     } else if (line.initialedAt) {
       // Fallback: show the date the line was initialed (not the word "Initialed").
-      const d = new Date(line.initialedAt);
-      doc.text(
-        d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" }),
-        420,
-        y,
-      );
+      doc.text(printedSignatureStamp(line.initialedAt).split(" ")[0], 420, y);
     } else {
       doc.text("Pending", 420, y);
     }
@@ -88,7 +78,7 @@ export function buildTrainingChecklistPdf(input: {
     ? input.checklist.staffSignatureName || input.checklist.staffName
     : "Pending";
   const staffTime = input.checklist.staffSignedAt
-    ? ` — ${formatSignatureTimestamp(input.checklist.staffSignedAt)}`
+    ? ` — ${printedSignatureStamp(input.checklist.staffSignedAt)}`
     : "";
   doc.text(`Staff signature: ${staffSig}${staffTime}`, margin, y);
   y += 20;
@@ -97,12 +87,11 @@ export function buildTrainingChecklistPdf(input: {
     ? input.checklist.hmSignatureName || "Signed"
     : "Pending";
   const hmTime = input.checklist.hmSignedAt
-    ? ` — ${formatSignatureTimestamp(input.checklist.hmSignedAt)}`
+    ? ` — ${printedSignatureStamp(input.checklist.hmSignedAt)}`
     : "";
   doc.text(`House manager signature: ${hmSig}${hmTime}`, margin, y);
   stampRecordMark(doc, {
     documentId: input.checklist.id,
-    generatedAt: input.checklist.hmSignedAt ?? input.checklist.staffSignedAt,
     margin,
   });
   return doc;
@@ -154,10 +143,11 @@ export function buildStaffTrainingChecklistPdf(input: {
   lines: StaffTrainingPdfLine[];
   signatures: StaffTrainingPdfSiteSignatures[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("In-Home Staff Training Checklist", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, 54);
   let y = startY;
   doc.setFont("helvetica", "normal");
@@ -187,6 +177,11 @@ export function buildStaffTrainingChecklistPdf(input: {
     doc.line(margin, yy, 558, yy);
     return yy + 16;
   };
+  if (input.lines.length === 0) {
+    y += 10;
+    doc.text("No training items recorded yet.", margin, y);
+    y += 16;
+  }
   let lastSection = "";
   for (const line of input.lines) {
     if (line.section !== lastSection) {
@@ -243,6 +238,10 @@ export function buildStaffTrainingChecklistPdf(input: {
   doc.text("Signatures", margin, y);
   y += 18;
   doc.setFontSize(10);
+  if (input.signatures.length === 0) {
+    doc.setFont("helvetica", "normal");
+    doc.text("No signatures recorded yet.", margin, y);
+  }
   for (const site of input.signatures) {
     if (y > 700) {
       doc.addPage();
@@ -253,12 +252,12 @@ export function buildStaffTrainingChecklistPdf(input: {
     y += 16;
     doc.setFont("helvetica", "normal");
     const staffText = site.staff.signedAt
-      ? `Staff signature: ${site.staff.name ?? "Signed"} — ${formatSignatureTimestamp(site.staff.signedAt)}`
+      ? `Staff signature: ${site.staff.name ?? "Signed"} — ${printedSignatureStamp(site.staff.signedAt)}`
       : "Staff signature: Pending";
     doc.text(staffText, margin, y, { maxWidth: 500 });
     y += 16;
     const hmText = site.hm.signedAt
-      ? `House manager signature: ${site.hm.name ?? "Signed"} — ${formatSignatureTimestamp(site.hm.signedAt)}`
+      ? `House manager signature: ${site.hm.name ?? "Signed"} — ${printedSignatureStamp(site.hm.signedAt)}`
       : "House manager signature: Pending";
     doc.text(hmText, margin, y, { maxWidth: 500 });
     y += 22;

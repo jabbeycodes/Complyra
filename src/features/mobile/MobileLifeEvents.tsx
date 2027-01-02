@@ -7,15 +7,20 @@ import {
   type LifeEventView,
 } from "../../data/lifeEvents";
 import { canRecordLifeEvents } from "../../data/permissions";
+import { AppSelect } from "../../components/AppSelect";
 import { PersonHeader } from "./MobileMar";
+import MobileSheet from "./MobileSheet";
 import { groupLifeEventsByYear } from "./chartSections";
+import { useRecordChartView } from "../useRecordChartView";
+import { formatIsoDay } from "./mar";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Life Events — the chart's significant-events timeline as a
  * phone view over the same records (listLifeEvents). Anyone who can
  * read the Individual sees the timeline (auditors read-only); the
- * editor roles the desktop admits (administrator, compliance_admin,
+ * editor roles the desktop admits (administrator,
  * program manager, house manager, nurse) can add an event here through
  * the same createLifeEvent call. Corrections and voids stay on the
  * desktop chart — a void is never a delete, there or here.
@@ -30,13 +35,14 @@ export default function MobileLifeEvents({
   api: ComplyraApi;
   session: SessionUser;
   person: WorkspaceIndividual;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
 }) {
   const [events, setEvents] = useState<LifeEventView[] | null>(null);
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const canRecord = canRecordLifeEvents(session);
+  useRecordChartView(api, person.id, true);
 
   const load = useCallback(async () => {
     try {
@@ -96,7 +102,7 @@ export default function MobileLifeEvents({
                 <span className="msh-row-main">
                   <strong>{row.title}</strong>
                   <small className="msh-status-text">
-                    {row.categoryLabel} · {row.eventDate}
+                    {row.categoryLabel} · {formatIsoDay(row.eventDate)}
                     {row.voided ? " · Voided" : ""}
                   </small>
                   {row.note && <small>{row.note}</small>}
@@ -169,15 +175,11 @@ function LifeEventSheet({
   };
 
   return (
-    <>
-      <button
-        type="button"
-        className="msh-sheet-backdrop"
-        aria-label="Close life event form"
-        onClick={onClose}
-      />
-      <div className="msh-sheet" role="dialog" aria-label="Add a life event">
-        <h3 className="msh-sheet-title">Add a life event — {person.name}</h3>
+    <MobileSheet
+      title={<>Add a life event — {person.name}</>}
+      backdropLabel="Close life event form"
+      onClose={onClose}
+    >
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -197,18 +199,16 @@ function LifeEventSheet({
           </label>
           <label className="msh-field">
             <span>Category</span>
-            <select
+            <AppSelect
               value={draft.category}
-              onChange={(event) =>
-                setDraft({ ...draft, category: event.target.value })
+              onChange={(next) =>
+                setDraft({ ...draft, category: next })
               }
-            >
-              {LIFE_EVENT_CATEGORIES.map((category) => (
-                <option key={category.key} value={category.key}>
-                  {category.label}
-                </option>
-              ))}
-            </select>
+              options={LIFE_EVENT_CATEGORIES.map((category) => ({
+                value: category.key,
+                label: category.label,
+              }))}
+            />
           </label>
           <label className="msh-field">
             <span>Title</span>
@@ -249,7 +249,6 @@ function LifeEventSheet({
             </button>
           </div>
         </form>
-      </div>
-    </>
+    </MobileSheet>
   );
 }

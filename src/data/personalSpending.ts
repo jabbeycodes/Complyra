@@ -23,11 +23,16 @@
  *    used for" must always have an answer. A deposit names its source.
  *  - The balance is DERIVED from the entries and carries across months;
  *    it is never stored as an editable number.
- *  - OVER-BALANCE GUARDRAIL: a spend that takes the balance below $0
- *    still records (staff document reality, they do not rewrite it), but
- *    the entry is labeled "Over balance" in text — never color alone —
- *    and while its month is still open the ledger raises a
- *    needs-attention flag for the house manager.
+ *  - OVER-BALANCE GUARDRAIL (tightened by the agency simulation,
+ *    batch 7 — supersedes the original record-anyway rule): a spend
+ *    that would take the balance below $0 is REFUSED at entry creation
+ *    in both APIs and again in the database, and a month cannot be
+ *    signed closed while its closing balance is below $0. Balances can
+ *    still land below $0 when a deposit is voided out from under later
+ *    spends (a correction, not a new spend); those entries keep the
+ *    "Over balance" text label — never color alone — and the ledger
+ *    raises a needs-attention flag for the house manager while the
+ *    month is open, until the funds are recorded or the month closes.
  *  - Corrections never erase: a wrong entry is VOIDED with a reason and,
  *    when the money still moved, replaced by a fresh entry linked to
  *    the voided one. Voided entries stay visible (labeled Void) and
@@ -36,8 +41,10 @@
  *    second sign-off: the statement records either that the Individual
  *    signed it, or that the Individual was unable to sign and a second
  *    staff member signed in their place (named, with their signature).
- *    A closed month refuses new back-dated entries; void/replace
- *    corrections stay possible and are marked post-close corrections.
+ *    After the close only a manager (administrator, program manager,
+ *    house manager) may record or void in that month; whatever they
+ *    write there is marked a post-close correction. Everyone else can
+ *    still view it.
  *  - Money is integer cents everywhere.
  *
  * Wording: "Individual/Individuals" only — never client/patient.
@@ -380,6 +387,49 @@ export function computePersonalBalanceCents(
   );
 }
 
+/**
+ * The entry-creation guard (simulation batch 7): a SPEND that would
+ * take the person's balance below $0 is refused, in both APIs and in
+ * the database. `replacesEntryId` names the entry this draft replaces
+ * (a void-and-replace correction): the replaced entry is treated as
+ * already voided, so correcting a spend never double-counts it.
+ * Deposits are never refused by this guard.
+ */
+export function assertPersonalSpendingSpendWithinBalance(
+  entries: PersonalSpendingEntryRow[],
+  draft: Pick<PersonalSpendingEntryDraft, "kind" | "amountCents">,
+  replacesEntryId?: string | null,
+): void {
+  if (draft.kind !== "spend") return;
+  const counting = effectiveEntries(entries).filter(
+    (entry) => entry.id !== (replacesEntryId ?? ""),
+  );
+  const balanceAfter =
+    computePersonalBalanceCents(counting) - draft.amountCents;
+  if (balanceAfter < 0) {
+    throw new Error(
+      `That spend would take the balance below $0. The balance is ` +
+        `${formatCents(computePersonalBalanceCents(counting))} and the spend is ` +
+        `${formatCents(draft.amountCents)} — record the funds first, or ` +
+        `correct the amount.`,
+    );
+  }
+}
+
+/** The month-close guard (simulation batch 7): no negative closes. */
+export function assertPersonalSpendingCloseBalance(
+  closingBalanceCents: number,
+  monthLabel: string,
+): void {
+  if (closingBalanceCents < 0) {
+    throw new Error(
+      `${monthLabel} cannot be closed while the balance is below $0 — ` +
+        `it stands at ${formatCents(closingBalanceCents)} at month end. ` +
+        `Record the missing funds or correct the entries, then close the month.`,
+    );
+  }
+}
+
 /** Balance once every counting entry dated on or before `throughDate` lands. */
 export function balanceThroughCents(
   entries: PersonalSpendingEntryRow[],
@@ -515,12 +565,20 @@ export function isPostCloseCorrection(
   return false;
 }
 
-/** The message shown when a back-dated entry targets a closed month. */
+/** The message shown when a non-manager tries to record in a closed month. */
 export function closedMonthMessage(monthLabel: string): string {
   return (
-    `${monthLabel} is closed and signed. New entries cannot be added to a ` +
-    `closed month — record the entry in the current month, or void and ` +
-    `replace an entry in the closed month as a post-close correction.`
+    `${monthLabel} is closed and signed. Only an administrator, program ` +
+    `manager, or house manager can record an entry in a closed month. ` +
+    `Record the entry in an open month, or ask a manager to correct it.`
+  );
+}
+
+/** The message shown when a non-manager tries to void in a closed month. */
+export function closedMonthVoidMessage(monthLabel: string): string {
+  return (
+    `${monthLabel} is closed and signed. Only an administrator, program ` +
+    `manager, or house manager can void an entry in a closed month.`
   );
 }
 

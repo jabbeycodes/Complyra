@@ -7,6 +7,7 @@
  * a dose to a different day. Calendar math on ISO dates is done on the date
  * string itself so it can never drift across a timezone boundary.
  */
+import { doseSlotScheduled } from "../../data/doseSchedule";
 import type {
   MedDoseMark,
   MedDoseMarkStatus,
@@ -124,6 +125,9 @@ export const DOSE_MARK_LABELS: Record<MedDoseMarkStatus, string> = {
   missed: "Missed",
   loa: "LOA",
   on_hold: "On hold",
+  refused: "Refused",
+  held: "Held",
+  wasted: "Wasted",
 };
 
 /** Status line for one dose: text always, never color alone. */
@@ -132,7 +136,8 @@ export function doseStatusText(mark: MedDoseMark | null): string {
   const label = DOSE_MARK_LABELS[mark.status] ?? mark.status;
   const by = mark.markedByName ? ` by ${mark.markedByName}` : "";
   const at = mark.markedAt ? ` · ${formatCentralTime(mark.markedAt)}` : "";
-  return `${label}${by}${at}`;
+  const late = mark.late ? " · Late" : "";
+  return `${label}${by}${at}${late}`;
 }
 
 /** Plain-words frequency from the dose times: "Twice daily · 8:00 AM, 8:00 PM". */
@@ -170,6 +175,11 @@ export interface MarPass {
 export function groupPasses(
   inventory: MedInventoryView[],
   marks: MedDoseMark[],
+  /**
+   * T119: the agency day being shown. When given, slots before an activated
+   * order's first dose are left out (a recorded mark still shows).
+   */
+  dateIso?: string,
 ): MarPass[] {
   const markByKey = new Map<string, MedDoseMark>();
   for (const mark of marks) {
@@ -179,10 +189,9 @@ export function groupPasses(
   for (const item of inventory) {
     if (item.kind !== "scheduled") continue;
     for (const doseTime of item.doseTimes) {
-      const med: MarPassMed = {
-        inventory: item,
-        mark: markByKey.get(`${item.medicationId}|${doseTime}`) ?? null,
-      };
+      const mark = markByKey.get(`${item.medicationId}|${doseTime}`) ?? null;
+      if (dateIso && !mark && !doseSlotScheduled(item, dateIso, doseTime)) continue;
+      const med: MarPassMed = { inventory: item, mark };
       const list = byTime.get(doseTime) ?? [];
       list.push(med);
       byTime.set(doseTime, list);
@@ -221,4 +230,51 @@ export function passSummaryText(pass: MarPass): string {
     parts.push(`${unrecorded} not yet given`);
   }
   return parts.join(" · ");
+}
+
+/**
+ * Where a pass stands on the timeline. Judged on the Central clock with the
+ * agency's med-pass window (medication.window_before/after_minutes):
+ * - done: every dose in the pass is recorded
+ * - due: today, inside the window
+ * - overdue: today, past the window with doses unrecorded
+ * - missed: a past day with doses unrecorded
+ * - later: before the window opens (or a future day)
+ */
+export type PassState = "done" | "due" | "overdue" | "missed" | "later";
+
+export function passState(
+  pass: Pick<MarPass, "doseTime" | "total" | "recorded">,
+  input: {
+    dateIso: string;
+    todayIso: string;
+    nowMinutes: number;
+    windowBeforeMinutes: number;
+    windowAfterMinutes: number;
+  },
+): PassState {
+  if (pass.total > 0 && pass.recorded >= pass.total) return "done";
+  if (input.dateIso < input.todayIso) return "missed";
+  if (input.dateIso > input.todayIso) return "later";
+  const [h, m] = pass.doseTime.split(":").map(Number);
+  const at = h * 60 + m;
+  if (input.nowMinutes < at - input.windowBeforeMinutes) return "later";
+  if (input.nowMinutes <= at + input.windowAfterMinutes) return "due";
+  return "overdue";
+}
+
+export const PASS_STATE_LABEL: Record<PassState, string> = {
+  done: "Done",
+  due: "Due now",
+  overdue: "Overdue",
+  missed: "Not recorded",
+  later: "Later",
+};
+
+/** The seven ISO dates (Monday first) of the week holding `iso`. */
+export function weekOf(iso: string): string[] {
+  const anchor = new Date(`${iso}T12:00:00Z`);
+  const mondayOffset = (anchor.getUTCDay() + 6) % 7;
+  const monday = shiftIsoDate(iso, -mondayOffset);
+  return Array.from({ length: 7 }, (_, index) => shiftIsoDate(monday, index));
 }

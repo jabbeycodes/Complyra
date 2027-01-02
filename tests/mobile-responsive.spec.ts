@@ -1,8 +1,8 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, openHubSection, type Page } from "./fixtures";
 
 // Phone-width responsive pass for the desktop pages the mobile shell's
 // tiles deep-link into (PR #134's shell opens these in the desktop layout
-// under a "‹ Mobile home" return bar). The MAR and ISP tiles keep their
+// under the top bar's "Home" return). The MAR and ISP tiles keep their
 // dedicated mobile flows — those are covered by mobile-shell.spec.ts and
 // are not walked here.
 //
@@ -96,8 +96,18 @@ async function backHome(page: Page) {
 test("deep-linked pages lay out at phone width", async ({ page }) => {
   await signInToShell(page);
 
-  // Employee Hub (Time Clock tile): landing + the tabs with forms/tables.
-  await openTile(page, /Time Clock/);
+  // Employee Hub: landing + the tabs with forms/tables. The Time Clock tile
+  // now stays in the mobile shell (batches 29-30, PR #206); the desktop
+  // hub this tour checks is reached through My Hub's "Full Employee Hub"
+  // door.
+  // (The first "My Hub" match is the compliance band's door, which opens
+  // My Hub at My Compliance; its back link returns to the hub home.)
+  await page.getByRole("button", { name: /My Hub/ }).first().click();
+  const toHubHome = page.getByRole("button", { name: "‹ My Hub" });
+  const fullHub = page.getByRole("button", { name: /Full Employee Hub/ });
+  await toHubHome.or(fullHub).first().waitFor();
+  if (await toHubHome.isVisible()) await toHubHome.click();
+  await openTile(page, /Full Employee Hub/);
   await expectNoOverflow(page, "employee hub");
   await page.screenshot({ path: shot("after-employee-hub.png"), fullPage: true });
   for (const [tab, name] of [
@@ -107,7 +117,7 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
     ["Open Shifts", "after-employee-hub-open-shifts.png"],
     ["Payroll", "after-hub-payroll.png"],
   ] as const) {
-    await page.getByRole("tab", { name: tab }).click();
+    await openHubSection(page, tab);
     await page.waitForTimeout(500);
     await expectNoOverflow(page, `employee hub / ${tab}`);
     await page.screenshot({ path: shot(name), fullPage: true });
@@ -127,9 +137,12 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
   });
   await backHome(page);
 
-  // Individuals tile -> person -> desktop chart; the shift-note score
+  // People (bottom bar) -> person -> desktop chart; the shift-note score
   // table must fit the screen (it was clipped at ~1280px before the pass).
-  await page.getByRole("button", { name: /Individuals/ }).first().click();
+  await page
+    .getByRole("navigation", { name: "Mobile" })
+    .getByRole("button", { name: "People", exact: true })
+    .click();
   await page.getByRole("button", { name: /Ellis Hart/ }).click();
   await expect(page.locator(".mobile-return-bar")).toBeVisible({
     timeout: 30_000,
@@ -157,8 +170,11 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
   });
   await backHome(page);
 
-  // My Tasks: a queue item lands on the chart or the Overview dashboard.
-  await page.getByRole("button", { name: /My Tasks/ }).first().click();
+  // My Tasks: a requirement opens its own details (T837).
+  await page
+    .getByRole("navigation", { name: "Mobile" })
+    .getByRole("button", { name: "Tasks", exact: true })
+    .click();
   await page.waitForTimeout(500);
   await page.locator(".msh-list .msh-row").first().click();
   await page.waitForTimeout(800);
@@ -168,6 +184,7 @@ test("deep-linked pages lay out at phone width", async ({ page }) => {
     path: shot("after-my-tasks-target.png"),
     fullPage: true,
   });
+  await page.getByRole("button", { name: "Close dialog" }).click();
   await backHome(page);
 });
 

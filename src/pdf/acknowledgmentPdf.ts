@@ -1,5 +1,8 @@
+import { plainText } from "../data/plainText";
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import type { PacketDetail } from "../data/types";
-import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { stampRecordMark, startBrandedDoc, PDF_IMAGE_COMPRESSION } from "./brandHeader";
+import { printedStamp } from "./printText";
 import { siteLocationFields, type SiteAddressParts } from "../data/siteAddress";
 
 function formatLongDate(iso: string | null) {
@@ -35,10 +38,11 @@ export function buildAcknowledgmentPdf(
   detail: PacketDetail,
   logoDataUrl?: string | null,
   siteLocation?: SiteAddressParts,
+  agencyIdentity?: AgencyIdentity,
 ) {
   const { doc, margin, y: startY } = startBrandedDoc(
     "Support Plan Staff Acknowledgment",
-    { agencyName, logoDataUrl },
+    { agencyName, logoDataUrl, agencyIdentity },
     54,
   );
   const rows = sortAcknowledgmentRows(detail.rows);
@@ -59,7 +63,7 @@ export function buildAcknowledgmentPdf(
     ["Date of birth", formatDob(detail.individual.dateOfBirth)],
     ["What they are acknowledging", detail.packet.whatAcknowledging],
     ["Start date", formatLongDate(detail.packet.startsOn)],
-    ["End date", formatLongDate(detail.packet.endsOn)],
+    ["End date", detail.packet.endsOn ? formatLongDate(detail.packet.endsOn) : "Not recorded on this document"],
     ["Program site", loc.name],
     ...(loc.address ? [["Address", loc.address]] : []),
     ["Document version", detail.version.versionLabel],
@@ -83,10 +87,10 @@ export function buildAcknowledgmentPdf(
     doc.setFont("helvetica", "bold");
     doc.text("Staff member", margin, yy);
     doc.text("Signature", 230, yy);
-    doc.text("Initials", 380, yy);
-    doc.text("Date", 470, yy);
+    doc.text("Initials", 366, yy);
+    doc.text("Date", 424, yy);
     yy += 10;
-    doc.setDrawColor(117, 97, 188);
+    doc.setDrawColor(47, 70, 48);
     doc.line(margin, yy, 558, yy);
     doc.setFont("helvetica", "normal");
     return yy + 22;
@@ -102,7 +106,7 @@ export function buildAcknowledgmentPdf(
     if (row.signedAt && row.signatureMark && row.signatureMark.startsWith("data:image")) {
       try {
         // Render the ACTUAL adopted signature image (drawn signature mark).
-        doc.addImage(row.signatureMark, "PNG", 230, y - 16, 110, 28);
+        doc.addImage(row.signatureMark, "PNG", 230, y - 16, 110, 28, undefined, PDF_IMAGE_COMPRESSION);
       } catch {
         // Fallback: render name in italic (signature style), not plain text.
         doc.setFont("helvetica", "italic");
@@ -122,7 +126,7 @@ export function buildAcknowledgmentPdf(
     // Initials column: show the staff member's actual initials (derived from
     // their signature name), not the word "initialed".
     const initials = row.signedAt && row.signatureName
-      ? row.signatureName
+      ? plainText(row.signatureName)
           .split(/\s+/)
           .map((part) => part[0])
           .join("")
@@ -130,19 +134,13 @@ export function buildAcknowledgmentPdf(
           .slice(0, 4)
       : "—";
     doc.setFont("helvetica", "bold");
-    doc.text(initials, 380, y);
+    doc.text(initials, 366, y);
     doc.setFont("helvetica", "normal");
     doc.text(
       row.signedAt
-        ? new Date(row.signedAt).toLocaleString("en-US", {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-          })
+        ? printedStamp(row.signedAt).replace(/ Central$/, "")
         : "—",
-      470,
+      424,
       y,
     );
     y += 36;
@@ -150,9 +148,9 @@ export function buildAcknowledgmentPdf(
 
   y += 12;
   doc.setFontSize(9);
-  doc.setTextColor(133, 134, 142);
+  doc.setTextColor(95, 81, 69);
   doc.text(
-    "Unsigned rows remain visible so missing acknowledgments are never omitted from the export.",
+    "Staff who have not signed stay on this list. Times are Central.",
     margin,
     Math.min(y, 750),
     { maxWidth: 500 },

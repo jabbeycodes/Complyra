@@ -30,9 +30,13 @@
  * workstream — it is referenced by string here so this UI does not touch the
  * shared permissions.ts.
  */
+import { agencyDay } from "../../data/agencyDay";
+import { formatDateLong } from "../../components";
+import { isoDay } from "../../data/planPlacement";
 import type { SessionUser } from "../../data/types";
 import { can } from "../../data/status";
 import type { PermissionKey } from "../../data/permissions";
+import type { ExtractionPage, PhysicianOrderCategory } from "../../data/documents";
 
 /** Owned by the backend workstream; referenced by string until merged. */
 const DOCUMENTS_REVIEW = "documents.review" as PermissionKey;
@@ -72,6 +76,13 @@ export const DOCUMENT_TYPES: { value: DocumentType; label: string }[] = [
   { value: "pcsp", label: "PCSP (person-centered support plan)" },
   { value: "annual_physician_order", label: "Annual physician order" },
 ];
+
+/**
+ * T599: identity documents never enter this pipeline (it sends text to AI
+ * reading). This line under the type picker says where they go instead.
+ */
+export const IDENTITY_DOCUMENTS_ROUTE =
+  "Identity documents (driver’s license, Form I-9) are never read by AI and are not uploaded here. Add them, or ask for them by private link, from the staff member’s New Hire Binder in Employee Hub.";
 
 export function documentTypeLabel(type: DocumentType): string {
   return DOCUMENT_TYPES.find((t) => t.value === type)?.label ?? type;
@@ -137,11 +148,25 @@ export type TrackableItemKind =
   | "physician_order"
   | "training_requirement"
   | "deadline"
+  | "isp_goal"
+  | "diet_order"
+  | "diagnosis"
+  | "allergy"
+  | "medication"
+  | "provider"
+  | "behavior_support"
   | "review_task";
 
 export const TRACKABLE_ITEM_KIND_LABELS: Record<TrackableItemKind, string> = {
   protocol_needs_delegation: "Protocol — needs delegation",
   physician_order: "Physician order",
+  isp_goal: "ISP goal",
+  diet_order: "Diet order",
+  diagnosis: "Diagnosis",
+  allergy: "Allergy",
+  medication: "Medication",
+  provider: "Provider",
+  behavior_support: "Behavior support",
   training_requirement: "Training requirement",
   deadline: "Deadline",
   review_task: "Review task",
@@ -155,8 +180,8 @@ export type TrackableItemStatus = "proposed" | "activated" | "dismissed";
 
 export const TRACKABLE_ITEM_STATUS_LABELS: Record<TrackableItemStatus, string> = {
   proposed: "Proposed",
-  activated: "Activated",
-  dismissed: "Removed",
+  activated: "Added",
+  dismissed: "Declined",
 };
 
 export interface TrackableItem {
@@ -172,6 +197,13 @@ export interface TrackableItem {
   confidence?: number | null;
   status: TrackableItemStatus;
   delegationAssignmentId?: string | null;
+  /**
+   * ISP workflow P1: the backend's structured detail, so the review card can
+   * edit wording, frequency, times, scoring scale and dates field by field.
+   */
+  fields?: Record<string, unknown>;
+  /** ISP workflow P1: where an added item went (null while still proposed). */
+  distribution?: DistributionStatus | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -203,8 +235,25 @@ export function confidenceLabel(confidence?: number | null): string {
   }
 }
 
-/** True when the field must be flagged "Needs human check" (icon + text). */
-export function needsHumanCheck(confidence?: number | null): boolean {
+/**
+ * Kinds a person must always check, whatever the model's confidence: a wrong
+ * allergy or medication is a safety risk, so a high score never clears it.
+ */
+export const ALWAYS_HUMAN_CHECK_KINDS: ReadonlySet<TrackableItemKind> = new Set<TrackableItemKind>([
+  "allergy",
+  "medication",
+]);
+
+/**
+ * True when the field must be flagged "Needs human check" (icon + text).
+ * Allergy and medication proposals are always flagged (kind rule); every
+ * other kind is flagged strictly below the confidence threshold.
+ */
+export function needsHumanCheck(
+  confidence?: number | null,
+  kind?: TrackableItemKind | null,
+): boolean {
+  if (kind != null && ALWAYS_HUMAN_CHECK_KINDS.has(kind)) return true;
   return confidence != null && confidence < LOW_CONFIDENCE_THRESHOLD;
 }
 
@@ -243,6 +292,10 @@ export interface ExtractedStructuredData {
   annualReviewDate: ExtractedField<string | null>;
   outcomes: ExtractionListItem[];
   protocols: ExtractionListItem[];
+  diagnoses: ExtractionListItem[];
+  allergies: ExtractionListItem[];
+  medications: ExtractionListItem[];
+  providers: ExtractionListItem[];
   dietary: ExtractionListItem[];
   behavioralSupports: ExtractionListItem[];
   trainingRequirements: ExtractionListItem[];
@@ -313,11 +366,18 @@ export interface ExtractionListSection {
   key:
     | "outcomes"
     | "protocols"
+    | "diagnoses"
+    | "allergies"
+    | "medications"
+    | "providers"
     | "dietary"
     | "behavioralSupports"
     | "trainingRequirements"
     | "physicianOrders";
   emptyText: string;
+  /** Proposal kind the section's rows become, when a kind rule applies to
+   *  them (allergies/medications are always flagged "Needs human check"). */
+  kind?: TrackableItemKind;
 }
 
 /** Which extracted-data list sections the review page renders. An annual
@@ -331,6 +391,15 @@ export function extractionListSections(
     ];
   }
   return [
+    { title: "Diagnoses", key: "diagnoses", emptyText: "No diagnoses extracted." },
+    { title: "Allergies", key: "allergies", emptyText: "No allergies extracted.", kind: "allergy" },
+    {
+      title: "Medications",
+      key: "medications",
+      emptyText: "No medications extracted.",
+      kind: "medication",
+    },
+    { title: "Providers", key: "providers", emptyText: "No providers extracted." },
     { title: "Outcomes & goals", key: "outcomes", emptyText: "No outcomes extracted." },
     { title: "Protocols", key: "protocols", emptyText: "No protocols extracted." },
     { title: "Dietary", key: "dietary", emptyText: "No dietary items extracted." },
@@ -370,7 +439,7 @@ export function aiServiceAccountStatusLabel(settings: AiSettings): string {
   // The app cannot inspect the server-side service-account secret: the only
   // honest signal is whether a verification succeeded and was recorded.
   if (settings.serviceAccountVerifiedAt) {
-    return `Configured — verified ${settings.serviceAccountVerifiedAt.slice(0, 10)}`;
+    return `Configured — verified ${agencyDay(settings.serviceAccountVerifiedAt)}`;
   }
   return "Not configured";
 }
@@ -387,12 +456,18 @@ export interface UploadDocumentInput {
   /** Raw file bytes (base64) — stored in the `pcsp-documents` bucket. */
   fileBytesBase64: string;
   /**
-   * Client-extracted plain text — the ONLY thing sent to the AI model.
-   * Truncated to MAX_EXTRACT_CHARS client-side before upload.
+   * Client-extracted plain text (all text pages joined). Truncated to
+   * MAX_EXTRACT_CHARS client-side before upload.
    */
   extractedText: string;
   extractedCharCount: number;
   textTruncated: boolean;
+  /**
+   * PDFs: the document page by page, in order — typed pages as text,
+   * scanned pages as page images. This is what is sent to the AI model.
+   * Null/absent (DOCX) = the text above is sent.
+   */
+  pages?: ExtractionPage[] | null;
 }
 
 export interface UpdateTrackableItemPatch {
@@ -408,6 +483,24 @@ export interface AddTrackableItemInput {
   title: string;
   detail: string;
   dueDate: string | null;
+  /** Physician orders only: where the order lands on the chart. */
+  category?: PhysicianOrderCategory;
+}
+
+/** Kinds whose activation reads `detail.description` (orders, diet, goals). */
+const DESCRIBED_KINDS: TrackableItemKind[] = ["physician_order", "diet_order", "isp_goal"];
+
+/** Manual-add detail: prose becomes `description` for the kinds whose
+ * activation reads it, and a chosen order category rides along. */
+export function manualItemDetail(input: AddTrackableItemInput): Record<string, unknown> {
+  let detail = stringToDetail(input.detail);
+  if (DESCRIBED_KINDS.includes(input.kind) && typeof detail.text === "string" && Object.keys(detail).length === 1) {
+    detail = { description: detail.text };
+  }
+  if (input.kind === "physician_order" && input.category) {
+    detail = { ...detail, category: input.category };
+  }
+  return detail;
 }
 
 export interface VerifyAiServiceAccountResult {
@@ -435,6 +528,24 @@ export interface DocumentsLibraryApi {
     input: AddTrackableItemInput,
   ): Promise<TrackableItem>;
   activateTrackableItem(itemId: string): Promise<TrackableItem>;
+  /**
+   * ISP workflow P1 — the one-tap "Add": confirm the item and let the system
+   * distribute it (care team, draft order, draft ISP data, …).
+   */
+  acceptTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** The one-tap "Decline": nothing is placed. */
+  declineTrackableItem(itemId: string): Promise<TrackableItem>;
+  /** Undo what an added item placed (provider, DRAFT order, draft tasks). */
+  removePlacedRecord(itemId: string): Promise<TrackableItem>;
+  /** T697: put an earlier "Added" diagnosis or allergy on the chart. */
+  placeOnChart(itemId: string): Promise<TrackableItem>;
+  /** T697: fill the cover page's blank plan dates from this approved PCSP. */
+  placePlanDates(uploadId: string): Promise<void>;
+  /** Field-by-field edit before Add (Stage 2 — editable proposals). */
+  updateTrackableItemFields(
+    itemId: string,
+    patch: { title: string; fields: Record<string, unknown>; dueDate: string | null },
+  ): Promise<TrackableItem>;
   approveExtraction(uploadId: string): Promise<PcspExtraction>;
   rejectUpload(uploadId: string, reason: string): Promise<void>;
   getAiSettings(): Promise<AiSettings>;
@@ -453,6 +564,7 @@ export interface DocumentsLibraryApi {
 /* ------------------------------------------------------------------ */
 
 import type { ComplyraApi } from "../../data/localApi";
+import { distributionStatus, type DistributionStatus } from "../../data/ispConfiguration";
 import type {
   DocumentStatus,
   DocumentUpload as BackendDocumentUpload,
@@ -460,6 +572,7 @@ import type {
   TrackableItemType,
   TrackableItemStatus as BackendItemStatus,
   PcspExtraction as BackendPcspExtraction,
+  PcspBehavioralSupport,
   AnnualPhysicianOrderExtraction,
 } from "../../data/documents";
 import type {
@@ -501,6 +614,16 @@ function mapItemTypeToKind(itemType: TrackableItemType): TrackableItemKind {
       return "training_requirement";
     case "deadline":
       return "deadline";
+    case "isp_goal":
+      return "isp_goal";
+    case "diet_order":
+      return "diet_order";
+    case "diagnosis":
+    case "allergy":
+    case "medication":
+    case "provider":
+    case "behavior_support":
+      return itemType;
     case "missing_signature":
     case "other":
       return "review_task";
@@ -517,6 +640,16 @@ function mapKindToItemType(kind: TrackableItemKind): TrackableItemType {
       return "training_requirement";
     case "deadline":
       return "deadline";
+    case "isp_goal":
+      return "isp_goal";
+    case "diet_order":
+      return "diet_order";
+    case "diagnosis":
+    case "allergy":
+    case "medication":
+    case "provider":
+    case "behavior_support":
+      return kind;
     case "review_task":
       return "other";
   }
@@ -540,7 +673,17 @@ function detailToString(detail: Record<string, unknown>): string {
   if (keys.length === 1 && typeof d.text === "string") return d.text;
   if (keys.length === 1 && typeof d.description === "string")
     return d.description;
-  return JSON.stringify(d);
+  // T698: words, never raw JSON.
+  return keys
+    .flatMap((key) => {
+      const value = d[key];
+      const said = Array.isArray(value)
+        ? value.filter((v) => typeof v === "string" && v.trim()).join(", ")
+        : typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
+      const label = key.replaceAll("_", " ");
+      return said ? [`${label.charAt(0).toUpperCase()}${label.slice(1)}: ${said}`] : [];
+    })
+    .join(". ");
 }
 
 /**
@@ -591,6 +734,10 @@ function mapStructuredData(
       annualReviewDate: extractedField(apo.expiry_date ?? null, null),
       outcomes: [],
       protocols: [],
+      diagnoses: [],
+      allergies: [],
+      medications: [],
+      providers: [],
       dietary: [],
       behavioralSupports: [],
       trainingRequirements: [],
@@ -650,17 +797,41 @@ function mapStructuredData(
           },
         ]
       : [],
-    behavioralSupports: pcsp.behavioral_supports?.description?.trim()
-      ? [
-          {
-            title: pcsp.behavioral_supports.description.trim(),
-            confidence: pcsp.behavioral_supports.confidence ?? null,
-          },
-        ]
-      : [],
+    diagnoses: (pcsp.diagnoses ?? [])
+      .filter((d) => d?.name?.trim())
+      .map((d) => ({
+        title: d.name!.trim(),
+        detail: d.icd_code?.trim() || undefined,
+        confidence: d.confidence ?? null,
+      })),
+    allergies: (pcsp.allergies ?? [])
+      .filter((a) => a?.allergen?.trim())
+      .map((a) => ({
+        title: a.allergen!.trim(),
+        detail: [a.reaction?.trim(), a.severity?.trim()].filter(Boolean).join(" — ") || undefined,
+        confidence: a.confidence ?? null,
+      })),
+    medications: (pcsp.medications ?? [])
+      .filter((m) => m?.name?.trim())
+      .map((m) => ({
+        title: m.name!.trim(),
+        detail:
+          [m.dose?.trim(), m.route?.trim(), m.frequency?.trim(), m.purpose?.trim()]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+        confidence: m.confidence ?? null,
+      })),
+    providers: (pcsp.providers ?? [])
+      .filter((p) => p?.name?.trim())
+      .map((p) => ({
+        title: p.name!.trim(),
+        detail: [p.role?.trim(), p.organization?.trim(), p.phone?.trim()].filter(Boolean).join(" · ") || undefined,
+        confidence: p.confidence ?? null,
+      })),
+    behavioralSupports: behavioralSupportList(pcsp.behavioral_supports),
     trainingRequirements: (pcsp.staff_training_requirements ?? []).map((t) => ({
       title: t.topic?.trim() || "Training requirement",
-      detail: t.due_date?.trim() ? `Due ${t.due_date.trim()}` : undefined,
+      detail: t.due_date?.trim() ? `Due ${saidDate(t.due_date.trim())}` : undefined,
       confidence: t.confidence ?? null,
     })),
     physicianOrders: (pcsp.physician_orders ?? []).map((o) => ({
@@ -677,6 +848,34 @@ function mapStructuredData(
   };
 }
 
+/** Behavioral supports: one entry per support (current schema) or the single
+ *  `{ description }` object older extractions recorded. */
+/** A calendar date in words with its year; anything else as the document wrote it. */
+const saidDate = (value: string) => (isoDay(value) === value ? formatDateLong(value) : value);
+
+function behavioralSupportList(
+  value: BackendPcspExtraction["behavioral_supports"],
+): ExtractionListItem[] {
+  // The older `{ description }` object is a PcspBehavioralSupport without
+  // behavior/strategies.
+  const list: PcspBehavioralSupport[] = Array.isArray(value) ? value : value ? [value] : [];
+  return list.flatMap((b) => {
+    if (!b) return [];
+    const behavior = b.behavior?.trim();
+    const description = b.description?.trim();
+    const strategies = (b.strategies ?? []).filter(Boolean).join("; ");
+    const title = behavior || description;
+    if (!title) return [];
+    return [
+      {
+        title,
+        detail: [behavior ? description : undefined, strategies].filter(Boolean).join(" — ") || undefined,
+        confidence: b.confidence ?? null,
+      },
+    ];
+  });
+}
+
 function emptyStructured(name: string): ExtractedStructuredData {
   return {
     individualName: extractedField(name, null),
@@ -685,6 +884,10 @@ function emptyStructured(name: string): ExtractedStructuredData {
     annualReviewDate: extractedField<string | null>(null, null),
     outcomes: [],
     protocols: [],
+    diagnoses: [],
+    allergies: [],
+    medications: [],
+    providers: [],
     dietary: [],
     behavioralSupports: [],
     trainingRequirements: [],
@@ -715,6 +918,8 @@ function mapTrackableItem(
     confidence: item.confidence ?? null,
     status: mapItemStatus(item.status),
     delegationAssignmentId: null,
+    fields: { ...(item.detail ?? {}) },
+    distribution: distributionStatus(item),
   };
 }
 
@@ -831,6 +1036,18 @@ export function getDocumentsApi(
     return mapExtraction(upload, payload.extraction, items, opts);
   }
 
+  /** Keep the cached upload/individual context, refresh the title. */
+  function remember(itemId: string, title: string): ItemContext {
+    const cached = itemContext.get(itemId);
+    const ctx: ItemContext = {
+      uploadId: cached?.uploadId ?? "",
+      individualId: cached?.individualId ?? "",
+      title,
+    };
+    itemContext.set(itemId, ctx);
+    return ctx;
+  }
+
   const docs: DocumentsLibraryApi = {
     async uploadDocument(
       input: UploadDocumentInput,
@@ -843,7 +1060,7 @@ export function getDocumentsApi(
         file: base64ToBlob(input.fileBytesBase64, input.contentType),
       });
       try {
-        await api.extractDocumentUpload(upload.id, input.extractedText);
+        await api.extractDocumentUpload(upload.id, input.extractedText, input.pages ?? null);
       } catch (err) {
         // The local/demo backend has no Gemini key: extractDocumentUpload
         // throws a hosted-only error there. Run the scripted demo
@@ -922,7 +1139,7 @@ export function getDocumentsApi(
         extractionId,
         itemType: mapKindToItemType(input.kind),
         title: input.title,
-        detail: stringToDetail(input.detail),
+        detail: manualItemDetail(input),
         dueDate: input.dueDate,
       });
       const upload = await findUpload(uploadId);
@@ -945,6 +1162,39 @@ export function getDocumentsApi(
       };
       itemContext.set(itemId, ctx);
       return mapTrackableItem(activated, ctx);
+    },
+
+    async acceptTrackableItem(itemId: string): Promise<TrackableItem> {
+      const added = await api.acceptTrackableItem(itemId);
+      return mapTrackableItem(added, remember(itemId, added.title));
+    },
+
+    async declineTrackableItem(itemId: string): Promise<TrackableItem> {
+      const declined = await api.removeTrackableItem(itemId);
+      return mapTrackableItem(declined, remember(itemId, declined.title));
+    },
+
+    async removePlacedRecord(itemId: string): Promise<TrackableItem> {
+      const undone = await api.removePlacedRecord(itemId);
+      return mapTrackableItem(undone, remember(itemId, undone.title));
+    },
+
+    async placeOnChart(itemId: string): Promise<TrackableItem> {
+      const placed = await api.placeTrackableItemOnChart(itemId);
+      return mapTrackableItem(placed, remember(itemId, placed.title));
+    },
+
+    async placePlanDates(uploadId: string): Promise<void> {
+      await api.placePlanDates(uploadId);
+    },
+
+    async updateTrackableItemFields(itemId, patch): Promise<TrackableItem> {
+      const updated = await api.updateTrackableItem(itemId, {
+        title: patch.title,
+        detail: patch.fields,
+        dueDate: patch.dueDate,
+      });
+      return mapTrackableItem(updated, remember(itemId, updated.title));
     },
 
     async approveExtraction(uploadId: string): Promise<PcspExtraction> {

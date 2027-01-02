@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 
 import {
   buildRightNowModel,
+  notArrivedEmptyText,
   type RightNowInputs,
 } from "./rightNow";
 import type {
@@ -20,6 +21,7 @@ import type {
   HrTimeOffRequest,
 } from "../../data/hr";
 import type { HrOpenShift } from "../../data/openShifts";
+import { chicagoShiftInstants } from "../coverage/coverageWeek";
 
 const CEDAR = "site-cedar";
 const WILLOW = "site-willow";
@@ -220,6 +222,93 @@ test("not arrived: a staffer who clocked in (even late) is not listed", () => {
   assert.equal(model.notArrived.length, 0);
 });
 
+/** Real instants, the way the hosted store returns them. */
+const span = (day: string, start: string, end: string) => chicagoShiftInstants(day, start, end);
+const at = (iso: string) => new Date(iso).toISOString();
+const TOMORROW = "2026-09-13";
+
+test("not arrived: an overnight no-show is listed before midnight, and until that shift ends", () => {
+  const overnight = shift({ staffId: "u-taylor", ...span(TODAY, "23:00", "07:00") });
+  const names = (nowIso: string, today: string, rows = [overnight], punchesToday: HrPunch[] = []) =>
+    buildRightNowModel(inputs({ nowIso, today, shiftsToday: rows, punchesToday })).notArrived.map((n) => n.name);
+  assert.deepEqual(names(at(`${TODAY}T22:30:00-05:00`), TODAY), [], "not started yet");
+  assert.deepEqual(names(at(`${TODAY}T23:30:00-05:00`), TODAY), ["Taylor Reed"]);
+  assert.deepEqual(names(at(`${TOMORROW}T00:45:00-05:00`), TOMORROW), ["Taylor Reed"], "still missing after midnight");
+  assert.deepEqual(names(at(`${TOMORROW}T07:05:00-05:00`), TOMORROW), [], "that shift is over");
+  const camePastMidnight = punch({ staffId: "u-taylor", punchedAt: at(`${TOMORROW}T00:20:00-05:00`) });
+  assert.deepEqual(names(at(`${TOMORROW}T00:45:00-05:00`), TOMORROW, [overnight], [camePastMidnight]), []);
+});
+
+test("not arrived: working the morning is not arriving for the evening", () => {
+  const morning = shift({ id: "am", staffId: "u-taylor", ...span(TODAY, "07:00", "11:00") });
+  const evening = shift({ id: "pm", staffId: "u-taylor", ...span(TODAY, "17:00", "22:00") });
+  const worked = [
+    punch({ staffId: "u-taylor", punchedAt: at(`${TODAY}T06:50:00-05:00`) }),
+    punch({ staffId: "u-taylor", kind: "out", punchedAt: at(`${TODAY}T11:05:00-05:00`) }),
+  ];
+  const missing = (extra: HrPunch[] = []) =>
+    buildRightNowModel(
+      inputs({
+        nowIso: at(`${TODAY}T18:00:00-05:00`),
+        shiftsToday: [morning, evening],
+        punchesToday: [...worked, ...extra],
+      }),
+    ).notArrived.map((n) => n.shiftId);
+  assert.deepEqual(missing(), ["pm"]);
+  assert.deepEqual(missing([punch({ staffId: "u-taylor", punchedAt: at(`${TODAY}T16:40:00-05:00`) })]), [], "early is arrived");
+});
+
+test("not arrived: one clock-in kept open across back-to-back shifts covers both", () => {
+  const rows = [
+    shift({ id: "day", staffId: "u-taylor", ...span(TODAY, "07:00", "15:00") }),
+    shift({ id: "eve", staffId: "u-taylor", ...span(TODAY, "15:00", "23:00") }),
+  ];
+  const model = buildRightNowModel(
+    inputs({
+      nowIso: at(`${TODAY}T20:00:00-05:00`),
+      shiftsToday: rows,
+      punchesToday: [
+        punch({ staffId: "u-taylor", punchedAt: at(`${TODAY}T07:00:00-05:00`) }),
+        punch({ staffId: "u-taylor", kind: "out", punchedAt: at(`${TODAY}T19:30:00-05:00`) }),
+      ],
+    }),
+  );
+  assert.deepEqual(model.notArrived, []);
+});
+
+test("not arrived: someone very late who worked part of the shift did arrive", () => {
+  const model = buildRightNowModel(
+    inputs({
+      nowIso: at(`${TODAY}T18:00:00-05:00`),
+      shiftsToday: [
+        shift({ id: "day", staffId: "u-taylor", ...span(TODAY, "07:00", "15:00") }),
+        shift({ id: "eve", staffId: "u-taylor", ...span(TODAY, "15:00", "23:00") }),
+      ],
+      punchesToday: [
+        punch({ staffId: "u-taylor", punchedAt: at(`${TODAY}T11:30:00-05:00`) }),
+        punch({ staffId: "u-taylor", kind: "out", punchedAt: at(`${TODAY}T16:00:00-05:00`) }),
+      ],
+    }),
+  );
+  assert.deepEqual(model.notArrived, []);
+});
+
+test("not arrived: leave counts on the day the shift starts", () => {
+  const overnight = shift({ staffId: "u-taylor", ...span(TODAY, "23:00", "07:00") });
+  const off = (date: string) =>
+    buildRightNowModel(
+      inputs({
+        nowIso: at(`${TOMORROW}T01:00:00-05:00`),
+        today: TOMORROW,
+        shiftsToday: [overnight],
+        punchesToday: [],
+        timeOff: [timeOff({ staffId: "u-taylor", startsOn: date, endsOn: date, days: [{ date, hours: 8 }] })],
+      }),
+    ).notArrived.length;
+  assert.equal(off(TODAY), 0, "off the night it began");
+  assert.equal(off(TOMORROW), 1, "off the next day does not excuse last night");
+});
+
 test("not arrived: full-day approved leave excuses the shift", () => {
   const model = buildRightNowModel(
     inputs({
@@ -363,4 +452,176 @@ test("all clear only when every segment is empty", () => {
     inputs({ openPunches: [punch({})] }),
   );
   assert.equal(busy.allClear, false);
+});
+
+/* --------------------- Tonight's overnight coverage -------------------- */
+
+const JUNIPER = "site-juniper";
+const JUNIPER_SITE = {
+  siteId: JUNIPER,
+  siteName: "Juniper House",
+  overnightStartMin: 1380, // 11:00 p.m. — the sim house's own cadence
+  overnightEndMin: 1860, // 7:00 a.m. next day
+};
+const TONIGHT_STAFF = [
+  { userId: "u-casey", fullName: "Casey Dunn", siteId: JUNIPER, roleKey: "dsp" },
+  { userId: "u-drew", fullName: "Drew Ellis", siteId: JUNIPER, roleKey: "dsp" },
+  { userId: "u-quinn", fullName: "Quinn Newhire", siteId: JUNIPER, roleKey: "dsp" },
+];
+// 00:09 CDT on 2026-11-01 — the batch 80 moment, inside the overnight
+// instance that started on Oct 31.
+const AFTER_MIDNIGHT = "2026-11-01T05:09:00Z";
+
+function tonightInputs(partial: Partial<RightNowInputs>): RightNowInputs {
+  return inputs({
+    nowIso: AFTER_MIDNIGHT,
+    today: "2026-11-01",
+    siteIds: [JUNIPER],
+    staff: TONIGHT_STAFF,
+    tonightSites: [JUNIPER_SITE],
+    tonightShifts: [],
+    clearanceByStaffId: new Map<string, boolean>(),
+    ...partial,
+  });
+}
+
+test("tonight: an overnight with nobody assigned is uncovered and breaks all clear (batch 80)", () => {
+  const model = buildRightNowModel(
+    tonightInputs({
+      tonightShifts: [
+        shift({
+          siteId: JUNIPER,
+          staffId: "u-casey",
+          ...chicagoShiftInstants("2026-11-01", "07:00", "15:00"),
+        }),
+        shift({
+          siteId: JUNIPER,
+          staffId: "u-drew",
+          ...chicagoShiftInstants("2026-11-01", "15:00", "23:00"),
+        }),
+      ],
+    }),
+  );
+  assert.equal(model.tonight.length, 1);
+  assert.equal(model.tonight[0].state, "uncovered");
+  assert.deepEqual(model.tonight[0].coveringNames, []);
+  assert.equal(model.allClear, false);
+});
+
+test("tonight: an overnight covered only by an uncleared DSP is an attention state, never all clear", () => {
+  const model = buildRightNowModel(
+    tonightInputs({
+      tonightShifts: [
+        shift({
+          siteId: JUNIPER,
+          staffId: "u-quinn",
+          ...chicagoShiftInstants("2026-10-31", "23:00", "07:00"),
+        }),
+      ],
+      clearanceByStaffId: new Map([["u-quinn", false]]),
+    }),
+  );
+  assert.equal(model.tonight[0].state, "uncleared_only");
+  assert.deepEqual(model.tonight[0].coveringNames, ["Quinn Newhire"]);
+  assert.deepEqual(model.tonight[0].unclearedNames, ["Quinn Newhire"]);
+  assert.equal(model.allClear, false);
+});
+
+test("tonight: a cleared DSP on the overnight keeps all clear", () => {
+  const model = buildRightNowModel(
+    tonightInputs({
+      tonightShifts: [
+        shift({
+          siteId: JUNIPER,
+          staffId: "u-quinn",
+          ...chicagoShiftInstants("2026-10-31", "23:00", "07:00"),
+        }),
+      ],
+      clearanceByStaffId: new Map([["u-quinn", true]]),
+    }),
+  );
+  assert.equal(model.tonight[0].state, "covered");
+  assert.equal(model.allClear, true);
+});
+
+test("tonight: an unreadable clearance never fabricates a flag", () => {
+  const model = buildRightNowModel(
+    tonightInputs({
+      tonightShifts: [
+        shift({
+          siteId: JUNIPER,
+          staffId: "u-quinn",
+          ...chicagoShiftInstants("2026-10-31", "23:00", "07:00"),
+        }),
+      ],
+      clearanceByStaffId: new Map<string, boolean>(),
+    }),
+  );
+  assert.equal(model.tonight[0].state, "covered");
+  assert.deepEqual(model.tonight[0].unclearedNames, []);
+});
+
+test("tonight: the clearance flag applies to DSPs only, not to a nurse on the overnight", () => {
+  const model = buildRightNowModel(
+    tonightInputs({
+      staff: [
+        { userId: "u-nurse", fullName: "Morgan Quinn", siteId: JUNIPER, roleKey: "nurse" },
+      ],
+      tonightShifts: [
+        shift({
+          siteId: JUNIPER,
+          staffId: "u-nurse",
+          ...chicagoShiftInstants("2026-10-31", "23:00", "07:00"),
+        }),
+      ],
+      clearanceByStaffId: new Map([["u-nurse", false]]),
+    }),
+  );
+  assert.equal(model.tonight[0].state, "covered");
+  assert.deepEqual(model.tonight[0].unclearedNames, []);
+});
+
+test("tonight: during the day the strip judges the overnight that starts tonight", () => {
+  const dayInputs = {
+    nowIso: "2026-11-01T12:00:00",
+    today: "2026-11-01",
+  };
+  const uncovered = buildRightNowModel(tonightInputs({ ...dayInputs }));
+  assert.equal(uncovered.tonight[0].state, "uncovered");
+  const covered = buildRightNowModel(
+    tonightInputs({
+      ...dayInputs,
+      tonightShifts: [
+        shift({
+          siteId: JUNIPER,
+          staffId: "u-casey",
+          ...chicagoShiftInstants("2026-11-01", "23:00", "07:00"),
+        }),
+      ],
+      clearanceByStaffId: new Map([["u-casey", true]]),
+    }),
+  );
+  assert.equal(covered.tonight[0].state, "covered");
+});
+
+test("T558: the not-arrived empty state matches what was scheduled", () => {
+  const none = buildRightNowModel(inputs({ shiftsToday: [], punchesToday: [] }));
+  assert.equal(none.scheduledToday, 0);
+  assert.equal(notArrivedEmptyText(none), "No one is scheduled today");
+
+  const later = buildRightNowModel(
+    inputs({
+      shiftsToday: [shift({ staffId: "u-alex", startsAt: `${TODAY}T19:00:00`, endsAt: `${TODAY}T23:00:00` })],
+      punchesToday: [],
+    }),
+  );
+  assert.equal(later.notArrived.length, 0);
+  assert.equal(notArrivedEmptyText(later), "No shift has started yet today");
+
+  const onlyGaps = buildRightNowModel(
+    inputs({ shiftsToday: [shift({ staffId: null }), shift({ staffId: "u-casey", status: "cancelled" })], punchesToday: [] }),
+  );
+  assert.equal(notArrivedEmptyText(onlyGaps), "No one is scheduled today");
+
+  assert.equal(notArrivedEmptyText({ scheduledToday: 2, startedSoFar: 1 }), "Everyone expected has arrived");
 });

@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * Weekly menu record for one Individual: the Mon–Sun sheet of what was
  * eaten at each meal slot, with how much was eaten and who recorded it.
@@ -56,10 +57,6 @@ function paintRow(
   }
   let cursor = x;
   cells.forEach((cell, index) => {
-    if (cell.header) {
-      doc.setFillColor(236, 236, 236);
-      doc.rect(cursor, top, cell.width, measured.height, "F");
-    }
     doc.setDrawColor(60, 60, 60);
     doc.setLineWidth(0.4);
     doc.rect(cursor, top, cell.width, measured.height);
@@ -94,10 +91,11 @@ export function buildMenuWeekPdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc(
     `Menu record — ${input.individualName}`,
-    { agencyName: input.agencyName, logoDataUrl: input.logoDataUrl ?? null },
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl ?? null },
   );
   let y = startY;
   doc.setFont("helvetica", "normal");

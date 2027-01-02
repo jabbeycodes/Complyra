@@ -16,8 +16,14 @@
  */
 
 import { roleLabel } from "./status";
+import { centralTodayIso } from "./menuRecords";
 
-export type IspProgramStatus = "draft" | "approved" | "superseded";
+/**
+ * T135: "discarded" is the terminal state of a draft (first configuration or
+ * revision) that was abandoned. It is history only — never offered for data
+ * entry and never listed with the Individual's plans.
+ */
+export type IspProgramStatus = "draft" | "approved" | "superseded" | "discarded";
 
 export type IspSchedule = "per_shift" | "per_day" | "custom";
 
@@ -43,6 +49,8 @@ export interface IspScoringMethod {
   createdBy: string;
   createdByName: string;
   createdAt: string;
+  /** ISP workflow P1: the stable scale this method implements, when it is one. */
+  scaleKey?: import("./ispConfiguration").IspScaleKey | null;
 }
 
 export interface IspProgramTask {
@@ -51,6 +59,19 @@ export interface IspProgramTask {
   title: string;
   instructions: string;
   sortOrder: number;
+  /** ISP workflow P1 (configuration tasks). Absent on Issue #80 manual tasks. */
+  section?: import("./ispConfiguration").IspTaskSection;
+  /** The outcome / protocol / behavior this task belongs to. */
+  groupTitle?: string;
+  /** Per-task scoring scale; falls back to the program's method. */
+  scoringMethodId?: string | null;
+  frequency?: import("./ispConfiguration").IspTaskFrequency;
+  /** Numeric measure the plan states, e.g. "3 times per week". */
+  measureTarget?: string;
+  /** Scheduled checks / when to record, e.g. "Every 2 hours overnight". */
+  checkSchedule?: string;
+  /** The accepted PCSP proposal this task came from. */
+  sourceItemId?: string | null;
 }
 
 export interface IspProgram {
@@ -79,6 +100,20 @@ export interface IspProgram {
   completionCriteria?: string;
   /** Printed under Schedule and Frequency Comment. */
   scheduleComment?: string;
+  /** ISP workflow P1: the PCSP upload this configuration was built from. */
+  sourceUploadId?: string | null;
+  /** ISP workflow P1: the site the configuration's tasks belong to. */
+  siteId?: string | null;
+  /**
+   * ISP workflow P1: published through the configuration workspace, so each
+   * staff member acknowledges the plan before their data entry unlocks.
+   */
+  requiresAcknowledgement?: boolean;
+  /** T135: the discard record of a discarded draft (who / when / why). */
+  discardedBy?: string | null;
+  discardedByName?: string;
+  discardedAt?: string | null;
+  discardReason?: string;
 }
 
 export interface ShiftNote {
@@ -107,6 +142,8 @@ export interface ShiftNote {
   staffName: string;
   /** Staff shift this note was filed against, when the house had one published. */
   hrShiftId?: string | null;
+  /** AI Phase 2: the AI draft this note was written from (the note is the author's, signed by them). */
+  aiDraftId?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -123,6 +160,8 @@ export interface ShiftNoteTaskScore {
 export interface IspProgramView extends IspProgram {
   tasks: IspProgramTask[];
   scoringMethod: IspScoringMethod | null;
+  /** ISP workflow P1: acknowledgements of this program (any publish). */
+  acknowledgements?: import("./ispConfiguration").IspAcknowledgement[];
 }
 
 export interface ShiftNoteScoreView extends ShiftNoteTaskScore {
@@ -158,7 +197,7 @@ export function activeIspProgram<TProgram extends IspProgram>(
   programs: TProgram[],
   individualId: string,
   planYear: string,
-  today = new Date().toISOString().slice(0, 10),
+  today = centralTodayIso(),
 ): TProgram | null {
   const candidates = programs.filter(
     (program) =>
@@ -238,12 +277,64 @@ function meridiemToHhmm(hourText: string, minuteText: string | undefined, mer: s
 export function clocksFromShiftLabel(shift: string): { begin: string; end: string } | null {
   const legacy = LEGACY_SHIFT_CLOCKS[shift.trim().toLowerCase()];
   if (legacy) return { begin: legacy[0], end: legacy[1] };
+  // formatRange says it once when both sides share it: "2:00–10:00 p.m."
+  const shared = /(\d{1,2})(?::(\d{2}))?\s*[–-]\s*(\d{1,2})(?::(\d{2}))?\s*(a\.m\.|p\.m\.)/i.exec(shift);
+  if (shared) {
+    const begin = meridiemToHhmm(shared[1], shared[2], shared[5]);
+    const end = meridiemToHhmm(shared[3], shared[4], shared[5]);
+    return begin && end ? { begin, end } : null;
+  }
   const matches = [...shift.matchAll(/(\d{1,2})(?::(\d{2}))?\s*(a\.m\.|p\.m\.)/gi)];
   if (matches.length < 2) return null;
   const begin = meridiemToHhmm(matches[0][1], matches[0][2], matches[0][3]);
   const end = meridiemToHhmm(matches[1][1], matches[1][2], matches[1][3]);
   if (!begin || !end) return null;
   return { begin, end };
+}
+
+/**
+ * Where a new note opens: the shift running now, with that shift's own hours
+ * and the day it began (T801). After midnight the overnight shift began the day
+ * before. When two overlap at a handoff the one ending comes first, since its
+ * note is the one being written; between shifts it is the last one that began.
+ * Only a starting point: every field can still be changed.
+ */
+export function currentNoteShift(
+  options: readonly string[],
+  now: Date = new Date(),
+): { shift: string; noteDate: string; begin: string; end: string } | null {
+  const { date: today, minutes } = centralDayMinutes(now);
+  const begun = options.flatMap((shift) => {
+    const clock = clocksFromShiftLabel(shift);
+    if (!clock) return [];
+    const start = clockMinutes(clock.begin);
+    const daysAgo = start <= minutes ? 0 : 1;
+    const ago = minutes + daysAgo * 1440 - start;
+    const left = (shiftDurationMinutes(clock.begin, clock.end) ?? 0) - ago;
+    return [{ shift, noteDate: addDays(today, -daysAgo), ...clock, ago, left }];
+  });
+  const running = begun.filter((row) => row.left > 0).sort((a, b) => a.left - b.left);
+  const pick = running[0] ?? begun.sort((a, b) => a.ago - b.ago)[0];
+  return pick ? { shift: pick.shift, noteDate: pick.noteDate, begin: pick.begin, end: pick.end } : null;
+}
+
+/**
+ * The date a new note keeps while nobody has picked one. It only moves when the
+ * note opened on last night's shift: a start time already past today is today's.
+ */
+export function openingDateFor(
+  opening: { noteDate: string } | null,
+  beginTime: string,
+  now: Date = new Date(),
+): string {
+  const { date: today, minutes } = centralDayMinutes(now);
+  if (!opening || opening.noteDate >= today) return today;
+  return beginTime && clockMinutes(beginTime) <= minutes ? today : opening.noteDate;
+}
+
+function clockMinutes(hhmm: string): number {
+  const [hour, minute] = hhmm.split(":").map(Number);
+  return hour * 60 + minute;
 }
 
 /** Minutes from begin to end. Equal clocks are 0. An earlier end crosses midnight. */
@@ -429,6 +520,59 @@ export function normalizeTaskTitle(title: string): string {
   return title.trim().slice(0, 200);
 }
 
+/** The wall-clock day and minute-of-day in the agency's Central zone. */
+function centralDayMinutes(when: Date): { date: string; minutes: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(when);
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return {
+    date: `${read("year")}-${read("month")}-${read("day")}`,
+    minutes: Number(read("hour")) * 60 + Number(read("minute")),
+  };
+}
+
+/**
+ * Why a shift note's date and begin time are not acceptable yet. Null means
+ * the timing is fine. A shift note documents work already done, so it cannot
+ * be dated after today, and a note dated today cannot begin before the shift
+ * has started (simulation batch 37: a 4–5 p.m. note was on the chart at
+ * 3 p.m.). The end time may run past the current time — staff document
+ * during a shift that is still in progress. Judged on the Central calendar
+ * the note subsystem already uses (the mobile form's "Date (Central)" and
+ * centralTodayIso), with no grace: the codebase's other future-date checks
+ * (house card, care screening, med exceptions) allow none either. Called by
+ * both APIs on create and update, so a direct store call is refused the
+ * same way the forms refuse.
+ */
+export function shiftNoteTimingProblem(input: {
+  noteDate: string;
+  beginTime: string;
+  now?: Date;
+}): string | null {
+  const { date: today, minutes: nowMinutes } = centralDayMinutes(input.now ?? new Date());
+  const noteDay = input.noteDate.slice(0, 10);
+  if (noteDay > today) {
+    return "A shift note cannot be dated in the future.";
+  }
+  if (noteDay < today) return null;
+  const begin = /^(\d{1,2}):(\d{2})$/.exec(input.beginTime.trim());
+  if (!begin) return null;
+  const hour = Number(begin[1]);
+  const minute = Number(begin[2]);
+  if (hour > 23 || minute > 59) return null;
+  if (hour * 60 + minute > nowMinutes) {
+    return "A shift note cannot begin in the future.";
+  }
+  return null;
+}
+
 function addDays(iso: string, days: number) {
   const [year, month, day] = iso.split("-").map(Number);
   const date = new Date(year, (month || 1) - 1, day || 1);
@@ -518,3 +662,37 @@ export function shiftNotesForPrint<T extends { noteDate: string }>(notes: T[], t
     coversToday: false as const,
   };
 }
+
+/**
+ * A note is LATE when it was filed on a later Central calendar day than
+ * the shift it documents (simulation batches 9/14: "Bailey's overdue
+ * note isn't marked late"). Derived at render time from the note's
+ * service date and its creation timestamp — nothing is persisted, so
+ * backdated corrections and imports label themselves correctly.
+ * The one exception is a shift that crosses midnight: its note is dated
+ * the evening it began, so one filed before that shift ends (2 AM, for
+ * 11p–7a) is on time (T801).
+ */
+export function isLateShiftNote(note: {
+  noteDate: string;
+  createdAt: string;
+  shift?: string;
+  beginTime?: string;
+  endTime?: string;
+}): boolean {
+  if (!note.createdAt) return false;
+  const filed = centralDayMinutes(new Date(note.createdAt));
+  if (filed.date <= note.noteDate) return false;
+  const label = clocksFromShiftLabel(note.shift ?? "");
+  const begin = note.beginTime?.trim() || label?.begin;
+  const end = note.endTime?.trim() || label?.end;
+  const overnight = begin && end && clockMinutes(end) < clockMinutes(begin);
+  return !(
+    overnight &&
+    filed.date === addDays(note.noteDate, 1) &&
+    filed.minutes <= clockMinutes(end)
+  );
+}
+
+/** The text label for a late note — a word, never color alone. */
+export const LATE_SHIFT_NOTE_LABEL = "Late";

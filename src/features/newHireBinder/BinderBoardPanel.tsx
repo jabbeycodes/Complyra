@@ -11,9 +11,17 @@
  *
  * Permissions mirror the Binder tab: HR/admin see the whole agency,
  * team viewers (hub.view_team) see the staff list the hub already
- * scopes for them, auditors read. The template editor is HR/admin
- * only (certificates.manage or the administrator/HR roles — the same
- * gate the template table's RLS write policy uses).
+ * scopes for them, auditors read (no Chase list: the board is read-only
+ * for them). The template editor is configuration: administrator and
+ * program manager only, the same gate the template table's RLS write
+ * policy and both HR stores use. HR keeps every board operation.
+ *
+ * Totals grammar (pass 16 fix): the card grid renders the staff list
+ * the hub passed in (house-scoped for house-scoped viewers), but the
+ * headline totals pool over EVERY issued binder in the agency
+ * (store.listBinders), so the board's denominator is one population
+ * computed identically for every viewer — never a function of which
+ * houses the current viewer happens to see.
  *
  * Visual restyle (2026-10-30): the board leads with the platform's
  * compliance-donut grammar — an agency donut, pressure-point stat
@@ -24,25 +32,41 @@
  * exactly as before.
  */
 import { useEffect, useMemo, useState } from "react";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
 import { ChevronDown, ChevronRight, FolderOpen, Settings2 } from "lucide-react";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { useData } from "../../data/DataProvider";
 import { todayIso } from "../../data/chart";
-import type { ComplianceEvidence } from "../../data/hr";
 import type { HrStore } from "../../data/hrStore";
-import { hasPermission, ROLE_TEMPLATE_BY_KEY } from "../../data/permissions";
+import {
+  canEditBinderTemplates,
+  canViewBinderTemplates,
+} from "../../data/permissions";
+import {
+  assembleReadinessEvidence,
+  readinessSharedReads,
+  type ReadinessApi,
+} from "../../data/staffReadiness";
 import type { SessionUser } from "../../data/types";
 import {
   BINDER_STATUS_LABELS,
   binderGaps,
   deriveBinder,
   mostUrgentBinderGap,
-  type BinderEvidence,
   type DerivedBinder,
   type DerivedBinderItem,
 } from "../../data/newHireBinder";
 import type { HubSite, HubStaffEntry } from "../employeeHub/EmployeeHubPage";
 import { BinderTemplateEditor } from "./BinderTemplateEditor";
+import { useReadinessRevision } from "../readiness/useStaffReadiness";
+import { BinderTemplateViewer } from "./BinderTemplateViewer";
+import PrintDownloadButtons from "../../components/PrintDownloadButtons";
 import BinderDonut from "./BinderDonut";
+import { binderBoardFile, binderRoleLabel } from "./binderPrint";
 import {
   binderDonutSegments,
   binderGapBreakdown,
@@ -74,78 +98,85 @@ interface BoardRow {
 }
 
 type BoardFilter = "all" | "incomplete" | "awaiting";
+const FILTER_LABELS: Record<BoardFilter, string> = {
+  all: "All staff",
+  incomplete: "Incomplete only",
+  awaiting: "Awaiting verification",
+};
 
 export function BinderBoardTab({
   session,
   store,
   staffList,
   sites,
+  initialView,
   onOpenBinder,
 }: {
   session: SessionUser;
   store: HrStore;
   staffList: HubStaffEntry[];
   sites: HubSite[];
+  /** Deep-link initial view (Settings discovery's Binder templates
+   * link passes "templates" so it lands on the template editor).
+   * Ordinary navigation passes nothing and lands on the board, as
+   * before. The templates view still renders only for
+   * canViewBinderTemplates sessions, and the editor inside it only
+   * for canEditBinderTemplates — an initial view never widens either
+   * gate; for anyone else this falls back to the board below. */
+  initialView?: "board" | "templates";
   onOpenBinder: (staffId: string) => void;
 }) {
-  const { api } = useData();
+  const { api, workspace } = useData();
+  const leftIdsKey = (workspace?.deactivatedStaff ?? []).map((s) => s.id).join(",");
   const isAuditor = session.roleKey === "auditor";
-  const canEditTemplates =
-    !isAuditor &&
-    (hasPermission(session, "certificates.manage") ||
-      session.roleKey === "administrator" ||
-      session.roleKey === "hr");
+  const canEditTemplates = canEditBinderTemplates(session.roleKey);
+  const canViewTemplates = canViewBinderTemplates(session.roleKey);
 
-  const [view, setView] = useState<"board" | "templates">("board");
+  const [view, setView] = useState<"board" | "templates">(initialView ?? "board");
   const [rows, setRows] = useState<BoardRow[] | null>(null);
+  // Derived binders for agency staff NOT in the card rows (the totals
+  // population — see the load effect). Cards never render for these;
+  // they exist so the headline totals describe the agency.
+  const [populationExtras, setPopulationExtras] = useState<
+    { derived: DerivedBinder; gaps: DerivedBinderItem[] }[]
+  >([]);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<BoardFilter>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // Re-derive when readiness evidence changes in this session (HR P0).
+  const readinessRevision = useReadinessRevision();
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [docs, acks] = await Promise.all([
-          store.listDocuments().catch(() => []),
-          store.listDocumentAcks().catch(() => []),
-        ]);
-        const titleById = new Map(docs.map((d) => [d.id, d.title]));
+        // HR P0: the board derives through the readiness engine's shared
+        // evidence assembly — the same records the READY / NOT READY
+        // verdict reads (certificate records HR entered included).
+        const shared = readinessSharedReads(store);
+        const deriveFor = async (
+          staffId: string,
+          binderRow: Parameters<typeof deriveBinder>[0],
+        ): Promise<DerivedBinder> => {
+          const roleKey =
+            staffList.find((entry) => entry.userId === staffId)?.roleKey ?? "";
+          const assembled = await assembleReadinessEvidence(
+            store,
+            api as unknown as ReadinessApi,
+            staffId,
+            roleKey,
+            shared,
+            { binder: binderRow },
+          );
+          return deriveBinder(binderRow, assembled.binderEvidence, todayIso());
+        };
         const loaded = await Promise.all(
           staffList.map(async (entry) => {
-            const [binderRow, wallet, contactRow, evidence, profile] =
-              await Promise.all([
-                store.getBinder(entry.userId, entry.roleKey),
-                store.listBinderDocuments(entry.userId),
-                store.getEmergencyContact(entry.userId),
-                store
-                  .getComplianceEvidence(entry.userId)
-                  .catch(
-                    (): ComplianceEvidence => ({
-                      certs: [],
-                      trainings: [],
-                      delegations: [],
-                      docAcks: [],
-                    }),
-                  ),
-                api.getStaffTrainingProfile(entry.userId).catch(() => null),
-              ]);
-            const bundle: BinderEvidence = {
-              certificates: evidence.certs.map((c) => ({
-                certName: c.name,
-                expiresOn: c.expiresOn,
-              })),
-              trainingProfile: profile,
-              documentAcks: acks
-                .filter((a) => a.staffId === entry.userId)
-                .map((a) => ({
-                  docKey: titleById.get(a.docId) ?? a.docId,
-                  ackedAt: a.ackedAt,
-                })),
-              walletDocuments: wallet,
-              emergencyContact: contactRow,
-            };
-            const derived = deriveBinder(binderRow, bundle, todayIso());
+            const binderRow = await store.getBinder(
+              entry.userId,
+              entry.roleKey,
+            );
+            const derived = await deriveFor(entry.userId, binderRow);
             return {
               entry,
               derived,
@@ -154,6 +185,31 @@ export function BinderBoardTab({
             } satisfies BoardRow;
           }),
         );
+        // Totals population: EVERY issued binder in the agency, not just
+        // the binders of the staff list this viewer was handed. That list
+        // is scoped to the viewer's houses, so pooling the totals over it
+        // made the board's denominator a function of who was looking —
+        // the whole agency for an agency-wide viewer, one house's slice
+        // for a house manager (simulation pass 16, batch 212). The card
+        // rows below stay scoped exactly as before; only the totals
+        // grammar is population-wide. (Test doubles that predate
+        // listBinders simply contribute no extras.)
+        const rowIds = new Set(staffList.map((e) => e.userId));
+        // People who left are in no other staff count, so their binders are
+        // not in this one either.
+        const leftIds = new Set(leftIdsKey.split(","));
+        const issued =
+          typeof store.listBinders === "function"
+            ? await store.listBinders()
+            : [];
+        const extras = await Promise.all(
+          issued
+            .filter((binderRow) => !rowIds.has(binderRow.staffId) && !leftIds.has(binderRow.staffId))
+            .map(async (binderRow) => {
+              const derived = await deriveFor(binderRow.staffId, binderRow);
+              return { derived, gaps: binderGaps(derived) };
+            }),
+        );
         if (cancelled) return;
         loaded.sort(
           (a, b) =>
@@ -161,6 +217,7 @@ export function BinderBoardTab({
             b.gaps.length - a.gaps.length ||
             a.entry.fullName.localeCompare(b.entry.fullName),
         );
+        setPopulationExtras(extras);
         setRows(loaded);
       } catch (err) {
         if (cancelled) return;
@@ -170,7 +227,7 @@ export function BinderBoardTab({
     return () => {
       cancelled = true;
     };
-  }, [store, api, staffList]);
+  }, [store, api, staffList, leftIdsKey, readinessRevision]);
 
   const visible = useMemo(() => {
     if (!rows) return [];
@@ -180,37 +237,70 @@ export function BinderBoardTab({
     return rows;
   }, [rows, filter]);
 
+  // The board's totals population: card rows + every other issued binder
+  // in the agency. One population, computed identically for every viewer.
+  const population = useMemo(() => {
+    if (!rows) return null;
+    return [
+      ...rows.map((r) => ({ derived: r.derived, gaps: r.gaps })),
+      ...populationExtras,
+    ];
+  }, [rows, populationExtras]);
+
   const totals = useMemo(() => {
-    if (!rows) return { incomplete: 0, awaiting: 0 };
+    if (!population) return { incomplete: 0, awaiting: 0 };
     return {
-      incomplete: rows.filter((r) => r.gaps.length > 0).length,
-      awaiting: rows.reduce((n, r) => n + r.derived.awaitingVerification, 0),
+      incomplete: population.filter((r) => r.gaps.length > 0).length,
+      awaiting: population.reduce(
+        (n, r) => n + r.derived.awaitingVerification,
+        0,
+      ),
     };
-  }, [rows]);
+  }, [population]);
 
   // Dashboard aggregates over EVERY in-scope binder (the filters below
   // narrow only the card grid, exactly as the summary line always did).
   const summary = useMemo(
-    () => (rows ? summarizeBinderBoard(rows.map((r) => r.derived)) : null),
-    [rows],
+    () =>
+      population
+        ? summarizeBinderBoard(population.map((r) => r.derived))
+        : null,
+    [population],
   );
   const sectionRows = useMemo(
-    () => (rows ? binderSectionCompletion(rows.map((r) => r.derived)) : []),
-    [rows],
+    () =>
+      population
+        ? binderSectionCompletion(population.map((r) => r.derived))
+        : [],
+    [population],
   );
   const gapData = useMemo(
     () =>
-      rows
-        ? binderGapBreakdown(rows.map((r) => r.derived))
+      population
+        ? binderGapBreakdown(population.map((r) => r.derived))
         : { slices: [], totalGaps: 0 },
-    [rows],
+    [population],
   );
 
-  const siteName = (siteId: string | null) =>
-    sites.find((s) => s.id === siteId)?.name ?? "No home assigned";
-  const roleName = (roleKey: string) =>
-    ROLE_TEMPLATE_BY_KEY[roleKey as keyof typeof ROLE_TEMPLATE_BY_KEY]?.name ??
-    roleKey;
+  // A person's home is their MEMBERSHIP home site (the platform's rule:
+  // membership home counts, exactly like an assignment). The label comes
+  // from the person's own staff record first — never from the viewer's
+  // site list alone: a colleague whose home house the viewer cannot open
+  // still HAS that home, so the old fallback ("No home assigned" whenever
+  // the site was missing from the viewer's list) branded every
+  // out-of-house colleague unassigned (pass 16, batches 212–213).
+  const homeLabel = (entry: HubStaffEntry) => {
+    if (!entry.siteId) return "No home assigned";
+    return (
+      entry.siteName ??
+      sites.find((s) => s.id === entry.siteId)?.name ??
+      "Another home"
+    );
+  };
+  // One headline for the screen and the printout.
+  const headline =
+    `${population?.length ?? rows?.length ?? 0} staff · ${totals.incomplete} incomplete · ` +
+    `${totals.awaiting} document${totals.awaiting === 1 ? "" : "s"} awaiting verification`;
 
   return (
     <section className="hub-card" aria-label="Binder board">
@@ -224,7 +314,7 @@ export function BinderBoardTab({
             {isAuditor ? " Read-only — auditor view." : ""}
           </p>
         </div>
-        {canEditTemplates && (
+        {canViewTemplates && (
           <div className="binder-board-views" role="group" aria-label="Board views">
             <button
               className={`hub-btn${view === "board" ? " primary" : ""}`}
@@ -242,8 +332,12 @@ export function BinderBoardTab({
         )}
       </div>
 
-      {view === "templates" && canEditTemplates ? (
-        <BinderTemplateEditor store={store} />
+      {view === "templates" && canViewTemplates ? (
+        canEditTemplates ? (
+          <BinderTemplateEditor store={store} />
+        ) : (
+          <BinderTemplateViewer store={store} />
+        )
       ) : (
         <>
           {error && (
@@ -254,11 +348,7 @@ export function BinderBoardTab({
           {!rows && !error && <p>Loading binders…</p>}
           {rows && (
             <>
-              <p className="binder-board-summary">
-                {rows.length} staff · {totals.incomplete} incomplete ·{" "}
-                {totals.awaiting} document{totals.awaiting === 1 ? "" : "s"}{" "}
-                awaiting verification
-              </p>
+              <p className="binder-board-summary">{headline}</p>
               {summary && rows.length > 0 && (
                 <>
                   <div className="binder-dash">
@@ -355,25 +445,65 @@ export function BinderBoardTab({
                   </div>
                 </>
               )}
-              <div className="hub-chip-row binder-board-filters" role="group" aria-label="Board filters">
-                <button
-                  className={`hub-chip${filter === "all" ? " selected" : ""}`}
-                  onClick={() => setFilter("all")}
+              <ToggleGroup
+                className="hub-chip-row binder-board-filters"
+                aria-label="Board filters"
+                deselectable={false}
+                value={[filter]}
+                onValueChange={(next) => {
+                  const v = next[0];
+                  if (v) setFilter(v as BoardFilter);
+                }}
+              >
+                <Toggle
+                  value="all"
+                  className={({ pressed }) =>
+                    pressed ? "hub-chip selected" : "hub-chip"
+                  }
                 >
-                  All staff
-                </button>
-                <button
-                  className={`hub-chip${filter === "incomplete" ? " selected" : ""}`}
-                  onClick={() => setFilter("incomplete")}
+                  {FILTER_LABELS.all}
+                </Toggle>
+                <Toggle
+                  value="incomplete"
+                  className={({ pressed }) =>
+                    pressed ? "hub-chip selected" : "hub-chip"
+                  }
                 >
-                  Incomplete only
-                </button>
-                <button
-                  className={`hub-chip${filter === "awaiting" ? " selected" : ""}`}
-                  onClick={() => setFilter("awaiting")}
+                  {FILTER_LABELS.incomplete}
+                </Toggle>
+                <Toggle
+                  value="awaiting"
+                  className={({ pressed }) =>
+                    pressed ? "hub-chip selected" : "hub-chip"
+                  }
                 >
-                  Awaiting verification
-                </button>
+                  {FILTER_LABELS.awaiting}
+                </Toggle>
+              </ToggleGroup>
+              <div className="print-download-row">
+                <PrintDownloadButtons
+                  what="Binder Board"
+                  className="hub-btn"
+                  load={() => binderBoardFile(
+                    { agencyName: session.agencyName, logoUrl: workspace?.branding?.logoUrl },
+                    {
+                      summary: [
+                        `Whole agency: ${headline}`,
+                        ...(summary
+                          ? [`${summary.percent}% of required items satisfied (${summary.counts.satisfied} of ${summary.counts.total}).`]
+                          : []),
+                      ],
+                      showing: FILTER_LABELS[filter],
+                      includeChaseList: !isAuditor,
+                      rows: visible.map((row) => ({
+                        staffName: row.entry.fullName,
+                        roleLabel: binderRoleLabel(row.entry.roleKey),
+                        homeLabel: homeLabel(row.entry),
+                        derived: row.derived,
+                      })),
+                    },
+                  )}
+                />
               </div>
 
               <div className="binder-cards">
@@ -384,8 +514,9 @@ export function BinderBoardTab({
                       key={row.entry.userId}
                       row={row}
                       expanded={expanded}
-                      roleLabel={roleName(row.entry.roleKey)}
-                      homeLabel={siteName(row.entry.siteId)}
+                      readOnly={isAuditor}
+                      roleLabel={binderRoleLabel(row.entry.roleKey)}
+                      homeLabel={homeLabel(row.entry)}
                       onToggle={() =>
                         setExpandedId(expanded ? null : row.entry.userId)
                       }
@@ -414,6 +545,7 @@ export function BinderBoardTab({
 function BoardCard({
   row,
   expanded,
+  readOnly,
   roleLabel,
   homeLabel,
   onToggle,
@@ -421,6 +553,8 @@ function BoardCard({
 }: {
   row: BoardRow;
   expanded: boolean;
+  /** Auditors read the board; the Chase list is an HR working action. */
+  readOnly: boolean;
   roleLabel: string;
   homeLabel: string;
   onToggle: () => void;
@@ -475,22 +609,29 @@ function BoardCard({
           "Nothing outstanding"
         )}
       </div>
+      <Collapsible
+        className="binder-person-collapsible"
+        open={expanded}
+        onOpenChange={(next) => {
+          if (next !== expanded) onToggle();
+        }}
+      >
       <div className="binder-person-actions">
-        <button
-          className="hub-btn"
-          aria-expanded={expanded}
-          onClick={onToggle}
-          disabled={gaps.length === 0}
-        >
-          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          Chase list
-        </button>
+        {!readOnly && (
+          <CollapsibleTrigger
+            className="hub-btn"
+            disabled={gaps.length === 0}
+          >
+            {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            Chase list
+          </CollapsibleTrigger>
+        )}
         <button className="hub-btn primary" onClick={onOpenBinder}>
           <FolderOpen size={15} /> Open binder
         </button>
       </div>
-      {expanded && (
-        <div className="binder-board-chase">
+      {!readOnly && (
+        <CollapsiblePanel className="binder-board-chase">
           <div className="binder-board-chase-head">
             <strong>
               {gaps.length} item{gaps.length === 1 ? "" : "s"} to chase
@@ -509,8 +650,9 @@ function BoardCard({
               </li>
             ))}
           </ul>
-        </div>
+        </CollapsiblePanel>
       )}
+      </Collapsible>
     </article>
   );
 }

@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import { jsPDF } from "jspdf";
 import {
   SERVICE_TYPE_LABELS,
@@ -11,6 +12,7 @@ import {
 } from "../data/siteReview";
 import { shiftClockFromFacts, shiftScheduleSummary } from "../data/dueItems";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import {
   siteLocationFields,
 } from "../data/siteAddress";
@@ -20,14 +22,16 @@ import {
   drawSectionHeader,
   drawSignatureRow,
   reserve,
+  SIGNATURE_ROW_HEIGHT,
 } from "./layout";
 
 function field(doc: jsPDF, label: string, value: string, x: number, y: number) {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.text(`${label}:`, x, y);
+  const offset = Math.max(118, doc.getTextWidth(`${label}:`) + 8);
   doc.setFont("helvetica", "normal");
-  doc.text(value || "—", x + 118, y, { maxWidth: 400 });
+  doc.text(plainDates(value) || "—", x + offset, y, { maxWidth: 516 - offset });
 }
 
 function slug(value: string) {
@@ -51,11 +55,12 @@ export function buildSiteReviewPdf(input: {
   review: SiteReview;
   monthlySafetyOnFile: boolean;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   stateCode?: string;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Environmental site review", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   doc.setFont("helvetica", "italic");
@@ -122,7 +127,12 @@ export function buildSiteReviewPdf(input: {
     });
     for (const def of SITE_REVIEW_LINE_DEFS.filter((row) => row.section === section.id)) {
       const line = input.review.lines.find((row) => row.id === def.id);
+      // Measured in the font it prints in; the bold label is wider than plain text.
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(10);
       const wrapped = doc.splitTextToSize(def.label, 360);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
       const notes = line?.comment.trim()
         ? doc.splitTextToSize(line.comment, contentWidth(margin))
         : [];
@@ -150,7 +160,7 @@ export function buildSiteReviewPdf(input: {
 
   // Completion area: the reviewer attests the environmental review.
   y += 4;
-  y = drawSectionHeader(doc, y, "Reviewer sign-off", { margin, color: INK });
+  y = drawSectionHeader(doc, y, "Reviewer sign-off", { margin, color: INK, keepWith: SIGNATURE_ROW_HEIGHT });
   const sigWidth = Math.round(contentWidth(margin) * 0.6);
   y = drawSignatureRow(
     doc,
@@ -164,7 +174,7 @@ export function buildSiteReviewPdf(input: {
       {
         label: "Date reviewed",
         width: contentWidth(margin) - sigWidth - 16,
-        value: input.review.reviewedOn,
+        value: plainDates(input.review.reviewedOn),
       },
     ],
     { margin },
@@ -181,13 +191,14 @@ export function buildPreSurveyPdf(input: {
   facts: SiteFacts;
   rows: PreSurveyRow[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   stateCode?: string;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc(
     "Pre-survey individual information",
     {
       agencyName: input.agencyName,
-      logoDataUrl: input.logoDataUrl,
+      agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
     },
   );
   let y = startY;

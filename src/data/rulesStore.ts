@@ -6,6 +6,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "./index";
+import { readAgencyRules, referenceCacheFor } from "./referenceCache";
+import { tellOtherTabs } from "./savedElsewhere";
 import {
   RULE_BY_KEY,
   resolveAllRules,
@@ -31,7 +33,10 @@ export interface SetRuleInput {
 }
 
 export interface RulesStore {
+  /** As they are now: for changing them, and for what they decide. */
   effectiveRules(agencyId: string, siteId?: string | null): Promise<EffectiveRule[]>;
+  /** The agency-wide rules for a screen to show, without asking again each time it opens. */
+  agencyRules(agencyId: string): Promise<EffectiveRule[]>;
   history(agencyId: string): Promise<RuleValueRow[]>;
   setRule(input: SetRuleInput): Promise<void>;
 }
@@ -56,7 +61,16 @@ function mapRow(row: Record<string, unknown>): RuleValueRow {
   };
 }
 
-class SupabaseRulesStore implements RulesStore {
+function mapRules(data: unknown): EffectiveRule[] {
+  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+    key: String(r.key),
+    value: r.value as RuleValue,
+    lock: r.lock as RuleLock,
+    source: r.source as EffectiveRule["source"],
+  }));
+}
+
+export class SupabaseRulesStore implements RulesStore {
   constructor(private client: SupabaseClient) {}
 
   async effectiveRules(agencyId: string, siteId?: string | null): Promise<EffectiveRule[]> {
@@ -65,12 +79,13 @@ class SupabaseRulesStore implements RulesStore {
       p_site_id: siteId ?? null,
     });
     fail(error);
-    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-      key: String(r.key),
-      value: r.value as RuleValue,
-      lock: r.lock as RuleLock,
-      source: r.source as EffectiveRule["source"],
-    }));
+    return mapRules(data);
+  }
+
+  async agencyRules(agencyId: string): Promise<EffectiveRule[]> {
+    const { data, error } = await readAgencyRules(this.client, agencyId);
+    fail(error);
+    return mapRules(data);
   }
 
   async history(agencyId: string): Promise<RuleValueRow[]> {
@@ -97,10 +112,13 @@ class SupabaseRulesStore implements RulesStore {
       p_value: input.value,
       p_reason: input.reason,
       p_site_id: input.siteId ?? null,
-      p_effective_from: input.effectiveFrom ?? new Date().toISOString(),
+      p_effective_from: input.effectiveFrom ?? null,
       p_lock: input.lock ?? null,
     });
+    // Also when it failed: it may have got through.
+    referenceCacheFor(this.client).forget("rules");
     fail(error);
+    tellOtherTabs("workspace");
   }
 }
 
@@ -155,6 +173,10 @@ export class LocalRulesStore implements RulesStore {
 
   async effectiveRules(agencyId: string, siteId?: string | null): Promise<EffectiveRule[]> {
     return this.effectiveNow(agencyId, siteId);
+  }
+
+  agencyRules(agencyId: string): Promise<EffectiveRule[]> {
+    return this.effectiveRules(agencyId);
   }
 
   async history(agencyId: string): Promise<RuleValueRow[]> {

@@ -14,6 +14,12 @@
  *                      engine's own in-ratio gate rule.
  *  - "acknowledgment"— LINKED to the HR document library: satisfied when
  *                      the staff member has signed the matching document.
+ *                      Wave 7I: derivation also resolves the signature
+ *                      LINK (documentState) — signable only when a
+ *                      matching document exists with readable content;
+ *                      a missing or content-less document is reported
+ *                      plainly as the agency's gap, never as a pending
+ *                      signature with a dead sign path behind it.
  *  - "document"      — a WALLET file: the staff member (or HR on their
  *                      behalf) uploads it; HR verifies it or returns it
  *                      with a note. States: missing → on file → verified,
@@ -40,9 +46,26 @@
  * returns display-ready statuses. Status is always text — never color
  * alone.
  */
+import { evidenceNames } from "./evidenceMatch";
+import { isIdentityDocumentKey } from "./documentClasses";
 import { daysRemaining } from "./certificates";
+import {
+  BINDER_DOCUMENT_MISSING_NOTE,
+  BINDER_DOCUMENT_UNREADABLE_NOTE,
+} from "./starterDocuments";
 import type { PerformanceRecordsSummary } from "./performanceRecords";
 import type { StaffTrainingProfile } from "./types";
+/**
+ * The hours behind a training note, whatever its state — "22.0 hours
+ * recorded (10.0 with the House Manager)". D55: information only — never
+ * "of N", never a shortfall, never the reason an item is open.
+ */
+export function trainingHoursPhrase(profile: StaffTrainingProfile): string {
+  return (
+    `${profile.hoursTotal.toFixed(1)} hours recorded ` +
+    `(${profile.hoursWithHm.toFixed(1)} with the House Manager)`
+  );
+}
 
 /**
  * One certificate of record, as the compliance evidence feed reports it
@@ -590,6 +613,9 @@ export interface StaffEmergencyContact {
   relationship: string;
   phone: string;
   alternatePhone: string | null;
+  /** Mailing address for the contact (optional; null or absent when not
+   *  given — contacts saved before the field existed carry none). */
+  address?: string | null;
   updatedBy: string;
   createdAt: string;
   updatedAt: string;
@@ -600,6 +626,24 @@ export interface EmergencyContactInput {
   relationship: string;
   phone: string;
   alternatePhone?: string | null;
+  /** Optional mailing address. */
+  address?: string | null;
+}
+
+/**
+ * One line for wherever the staff emergency contact is shown or printed:
+ * name (relationship) · phone · address. The address appears only when
+ * one is on file, so older contacts read exactly as before.
+ */
+export function emergencyContactLine(
+  contact: Pick<StaffEmergencyContact, "contactName" | "relationship" | "phone"> & {
+    address?: string | null;
+  },
+): string {
+  const address = contact.address?.trim();
+  return `${contact.contactName} (${contact.relationship}) · ${contact.phone}${
+    address ? ` · ${address}` : ""
+  }`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -640,7 +684,25 @@ export interface DerivedBinderItem {
   document: BinderDocument | null;
   /** The certificate of record, for "certificate" items that matched. */
   certificate: BinderCertEvidence | null;
+  /**
+   * For "acknowledgment" items, whether the signature link resolves —
+   * computed only when the evidence bundle carries the agency's library
+   * (all live callers do; bundles assembled without it keep null):
+   *  - "signable"   — a matching ACTIVE document exists AND has
+   *                   readable content the signer can open before
+   *                   signing;
+   *  - "missing"    — no matching active document in the library at
+   *                   all (never added, or deactivated since);
+   *  - "unreadable" — a matching active document exists but carries
+   *                   no readable content (title-only shell).
+   * Null for every other kind. A binder must never offer a sign action
+   * for a "missing" or "unreadable" item (wave 7I).
+   */
+  documentState: BinderDocumentLinkState | null;
 }
+
+/** Whether an acknowledgment item's signature link resolves (wave 7I). */
+export type BinderDocumentLinkState = "signable" | "missing" | "unreadable";
 
 export interface DerivedBinderSection {
   section: BinderTemplateSection;
@@ -680,8 +742,31 @@ export interface BinderEvidence {
   trainingProfile: StaffTrainingProfile | null;
   /** Document acknowledgments for this staff member: library title + when signed. */
   documentAcks: Array<{ docKey: string; ackedAt: string }>;
+  /**
+   * The agency's HR library as the binder needs it: each document's
+   * title + whether it carries readable content + whether it is active
+   * (wave 7I). Optional so evidence bundles assembled before 7I keep
+   * deriving the legacy note; every live caller passes it, and with it
+   * an unsigned acknowledgment item reports whether its document is
+   * signable, missing, or an unreadable shell instead of always
+   * claiming the signature is merely pending. A document flagged
+   * `active: false` is excluded from matching entirely — a deactivated
+   * document is not a signable target, so an item whose only matches
+   * are deactivated derives "missing", the same honest surface as a
+   * document the agency never added. Entries without the flag
+   * (pre-fix-up bundles) count as active.
+   */
+  libraryDocuments?: Array<{ title: string; hasContent: boolean; active?: boolean }>;
   walletDocuments: BinderDocument[];
   emergencyContact: StaffEmergencyContact | null;
+  /**
+   * T263: the staff member's applicant cover sheet (the Background Check
+   * Disclosure and Authorization), when one followed them from their
+   * candidate record. The "background-authorization" item resolves to it —
+   * the record itself, not a copy. Optional so bundles assembled without it
+   * derive exactly as before (the wallet file alone).
+   */
+  backgroundAuthorization?: BackgroundAuthorizationRecord | null;
   /**
    * Performance-file summary for "records" items (build 3): counts +
    * latest dates from the performance records store. Optional so
@@ -691,18 +776,88 @@ export interface BinderEvidence {
   performance?: PerformanceRecordsSummary;
 }
 
+/** The binder item the applicant cover sheet resolves (T263). */
+export const BACKGROUND_AUTHORIZATION_ITEM_KEY = "background-authorization";
+
+/* ------------------------------------------------------------------ */
+/* T569: identity & employment eligibility (Form I-9)                  */
+/* ------------------------------------------------------------------ */
+
+/** The wallet key of the Form I-9 slot every binder shows. */
+export const I9_BINDER_ITEM_KEY = "i9-employment-eligibility";
+
 /**
- * Case-insensitive contains-match, either direction — the same rule the
- * readiness roll-up uses, so a binder item and a readiness requirement
+ * The Form I-9 slot. Every employee needs a Form I-9, so every binder
+ * shows one. It is TRACKED, NOT COUNTED (required: false): issued binders
+ * are snapshots and their % complete, board counts and READY verdicts
+ * must not move under staff who were hired before the slot existed. An
+ * agency that wants it counted adds its own I-9 item in the template
+ * editor (any key or label naming I-9), and this slot then steps aside.
+ * The key is identity-class, so its file is only ever served through the
+ * authenticated download route.
+ */
+export const I9_BINDER_ITEM: BinderTemplateItem = {
+  key: I9_BINDER_ITEM_KEY,
+  label: "Form I-9 and its identity documents",
+  kind: "document",
+  matchKeys: [],
+  required: false,
+};
+
+const I9_PATTERN = /(^|[^a-z0-9])i-?9($|[^a-z0-9])/i;
+
+/** True when a binder already carries its own I-9 item (by key or label). */
+export function binderHasI9Item(sections: BinderTemplateSection[]): boolean {
+  return sections.some((section) =>
+    section.items.some((item) => I9_PATTERN.test(item.key) || I9_PATTERN.test(item.label)));
+}
+
+/** True for identity-class binder keys (the DOC-LINK-1 classifier). */
+function isIdentityBinderKey(key: string): boolean {
+  return isIdentityDocumentKey(key);
+}
+
+/**
+ * The binder's sections plus the Form I-9 slot when the snapshot has no
+ * I-9 item of its own. The slot sits in "Identity & eligibility", right
+ * after the hiring packet (or last when there is no hiring packet).
+ */
+export function withEligibilitySection(sections: BinderTemplateSection[]): BinderTemplateSection[] {
+  if (binderHasI9Item(sections)) return sections;
+  const eligibility: BinderTemplateSection = {
+    key: "identity-eligibility",
+    title: "Identity & eligibility",
+    items: [I9_BINDER_ITEM],
+  };
+  const at = sections.findIndex((section) => section.key === "hiring-packet");
+  if (at < 0) return [...sections, eligibility];
+  return [...sections.slice(0, at + 1), eligibility, ...sections.slice(at + 1)];
+}
+
+/** The cover sheet as the binder reads it (public.cover_sheet_for_staff). */
+export interface BackgroundAuthorizationRecord {
+  id: string;
+  state: "created" | "hr_prefilled" | "manager_completed" | "candidate_signed" | "complete";
+  signedOn: string | null;
+  completedAt: string | null;
+  fcsrClockStartedOn: string | null;
+}
+
+const COVER_SHEET_STEP_LABELS: Record<BackgroundAuthorizationRecord["state"], string> = {
+  created: "waiting on HR",
+  hr_prefilled: "waiting on the hiring manager",
+  manager_completed: "waiting on the candidate's signature",
+  candidate_signed: "filing",
+  complete: "complete",
+};
+
+/**
+ * True when the evidence names any one of the item's keys — the same rule
+ * the readiness roll-up uses, so a binder item and a readiness requirement
  * with the same key read the same evidence the same way.
  */
 export function binderKeyMatches(matchKeys: string[], candidate: string): boolean {
-  const have = candidate.toLowerCase().trim();
-  if (!have) return false;
-  return matchKeys.some((raw) => {
-    const want = raw.toLowerCase().trim();
-    return want.length > 0 && (have.includes(want) || want.includes(have));
-  });
+  return matchKeys.some((key) => evidenceNames(key, candidate));
 }
 
 function shortDate(iso: string): string {
@@ -716,16 +871,29 @@ function deriveCertificateItem(
   item: BinderTemplateItem,
   evidence: BinderEvidence,
   today: string,
-): Omit<DerivedBinderItem, "required"> {
+): Omit<DerivedBinderItem, "required" | "documentState"> {
   const matches = evidence.certificates.filter((cert) =>
     binderKeyMatches(item.matchKeys, cert.certName),
   );
+  // T569/T570: an identity-class certificate item (the driver's license
+  // copy) also takes a WALLET copy under its own key. The file is served
+  // only through the authenticated download route (DOC-LINK-1), never on a
+  // signed URL, so the copy lives here rather than as a certificate scan.
+  // A certificate of record still governs the dates when there is one.
+  const walletCopy = isIdentityBinderKey(item.key)
+    ? (evidence.walletDocuments.find((d) => d.itemKey === item.key) ?? null)
+    : null;
   if (matches.length === 0) {
+    if (walletCopy) {
+      return { ...deriveDocumentItem(item, evidence), certificate: null };
+    }
     return {
       item,
       status: "missing",
       satisfied: false,
-      note: "No certificate on file",
+      note: isIdentityBinderKey(item.key)
+        ? "No copy on file"
+        : "No certificate on file",
       document: null,
       certificate: null,
     };
@@ -741,7 +909,7 @@ function deriveCertificateItem(
       status: "expired",
       satisfied: false,
       note: `${cert.certName} — expired ${shortDate(cert.expiresOn)}`,
-      document: null,
+      document: walletCopy,
       certificate: cert,
     };
   }
@@ -751,7 +919,7 @@ function deriveCertificateItem(
       status: "due_soon",
       satisfied: true,
       note: `${cert.certName} — renews ${shortDate(cert.expiresOn)}`,
-      document: null,
+      document: walletCopy,
       certificate: cert,
     };
   }
@@ -760,7 +928,7 @@ function deriveCertificateItem(
     status: "on_file",
     satisfied: true,
     note: `${cert.certName} — current through ${shortDate(cert.expiresOn)}`,
-    document: null,
+    document: walletCopy,
     certificate: cert,
   };
 }
@@ -768,7 +936,7 @@ function deriveCertificateItem(
 function deriveTrainingItem(
   item: BinderTemplateItem,
   evidence: BinderEvidence,
-): Omit<DerivedBinderItem, "required"> {
+): Omit<DerivedBinderItem, "required" | "documentState"> {
   const profile = evidence.trainingProfile;
   if (!profile || profile.counts.required === 0) {
     return {
@@ -787,7 +955,7 @@ function deriveTrainingItem(
       item,
       status: "verified",
       satisfied: true,
-      note: `Checklist complete — ${done} of ${total} topics, countersigned`,
+      note: `Checklist complete — ${done} of ${total} topics, ${trainingHoursPhrase(profile)}, countersigned`,
       document: null,
       certificate: null,
     };
@@ -795,29 +963,66 @@ function deriveTrainingItem(
   const reason =
     profile.gateReasons.find((r) => !r.startsWith("No training")) ??
     `${done} of ${total} topics complete`;
+  // The recorded hours stay visible as information whatever the open reason is.
+  const note = `${reason} · ${trainingHoursPhrase(profile)}`;
   return {
     item,
     status: "in_progress",
     satisfied: false,
-    note: reason,
+    note,
     document: null,
     certificate: null,
   };
 }
 
+/**
+ * Whether an acknowledgment item's signature link resolves, from the
+ * evidence bundle's library projection (wave 7I). Null when the bundle
+ * carries no library (pre-7I callers) — the item then derives exactly
+ * as it did before.
+ */
+export function acknowledgmentDocumentState(
+  item: BinderTemplateItem,
+  evidence: BinderEvidence,
+): BinderDocumentLinkState | null {
+  const library = evidence.libraryDocuments;
+  if (!library) return null;
+  // Deactivated documents are excluded before matching: they are not
+  // in the signable library anymore, so they can neither make an item
+  // signable nor turn it "unreadable" — an item left with no active
+  // match is "missing", exactly as if the document had never been
+  // added.
+  const matches = library.filter(
+    (doc) => doc.active !== false && binderKeyMatches(item.matchKeys, doc.title),
+  );
+  if (matches.length === 0) return "missing";
+  return matches.some((doc) => doc.hasContent) ? "signable" : "unreadable";
+}
+
 function deriveAcknowledgmentItem(
   item: BinderTemplateItem,
   evidence: BinderEvidence,
-): Omit<DerivedBinderItem, "required"> {
+): Omit<DerivedBinderItem, "required" | "documentState"> {
   const ack = evidence.documentAcks
     .filter((a) => binderKeyMatches(item.matchKeys, a.docKey))
     .sort((a, b) => (a.ackedAt < b.ackedAt ? 1 : -1))[0];
   if (!ack) {
+    // Wave 7I: when the library is known, say plainly WHY there is
+    // nothing to sign instead of always claiming a signature is
+    // pending — a document the agency never added (or added without
+    // readable text) is the agency's gap, not the new hire's.
+    const linkState = acknowledgmentDocumentState(item, evidence);
+    const note =
+      linkState === "missing"
+        ? BINDER_DOCUMENT_MISSING_NOTE
+        : linkState === "unreadable"
+          ? BINDER_DOCUMENT_UNREADABLE_NOTE
+          : "Waiting for the staff member's signature";
     return {
       item,
       status: "missing",
       satisfied: false,
-      note: "Waiting for the staff member's signature",
+      note,
       document: null,
       certificate: null,
     };
@@ -835,8 +1040,34 @@ function deriveAcknowledgmentItem(
 function deriveDocumentItem(
   item: BinderTemplateItem,
   evidence: BinderEvidence,
-): Omit<DerivedBinderItem, "required"> {
+): Omit<DerivedBinderItem, "required" | "documentState"> {
   const doc = evidence.walletDocuments.find((d) => d.itemKey === item.key) ?? null;
+  // T263: the background authorization resolves to the completed applicant
+  // cover sheet (the record of the signature). A wallet file still counts
+  // for staff whose authorization predates the digital sheet.
+  const sheet = item.key === BACKGROUND_AUTHORIZATION_ITEM_KEY ? evidence.backgroundAuthorization ?? null : null;
+  if (sheet?.state === "complete") {
+    const signed = sheet.signedOn ?? sheet.completedAt ?? "";
+    const clock = sheet.fcsrClockStartedOn ? ` · FCSR screening clock from ${shortDate(sheet.fcsrClockStartedOn)}` : "";
+    return {
+      item,
+      status: "verified",
+      satisfied: true,
+      note: `Signed ${shortDate(signed)} on the applicant cover sheet${clock}`,
+      document: null,
+      certificate: null,
+    };
+  }
+  if (sheet && !doc) {
+    return {
+      item,
+      status: "in_progress",
+      satisfied: false,
+      note: `Applicant cover sheet in progress — ${COVER_SHEET_STEP_LABELS[sheet.state]}`,
+      document: null,
+      certificate: null,
+    };
+  }
   if (!doc) {
     return {
       item,
@@ -883,7 +1114,7 @@ function deriveDocumentItem(
 function deriveProfileItem(
   item: BinderTemplateItem,
   evidence: BinderEvidence,
-): Omit<DerivedBinderItem, "required"> {
+): Omit<DerivedBinderItem, "required" | "documentState"> {
   const contact = evidence.emergencyContact;
   if (!contact) {
     return {
@@ -899,7 +1130,7 @@ function deriveProfileItem(
     item,
     status: "on_file",
     satisfied: true,
-    note: `${contact.contactName} (${contact.relationship}) · ${contact.phone}`,
+    note: emergencyContactLine(contact),
     document: null,
     certificate: null,
   };
@@ -914,7 +1145,7 @@ function deriveProfileItem(
 function deriveRecordsItem(
   item: BinderTemplateItem,
   evidence: BinderEvidence,
-): Omit<DerivedBinderItem, "required"> {
+): Omit<DerivedBinderItem, "required" | "documentState"> {
   const summary = evidence.performance;
   const describe = (
     count: number,
@@ -961,7 +1192,7 @@ export function deriveBinderItem(
   today: string,
 ): DerivedBinderItem {
   void staffId; // identity only — the evidence bundle is pre-scoped per staff.
-  const derived = ((): Omit<DerivedBinderItem, "required"> => {
+  const derived = ((): Omit<DerivedBinderItem, "required" | "documentState"> => {
     switch (item.kind) {
       case "certificate":
         return deriveCertificateItem(item, evidence, today);
@@ -982,6 +1213,10 @@ export function deriveBinderItem(
   return {
     ...derived,
     required: item.kind === "records" ? false : isRequiredBinderItem(item),
+    documentState:
+      item.kind === "acknowledgment"
+        ? acknowledgmentDocumentState(item, evidence)
+        : null,
   };
 }
 
@@ -991,7 +1226,7 @@ export function deriveBinder(
   evidence: BinderEvidence,
   today: string,
 ): DerivedBinder {
-  const sections: DerivedBinderSection[] = binder.sections.map((section) => {
+  const sections: DerivedBinderSection[] = withEligibilitySection(binder.sections).map((section) => {
     const items = section.items.map((item) =>
       deriveBinderItem(item, binder.staffId, evidence, today),
     );

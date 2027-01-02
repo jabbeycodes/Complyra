@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, openMobileMar, homePickerShown } from "./fixtures";
 
 // Med count under Medications: every medication row in the mobile MAR
 // carries its own supply countdown (no separate Med Count tile). A
@@ -14,6 +14,10 @@ const shot = (name: string) => `${SHOT_DIR}/${name}`;
 async function signIn(page: Page, username: string) {
   await page.clock.setFixedTime(new Date("2026-09-12T13:30:00.000Z"));
   await page.goto("/");
+  await fillSignIn(page, username);
+}
+
+async function fillSignIn(page: Page, username: string) {
   await page.getByLabel("Provider code").fill("EVERGREEN-MO");
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password", { exact: true }).fill("Evergreen!demo1");
@@ -21,12 +25,8 @@ async function signIn(page: Page, username: string) {
 }
 
 async function toShellHome(page: Page, homeName: string) {
-  const picker = page.getByText("Select your home");
-  try {
-    await picker.waitFor({ timeout: 20_000 });
+  if (await homePickerShown(page)) {
     await page.getByRole("button", { name: new RegExp(homeName) }).click();
-  } catch {
-    // Single-home user — already in the shell.
   }
   await expect(
     page.getByRole("heading", { name: `Today at ${homeName}` }),
@@ -34,7 +34,7 @@ async function toShellHome(page: Page, homeName: string) {
 }
 
 async function toPersonMar(page: Page, personName: string) {
-  await page.getByRole("button", { name: /Medications/ }).first().click();
+  await openMobileMar(page);
   await page.getByRole("button", { name: new RegExp(personName) }).click();
   await expect(page.getByText("Med count & supply")).toBeVisible();
 }
@@ -68,9 +68,19 @@ test("no Med Count tile; a refill count becomes the baseline and Given doses bur
   await page.screenshot({ path: shot("mar-countdown.png"), fullPage: true });
 
   // Move to the next Central day: the countdown still reads the full
-  // baseline (nothing recorded since the count).
+  // baseline (nothing recorded since the count). A day without activity
+  // is far past the 30-minute automatic logoff (InactivityGuard, which
+  // ticks every second), so the old session is signed out \u2014 wait for
+  // that rather than racing the tick with a click, then sign in again
+  // the way the next shift would. The MAR opens on the new Central day.
   await page.clock.setFixedTime(new Date("2026-09-13T13:30:00.000Z"));
-  await page.getByRole("button", { name: "Next day" }).click();
+  await expect(page.getByLabel("Username")).toBeVisible({ timeout: 10_000 });
+  await fillSignIn(page, "sarah.mitchell");
+  await toShellHome(page, "Cedar House");
+  await toPersonMar(page, "Ellis Hart");
+  await expect(
+    page.getByRole("button", { name: /^Today \u00b7 Sun, Sep 13/ }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /8:00 AM/ }).click();
   await expect(
     page.getByRole("button", { name: /28 pills left/ }),
@@ -106,6 +116,9 @@ test("a house manager resets the countdown with a refill count; the count is rec
   await expect(page.getByText("Refill count")).toBeVisible();
   await expect(page.getByText("Countdown now")).toBeVisible();
   await page.getByLabel("Pills now on hand").fill("20");
+  // 20 differs from the countdown's 30, so the count needs a reason
+  // (variance history, PR #207 — the API refuses an unexplained one).
+  await page.getByLabel(/Count variance/).fill("Recounted the card at shift change");
   await page.screenshot({ path: shot("mar-refill-form.png"), fullPage: true });
   await page.getByRole("button", { name: "Save count" }).click();
 
@@ -120,7 +133,8 @@ test("a house manager resets the countdown with a refill count; the count is rec
   // and the audited recent-count entry (date, pills, recorded by).
   await page.getByRole("button", { name: /20 pills left/ }).click();
   await expect(page.getByText("Counted Sat, Sep 12")).toBeVisible();
-  await expect(page.getByText(/20 pills counted/)).toBeVisible();
+  // Variance history (PR #207): the row names the expected and counted figures.
+  await expect(page.getByText(/expected 30, counted 20/)).toBeVisible();
   await expect(page.getByText(/recorded by/)).toBeVisible();
 });
 
@@ -215,8 +229,8 @@ test("a failed dose-range read shows the count unavailable; Retry restores it", 
 
   // Force the dose-range read to fail, then reload via the day nav.
   expect(await stubRangeRead(page, true)).toBe(true);
-  await page.getByRole("button", { name: "Next day" }).click();
-  await page.getByRole("button", { name: "Previous day" }).click();
+  await page.getByRole("button", { name: /^Tomorrow \u00b7/ }).click();
+  await page.getByRole("button", { name: /^Today \u00b7/ }).click();
   await page.getByRole("button", { name: /8:00 AM/ }).click();
 
   // No pills-left figure anywhere; the unavailable state shows instead.
@@ -252,7 +266,7 @@ test("a DSP reads the countdown as text (no refill tap) and PRN shows no day pro
   await expect(page.getByRole("button", { name: /pills left/ })).toHaveCount(0);
 
   // PRN: pills left, "as needed — no daily rate", no day projection.
-  await page.getByRole("button", { name: "PRN", exact: true }).click();
+  await page.getByRole("radio", { name: "PRN", exact: true }).click();
   await expect(
     page.getByText("12 pills left · as needed — no daily rate"),
   ).toBeVisible();

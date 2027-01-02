@@ -5,23 +5,42 @@
   min-width: 44px;
   min-height: 44px;
 }
+.notif-bell:has(.notif-badge[data-chars="2"]) {
+  margin-inline-end: 10px;
+}
+.notif-bell:has(.notif-badge[data-chars="3"]) {
+  margin-inline-end: 18px;
+}
 
+/* #516 retest (badge overlap FAIL): the badge was pinned to the button's
+   right edge, so a wide count ("99+", 34px) grew leftward across the
+   whole bell glyph. It now sits on the glyph's top-right corner (the iOS / Material corner-badge
+   placement; T821 moved it out to the glyph's edge, so the bell's outline
+   shows whole) and grows outward; the bell reserves the extra width with an
+   end margin, so the badge never runs into the avatar or off the bar. */
 .notif-badge {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 3px;
+  left: calc(50% + 7px);
+  right: auto;
+  white-space: nowrap;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
   border-radius: 8px;
-  background: var(--color-h-b56a4e);
+  /* White on clay was 4.1:1 (T778); this is 6.5:1. */
+  background: var(--color-overdue-text);
   color: var(--color-h-fff);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 18px;
   text-align: center;
   border: 2px solid var(--color-h-fff);
   pointer-events: none;
+}
+/* T818: the count is not known (still reading, or the read failed). */
+.notif-badge.is-unknown {
+  background: var(--color-muted);
 }
 
 /* The bell lives inside the app Modal, which provides the dialog frame. */
@@ -32,6 +51,22 @@
   min-width: min(520px, 84vw);
 }
 
+/* T663: inside the dialog, the dialog is the one thing that scrolls. A
+   second scroll box here cut a notice in half under "Open priorities". */
+.notif-panel.is-hosted {
+  max-height: none;
+  min-width: 0;
+}
+.notif-panel.is-hosted .notif-list {
+  overflow: visible;
+  padding-inline: 0;
+}
+.notif-priorities-title {
+  margin: 16px 0 4px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-h-e0dcd6);
+}
+
 .notif-panel-head {
   display: flex;
   align-items: center;
@@ -39,6 +74,16 @@
   gap: 8px;
   padding: 12px 4px;
   border-bottom: 1px solid var(--color-h-f1f0ed);
+}
+
+/* T575: inside the app Modal the head is just the actions row. */
+.notif-panel-head.is-hosted {
+  justify-content: flex-end;
+  padding-top: 0;
+}
+.notif-panel-head.is-hosted .notif-panel-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .notif-panel-head h2 {
@@ -59,7 +104,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: 48px;
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--color-h-e0dcd6);
@@ -174,6 +219,68 @@
   background: var(--color-h-eef2e9);
 }
 
+/* Grouped repeats (batches 51/52/58): the head is a div shell carrying the
+   row chrome; the main button inside keeps the row layout, and the toggle
+   expands the individual member rows beneath it. */
+.notif-group-head {
+  cursor: default;
+}
+
+.notif-group-main {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.notif-count {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-h-e8e3d5);
+  color: var(--color-h-5f5145);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.notif-group-toggle {
+  flex: none;
+  align-self: center;
+  min-height: 48px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-h-5f5145);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notif-group-toggle:hover {
+  background: var(--color-h-f1f0ed);
+}
+
+.notif-group-members {
+  list-style: none;
+  margin: 4px 0 4px 24px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--color-h-e3e9dd);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .notif-icon {
   flex: none;
   display: inline-flex;
@@ -201,7 +308,7 @@
 }
 
 .notif-status {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -212,8 +319,8 @@
 }
 
 .notif-time {
-  font-size: 12px;
-  color: var(--color-h-8a8178);
+  font-size: 13px;
+  color: var(--color-text-quiet);
   flex: none;
 }
 
@@ -298,4 +405,18 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
+}
+
+/* T652: the notification type picker, in the Unread toggle's shape. */
+.notif-type-filter {
+  min-height: 48px;
+  max-width: 100%;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-h-e0dcd6);
+  background: var(--color-h-fff);
+  color: var(--color-h-4a4036);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
 }
