@@ -1,0 +1,19 @@
+/* The colours of .hub-error, sized for one row. */
+.binder-row-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-h-b56a4e);
+  border-radius: 10px;
+  background: var(--color-h-f7e3d6);
+  color: var(--color-status-missing);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.binder-row-error > svg {
+  flex: none;
+  margin-top: 2px;
+}

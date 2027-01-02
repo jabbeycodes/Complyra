@@ -47,6 +47,7 @@ import { binderFile } from "./binderPrint";
 import { DocumentRequestSummary, ShareLinkBox } from "../candidates/CandidateRecord";
 import { binderRequestField, useBinderRequests } from "./useBinderRequests";
 import { BinderAsk, useBinderAsks } from "./BinderAsk";
+import { BinderRowError, type RowError } from "./BinderRowError";
 import { actsAsBinderHr } from "./binderHr";
 import { misfiledCopyFor, walletCapableItem } from "./binderIdentity";
 import {
@@ -127,6 +128,7 @@ export function BinderTab({
   const [contact, setContact] = useState<StaffEmergencyContact | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [rowError, setRowError] = useState<RowError | null>(null);
   const [busy, setBusy] = useState(false);
   const [returningId, setReturningId] = useState<string | null>(null);
   const [returnNote, setReturnNote] = useState("");
@@ -153,6 +155,7 @@ export function BinderTab({
     let cancelled = false;
     setLoading(true);
     setError("");
+    setRowError(null);
     (async () => {
       try {
         // HR P0: the binder reads its evidence through the readiness
@@ -188,14 +191,18 @@ export function BinderTab({
 
   const reload = () => setReloadKey((k) => k + 1);
 
-  const run = async (fn: () => Promise<void>, fallback: string) => {
+  /** `itemKey`: the row whose button was pressed, so a failure is said there. */
+  const run = async (fn: () => Promise<void>, fallback: string, itemKey?: string) => {
     setBusy(true);
     setError("");
+    setRowError(null);
     try {
       await fn();
       reload();
     } catch (err) {
-      setError(errMessage(err, fallback));
+      const message = errMessage(err, fallback);
+      if (itemKey) setRowError({ itemKey, message });
+      else setError(message);
     } finally {
       setBusy(false);
     }
@@ -214,7 +221,7 @@ export function BinderTab({
         uploaderName: session.fullName,
       });
       clearObtainedDraft(item.item.key);
-    }, "Could not upload the document.");
+    }, "Could not upload the document.", item.item.key);
 
   const clearObtainedDraft = (key: string) =>
     setObtainedDates((prev) => {
@@ -231,7 +238,7 @@ export function BinderTab({
     void run(async () => {
       await store.setBinderDocumentObtainedOn(doc.id, obtainedDateForUpload(draft) ?? null);
       clearObtainedDraft(key);
-    }, "Could not save the obtained date.");
+    }, "Could not save the obtained date.", key);
   };
 
   // T570: a license copy filed in another slot (often the MVR) is copied
@@ -255,19 +262,19 @@ export function BinderTab({
         uploaderName: session.fullName,
       });
       setNotice(`${doc.fileName} is now the ${item.item.label.toLowerCase()}. The copy in the other slot is unchanged: send it back there or replace it.`);
-    }, "Could not copy the file.");
+    }, "Could not copy the file.", item.item.key);
 
   const verify = (doc: BinderDocument) =>
     run(async () => {
       await store.verifyBinderDocument(doc.id, session.fullName);
-    }, "Could not verify the document.");
+    }, "Could not verify the document.", doc.itemKey);
 
   const sendBack = (doc: BinderDocument) =>
     run(async () => {
       await store.returnBinderDocument(doc.id, returnNote);
       setReturningId(null);
       setReturnNote("");
-    }, "Could not send the document back.");
+    }, "Could not send the document back.", doc.itemKey);
 
   const viewFile = (doc: BinderDocument) =>
     run(async () => {
@@ -287,7 +294,7 @@ export function BinderTab({
         throw new Error("No viewable file is attached to this document yet.");
       }
       await openExternal(url);
-    }, "Could not open the file.");
+    }, "Could not open the file.", doc.itemKey);
 
   const saveContact = () =>
     run(async () => {
@@ -661,6 +668,7 @@ export function BinderTab({
                           </button>
                         </span>
                       )}
+                      <BinderRowError error={rowError} itemKey={row.item.key} />
                     </div>
                     <span className={STATUS_BADGE[row.status]}>
                       {BINDER_STATUS_LABELS[row.status]}

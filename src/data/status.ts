@@ -294,6 +294,14 @@ export function roleLabel(role: string, jobTitle?: string) {
   return jobTitle || ROLE_TEMPLATE_BY_KEY.dsp.name;
 }
 
+/**
+ * What the app calls the signed-in person's role, on every surface that names
+ * it. A job title is what HR typed for the person, not the role they hold.
+ */
+export function sessionRoleLabel(session: Pick<SessionUser, "roleKey" | "jobTitle" | "platformAdmin">) {
+  return session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle);
+}
+
 export function reviewStatusLabel(
   status: "pending_review" | "active" | "archived",
 ) {

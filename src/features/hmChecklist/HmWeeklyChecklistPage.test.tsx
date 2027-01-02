@@ -1,10 +1,15 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { JSDOM } from "jsdom";
+import type { JSDOM } from "jsdom";
+import { installDom } from "../dashboards/dashboardTestHarness";
 import type { ComplyraApi } from "../../data/localApi";
 import type { WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { checklistErrorMessage } from "./HmWeeklyChecklistPage";
+import { DEMO_READ_ONLY_MESSAGE } from "../../data/demoReadOnly";
+import { buildChecklistItems, weekOfSundayIso, weekRangeLabel } from "../../data/hmChecklist";
+import { todayIso } from "../../data/chart";
+import type { HmWeeklyChecklist } from "../../data/types";
 
 /**
  * Simulation pass 16, batch 213: the Weekly checklist page printed the
@@ -28,24 +33,7 @@ describe("HmWeeklyChecklistPage load failure rendering", () => {
   let DataContext: typeof import("../../data/DataProvider").DataContext;
 
   before(async () => {
-    dom = new JSDOM("<!doctype html><html><body></body></html>", {
-      pretendToBeVisual: true,
-    });
-    const setGlobal = (name: string, value: unknown) => {
-      Object.defineProperty(globalThis, name, {
-        value,
-        configurable: true,
-        writable: true,
-      });
-    };
-    setGlobal("window", dom.window);
-    setGlobal("document", dom.window.document);
-    setGlobal("navigator", dom.window.navigator);
-    setGlobal("HTMLElement", dom.window.HTMLElement);
-    setGlobal("HTMLCanvasElement", dom.window.HTMLCanvasElement);
-    setGlobal("Element", dom.window.Element);
-    setGlobal("Node", dom.window.Node);
-    setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    dom = installDom();
 
     React = await import("react");
     ({ createRoot } = await import("react-dom/client"));
@@ -161,6 +149,47 @@ describe("HmWeeklyChecklistPage load failure rendering", () => {
     });
     assert.match(text, /No open checklist for this week/);
     assert.doesNotMatch(text, /Could not load your weekly checklist/);
+  });
+
+  // F-720-1: opening the page starts the new week, which is a save. The
+  // shared demo refuses it, and the page stopped there with nothing on it.
+  const demoRefuses = async (): Promise<never> => {
+    throw new Error(DEMO_READ_ONLY_MESSAGE);
+  };
+  const week = (weekOf: string, status: HmWeeklyChecklist["status"]) => ({
+    id: `list-${weekOf}`, agencyId: "agency-1", siteId: "site-1", weekOf, weekStart: weekOf, dueAt: null,
+    late: false, lateFlaggedAt: null, assignedToUserId: "hm-1", assignedByUserId: null, status,
+    submittedAt: null, items: buildChecklistItems(), serviceLogs: [], attestation: null, createdAt: "", updatedAt: "",
+  }) as HmWeeklyChecklist;
+
+  it("the shared demo with no checklist says why instead of a blank page", async () => {
+    const api = { rolloverWeeklyChecklists: demoRefuses, listWeeklyChecklists: async () => [] };
+    const text = await renderWithApi(api);
+    assert.match(text, /No open checklist for this week/);
+    assert.ok(text.includes(DEMO_READ_ONLY_MESSAGE), text);
+    assert.match(text, /new weekly checklist does not open here/);
+    assert.doesNotMatch(text, /ask your PM|Assign/, "nothing it suggests can be done in the demo");
+    const errors = await renderWithApi(api, undefined, (container) => String(container.querySelectorAll(".form-error").length));
+    assert.equal(errors, "0", "looking at the page is not an error");
+  });
+
+  it("the shared demo still shows the past weeks on file", async () => {
+    const text = await renderWithApi({
+      rolloverWeeklyChecklists: demoRefuses,
+      listWeeklyChecklists: async () => [week("2026-09-06", "overdue")],
+    });
+    assert.match(text, /Past weeks/);
+    assert.ok(text.includes(weekRangeLabel("2026-09-06")), text);
+  });
+
+  it("the shared demo shows this week's checklist when one is on file", async () => {
+    const text = await renderWithApi({
+      rolloverWeeklyChecklists: async () => ({ created: 0, locked: 0 }),
+      refreshChecklistItem21: demoRefuses,
+      listWeeklyChecklists: async () => [week(weekOfSundayIso(todayIso()), "open")],
+    });
+    assert.ok(text.includes(buildChecklistItems()[0].prompt), text.slice(0, 300));
+    assert.doesNotMatch(text, /No open checklist for this week/);
   });
 });
 
