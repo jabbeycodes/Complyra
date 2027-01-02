@@ -1,6 +1,8 @@
 /**
  * Supabase egress, follow-on to #718: checklist setup runs on every workspace
- * load, and six tables are read a second time in case it added rows.
+ * load, and six tables are read a second time in case it added rows. Setup
+ * also looked each person up again (renewals, house, staff, plan items,
+ * checklists, staff names), though the load had just read all of it.
  *
  * The real HostedApi and the real Supabase client run here; only the network
  * is a stand-in. It keeps rows the way the hosted tables do (unique keys,
@@ -111,7 +113,13 @@ function backend(tables: Record<string, Row[]>, options: Options = {}) {
   /** How often each setup table was read for the whole agency. */
   const agencyReads = () => Object.fromEntries(SETUP_NAMES.map((table) => [table, requests.filter((request) =>
     request.table === table && request.method === "GET" && request.url.searchParams.has("agency_id")).length]));
-  return { api, requests, agencyReads };
+  /** Setup's lookups about one person, which name the person or the staff. */
+  const personLookups = () => requests.filter(({ method, table, url }) => method === "GET" && (
+    url.searchParams.has("individual_id") ||
+    (["individuals", "profiles"].includes(table) && url.searchParams.has("id"))))
+    .map(({ table, url }) => `${table} ${url.searchParams.get("individual_id") ?? url.searchParams.get("id")}`);
+  const reads = (table: string) => requests.filter((request) => request.table === table && request.method === "GET").length;
+  return { api, requests, agencyReads, personLookups, reads };
 }
 
 const sessionAs = (userId: string, roleKey: string, siteId: string | null) => ({
@@ -240,5 +248,110 @@ test("a setup that is refused part-way reads again, and the workspace still load
 test("a support worker's load, which sets up only the monthly rows, reads each setup table once", async () => {
   const { api, agencyReads } = backend(await settledTables());
   await api.loadWorkspace(sessionAs(DSP, "dsp", SITE));
+  assert.deepEqual(agencyReads(), each(1));
+});
+
+/** What setup asks about one person when it cannot tell their sheets are all there. */
+const trainingLookups = (person: string) => [
+  `individuals eq.${person}`, `obligations eq.${person}`, `training_checklists eq.${person}`, `profiles in.(${DSP})`,
+];
+
+test("a load whose setup adds nothing looks nobody up again", async (t) => {
+  const { api, requests, personLookups, reads } = backend(await settledTables());
+  await api.loadWorkspace(admin);
+  t.diagnostic(`requests: ${requests.length}`);
+  assert.deepEqual(personLookups(), []);
+  assert.deepEqual([reads("staff_assignments"), reads("memberships")], [1, 1]);
+});
+
+test("a settled load makes as many requests for twelve people as for two", async (t) => {
+  const two = backend(await settledTables());
+  await two.api.loadWorkspace(admin);
+  const tables = startingTables();
+  for (let n = 32; n < 42; n++) tables.individuals.push({ ...tables.individuals[0], id: uuid(n), full_name: `Person ${n}` });
+  await backend(tables).api.loadWorkspace(admin);
+  const twelve = backend(tables);
+  const workspace = await twelve.api.loadWorkspace(admin);
+  assert.equal(workspace.individuals.length, 12);
+  t.diagnostic(`requests: ${two.requests.length} for two people, ${twelve.requests.length} for twelve`);
+  assert.equal(twelve.requests.length, two.requests.length);
+});
+
+test("a missing renewal looks up only that person's renewals, and adds it", async () => {
+  const tables = await settledTables();
+  const removed = tables.clinical_renewals.pop()!;
+  const { api, personLookups } = backend(tables);
+  await api.loadWorkspace(admin);
+  assert.deepEqual(personLookups(), [`clinical_renewals eq.${removed.individual_id}`]);
+  const added = tables.clinical_renewals.at(-1)!;
+  assert.deepEqual([added.individual_id, added.kind, added.title], [removed.individual_id, removed.kind, removed.title]);
+});
+
+test("a missing training checklist looks up only that person, and adds the same sheet", async () => {
+  const tables = await settledTables();
+  const at = tables.training_checklists.findIndex((row) => row.individual_id === PERSON);
+  const [removed] = tables.training_checklists.splice(at, 1);
+  const { api, personLookups } = backend(tables);
+  await api.loadWorkspace(admin);
+  assert.deepEqual(personLookups().sort(), trainingLookups(PERSON).sort());
+  const { id: _removedId, ...want } = removed;
+  const { id: _addedId, ...got } = tables.training_checklists.at(-1)!;
+  assert.deepEqual(got, want);
+  assert.match(JSON.stringify(got.items), /Seizure protocol/);
+});
+
+for (const [who, assignment] of Object.entries({
+  "assigned to the house": { site_id: SITE, individual_id: null },
+  "assigned to one person": { site_id: null, individual_id: PERSON },
+})) {
+  test(`staff newly ${who} still get their checklists on the next load`, async () => {
+    const tables = await settledTables();
+    const newStaff = uuid(12);
+    tables.profiles.push({ ...tables.profiles[1], id: newStaff, full_name: "New Worker" });
+    tables.memberships.push({ ...tables.memberships[1], user_id: newStaff, site_id: null });
+    tables.staff_assignments = [{
+      id: uuid(60), agency_id: AGENCY, user_id: newStaff, starts_on: "2026-01-01", ends_on: null, ...assignment,
+    }];
+    await backend(tables).api.loadWorkspace(admin);
+    const people = tables.training_checklists.filter((row) => row.staff_user_id === newStaff).map((row) => row.individual_id);
+    assert.deepEqual(people.sort(), assignment.site_id ? [PERSON, OTHER_PERSON] : [PERSON]);
+    const settled = backend(tables);
+    await settled.api.loadWorkspace(admin);
+    assert.deepEqual(settled.personLookups(), []);
+  });
+}
+
+test("staff whose assignment or access has ended are not waited for", async () => {
+  const tables = await settledTables();
+  const [ended, left] = [uuid(12), uuid(13)];
+  for (const id of [ended, left]) {
+    tables.profiles.push({ ...tables.profiles[1], id });
+    tables.memberships.push({ ...tables.memberships[1], user_id: id, site_id: null, expires_on: id === left ? "2026-02-01" : null });
+  }
+  tables.staff_assignments = [[ended, "2026-02-01"], [left, null]].map(([user_id, ends_on], n) => ({
+    id: uuid(60 + n), agency_id: AGENCY, user_id, site_id: SITE, individual_id: null, starts_on: "2026-01-01", ends_on,
+  }));
+  const { api, personLookups } = backend(tables);
+  await api.loadWorkspace(admin);
+  assert.deepEqual(personLookups(), []);
+  assert.equal(tables.training_checklists.length, 2);
+});
+
+test("staff whose name cannot be read still get no checklist, and are looked up as before", async () => {
+  const tables = await settledTables();
+  tables.memberships.push({ ...tables.memberships[1], user_id: uuid(12) });
+  const { api, personLookups } = backend(tables);
+  await api.loadWorkspace(admin);
+  assert.equal(tables.training_checklists.length, 2);
+  assert.equal(personLookups().filter((lookup) => lookup.startsWith("profiles")).length, 2);
+});
+
+test("someone with a blank enrollment date is not looked up again either", async () => {
+  const tables = startingTables();
+  tables.individual_profiles = [{ individual_id: PERSON, agency_id: AGENCY, profile: { enrolledOn: "" } }];
+  await backend(tables).api.loadWorkspace(admin);
+  const { api, agencyReads, personLookups } = backend(tables);
+  await api.loadWorkspace(admin);
+  assert.deepEqual(personLookups(), []);
   assert.deepEqual(agencyReads(), each(1));
 });
