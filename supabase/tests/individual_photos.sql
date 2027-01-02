@@ -2,8 +2,11 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(25);
+select plan(35);
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
+-- Newer storage builds refuse direct SQL deletes from storage.objects unless
+-- this setting is on; the RLS policy under test still decides every row.
+select set_config('storage.allow_delete_query', 'true', true);
 insert into agencies(id,name,agency_code,state_code,status) values
  ('a9100000-0000-0000-0000-000000000001','Photo agency','PHOTO-MO','MO','active'),
  ('a9100000-0000-0000-0000-000000000002','Other agency','PHOTOB-MO','MO','active');
@@ -69,8 +72,11 @@ insert into rule_values(agency_id,key,value,effective_from,reason) values
  ('a9100000-0000-0000-0000-000000000001','documentation.photo_consent','"required"',now()-interval '1 minute','test');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000002"}',true);
-select lives_ok($$insert into storage.objects(bucket_id,name) values('individual-photos','a9100000-0000-0000-0000-000000000001/e9100000-0000-0000-0000-000000000001/f9100000-0000-0000-0000-000000000003.jpg')$$,'A DSP uploads when the agency allows it');
-select throws_ok($$select add_individual_photo('f9100000-0000-0000-0000-000000000003','e9100000-0000-0000-0000-000000000001','2026-03-01')$$,'42501','Record photograph consent before adding a photo.','Required consent blocks a photo');
+select throws_ok($$insert into storage.objects(bucket_id,name) values('individual-photos','a9100000-0000-0000-0000-000000000001/e9100000-0000-0000-0000-000000000001/f9100000-0000-0000-0000-000000000003.jpg')$$,'42501',null,'Required consent refuses the upload itself, not just the record');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000001"}',true);
+select throws_ok($$insert into storage.objects(bucket_id,name) values('individual-photos','a9100000-0000-0000-0000-000000000001/e9100000-0000-0000-0000-000000000001/f9100000-0000-0000-0000-000000000005.jpg')$$,'42501',null,'The consent gate applies to a manager too');
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000003"}',true);
+select is((select count(*)::int from storage.objects where bucket_id='individual-photos'),2,'The refused uploads stored nothing');
 
 reset role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
@@ -80,11 +86,32 @@ insert into individual_consents(id,agency_id,individual_id,type_id,details,creat
   jsonb_build_object('outcome','yes','effectiveOn',current_date-10,'reviewOn',current_date+100),'d9100000-0000-0000-0000-000000000001','d9100000-0000-0000-0000-000000000001',now());
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000002"}',true);
+select lives_ok($$insert into storage.objects(bucket_id,name) values('individual-photos','a9100000-0000-0000-0000-000000000001/e9100000-0000-0000-0000-000000000001/f9100000-0000-0000-0000-000000000003.jpg')$$,'With consent on file the upload is accepted');
 select lives_ok($$select add_individual_photo('f9100000-0000-0000-0000-000000000003','e9100000-0000-0000-0000-000000000001','2026-03-01')$$,'With consent on file it is accepted');
+select lives_ok($$insert into storage.objects(bucket_id,name) values('individual-photos','a9100000-0000-0000-0000-000000000001/e9100000-0000-0000-0000-000000000001/f9100000-0000-0000-0000-000000000006.jpg')$$,'A second upload starts while consent stands');
+
+-- Consent withdrawn after the upload: the record write still refuses, and
+-- the file it leaves behind can be cleaned up. A recorded file cannot.
 reset role;
 update individual_consents set details = details || '{"outcome":"no"}' where id='f9200000-0000-0000-0000-000000000001';
 insert into rule_values(agency_id,key,value,effective_from,reason) values
  ('a9100000-0000-0000-0000-000000000001','documentation.photo_consent','"reminder"',now()-interval '30 seconds','test');
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000002"}',true);
+select throws_ok($$select add_individual_photo('f9100000-0000-0000-0000-000000000006','e9100000-0000-0000-0000-000000000001','2026-03-01')$$,'42501','Photograph consent was declined. A photo cannot be added.','Consent withdrawn after upload still blocks the record');
+reset role;
+select is((select count(*)::int from storage.objects where bucket_id='individual-photos' and name like '%f9100000-0000-0000-0000-000000000006.jpg'),1,'The refused record leaves its file behind until cleanup');
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000002"}',true);
+select is((select count(*)::int from storage.objects where bucket_id='individual-photos' and name like '%f9100000-0000-0000-0000-000000000006.jpg'),1,'Its editor can see the unlinked file to clean it up');
+select lives_ok($$delete from storage.objects where bucket_id='individual-photos' and name='a9100000-0000-0000-0000-000000000001/e9100000-0000-0000-0000-000000000001/f9100000-0000-0000-0000-000000000006.jpg'$$,'Its editor can remove the unlinked file');
+reset role;
+select is((select count(*)::int from storage.objects where bucket_id='individual-photos' and name like '%f9100000-0000-0000-0000-000000000006.jpg'),0,'Cleanup removed the unlinked file');
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000002"}',true);
+select lives_ok($$delete from storage.objects where bucket_id='individual-photos' and name='a9100000-0000-0000-0000-000000000001/e9100000-0000-0000-0000-000000000001/f9100000-0000-0000-0000-000000000003.jpg'$$,'Deleting a recorded file is attempted');
+reset role;
+select is((select count(*)::int from storage.objects where bucket_id='individual-photos' and name like '%f9100000-0000-0000-0000-000000000003.jpg'),1,'A recorded photo file cannot be deleted through storage');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d9100000-0000-0000-0000-000000000002"}',true);
 select throws_ok($$select add_individual_photo('f9100000-0000-0000-0000-000000000003','e9100000-0000-0000-0000-000000000001','2026-03-01')$$,'42501','Photograph consent was declined. A photo cannot be added.','A recorded No blocks a photo in reminder mode');
