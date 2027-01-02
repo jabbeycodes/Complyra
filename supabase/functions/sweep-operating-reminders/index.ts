@@ -12,8 +12,9 @@ import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.t
  * Administrator seats through queue_certificate_reminders (service role only).
  *
  * The signed-in bell uses the same notice list. This job judges yesterday
- * and the dose clock in America/Chicago. It inserts through
- * queue_system_notice, which only the service role can call.
+ * and the dose clock in America/Chicago. It inserts each agency's notices in
+ * one request with the service role, and falls back to queue_system_notice
+ * (service role only) one at a time if that request is refused.
  *
  * Authorization matches delegation-ack-sweep: the platform verifies the JWT,
  * then the caller must present the service role key or be an active
