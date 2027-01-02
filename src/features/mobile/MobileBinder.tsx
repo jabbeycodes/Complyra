@@ -19,6 +19,7 @@ import {
 } from "../../data/staffReadiness";
 import { todayIso } from "../../data/chart";
 import { BinderAsk, useBinderAsks } from "../newHireBinder/BinderAsk";
+import { BinderRowError, type RowError } from "../newHireBinder/BinderRowError";
 import { actsAsBinderHr } from "../newHireBinder/binderHr";
 import { walletCapableItem } from "../newHireBinder/binderIdentity";
 import BinderDonut from "../newHireBinder/BinderDonut";
@@ -60,6 +61,7 @@ export default function MobileBinder({
   const [contact, setContact] = useState<StaffEmergencyContact | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [rowError, setRowError] = useState<RowError | null>(null);
   const [busy, setBusy] = useState(false);
   const [obtainedDates, setObtainedDates] = useState<Record<string, string>>({});
   const [editingContact, setEditingContact] = useState(false);
@@ -111,6 +113,7 @@ export default function MobileBinder({
   const upload = async (itemKey: string, withObtainedDate: boolean, file: File) => {
     setBusy(true);
     setError("");
+    setRowError(null);
     try {
       await store.uploadBinderDocument({
         staffId: subjectId,
@@ -123,7 +126,7 @@ export default function MobileBinder({
       clearObtainedDraft(itemKey);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not upload the document.");
+      setRowError({ itemKey, message: err instanceof Error ? err.message : "Could not upload the document." });
     } finally {
       setBusy(false);
     }
@@ -143,12 +146,13 @@ export default function MobileBinder({
     if (!obtainedDateNeedsSave(draft, doc)) return;
     setBusy(true);
     setError("");
+    setRowError(null);
     try {
       await store.setBinderDocumentObtainedOn(doc.id, obtainedDateForUpload(draft) ?? null);
       clearObtainedDraft(key);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the obtained date.");
+      setRowError({ itemKey: key, message: err instanceof Error ? err.message : "Could not save the obtained date." });
     } finally {
       setBusy(false);
     }
@@ -157,6 +161,7 @@ export default function MobileBinder({
   const saveContact = async () => {
     setBusy(true);
     setError("");
+    setRowError(null);
     try {
       await store.saveEmergencyContact(subjectId, contactForm);
       setEditingContact(false);
@@ -272,6 +277,7 @@ export default function MobileBinder({
                             </label>
                           </>
                         )}
+                        <BinderRowError error={rowError} itemKey={row.item.key} />
                       </span>
                     </div>
                   );

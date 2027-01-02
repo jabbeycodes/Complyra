@@ -38,7 +38,7 @@ import { ComplyRerMark } from "../../brand/ComplyrerBrand";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import type { PersonalWorkItem } from "../../data/dashboard";
-import { pageVisible, roleLabel } from "../../data/status";
+import { pageVisible, sessionRoleLabel } from "../../data/status";
 import { sitesVisibleTo } from "../../data/dashboard";
 import {
   isUnread,
@@ -962,7 +962,7 @@ export default function MobileShell({
               onOpenChange={setMenuOpen}
               fullName={plainText(session.fullName)}
               initials={initials(session.fullName)}
-              roleLine={`${roleLabel(session.roleKey, session.jobTitle)} · ${session.agencyName}`}
+              roleLine={`${sessionRoleLabel(session)} · ${session.agencyName}`}
               canSwitchHome={sites.length > 1}
               onSwitchHome={() => setView("sites")}
               onSettings={() => nav.openPage("Settings")}
@@ -1005,7 +1005,7 @@ export default function MobileShell({
               </p>
               <p className="msh-greeting-identity">
                 {plainText(session.fullName)} ·{" "}
-                {roleLabel(session.roleKey, session.jobTitle)} ·{" "}
+                {sessionRoleLabel(session)} ·{" "}
                 {session.agencyName}
               </p>
             </section>

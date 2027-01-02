@@ -257,7 +257,7 @@ import StaffAssignmentsControl from "./features/roles/StaffAssignmentsControl";
 import StaffAssignmentsDialog from "./features/roles/StaffAssignmentsDialog";
 import { canResetSampleWorkspace } from "./data/workspaceReset";
 import { openRequirementCounts } from "./data/openRequirements";
-import { can, defaultLandingPage, pageVisible, roleLabel } from "./data/status";
+import { can, defaultLandingPage, pageVisible, sessionRoleLabel } from "./data/status";
 import { REQUIREMENT_STATUS_TABS, matchesStatusTab } from "./data/statusTabs";
 import { canSeeRenewals, renewalBadge } from "./data/planStack";
 import type { PacketDetail } from "./data/types";
@@ -2170,7 +2170,7 @@ function WorkspaceApp() {
             <Avatar name={session.fullName} color="peach" />
             <span>
               <strong>{plainText(session.fullName)}</strong>
-              <small>{session.platformAdmin ? "Platform operator" : roleLabel(session.roleKey, session.jobTitle)}</small>
+              <small>{sessionRoleLabel(session)}</small>
             </span>
             <ChevronDown size={14} />
           </button>
@@ -4519,7 +4519,7 @@ function WorkspaceApp() {
             <div>
               <h2>{plainText(session.fullName)}</h2>
               <p>
-                {session.jobTitle} · {session.username}
+                {sessionRoleLabel(session)} · {session.username}
               </p>
             </div>
           </div>

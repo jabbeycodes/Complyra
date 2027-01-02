@@ -3,6 +3,7 @@ import { agencyDay } from "../../data/agencyDay";
 import { everyStaff } from "../../data/staffDeactivation";
 import { useEffect, useMemo, useState } from "react";
 import { plainErrorMessage } from "../../data/plainErrors";
+import { DEMO_READ_ONLY_MESSAGE, isDemoRefusal } from "../../data/demoReadOnly";
 import { Download, Eye, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import { Badge, PageHeading } from "../../components";
@@ -57,7 +58,18 @@ export function checklistErrorMessage(err: unknown, fallback: string): string {
 
 const LOAD_ERROR_TEXT =
   "Could not load your weekly checklist. Reload the page, and tell your program manager if it keeps happening.";
+const DEMO_NO_LIST_TEXT = `${DEMO_READ_ONLY_MESSAGE} A new weekly checklist does not open here.`;
 const SAVE_ERROR_TEXT = "That change could not be saved. Try again.";
+
+/** A save this page makes just by opening: null when the shared demo refused it. */
+async function unlessDemo<T>(save: Promise<T>): Promise<T | null> {
+  try {
+    return await save;
+  } catch (err) {
+    if (isDemoRefusal(err)) return null;
+    throw err;
+  }
+}
 
 function statusBadge(status: HmWeeklyChecklist["status"]) {
   if (status === "open") return "Open";
@@ -110,6 +122,8 @@ export default function HmWeeklyChecklistPage() {
   const [logStaff, setLogStaff] = useState("");
   const [logDateTime, setLogDateTime] = useState("");
   const [rolloverNotice, setRolloverNotice] = useState("");
+  // The shared demo saves nothing, so its week never opens: show what is there.
+  const [weekRefused, setWeekRefused] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);
   // Batch 55: the page opened whichever house's open list came first.
   // The house is now an explicit selection (picker below), defaulting to
@@ -163,8 +177,9 @@ export default function HmWeeklyChecklistPage() {
       // there is no backend cron, so the app advances the week on load.
       // When the rollover actually changed something, tell the HM what
       // happened — otherwise the new week appears with no explanation.
-      const rollover = await api.rolloverWeeklyChecklists();
-      setRolloverNotice(formatRolloverNotice(rollover) ?? "");
+      const rollover = await unlessDemo(api.rolloverWeeklyChecklists());
+      setWeekRefused(rollover === null);
+      setRolloverNotice((rollover && formatRolloverNotice(rollover)) ?? "");
       const rows = await api.listWeeklyChecklists();
       // Refresh item 21 on the SELECTED house's open list — the same
       // house the page renders — not the first open list in the array.
@@ -182,7 +197,7 @@ export default function HmWeeklyChecklistPage() {
       );
       if (open) {
         // Keep item 21 live: recompute from training records on every load.
-        await api.refreshChecklistItem21(open.id);
+        await unlessDemo(api.refreshChecklistItem21(open.id));
         const refreshed = await api.listWeeklyChecklists();
         setLists(refreshed);
       } else {
@@ -224,8 +239,9 @@ export default function HmWeeklyChecklistPage() {
   }
 
   const selectedSite = siteOptions.find((site) => site.id === selectedSiteId);
-  const noListText =
-    !overseesAll || !selectedSite
+  const noListText = weekRefused
+    ? DEMO_NO_LIST_TEXT
+    : !overseesAll || !selectedSite
       ? "Your PM assigns the weekly checklist each week. If one should be here, ask your PM to assign it."
       : homesWithHouseManager(workspace.staff ?? [], workspace.sites, todayIso()).has(selectedSite.id)
         ? `This week's checklist for ${selectedSite.name} has not been opened yet. Assign it on the Checklist assignments page.`

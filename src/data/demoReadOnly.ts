@@ -15,6 +15,11 @@ export function isReadOnlyRefusal(error: { code?: string } | null | undefined) {
   return error?.code === READ_ONLY;
 }
 
+/** The refusal above, after it has become an error on its way to a page. */
+export function isDemoRefusal(error: unknown) {
+  return error instanceof Error && error.message.includes(DEMO_READ_ONLY_MESSAGE);
+}
+
 /**
  * Rewords a refused write for a demo visitor, wherever the app made it.
  * Supabase gives the same code to everyone when a project runs out of disk,

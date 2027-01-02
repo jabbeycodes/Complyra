@@ -45,7 +45,7 @@ import {
   type TrainingChecklist,
 } from "./chart";
 import { DEMO_PASSWORD } from "./types";
-import { ROLE_TEMPLATES, type AgencyRole } from "./permissions";
+import { ROLE_TEMPLATE_BY_KEY, ROLE_TEMPLATES, type AgencyRole } from "./permissions";
 import {
   blankSafetyLines,
   type AdaptiveEquipment,
@@ -445,7 +445,8 @@ export function createEvergreenSeed(): LocalDatabase {
     id: padId(201 + i),
     fullName: member.name,
     email: emailFor(member.name),
-    jobTitle: member.role,
+    // Runs Cedar House, but holds the administrator role (membership below).
+    jobTitle: member.name === "Sarah Mitchell" ? ROLE_TEMPLATE_BY_KEY.administrator.name : member.role,
     username: emailFor(member.name).split("@")[0],
     homeAgencyId: AGENCY_ID,
     mustChangePassword: false,
@@ -505,7 +506,7 @@ export function createEvergreenSeed(): LocalDatabase {
     },
     {
       name: "Omar Haddad",
-      jobTitle: "Agency Administrator",
+      jobTitle: ROLE_TEMPLATE_BY_KEY.administrator.name,
       role: "administrator",
       roleKey: "administrator",
     },
