@@ -5,115 +5,46 @@ import { HostedApi } from "./hostedApi";
 import type { SessionUser } from "./types";
 
 /**
- * F-2: rejected is a terminal agency status in HostedApi too (parity
- * with LocalApi). Re-activating a rejected row whose provider code was
- * re-issued would collide with the code's live holder, so
- * setAgencyStatus reads the row first and refuses any move out of
- * "rejected" with a friendly error.
+ * The hosted review goes through operator_transition_agency, which locks the
+ * agency, refuses a second decision (F-2: a rejection is final) and records
+ * who decided and why. Those rules are tested in the database:
+ * supabase/tests/operator_agency_review.sql. Here: the app calls it, never
+ * writes the table itself, and shows the database's own answer.
  */
-type Row = Record<string, unknown>;
-
-interface StubResult {
-  data: unknown;
-  error: null;
-}
-
-/** Chainable supabase-js stand-in that applies eq filters and updates. */
-class StubQuery implements PromiseLike<StubResult> {
-  private readonly filters: { column: string; value: unknown }[] = [];
-  private updateValues: Row | null = null;
-
-  constructor(
-    private readonly table: string,
-    private readonly tables: Record<string, Row[]>,
-  ) {}
-
-  select() {
-    return this;
-  }
-
-  eq(column: string, value: unknown) {
-    this.filters.push({ column, value });
-    return this;
-  }
-
-  update(values: Row) {
-    this.updateValues = values;
-    return this;
-  }
-
-  private resolve(): Row[] {
-    return (this.tables[this.table] ?? []).filter((row) =>
-      this.filters.every((filter) => row[filter.column] === filter.value),
-    );
-  }
-
-  async maybeSingle(): Promise<StubResult> {
-    return { data: this.resolve()[0] ?? null, error: null };
-  }
-
-  then<TResult1 = StubResult, TResult2 = never>(
-    onfulfilled?: ((value: StubResult) => TResult1 | PromiseLike<TResult1>) | null,
-    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
-  ): Promise<TResult1 | TResult2> {
-    if (this.updateValues) {
-      for (const row of this.resolve()) Object.assign(row, this.updateValues);
-      return Promise.resolve<StubResult>({ data: null, error: null }).then(onfulfilled, onrejected);
-    }
-    return Promise.resolve<StubResult>({ data: this.resolve(), error: null }).then(
-      onfulfilled,
-      onrejected,
-    );
-  }
-}
-
-function makeSession(): SessionUser {
-  return {
-    userId: "user-owner",
-    email: "owner@example.invalid",
-    username: "platform.owner",
-    fullName: "Platform Owner",
-    jobTitle: "Complyrer operator",
-    role: "DSP",
-    roleKey: "administrator",
-    agencyId: "agency-platform",
-    agencyName: "Complyrer",
-    agencyCode: "COMPLYRER-MO",
-    siteId: null,
-    mustChangePassword: false,
-    expiresOn: null,
-    permissions: {},
-    platformAdmin: true,
-    agencyStatus: "active",
-  } as unknown as SessionUser;
-}
-
-function statusApi(tables: Record<string, Row[]>) {
+function hosted(error: { message: string } | null = null, platformAdmin = true) {
+  const calls: { name: string; args: unknown }[] = [];
   const client = {
-    from: (table: string) => new StubQuery(table, tables),
+    from: (table: string) => assert.fail(`touched ${table} directly`),
+    rpc: async (name: string, args: unknown) => {
+      calls.push({ name, args });
+      return { data: null, error };
+    },
   } as unknown as SupabaseClient;
   const api = new HostedApi(client);
-  (api as unknown as { getSession: () => Promise<SessionUser> }).getSession =
-    async () => makeSession();
-  return api;
+  (api as unknown as { getSession: () => Promise<SessionUser> }).getSession = async () =>
+    ({ userId: "user-owner", platformAdmin }) as SessionUser;
+  return { api, calls };
 }
 
-test("a rejected agency cannot be brought back (F-2)", async () => {
-  const tables: Record<string, Row[]> = {
-    agencies: [{ id: "agency-1", status: "rejected" }],
-  };
-  const api = statusApi(tables);
-  await assert.rejects(() => api.setAgencyStatus("agency-1", "active"), /rejection is final/);
-  await assert.rejects(() => api.setAgencyStatus("agency-1", "pending"), /rejection is final/);
-  assert.equal(tables.agencies[0].status, "rejected");
+test("a review is one database call carrying the decision and the reason", async () => {
+  const { api, calls } = hosted();
+  await api.reviewAgency("agency-1", "active", " License checked ");
+  assert.deepEqual(calls, [{
+    name: "operator_transition_agency",
+    args: { p_agency_id: "agency-1", p_status: "active", p_reason: "License checked" },
+  }]);
 });
 
-test("ordinary transitions still work, and a missing agency is named (F-2)", async () => {
-  const tables: Record<string, Row[]> = {
-    agencies: [{ id: "agency-1", status: "pending" }],
-  };
-  const api = statusApi(tables);
-  await api.setAgencyStatus("agency-1", "rejected");
-  assert.equal(tables.agencies[0].status, "rejected");
-  await assert.rejects(() => api.setAgencyStatus("agency-missing", "active"), /Agency not found/);
+test("the database's refusal is shown in its own words", async () => {
+  const { api } = hosted({ message: "This agency has already been approved." });
+  await assert.rejects(() => api.reviewAgency("agency-1", "rejected", "Second tab"), /already been approved/);
+});
+
+test("no reason, or no operator access, never reaches the database", async () => {
+  const operator = hosted();
+  await assert.rejects(() => operator.api.reviewAgency("agency-1", "active", "  "), /Add a reason/);
+  await assert.rejects(() => operator.api.reviewAgency("agency-1", "active", "x".repeat(1001)), /Add a reason/);
+  const staff = hosted(null, false);
+  await assert.rejects(() => staff.api.reviewAgency("agency-1", "active", "Mine"), /Only the Complyrer operator/);
+  assert.deepEqual([...operator.calls, ...staff.calls], []);
 });
