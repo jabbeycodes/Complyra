@@ -198,3 +198,111 @@ test("a failed certificate delivery is reported, not swallowed", async () => {
   await assert.rejects(sweepAgency(stub.client, "a1", new Date("2026-12-12T18:00:00Z")));
   assert.equal(await sweepAgencies(stub.client, ["a1"]), null);
 });
+
+/**
+ * A home with every kind of care notice open at once: an unmarked dose, a
+ * missing note and an open PRN follow-up, for several recipients.
+ */
+const CARE_NOW = new Date("2026-12-12T20:00:00Z");
+const CARE_ROWS: Record<string, unknown[]> = {
+  sites: [{ id: "a1-site", name: "a1 House", agency_id: "a1" }],
+  site_facts: [{ site_id: "a1-site", facts: { staffed24h: true }, agency_id: "a1" }],
+  individuals: ["p1", "p2"].map((id) => ({ id, full_name: `Person ${id}`, site_id: "a1-site", agency_id: "a1" })),
+  memberships: [
+    { user_id: "hm", role_key: "house_manager", site_id: "a1-site", agency_id: "a1" },
+    { user_id: "dsp", role_key: "dsp", site_id: "a1-site", agency_id: "a1" },
+    { user_id: "nurse", role_key: "nurse", site_id: null, agency_id: "a1" },
+  ],
+  profiles: ["hm", "dsp", "nurse"].map((id) => ({ id, full_name: `Staff ${id}` })),
+  medications: [
+    { id: "daily", name: "Sertraline", individual_id: "p1", kind: "scheduled", agency_id: "a1" },
+    { id: "prn", name: "Ibuprofen", individual_id: "p2", kind: "prn", agency_id: "a1" },
+  ],
+  med_inventory: [{ medication_id: "daily", dose_times: ["08:00"], agency_id: "a1" }],
+  audit_events: [{ action: "medication.prn", target_id: "prn", actor_id: "dsp", created_at: "2026-12-12T12:00:00Z", agency_id: "a1" }],
+};
+
+type StoredNotice = Record<string, unknown> & { dedupe_key: string };
+
+/** A notifications table, unique on dedupe_key, that both write paths fill. */
+function careClient(rejectRow: (row: StoredNotice) => boolean = () => false, alreadyStored: StoredNotice[] = []) {
+  const { client } = stubClient(CARE_ROWS);
+  const stored = new Map(alreadyStored.map((row) => [row.dedupe_key, row]));
+  const requests: string[] = [];
+  const insert = (rows: StoredNotice[]) => {
+    // One statement: a bad row refuses all of it.
+    if (rows.some(rejectRow)) return { data: null, count: null, error: { message: "refused" } };
+    const fresh = rows.filter((row, i) =>
+      !stored.has(row.dedupe_key) && rows.findIndex((r) => r.dedupe_key === row.dedupe_key) === i);
+    for (const row of fresh) stored.set(row.dedupe_key, row);
+    return { data: fresh.length, count: fresh.length, error: null };
+  };
+  const sweepClient: SweepClient = {
+    from: (table) => {
+      const q = client.from(table);
+      q.upsert = async (rows: StoredNotice[], options: Record<string, unknown>) => {
+        requests.push("insert");
+        assert.deepEqual(options, { onConflict: "agency_id,dedupe_key", ignoreDuplicates: true, count: "exact" });
+        // read_at starts empty on every new row, whichever path wrote it.
+        return insert(rows.map(({ read_at, ...row }) => (assert.equal(read_at, null), row as StoredNotice)));
+      };
+      return q;
+    },
+    rpc: (name, args = {}) => {
+      if (name !== "effective_rules") requests.push(name);
+      if (name !== "queue_system_notice") return client.rpc(name, args);
+      // queue_system_notice, as the database defines it.
+      return Promise.resolve(insert([{
+        agency_id: args.p_agency_id, user_id: args.p_user_id, role_key: args.p_role_key,
+        type: args.p_type, title: args.p_title, body: args.p_body, deep_link: args.p_deep_link,
+        entity_type: args.p_type === "documentation.missing_note" ? "shift_note" : "medication",
+        entity_id: args.p_entity_id, dedupe_key: String(args.p_dedupe_key),
+      }]));
+    },
+  };
+  return { client: sweepClient, stored, requests };
+}
+const noticeWrites = (requests: string[]) =>
+  requests.filter((name) => name === "insert" || name === "queue_system_notice");
+
+test("care notices go out in one request per agency, before the reminders are re-armed", async () => {
+  const care = careClient();
+  const queued = await sweepAgency(care.client, "a1", CARE_NOW);
+  assert.deepEqual([...new Set([...care.stored.values()].map((row) => row.type))].sort(),
+    ["documentation.missing_note", "med.prn_repeat", "med.unrecorded"]);
+  assert.ok(care.stored.size > 3);
+  assert.equal(queued, care.stored.size);
+  assert.deepEqual(noticeWrites(care.requests), ["insert"]);
+  const sent = care.requests.indexOf("insert");
+  for (const name of ["rearm_unmarked_dose_notices", "rearm_prn_repeat_notices", "retire_stale_missing_note_notices"]) {
+    assert.ok(care.requests.indexOf(name) > sent, name);
+  }
+});
+
+test("a rerun stores nothing new and still costs one request", async () => {
+  const first = careClient();
+  await sweepAgency(first.client, "a1", CARE_NOW);
+  const rerun = careClient(undefined, [...first.stored.values()]);
+  assert.equal(await sweepAgency(rerun.client, "a1", CARE_NOW), 0);
+  assert.deepEqual(noticeWrites(rerun.requests), ["insert"]);
+  assert.deepEqual([...rerun.stored], [...first.stored]);
+});
+
+test("one refused notice never costs the others theirs", async () => {
+  const all = careClient();
+  await sweepAgency(all.client, "a1", CARE_NOW);
+  const care = careClient((row) => row.user_id === "nurse");
+  const queued = await sweepAgency(care.client, "a1", CARE_NOW);
+  const expected = [...all.stored.values()].filter((row) => row.user_id !== "nurse");
+  assert.ok(expected.length > 0 && expected.length < all.stored.size);
+  // The one-at-a-time rows match the batched rows column for column.
+  assert.deepEqual([...care.stored.values()], expected);
+  assert.equal(queued, expected.length);
+});
+
+test("an agency with no open care notices sends no notice request", async () => {
+  const stub = stubClient(ROWS);
+  await sweepAgency(stub.client, "a1", CARE_NOW);
+  assert.equal(stub.notices.size, 0);
+  assert.ok(!stub.writes.some((name) => name.startsWith("queue_system_notice")));
+});
