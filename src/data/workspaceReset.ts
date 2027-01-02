@@ -16,7 +16,7 @@ import type { SessionUser } from "./types";
  * "Hidden" means the control does not render at all — never a disabled
  * button. In hosted mode there is no reset for anyone: hosted data lives
  * server-side (HostedApi.resetWorkspace throws as a backstop), and the
- * Settings "Advanced & data" section that carries the reset does not
+ * Settings sample workspace section that carries the reset does not
  * render either, so no role is shown a "workspace reset" label for a
  * control that does not exist. LocalApi.resetWorkspace enforces the
  * administrator half of this matrix at the data boundary as well.

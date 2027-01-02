@@ -913,7 +913,7 @@ const BUCKET = "agency-documents";
 const CHART_BUCKET = "care-plan-docs";
 const ASSETS_BUCKET = "agency-assets";
 const PHOTOS_BUCKET = "individual-photos";
-/** Long enough for a shift; a reload signs new links. */
+/** Long enough for a shift. PhotoLinks reuses one for its first hour. */
 const PHOTO_LINK_SECONDS = 8 * 60 * 60;
 
 /** T455: public.preview_individual_transfer → TransferPreview. */
@@ -4085,6 +4085,9 @@ export class HostedApi implements ComplyraApi {
     const readRequirements = () =>
       this.reference.read(agencyId, "requirements", () =>
         this.client.from("requirement_definitions").select("*").eq("agency_id", agencyId));
+    // Every role's full permission map. Only Roles & access and the access
+    // grants on Staff show it, and both are open to roles.manage alone.
+    const showsRoles = hasPermission(session, "roles.manage");
     const [
       sitesRes,
       programsRes,
@@ -4129,7 +4132,7 @@ export class HostedApi implements ComplyraApi {
       this.client.from("acknowledgment_packets").select("*").eq("agency_id", agencyId),
       this.client.from("acknowledgment_rows").select(ACK_ROW_COLUMNS).eq("agency_id", agencyId),
       this.activityRows(agencyId, {}, []),
-      this.agencyRoles(agencyId),
+      showsRoles ? this.agencyRoles(agencyId) : { data: [], error: null },
       this.client.rpc("agency_scorecard", { p_agency_id: agencyId }),
       this.client.from("individual_profiles").select("individual_id, profile").eq("agency_id", agencyId),
       this.client.from("obligations").select(OBLIGATION_COLUMNS).eq("agency_id", agencyId),
@@ -4641,7 +4644,7 @@ export class HostedApi implements ComplyraApi {
           } satisfies PacketDetail,
         ];
       }),
-      roles: mapAgencyRoles(agencyId, rolesRes.data ?? []),
+      roles: showsRoles ? mapAgencyRoles(agencyId, rolesRes.data ?? []) : [],
       planStacks,
       scorecard: parseRequirementScorecard(scoreRes.data),
       monthly,
@@ -8368,10 +8371,13 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", agencyId)
       .is("ended_at", null);
     if (error || !rows?.length) return found;
-    const { data: links } = await this.client.storage
-      .from(PHOTOS_BUCKET)
-      .createSignedUrls(rows.map((row) => row.storage_path as string), PHOTO_LINK_SECONDS);
-    const urlByPath = new Map((links ?? []).map((link) => [link.path, link.signedUrl]));
+    const urlByPath = await this.reference.photoLinksFor(agencyId).read(
+      rows.map((row) => row.storage_path as string),
+      async (paths) => {
+        const { data: links } = await this.client.storage.from(PHOTOS_BUCKET).createSignedUrls(paths, PHOTO_LINK_SECONDS);
+        return new Map((links ?? []).flatMap((link) => (link.path && link.signedUrl ? [[link.path, link.signedUrl]] : [])));
+      },
+    );
     for (const row of rows) {
       const url = urlByPath.get(row.storage_path as string);
       if (url) found.set(row.individual_id as string, { url, takenOn: row.taken_on as string });
