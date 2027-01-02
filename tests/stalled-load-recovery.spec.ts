@@ -1,5 +1,4 @@
-import type { AddressInfo } from "node:net";
-import { createServer, type ViteDevServer } from "vite";
+import { startDevServer } from "./dev-server";
 // Real clock until a test installs its own: the session's expiry is real time.
 import { test, expect, type Page } from "@playwright/test";
 
@@ -17,20 +16,12 @@ const BACKEND = "https://stalled-backend.invalid";
 const USER = { id: "u1", email: "person@example.test", aud: "authenticated", role: "authenticated" };
 const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
 
-let server: ViteDevServer;
-let origin: string;
+let server: Awaited<ReturnType<typeof startDevServer>>;
 
 test.beforeAll(async () => {
   process.env.VITE_SUPABASE_URL = BACKEND;
   process.env.VITE_SUPABASE_ANON_KEY = "stand-in-key";
-  server = await createServer({
-    // Its own cache: two dev servers must not rewrite one.
-    cacheDir: "node_modules/.vite-stalled-load",
-    server: { host: "127.0.0.1", port: 0, hmr: false },
-    logLevel: "error",
-  });
-  await server.listen();
-  origin = `http://127.0.0.1:${(server.httpServer!.address() as AddressInfo).port}`;
+  server = await startDevServer();
 });
 test.afterAll(async () => { await server?.close(); });
 
@@ -87,7 +78,7 @@ for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) 
       await page.clock.install();
       const phone = size.width < 600;
       const address = phone ? "/#/my-hub" : "/#/hub";
-      await page.goto(origin + address);
+      await page.goto(server.origin + address);
       await expect(page.getByText("Loading workspace…")).toBeVisible({ timeout: 90_000 });
       await page.clock.runFor(31_000);
       await expect(page.getByRole("heading", { name: "Still loading" })).toBeVisible();
@@ -99,7 +90,7 @@ for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) 
       } else {
         await expect(page.getByRole("heading", { name: "Employee Hub", level: 1 })).toBeVisible({ timeout: 20_000 });
       }
-      await expect(page).toHaveURL(origin + address);
+      await expect(page).toHaveURL(server.origin + address);
       await expect(page.getByRole("heading", { name: "Still loading" })).toHaveCount(0);
     });
   }
