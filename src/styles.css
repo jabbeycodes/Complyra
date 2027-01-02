@@ -9390,7 +9390,8 @@ button.qa-row:hover {
 }
 .badge.overdue,
 .badge.expired,
-.badge.needs-attention {
+.badge.needs-attention,
+.badge.suspended {
   background: var(--color-h-f8f1ee);
   color: var(--color-h-8a3d2b);
 }

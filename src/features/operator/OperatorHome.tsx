@@ -47,6 +47,7 @@ export default function OperatorHome({
             <div><dt>Active</dt><dd>{counts.active}</dd></div>
             <div><dt>Waiting</dt><dd>{counts.pending}</dd></div>
             <div><dt>Rejected</dt><dd>{counts.rejected}</dd></div>
+            {counts.suspended > 0 && <div><dt>Suspended</dt><dd>{counts.suspended}</dd></div>}
           </dl>
           {customers.length < agencies.length && (
             <p className="muted op-stats-note">Customers only. The demo and Complyrer&apos;s own agency are not counted.</p>

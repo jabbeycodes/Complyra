@@ -1,7 +1,12 @@
-import type { AgencyStatus } from "./types";
-
 /** What the operator can decide about a waiting application. */
-export type AgencyDecision = Exclude<AgencyStatus, "pending">;
+export type AgencyDecision = "active" | "rejected";
+
+/** What the operator can do with an approved agency. */
+export type AgencyAccess = "active" | "suspended";
+
+/** The database's refusal while an agency is suspended (require_live_auth_session). */
+export const AGENCY_SUSPENDED_CODE = "PT403";
+export const AGENCY_SUSPENDED_MESSAGE = "Your agency's access is suspended. Contact Complyrer.";
 
 export const AGENCY_REVIEW_REASON_MAX = 1000;
 

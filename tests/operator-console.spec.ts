@@ -210,3 +210,55 @@ test("phone: the demo and Complyrer's own agency are listed, but not counted as 
   await noOverflow(page, 390);
   await shot(page, "agencies-types-390");
 });
+
+test("phone: an agency is suspended, its staff see why, and reactivating lets them back in", async ({ page }) => {
+  test.setTimeout(60_000); // Four sign-ins.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, "COMPLYRER-MO", "platform.owner");
+  await expect(page.getByRole("heading", { name: "Platform", exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.goto("/#/agencies");
+  const list = page.getByRole("region", { name: "Agency list" });
+  await expect(list.getByRole("button", { name: "Suspend Complyrer" })).toHaveCount(0);
+  await list.getByRole("button", { name: "Suspend Evergreen Care" }).click();
+  const suspend = page.getByRole("dialog", { name: "Suspend Evergreen Care?" });
+  await suspend.getByRole("button", { name: "Suspend agency" }).click();
+  await expect(suspend.getByText("Add a reason of up to 1,000 characters.")).toBeVisible();
+  await suspend.getByLabel("Reason").fill("Contract ended");
+  await noOverflow(page, 390);
+  await shot(page, "suspend-390");
+  await suspend.getByRole("button", { name: "Suspend agency" }).click();
+  await expect(suspend).toHaveCount(0);
+  await expect(list.locator(".badge.suspended")).toHaveText("Suspended");
+  await expect(list.getByRole("button", { name: "Settings for Evergreen Care" })).toHaveCount(0);
+  await shot(page, "suspended-list-390");
+
+  const signOut = async () => {
+    // The saved message sits over the profile button.
+    await page.getByRole("button", { name: "Dismiss notification" }).click();
+    await page.getByRole("navigation", { name: "Mobile" }).getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "Your profile" }).click();
+    await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
+  };
+  await signOut();
+  await signIn(page, "EVERGREEN-MO", "sarah.mitchell");
+  await expect(page.getByRole("heading", { name: "Access is suspended" })).toBeVisible({ timeout: 10_000 });
+  const again = page.getByRole("button", { name: "Check again" });
+  await again.click();
+  await expect(page.getByText("Access is still suspended.")).toBeVisible();
+  expect((await again.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await noOverflow(page, 390);
+  await shot(page, "suspended-screen-390");
+  await page.getByRole("button", { name: "Sign out" }).click();
+
+  await signIn(page, "COMPLYRER-MO", "platform.owner");
+  await expect(page.locator(".op-stats")).toContainText("Waiting", { timeout: 10_000 });
+  await page.goto("/#/agencies");
+  await list.getByRole("button", { name: "Reactivate Evergreen Care" }).click();
+  const reactivate = page.getByRole("dialog", { name: "Reactivate Evergreen Care?" });
+  await reactivate.getByLabel("Reason").fill("Renewed");
+  await reactivate.getByRole("button", { name: "Reactivate agency" }).click();
+  await expect(list.getByRole("button", { name: "Suspend Evergreen Care" })).toBeVisible();
+  await signOut();
+  await signIn(page, "EVERGREEN-MO", "sarah.mitchell");
+  await expect(page.getByRole("button", { name: /Account menu/ })).toBeVisible({ timeout: 10_000 });
+});

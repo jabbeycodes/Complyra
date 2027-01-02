@@ -989,7 +989,7 @@ import {
   buildAgencyCode,
   validateAgencyCodeParts,
 } from "./agencyCode";
-import { agencyReviewReason, type AgencyDecision } from "./agencyReview";
+import { AGENCY_SUSPENDED_MESSAGE, agencyReviewReason, type AgencyAccess, type AgencyDecision } from "./agencyReview";
 import { AgencySetupError } from "./agencySetupErrors";
 import {
   ADOPTED_SIGNATURE_MARK,
@@ -1141,7 +1141,7 @@ export interface ComplyraApi {
   deactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<{ releasedShifts: number }>;
   /** T664: turn sign-in back on. accessEnded = their own access end date has passed. */
   reactivateStaff(userId: string, reason: string, confirmed: boolean): Promise<import("./staffDeactivation").StaffReactivation>;
-  watchSessionLoss?(onLoss: () => void): () => void;
+  watchSessionLoss?(onLoss: () => void, onAccessChange?: () => void): () => void;
   /** Runs when roles, rules or settings on screen turn out to have been changed elsewhere. */
   watchReferenceData?(onChange: () => void): () => void;
   /** Another tab saved something: read roles, rules and settings again. */
@@ -1154,6 +1154,8 @@ export interface ComplyraApi {
   setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
   /** Operator only: decide a waiting application, once, with a reason that stays on record. */
   reviewAgency(agencyId: string, decision: AgencyDecision, reason: string): Promise<void>;
+  /** Operator only: suspend an approved agency, or reactivate it. Nothing is deleted. */
+  setAgencyAccess(agencyId: string, access: AgencyAccess, reason: string): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   /**
    * Search the Activity log the caller may read (same scope as the
@@ -3449,6 +3451,7 @@ function agencyKind(agencyId: string): AgencyKind {
 function assertSession(store: MemoryStore): SessionUser {
   const session = currentSession(store);
   if (!session) throw new Error("Sign in to continue.");
+  if (session.agencyStatus === "suspended" && !session.platformAdmin) throw new Error(AGENCY_SUSPENDED_MESSAGE);
   return session;
 }
 
@@ -7637,6 +7640,35 @@ export class LocalApi implements ComplyraApi {
       "agency",
       agency.id,
       { from: "pending", to: decision },
+    );
+    await persistMeta(this.store);
+  }
+
+  async setAgencyAccess(agencyId: string, access: AgencyAccess, reason: string) {
+    const session = assertSession(this.store);
+    if (!session.platformAdmin) {
+      throw new Error("Only the Complyrer operator can suspend agencies.");
+    }
+    const why = agencyReviewReason(reason);
+    const agency = this.store.db.agencies.find((row) => row.id === agencyId);
+    if (!agency) throw new Error("Agency not found.");
+    if (agencyKind(agency.id) === "internal") throw new Error("Complyrer's own agency cannot be suspended.");
+    if (agency.status !== "active" && agency.status !== "suspended") {
+      throw new Error("Only an approved agency can be suspended.");
+    }
+    if (agency.status === access) {
+      throw new Error(access === "suspended" ? "This agency is already suspended." : "This agency is already active.");
+    }
+    const from = agency.status;
+    agency.status = access;
+    log(
+      this.store,
+      session,
+      "agency.status",
+      `${agency.name} ${access === "suspended" ? "suspended" : "reactivated"}: ${why}`,
+      "agency",
+      agency.id,
+      { from, to: access },
     );
     await persistMeta(this.store);
   }

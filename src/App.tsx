@@ -1158,7 +1158,8 @@ function WorkspaceApp() {
   if (!session) {
     return <AuthEntry />;
   }
-  if (session.mustChangePassword) {
+  // A suspended agency's staff cannot set a password either, so this comes first.
+  if (session.mustChangePassword && session.agencyStatus !== "suspended") {
     return <ChangePasswordScreen />;
   }
   if (!session.platformAdmin && session.agencyStatus !== "active") {

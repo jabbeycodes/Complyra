@@ -1,20 +1,30 @@
 import { useState, type FormEvent } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Pause, X } from "lucide-react";
 import { Modal } from "../../components";
 import FormField from "../../components/FormField";
-import { AGENCY_REVIEW_REASON_MAX, agencyReviewReason, type AgencyDecision } from "../../data/agencyReview";
+import { AGENCY_REVIEW_REASON_MAX, agencyReviewReason } from "../../data/agencyReview";
 import type { PendingAgency } from "../../data/types";
 
-/** One decision on one application. The reason is saved with it and cannot be edited later. */
+const STEPS = {
+  approve: { title: "Approve", button: "Approve agency", Icon: Check, explain: (code: string) => `${code} can start using Complyrer right away.` },
+  reject: { title: "Reject", button: "Reject agency", Icon: X, explain: (code: string) => `A rejection is final. ${code} becomes free for a new application.` },
+  suspend: {
+    title: "Suspend", button: "Suspend agency", Icon: Pause,
+    explain: (code: string) => `Everyone at ${code} loses access right away, including people signed in now. Nothing is deleted, and you can reactivate it. House time clocks still record hours.`,
+  },
+  reactivate: { title: "Reactivate", button: "Reactivate agency", Icon: Check, explain: (code: string) => `Everyone at ${code} can sign in and work again, with all their records.` },
+} as const;
+
+/** One decision about one agency. The reason is saved with it and cannot be edited later. */
 export default function AgencyReviewDialog({
   agency,
-  decision,
-  onReview,
+  step,
+  onSave,
   onClose,
 }: {
   agency: PendingAgency;
-  decision: AgencyDecision;
-  onReview: (agency: PendingAgency, decision: AgencyDecision, reason: string) => Promise<void>;
+  step: keyof typeof STEPS;
+  onSave: (reason: string) => Promise<void>;
   /** tried: a decision was sent and refused, so the list may be out of date. */
   onClose: (tried: boolean) => void;
 }) {
@@ -22,7 +32,8 @@ export default function AgencyReviewDialog({
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState("");
   const [refused, setRefused] = useState("");
-  const approving = decision === "active";
+  const { title, button, Icon, explain } = STEPS[step];
+  const opens = step === "approve" || step === "reactivate";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -36,7 +47,7 @@ export default function AgencyReviewDialog({
     }
     setBusy(true);
     try {
-      await onReview(agency, decision, reason);
+      await onSave(reason);
       onClose(false);
     } catch (err) {
       setRefused(err instanceof Error ? err.message : "Could not update that agency.");
@@ -45,13 +56,9 @@ export default function AgencyReviewDialog({
   }
 
   return (
-    <Modal title={`${approving ? "Approve" : "Reject"} ${agency.name}?`} onClose={() => { if (!busy) onClose(Boolean(refused)); }}>
+    <Modal title={`${title} ${agency.name}?`} onClose={() => { if (!busy) onClose(Boolean(refused)); }}>
       <form className="op-review" onSubmit={submit} noValidate>
-        <p>
-          {approving
-            ? `${agency.agencyCode} can start using Complyrer right away.`
-            : `A rejection is final. ${agency.agencyCode} becomes free for a new application.`}
-        </p>
+        <p>{explain(agency.agencyCode)}</p>
         <FormField
           label="Reason"
           hint="Saved with your name and the time. Write it so the agency can read it."
@@ -65,9 +72,9 @@ export default function AgencyReviewDialog({
         {refused && <p className="inline-error" role="alert">{refused}</p>}
         <div className="modal-actions">
           <button className="button" type="button" disabled={busy} onClick={() => onClose(Boolean(refused))}>Cancel</button>
-          <button className={`button ${approving ? "primary" : "danger"}`} type="submit" disabled={busy}>
-            {approving ? <Check size={16} aria-hidden /> : <X size={16} aria-hidden />}
-            {busy ? "Saving…" : approving ? "Approve agency" : "Reject agency"}
+          <button className={`button ${opens ? "primary" : "danger"}`} type="submit" disabled={busy}>
+            <Icon size={16} aria-hidden />
+            {busy ? "Saving…" : button}
           </button>
         </div>
       </form>

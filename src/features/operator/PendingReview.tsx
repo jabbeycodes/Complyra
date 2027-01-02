@@ -43,8 +43,9 @@ export default function PendingReview({
       </ul>
       {asking && (
         <AgencyReviewDialog
-          {...asking}
-          onReview={onReview}
+          agency={asking.agency}
+          step={asking.decision === "active" ? "approve" : "reject"}
+          onSave={(reason) => onReview(asking.agency, asking.decision, reason)}
           onClose={(tried) => {
             setAsking(null);
             if (tried) onStale();

@@ -22,7 +22,7 @@ export type ReviewStatus = "pending_review" | "active" | "archived";
 export type PacketStatus = "open" | "archived";
 
 export type AgencyProvisionedBy = "self" | "platform";
-export type AgencyStatus = "pending" | "active" | "rejected";
+export type AgencyStatus = "pending" | "active" | "rejected" | "suspended";
 /** Customers, or the public demo and Complyrer's own agency, which are not. */
 export type AgencyKind = "customer" | "demo" | "internal";
 
