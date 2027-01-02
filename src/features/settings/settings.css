@@ -96,3 +96,7 @@
 .house-gps-pin-lock { display: flex; align-items: flex-start; gap: 12px; min-height: var(--tap-min, 48px); font-weight: 600; font-size: 0.9375rem; color: var(--text); cursor: pointer; }
 .house-gps-pin-lock input[type="checkbox"] { width: 24px; height: 24px; flex: none; margin: 0; accent-color: var(--color-moss-deep); }
 .house-gps-pin-lock small { display: block; font-weight: 400; color: var(--muted); }
+
+/* The sample workspace's privacy warning: icon beside its words at every width. */
+.settings-section .settings-row.sample-data-warning { flex-direction: row; align-items: flex-start; justify-content: flex-start; gap: 12px; border-top: 0; }
+.sample-data-warning svg { flex: none; margin-top: 2px; color: var(--color-clay); }

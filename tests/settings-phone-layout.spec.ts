@@ -16,7 +16,7 @@ const PHONE_SIZES = [
   { width: 1280, height: 900 },
 ];
 
-async function openSettings(page: Page, view: View) {
+async function goToSettings(page: Page, view: View) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript((mode) => localStorage.setItem("complyrer.viewMode", mode), view);
   await page.goto("/");
@@ -28,6 +28,10 @@ async function openSettings(page: Page, view: View) {
   await expect(page.locator(".msh-shell, .app-shell, .mobile-house-picker").first()).toBeVisible();
   await page.evaluate(() => void (location.hash = "#/settings"));
   await expect(page.locator(".settings-section").first()).toBeVisible({ timeout: 30_000 });
+}
+
+async function openSettings(page: Page, view: View) {
+  await goToSettings(page, view);
   // The phone starts with every section closed (T661): open them all, so all of it is measured.
   const closed = page.locator(".settings-section .disclosure-trigger[aria-expanded='false']");
   while ((await closed.count()) > 0) await closed.first().click();
@@ -115,3 +119,35 @@ for (const width of [1000, 1280]) {
     expect.soft(await nameLines(page)).toEqual([1, 1]);
   });
 }
+
+for (const { view, width } of [{ view: "mobile", width: 390 }, { view: "desktop", width: 1280 }] as const) {
+  test(`#112: Settings says records must be fictional without opening anything (${view} ${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await goToSettings(page, view);
+    const section = page.getByRole("region", { name: "Sample workspace" });
+    await expect(section.getByText("Fictional records only")).toBeVisible();
+    await expect(section.getByText(/not set up to store real care data/)).toBeVisible();
+    await expect(section.getByRole("button", { name: "Reset sample workspace" })).toBeHidden();
+    await section.scrollIntoViewIfNeeded();
+    await section.screenshot({ path: `${process.env.WALKTHROUGH_DIR || "playwright-report/screenshots"}/settings-warning-${width}.png` });
+    await section.getByRole("button", { name: /^Advanced/ }).click();
+    await expect(section.getByRole("button", { name: "Reset sample workspace" })).toBeVisible();
+    expect(await spills(page)).toEqual([]);
+  });
+}
+
+test("#112: the warning is in view when Settings is opened from the menu with its groups closed (#53)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await goToSettings(page, "desktop");
+  await page.evaluate(() => void (location.hash = "#/mileage"));
+  await expect(page.getByRole("heading", { level: 1, name: "Mileage" })).toBeVisible();
+  const open = page.locator(".sidebar .nav-group-toggle[aria-expanded='true']");
+  while ((await open.count()) > 0) await open.first().click();
+  await page.locator(".sidebar").getByRole("button", { name: "Settings", exact: true }).click();
+  const section = page.getByRole("region", { name: "Sample workspace" });
+  await expect(section.getByText("Fictional records only")).toBeVisible();
+  await expect(section.getByRole("button", { name: "Reset sample workspace" })).toBeHidden();
+  // Settings is in no group, so the menu stays as the reader left it.
+  await expect(page.locator(".sidebar .nav-group-toggle").first()).toBeVisible();
+  await expect(open).toHaveCount(0);
+});

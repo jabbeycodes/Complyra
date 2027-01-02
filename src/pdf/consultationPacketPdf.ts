@@ -1,3 +1,4 @@
+import { AcroFormRadioButton, AcroFormTextField, type jsPDF } from "jspdf";
 import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   formatGeneratedBy,
@@ -243,16 +244,17 @@ export function buildConsultationPacketPdf(input: {
   if (visit) {
     y = drawFilledVisit(doc, margin, y, visit);
   } else {
-    y = drawWriteInSection(doc, margin, keepTogether, "Findings / Recommendations", 5);
+    y = drawWriteInSection(doc, margin, keepTogether, "Findings / Recommendations", 5, "findings");
 
     y += 20;
-    y = drawWriteInSection(doc, margin, keepTogether, "Comments / Notes", 4);
+    y = drawWriteInSection(doc, margin, keepTogether, "Comments / Notes", 4, "comments");
 
     y += 20;
     y = drawFollowUpSection(doc, margin, keepTogether);
 
     y += 20;
     y = drawSignatureSection(doc, margin, keepTogether);
+    declareFormFont(doc);
   }
 
   y += 16;
@@ -305,10 +307,12 @@ function drawWriteInSection(
   keepTogether: KeepTogether,
   label: string,
   lineCount: number,
+  field: string,
 ) {
   const blockHeight = 18 + lineCount * WRITE_IN_LINE_GAP + 6;
   let y = keepTogether(blockHeight);
   y = sectionHeader(doc, margin, y, label);
+  addTextField(doc, field, label, [margin, y + 2, CONTENT_WIDTH, lineCount * WRITE_IN_LINE_GAP - 2], true);
   y = drawRuledLines(doc, margin, y, lineCount);
   return y;
 }
@@ -340,6 +344,7 @@ function drawFollowUpSection(
   labelText(doc, margin + 18, y, "Yes");
   drawCheckbox(doc, margin + 92, y);
   labelText(doc, margin + 110, y, "No");
+  addYesNoField(doc, "follow_up_required", "Follow-Up Required?", { yes: margin, no: margin + 92 }, y);
   y += 22;
 
   // Conditional block, visually indented under Follow-Up.
@@ -349,11 +354,18 @@ function drawFollowUpSection(
   doc.text("If yes, complete the follow-up details below:", margin + indent, y);
   y += 14;
 
-  y = drawInlineLabeledLine(doc, margin, y, "Follow-Up Date", { indent });
+  y = drawInlineLabeledLine(doc, margin, y, "Follow-Up Date", "follow_up_date", { indent });
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(95, 81, 69);
   doc.text("Appointment Details", margin + indent, y);
+  addTextField(
+    doc,
+    "follow_up_details",
+    "Appointment Details",
+    [margin + indent, y + 4, CONTENT_WIDTH - indent, 2 * WRITE_IN_LINE_GAP - 4],
+    true,
+  );
   y = drawRuledLines(doc, margin, y, 2, {
     indent,
     width: CONTENT_WIDTH - indent,
@@ -380,6 +392,8 @@ function drawSignatureSection(
   doc.setLineWidth(0.5);
   doc.line(margin, lineY, margin + signatureWidth, lineY);
   doc.line(dateX, lineY, dateX + dateWidth, lineY);
+  addTextField(doc, "consultant_signature", "Consultant signature", [margin, y + 4, signatureWidth, WRITE_IN_LINE_GAP - 4]);
+  addTextField(doc, "signature_date", "Signature date", [dateX, y + 4, dateWidth, WRITE_IN_LINE_GAP - 4]);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(95, 81, 69);
@@ -394,6 +408,7 @@ function drawInlineLabeledLine(
   margin: number,
   y: number,
   label: string,
+  field: string,
   { indent = 0 }: { indent?: number } = {},
 ) {
   doc.setFont("helvetica", "bold");
@@ -406,13 +421,54 @@ function drawInlineLabeledLine(
   doc.setDrawColor(206, 196, 182);
   doc.setLineWidth(0.5);
   doc.line(lineStart, lineY, margin + CONTENT_WIDTH, lineY);
+  addTextField(doc, field, label, [lineStart, lineY - 16, margin + CONTENT_WIDTH - lineStart, 16]);
   return y + WRITE_IN_LINE_GAP;
 }
 
-function drawCheckbox(doc: import("jspdf").jsPDF, x: number, y: number, size = 12) {
+function drawCheckbox(doc: import("jspdf").jsPDF, x: number, y: number, size = CHECKBOX_SIZE) {
   doc.setDrawColor(95, 81, 69);
   doc.setLineWidth(0.9);
   doc.rect(x, y - size + 2, size, size);
+}
+
+const CHECKBOX_SIZE = 12;
+
+type FieldBox = [x: number, y: number, width: number, height: number];
+
+/** jsPDF has no setting for a field's spoken name (TU), but writes any fixed property it finds. */
+function nameField(field: object, label: string) {
+  Object.defineProperty(field, "TU", { value: `(${label})`, configurable: false });
+}
+
+/**
+ * A field typed into in any PDF viewer, over the ruled lines that are there
+ * for a pen. Its font is the form's (declareFormFont).
+ */
+function addTextField(doc: jsPDF, name: string, label: string, [x, y, width, height]: FieldBox, multiline = false) {
+  const field = new AcroFormTextField();
+  Object.assign(field, { fieldName: `consultation.${name}`, x, y, width, height, multiline });
+  nameField(field, label);
+  doc.addField(field);
+}
+
+/**
+ * Yes and No as one choice, so both can never be picked. Only the picked mark
+ * belongs to the field: the boxes are drawn on the page (drawCheckbox), or a
+ * packet printed blank would have none to tick.
+ */
+function addYesNoField(doc: jsPDF, name: string, label: string, at: { yes: number; no: number }, y: number) {
+  const group = new AcroFormRadioButton();
+  group.fieldName = `consultation.${name}`;
+  doc.addField(group);
+  for (const [value, x] of Object.entries(at)) {
+    const option = group.createOption(value);
+    Object.assign(option, { x, y: y - CHECKBOX_SIZE + 2, width: CHECKBOX_SIZE, height: CHECKBOX_SIZE });
+    nameField(option, `${label} ${value === "yes" ? "Yes" : "No"}`);
+  }
+  // After the options exist: jsPDF names each mark as it is made, and before
+  // this both are saved as "undefined", so Yes and No could not be told apart.
+  const marks = doc.AcroForm.Appearance as unknown as { RadioButton: { Cross: string } };
+  group.setAppearance(marks.RadioButton.Cross);
 }
 
 function labelText(doc: import("jspdf").jsPDF, x: number, y: number, text: string) {
@@ -614,4 +670,21 @@ function drawFilledVisit(
   }
   doc.setTextColor(36, 30, 24);
   return y;
+}
+
+/**
+ * The font typed answers use. jsPDF leaves it out, so a viewer saves them in a
+ * font the file does not have and the next viewer shows an empty field. Size 0
+ * means "fit": the viewer shrinks a long answer to its box. Viewers differ in
+ * how far they go, so a very long one can still run past it.
+ */
+function declareFormFont(doc: jsPDF) {
+  const { acroformPlugin, getFont } = doc.internal as unknown as {
+    acroformPlugin: { acroFormDictionaryRoot: { DA: string } };
+    getFont(name: string, style: string): { id: string };
+  };
+  const form = acroformPlugin.acroFormDictionaryRoot;
+  form.DA = `/${getFont("helvetica", "normal").id} 0 Tf 0 g`;
+  // "2 0 R" is where jsPDF always writes the document's fonts; its own field marks point there too.
+  Object.defineProperty(form, "DR", { value: "2 0 R", configurable: false });
 }

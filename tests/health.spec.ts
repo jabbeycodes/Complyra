@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { Locator } from "@playwright/test";
 import { moveVisitToToday, test, expect, type Page } from "./fixtures";
 
@@ -81,6 +82,11 @@ test("chart Health shows appointments, allergies, and a consultation packet", as
   expect((await download).suggestedFilename()).toMatch(
     /complyrer-consultation-ellis-hart-2026-09-22/,
   );
+  // The file a clinic receives can be typed into (#112). The built app is
+  // what is checked here; the fields themselves are in consultationPacketFields.test.ts.
+  const file = (await readFile(await (await download).path())).toString("latin1");
+  const wanted = ["/AcroForm", "consultation.findings", "consultation.follow_up_required", "consultation.consultant_signature"];
+  expect(wanted.filter((name) => !file.includes(name)), "missing from the packet").toEqual([]);
   // The walkthrough screenshot goes last on purpose: in the current
   // app build, a full-page screenshot's scroll/viewport emulation
   // resets the Health card to its Overview tab (probe-verified: the

@@ -143,8 +143,8 @@ import { AgencyAdminRules } from "./features/AgencyRulesPanel";
 import { SettingsDiscoverySection } from "./features/SettingsDiscovery";
 import type { SettingsDiscoveryTarget } from "./features/settingsDiscoveryLinks";
 import AgencySettings from "./features/settings/AgencySettings";
+import SampleWorkspaceSettings from "./features/settings/SampleWorkspaceSettings";
 import RecognitionPage from "./features/recognition/RecognitionPage";
-import Disclosure from "./components/Disclosure";
 import { ConfirmDialogHost } from "./components/ConfirmDialog";
 import { ToastHost, showToast } from "./components/AppToast";
 import BrandLoader from "./components/BrandLoader";
@@ -3823,46 +3823,9 @@ function WorkspaceApp() {
                       </>
                     ),
                   }}
+                  // The hosted app has no sample workspace to warn about or reset (Wave 7N).
                   footer={!usingHostedBackend && (
-                    <section className="panel settings-section" aria-label="Advanced">
-                    {/* Secondary/destructive chrome collapses by default so
-                        Settings reads as sections, not one long list (#110 Cut A).
-                        Wave 7N (batches 76/78): this section carries the
-                        local sample workspace's reset — in the hosted app
-                        there is no reset to offer, so the section (and its
-                        "workspace reset" label) does not render for
-                        anyone; in local mode the reset itself is
-                        administrator-only (canResetSampleWorkspace). */}
-                    {!usingHostedBackend && (
-                      <Disclosure
-                        label="Advanced &amp; data"
-                        summary={
-                          canResetWorkspace
-                            ? "Data handling · workspace reset"
-                            : "Data handling"
-                        }
-                      >
-                        <div className="settings-row">
-                          <span>
-                            <strong>Data handling</strong>
-                            <small>
-                              Use fictional records only. This preview is not
-                              configured to store sensitive care data.
-                            </small>
-                          </span>
-                          <ShieldCheck size={20} />
-                        </div>
-                        {canResetWorkspace && (
-                          <button
-                            className="button danger"
-                            onClick={() => setModal("reset")}
-                          >
-                            <RotateCcw size={16} /> Reset sample workspace
-                          </button>
-                        )}
-                      </Disclosure>
-                    )}
-                    </section>
+                    <SampleWorkspaceSettings canReset={canResetWorkspace} onReset={() => setModal("reset")} />
                   )}
                 />
               )}
