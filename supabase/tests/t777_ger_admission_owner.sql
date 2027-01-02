@@ -140,8 +140,8 @@ update memberships set expires_on=null where user_id='d7770000-0000-0000-0000-00
 -- Event report follow-up ----------------------------------------------------
 select pg_temp.act_as('d7770000-0000-0000-0000-000000000005');
 set local role authenticated;
-insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id) values
- ('f7770000-0000-0000-0000-000000000001','a7770000-0000-0000-0000-000000000001','c7770000-0000-0000-0000-000000000001','e7770000-0000-0000-0000-000000000002','2026-12-20','Fall','Low','d7770000-0000-0000-0000-000000000005');
+insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,description,reporter_name,reporter_signature,reporter_date,created_by_user_id) values
+ ('f7770000-0000-0000-0000-000000000001','a7770000-0000-0000-0000-000000000001','c7770000-0000-0000-0000-000000000001','e7770000-0000-0000-0000-000000000002','2026-12-20','Fall','Low','Slipped.','Test Staff','Test Staff','2026-12-20','d7770000-0000-0000-0000-000000000005');
 select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,assigned_manager_user_id) values
  ('a7770000-0000-0000-0000-000000000001','c7770000-0000-0000-0000-000000000001','e7770000-0000-0000-0000-000000000002','2026-12-20','Fall','Low','d7770000-0000-0000-0000-000000000005','d7770000-0000-0000-0000-000000000001')$$,
   '23514', null, 'a draft cannot arrive already assigned');
