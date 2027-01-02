@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(30);
+select plan(33);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 -- 1. Which records raise an alert. src/data/healthReview.test.ts reads these
@@ -99,6 +99,26 @@ $$;
 create function pg_temp.review(p_n int, p_note text) returns uuid language sql as $$
   select public.review_health_track_entry(('f1050000-0000-0000-0000-00000000000' || p_n)::uuid, p_note);
 $$;
+
+-- The shared demo sign-in (#720) is held per request, not per table, so a review is
+-- covered without a policy of its own. One request as the API makes it; always
+-- undone; answers 'saved' or the code that refused it.
+create function pg_temp.demo_request(p_user text, p_sql text) returns text language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('role','authenticated','sub',p_user)::text, true);
+  set local role authenticated;
+  perform public.require_live_auth_session();
+  execute p_sql;
+  raise exception 'saved' using errcode = 'ZZ001';
+exception when others then
+  return case when sqlstate = 'ZZ001' then 'saved' else sqlstate end;
+end;
+$$;
+select is(pg_temp.demo_request('d1050000-0000-0000-0000-000000000002', $q$select public.review_health_track_entry('f1050000-0000-0000-0000-000000000001','Called the nurse.')$q$), 'saved', 'a manager outside the demo reviews a record');
+insert into private.demo_agencies (agency_id) values ('a1050000-0000-0000-0000-000000000001');
+select is(pg_temp.demo_request('d1050000-0000-0000-0000-000000000002', $q$select public.review_health_track_entry('f1050000-0000-0000-0000-000000000001','Called the nurse.')$q$), '25006', 'the same manager in the shared demo cannot');
+select is(pg_temp.demo_request('d1050000-0000-0000-0000-000000000002', $q$do $x$ begin if (select count(*) from public.health_entries_to_review('a1050000-0000-0000-0000-000000000001')) <> 2 then raise exception 'no list'; end if; end $x$$q$), 'saved', 'but still sees what is waiting');
+delete from private.demo_agencies where agency_id = 'a1050000-0000-0000-0000-000000000001';
 
 -- 3. Who sees the list ---------------------------------------------------
 select ok(not has_function_privilege('anon','public.health_entries_to_review(uuid,uuid)','execute')
