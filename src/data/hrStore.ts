@@ -31,6 +31,7 @@ import {
   type StaffAccessRef,
 } from "./leaveCarryover";
 import { plainHubReads } from "./plainReads";
+import { readTogether } from "./readTogether";
 import { plainText } from "./plainText";
 import { PHONE_CLOCK_OFF_MESSAGE } from "./housePhoneClock";
 import { evaluatePunchGeofence, hasUsableFix, type PunchLocationInput } from "./geofence";
@@ -2263,6 +2264,69 @@ export class SupabaseHrStore implements HrStore {
     private swapScope?: HrSwapScope,
   ) {}
 
+  /* Compliance verdicts and the Binder Board ask for these for every staff
+   * member at once, so each table is read once for the whole list. */
+  private binderRows = readTogether(
+    "staff_id",
+    async (staffId) => {
+      const { data, error } = await this.client
+        .from("hr_binders")
+        .select("*")
+        .eq("agency_id", this.agencyId)
+        .eq("staff_id", staffId)
+        .maybeSingle();
+      throwIf(error, "Could not load the binder");
+      return data ? [data as Record<string, unknown>] : [];
+    },
+    (staffIds) =>
+      this.client
+        .from("hr_binders")
+        .select("*", { count: "exact" })
+        .eq("agency_id", this.agencyId)
+        .in("staff_id", staffIds),
+  );
+
+  private binderDocumentRows = readTogether(
+    "staff_id",
+    async (staffId) => {
+      const { data, error } = await this.client
+        .from("hr_binder_documents")
+        .select("*")
+        .eq("agency_id", this.agencyId)
+        .eq("staff_id", staffId)
+        .order("uploaded_at", { ascending: true });
+      throwIf(error, "Could not load binder documents");
+      return (data ?? []) as Record<string, unknown>[];
+    },
+    (staffIds) =>
+      this.client
+        .from("hr_binder_documents")
+        .select("*", { count: "exact" })
+        .eq("agency_id", this.agencyId)
+        .in("staff_id", staffIds)
+        .order("uploaded_at", { ascending: true }),
+  );
+
+  private emergencyContactRows = readTogether(
+    "staff_id",
+    async (staffId) => {
+      const { data, error } = await this.client
+        .from("hr_emergency_contacts")
+        .select("*")
+        .eq("agency_id", this.agencyId)
+        .eq("staff_id", staffId)
+        .maybeSingle();
+      throwIf(error, "Could not load the emergency contact");
+      return data ? [data as Record<string, unknown>] : [];
+    },
+    (staffIds) =>
+      this.client
+        .from("hr_emergency_contacts")
+        .select("*", { count: "exact" })
+        .eq("agency_id", this.agencyId)
+        .in("staff_id", staffIds),
+  );
+
   /** Wave 6 item 3: auditors are read-only — swap writes are refused in
    *  the store itself, not just hidden in the UI. */
   private assertSwapWritable() {
@@ -3206,14 +3270,8 @@ export class SupabaseHrStore implements HrStore {
   }
 
   async getBinder(staffId: string, roleKey?: string): Promise<StaffBinder> {
-    const { data, error } = await this.client
-      .from("hr_binders")
-      .select("*")
-      .eq("agency_id", this.agencyId)
-      .eq("staff_id", staffId)
-      .maybeSingle();
-    throwIf(error, "Could not load the binder");
-    if (data) return mapBinder(data as Record<string, unknown>);
+    const [row] = await this.binderRows(staffId);
+    if (row) return mapBinder(row);
     const library = await this.readBinderTemplateLibrary();
     const template = binderTemplateForRole(library, roleKey);
     const { data: created, error: insertError } = await this.client
@@ -3231,14 +3289,8 @@ export class SupabaseHrStore implements HrStore {
   }
 
   async peekBinder(staffId: string, roleKey?: string): Promise<StaffBinder> {
-    const { data, error } = await this.client
-      .from("hr_binders")
-      .select("*")
-      .eq("agency_id", this.agencyId)
-      .eq("staff_id", staffId)
-      .maybeSingle();
-    throwIf(error, "Could not load the binder");
-    if (data) return mapBinder(data as Record<string, unknown>);
+    const [row] = await this.binderRows(staffId);
+    if (row) return mapBinder(row);
     const library = await this.readBinderTemplateLibrary();
     return unsavedBinderSnapshot(this.agencyId, staffId, binderTemplateForRole(library, roleKey));
   }
@@ -3262,14 +3314,7 @@ export class SupabaseHrStore implements HrStore {
   }
 
   async listBinderDocuments(staffId: string): Promise<BinderDocument[]> {
-    const { data, error } = await this.client
-      .from("hr_binder_documents")
-      .select("*")
-      .eq("agency_id", this.agencyId)
-      .eq("staff_id", staffId)
-      .order("uploaded_at", { ascending: true });
-    throwIf(error, "Could not load binder documents");
-    return (data ?? []).map(mapBinderDocument);
+    return (await this.binderDocumentRows(staffId)).map(mapBinderDocument);
   }
 
   async listBinderRequests(staffId: string): Promise<BinderRequest[]> {
@@ -3466,14 +3511,8 @@ export class SupabaseHrStore implements HrStore {
   }
 
   async getEmergencyContact(staffId: string): Promise<StaffEmergencyContact | null> {
-    const { data, error } = await this.client
-      .from("hr_emergency_contacts")
-      .select("*")
-      .eq("agency_id", this.agencyId)
-      .eq("staff_id", staffId)
-      .maybeSingle();
-    throwIf(error, "Could not load the emergency contact");
-    return data ? mapEmergencyContact(data as Record<string, unknown>) : null;
+    const [row] = await this.emergencyContactRows(staffId);
+    return row ? mapEmergencyContact(row) : null;
   }
 
   async saveEmergencyContact(
