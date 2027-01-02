@@ -9599,14 +9599,17 @@ export class HostedApi implements ComplyraApi {
     },
   ): Promise<boolean> {
     let firstReadMissedRows = false;
+    const holds = (table: keyof SetupRows, wanted: Record<string, unknown>[]) =>
+      holdsEvery(input.firstRead[table], wanted, SETUP_KEYS[table]);
     const expect = (table: keyof SetupRows, wanted: Record<string, unknown>[]) => {
-      if (!holdsEvery(input.firstRead[table], wanted, SETUP_KEYS[table])) firstReadMissedRows = true;
+      if (!holds(table, wanted)) firstReadMissedRows = true;
     };
     // Monthly cycles open on the agency's Central date, never the UTC
     // date — a UTC-month cycle created at 7 p.m. Central would displace
     // the still-open previous month in the personal task queue.
     const monthKey = monthKeyFrom(centralTodayIso());
     const writableSites = input.sites.filter((site) => canAccessSite(session, site.id));
+    // Each write below is sent only when the first read lacks a row it would add.
     if (canCompleteMonthly(session.roleKey)) {
       const drillsPayload = writableSites.flatMap((site) =>
         drillsForMonth(monthKey).map((drillType) => ({
@@ -9623,7 +9626,7 @@ export class HostedApi implements ComplyraApi {
         })),
       );
       expect("emergency_drills", drillsPayload);
-      if (drillsPayload.length) {
+      if (!holds("emergency_drills", drillsPayload)) {
         const { error } = await this.client
           .from("emergency_drills")
           .upsert(drillsPayload, { onConflict: SETUP_KEYS.emergency_drills, ignoreDuplicates: true });
@@ -9636,7 +9639,7 @@ export class HostedApi implements ComplyraApi {
         lines: blankSafetyLines(),
       }));
       expect("home_safety_reports", safetyPayload);
-      if (safetyPayload.length) {
+      if (!holds("home_safety_reports", safetyPayload)) {
         const { error } = await this.client
           .from("home_safety_reports")
           .upsert(safetyPayload, { onConflict: SETUP_KEYS.home_safety_reports, ignoreDuplicates: true });
@@ -9654,7 +9657,7 @@ export class HostedApi implements ComplyraApi {
           comments: "",
         }));
       expect("equipment_month_logs", logsPayload);
-      if (logsPayload.length) {
+      if (!holds("equipment_month_logs", logsPayload)) {
         const { error } = await this.client
           .from("equipment_month_logs")
           .upsert(logsPayload, { onConflict: SETUP_KEYS.equipment_month_logs, ignoreDuplicates: true });
@@ -9679,7 +9682,7 @@ export class HostedApi implements ComplyraApi {
         };
       });
       expect("site_reviews", reviewsPayload);
-      if (reviewsPayload.length) {
+      if (!holds("site_reviews", reviewsPayload)) {
         const { error } = await this.client
           .from("site_reviews")
           .upsert(reviewsPayload, { onConflict: SETUP_KEYS.site_reviews, ignoreDuplicates: true });
