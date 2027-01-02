@@ -159,6 +159,59 @@ test("the workspace is the same with and without the second read", async () => {
   assert.equal(withSecondRead.planStacks[0].staffTraining.length, 1);
 });
 
+/** The tables a load sent setup writes to, in order. */
+const writesOf = (requests: { method: string; table: string }[]) =>
+  requests.filter(({ method, table }) => method !== "GET" && !table.startsWith("rpc/")).map(({ table }) => table);
+const MONTHLY_TABLES = ["emergency_drills", "home_safety_reports", "equipment_month_logs"];
+
+for (const roleKey of ["administrator", "program_manager", "house_manager", "nurse", "dsp"]) {
+  test(`a ${roleKey}'s load sends no setup writes when every row is already there`, async (t) => {
+    const tables = await settledTables();
+    const stored = structuredClone(tables);
+    const { api, requests } = backend(tables);
+    await api.loadWorkspace(sessionAs(roleKey === "administrator" ? ADMIN : DSP, roleKey, SITE));
+    t.diagnostic(`requests: ${requests.length}`);
+    assert.deepEqual(writesOf(requests), []);
+    assert.deepEqual(tables, stored);
+  });
+}
+
+for (const table of [...MONTHLY_TABLES, "site_reviews"]) {
+  test(`a missing ${table} row sends that one write and no other`, async () => {
+    const tables = await settledTables();
+    const count = tables[table].length;
+    tables[table].pop();
+    const { api, requests } = backend(tables);
+    await api.loadWorkspace(admin);
+    assert.deepEqual(writesOf(requests), [table]);
+    assert.equal(tables[table].length, count);
+  });
+}
+
+test("last month's rows do not stand in for this month's", async () => {
+  const tables = await settledTables();
+  const counts = MONTHLY_TABLES.map((table) => tables[table].length);
+  for (const table of MONTHLY_TABLES) for (const row of tables[table]) row.month_key = "2026-01";
+  const { api, requests } = backend(tables);
+  await api.loadWorkspace(admin);
+  assert.deepEqual(writesOf(requests), MONTHLY_TABLES);
+  assert.deepEqual(MONTHLY_TABLES.map((table) => tables[table].filter((row) => row.month_key !== "2026-01").length), counts);
+});
+
+test("a house added since the last load gets its rows, and the next load is quiet", async () => {
+  const tables = await settledTables();
+  const newHouse = uuid(22);
+  tables.sites.push({ ...tables.sites[0], id: newHouse, name: "House Two" });
+  const { api, requests } = backend(tables);
+  await api.loadWorkspace(admin);
+  const houseTables = ["emergency_drills", "home_safety_reports", "site_reviews"];
+  assert.deepEqual(writesOf(requests), houseTables);
+  for (const table of houseTables) assert.ok(tables[table].some((row) => row.site_id === newHouse), table);
+  const next = backend(tables);
+  await next.api.loadWorkspace(admin);
+  assert.deepEqual(writesOf(next.requests), []);
+});
+
 for (const table of SETUP_NAMES) {
   test(`when setup adds a missing ${table} row, all six tables are read again and it shows`, async () => {
     const tables = await settledTables();

@@ -289,7 +289,7 @@ describe("reference data", () => {
     mock.timers.tick(20_000);
     tab.net.requests.length = 0;
     await tab.open();
-    assert.equal(tab.net.count("agency_roles") > 1, true);
+    assert.equal(tab.net.count("programs"), 1);
     assert.equal(tab.net.count("requirement_definitions"), 1);
   });
 
@@ -378,5 +378,57 @@ describe("reference data", () => {
     tab.net.requests.length = 0;
     await tab.api.awardRecognitionPoints({ recipientId: "u-bea", points: 1, reason: "Thanks" }).catch(() => {});
     assert.equal(tab.net.count("rpc/effective_rules"), 1);
+  });
+
+  describe("the whole role list", () => {
+    /** One workspace load on its own: the sign-in look-up reads the person's own role, and is not counted. */
+    const load = async (tab: ReturnType<typeof openTab>) => {
+      const session = await tab.api.getSession();
+      assert.ok(session);
+      tab.net.requests.length = 0;
+      return tab.api.loadWorkspace(session);
+    };
+    /** Roles & access saved on another device. */
+    const setRole = (tab: ReturnType<typeof openTab>, roleKey: string, canManage: boolean) => {
+      const kept = tab.net.tables.agency_roles.filter((row) => row.template_key !== roleKey);
+      tab.net.tables.agency_roles = [...kept, {
+        agency_id: "a1", template_key: roleKey, name: roleKey, permissions: { "individuals.view": true, "roles.manage": canManage },
+      }];
+      mock.timers.tick(MINUTE);
+    };
+
+    for (const roleKey of ["program_manager", "house_manager", "nurse", "dsp"]) {
+      it(`is not downloaded for a ${roleKey}, who cannot open Roles & access`, async () => {
+        const tab = openTab();
+        tab.net.people.ann.roleKey = roleKey;
+        await tab.signIn("ann");
+        const workspace = await load(tab);
+        assert.equal(tab.net.count("agency_roles"), 0);
+        assert.equal(workspace.individuals.length, 1, "the rest of the workspace still loads");
+      });
+    }
+
+    it("is downloaded once for an administrator", async () => {
+      const tab = openTab();
+      await tab.signIn("ann");
+      const workspace = await load(tab);
+      assert.equal(tab.net.count("agency_roles"), 1);
+      assert.deepEqual(workspace.roles.map((role) => role.name), ["DSP a1"]);
+    });
+
+    it("follows the agency's own setting, not the role's name", async () => {
+      const tab = openTab();
+      tab.net.people.ann.roleKey = "house_manager";
+      setRole(tab, "house_manager", true);
+      await tab.signIn("ann");
+      assert.deepEqual((await load(tab)).roles.map((role) => role.key), ["dsp", "house_manager"]);
+
+      setRole(tab, "house_manager", false);
+      assert.deepEqual((await load(tab)).roles, []);
+      assert.equal(tab.net.count("agency_roles"), 0);
+
+      setRole(tab, "house_manager", true);
+      assert.equal((await load(tab)).roles.length, 2, "access given later brings the list with it");
+    });
   });
 });
