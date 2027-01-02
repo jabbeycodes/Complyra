@@ -11,7 +11,7 @@
 .operator .op-row-main { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; text-align: left; overflow-wrap: anywhere; }
 .operator .op-row-main small { color: var(--muted); }
 .operator .op-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.operator .op-row .button, .operator .op-filters .button { min-height: 44px; }
+.operator .op-row .button, .operator .op-filters .button { min-height: 48px; }
 .operator .op-link { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
 .operator .op-search { box-sizing: border-box; width: 100%; max-width: 420px; min-height: 44px; margin-bottom: 12px; padding: 0 14px; font: inherit; font-size: 1rem; color: var(--text); background: var(--white); border: 1px solid var(--border); border-radius: 10px; }
 .operator .op-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -35,3 +35,4 @@ body:has(.op-bottomnav) .toast-region { bottom: calc(var(--nav-clear) + 2px); }
 .operator-ai .form-label, .operator-ai .form-check { margin-top: 12px; }
 .operator-ai :is(.op-filters, .op-inline-form) { margin-top: 12px; }
 .operator-ai .op-confirm { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-inline); }
+.op-review > p { margin: 0 0 16px; }

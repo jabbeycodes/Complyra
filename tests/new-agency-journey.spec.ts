@@ -86,6 +86,9 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Platform", exact: true }).click();
     await expect(page.getByText("office@example.invalid")).toBeVisible();
     await page.getByRole("button", { name: "Approve" }).click();
+    await page.getByRole("dialog").getByLabel("Reason").fill("License checked");
+    await page.getByRole("button", { name: "Approve agency" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByRole("button", { name: "Your profile" }).click();
     await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
 

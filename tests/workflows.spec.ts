@@ -392,6 +392,9 @@ test("an agency can set itself up with a state agency code", async ({
   await page.getByRole("button", { name: "Platform", exact: true }).click();
   await expect(page.getByText("MAPLEWOOD-MO")).toBeVisible();
   await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("License checked");
+  await page.getByRole("button", { name: "Approve agency" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
   await page.getByLabel("Provider code").fill("MAPLEWOOD-MO");
@@ -429,6 +432,9 @@ test("a new administrator can skip the logo step, and it stays skipped", async (
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "Platform", exact: true }).click();
   await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("License checked");
+  await page.getByRole("button", { name: "Approve agency" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Your profile" }).click();
   await page.getByRole("dialog", { name: "Your profile" }).getByRole("button", { name: "Sign out" }).click();
   await page.getByLabel("Provider code").fill("BIRCH-MO");

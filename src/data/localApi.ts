@@ -411,7 +411,6 @@ import type {
   Membership,
   CreateAgencyInput,
   CreateAgencyResult,
-  AgencyStatus,
   InviteMemberInput,
   InviteMemberResult,
   LegacyLineSignoffInput,
@@ -988,6 +987,7 @@ import {
   buildAgencyCode,
   validateAgencyCodeParts,
 } from "./agencyCode";
+import { agencyReviewReason, type AgencyDecision } from "./agencyReview";
 import { AgencySetupError } from "./agencySetupErrors";
 import {
   ADOPTED_SIGNATURE_MARK,
@@ -1150,7 +1150,8 @@ export interface ComplyraApi {
   updateAgencyIdentity(identity: AgencyIdentity): Promise<void>;
   getIdleTimeout(agencyId: string): Promise<number | null>;
   setIdleTimeout(agencyId: string, minutes: number | null): Promise<void>;
-  setAgencyStatus(agencyId: string, status: AgencyStatus): Promise<void>;
+  /** Operator only: decide a waiting application, once, with a reason that stays on record. */
+  reviewAgency(agencyId: string, decision: AgencyDecision, reason: string): Promise<void>;
   loadWorkspace(session: SessionUser): Promise<WorkspaceView>;
   /**
    * Search the Activity log the caller may read (same scope as the
@@ -7600,28 +7601,31 @@ export class LocalApi implements ComplyraApi {
     await persistMeta(this.store);
   }
 
-  async setAgencyStatus(agencyId: string, status: AgencyStatus) {
+  async reviewAgency(agencyId: string, decision: AgencyDecision, reason: string) {
     const session = assertSession(this.store);
     if (!session.platformAdmin) {
-      throw new Error("Only the Complyrer operator can approve agency setups.");
+      throw new Error("Only the Complyrer operator can review agencies.");
     }
+    const why = agencyReviewReason(reason);
     const agency = this.store.db.agencies.find((row) => row.id === agencyId);
     if (!agency) throw new Error("Agency not found.");
     // F-2: rejected is terminal. Re-activating a rejected row whose code
     // was re-issued would collide with the code's live holder.
-    if (agency.status === "rejected" && status !== "rejected") {
+    if (agency.status === "rejected") {
       throw new Error(
-        "A rejection is final — that agency can't change status. Its code is free for a new application.",
+        "A rejection is final, so this agency can't change status. Its code is free for a new application.",
       );
     }
-    agency.status = status;
+    if (agency.status !== "pending") throw new Error("This agency has already been approved.");
+    agency.status = decision;
     log(
       this.store,
       session,
       "agency.status",
-      `${agency.name} marked ${status}`,
+      `${agency.name} ${decision === "active" ? "approved" : "rejected"}: ${why}`,
       "agency",
       agency.id,
+      { from: "pending", to: decision },
     );
     await persistMeta(this.store);
   }

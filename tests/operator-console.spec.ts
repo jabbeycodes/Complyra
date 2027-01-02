@@ -158,3 +158,34 @@ test("settings: an agency administrator can change open settings only", async ({
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("button", { name: /^PRN follow-up due after.*45 minutes/s })).toBeVisible();
 });
+
+test("phone: a waiting agency is approved with a reason, which stays in the log", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/setup");
+  await page.getByLabel("Agency name").fill("Sample Review Homes");
+  await page.getByLabel("Home state").selectOption("MO");
+  await page.getByLabel("Agency email").fill("review@example.invalid");
+  await page.getByLabel("First administrator name").fill("Sample Admin");
+  await page.locator('input[autocomplete="new-password"]').first().fill("TempPass!1");
+  await page.locator("button.login-submit").click();
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await signIn(page, "COMPLYRER-MO", "platform.owner");
+
+  const waiting = page.getByRole("region", { name: "Waiting for review" });
+  await waiting.getByRole("button", { name: "Approve" }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve Sample Review Homes?" });
+  const save = dialog.getByRole("button", { name: "Approve agency" });
+  await save.click();
+  await expect(dialog.getByText("Add a reason of up to 1,000 characters.")).toBeVisible();
+  for (const button of [save, dialog.getByRole("button", { name: "Cancel" })])
+    // The dialog scales in, so its first frames measure a little small.
+    await expect.poll(async () => (await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await noOverflow(page, 390);
+  await shot(page, "review-390");
+  await dialog.getByLabel("Reason").fill("License checked with the state");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(waiting).toContainText("No agencies are waiting.");
+  await page.goto("/#/activity");
+  await expect(page.locator("main")).toContainText("Sample Review Homes approved: License checked with the state");
+});

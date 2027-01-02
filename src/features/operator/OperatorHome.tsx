@@ -25,7 +25,7 @@ export default function OperatorHome({
   onNavigate: (page: string) => void;
   onSaved: (message: string) => void;
 }) {
-  const { agencies, error, busyId, load, review } = useAgencies(onSaved);
+  const { agencies, error, load, review } = useAgencies(onSaved);
   const pending = (agencies ?? []).filter((a) => a.status === "pending");
   const counts = agencyCounts(agencies ?? []);
   return (
@@ -52,7 +52,7 @@ export default function OperatorHome({
             {pending.length === 0 ? (
               <p className="muted">No agencies are waiting.</p>
             ) : (
-              <PendingReview agencies={pending} busyId={busyId} onReview={(a, s) => void review(a, s)} />
+              <PendingReview agencies={pending} onReview={review} onStale={() => void load()} />
             )}
           </section>
         </>

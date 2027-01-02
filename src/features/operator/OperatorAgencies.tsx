@@ -17,7 +17,7 @@ export default function OperatorAgencies({
   onOpenSettings: (agencyId: string) => void;
   onSaved: (message: string) => void;
 }) {
-  const { agencies, error, busyId, load, review } = useAgencies(onSaved);
+  const { agencies, error, load, review } = useAgencies(onSaved);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<AgencyFilter>("all");
   const [adding, setAdding] = useState(false);
@@ -64,7 +64,7 @@ export default function OperatorAgencies({
           {rows.map((agency) =>
             agency.status === "pending" ? (
               <li key={agency.id}>
-                <PendingReview agencies={[agency]} busyId={busyId} onReview={(a, s) => void review(a, s)} />
+                <PendingReview agencies={[agency]} onReview={review} onStale={() => void load()} />
               </li>
             ) : (
               <li key={agency.id} className="op-row">

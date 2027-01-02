@@ -867,7 +867,13 @@ test("the platform owner can approve a pending agency", async () => {
   const pending = await api.listPendingAgencies();
   const cedar = pending.find((row) => row.agencyCode === "CEDARRIDGE-MO");
   assert.ok(cedar);
-  await api.setAgencyStatus(cedar.id, "active");
+  await assert.rejects(() => api.reviewAgency(cedar.id, "active", "  "), /Add a reason/);
+  await api.reviewAgency(cedar.id, "active", " License checked ");
+  // On record: who decided, and why.
+  const [entry] = await api.listActivity(owner, { text: "License checked" });
+  assert.equal(entry?.detail, "Cedar Ridge approved: License checked");
+  // A second open tab cannot undo it.
+  await assert.rejects(() => api.reviewAgency(cedar.id, "rejected", "Second tab"), /already been approved/);
   await api.signOut();
   const admin = await api.signIn({
     agencyCode: "CEDARRIDGE-MO",
@@ -898,10 +904,9 @@ test("a rejected agency is terminal, and its code can be claimed again (F-2)", a
   const pending = await api.listPendingAgencies();
   const cedar = pending.find((row) => row.agencyCode === "CEDARRIDGE-MO");
   assert.ok(cedar);
-  await api.setAgencyStatus(cedar.id, "rejected");
-  // Rejected is terminal: no transition out, not even back to active.
-  await assert.rejects(() => api.setAgencyStatus(cedar.id, "active"), /rejection is final/);
-  await assert.rejects(() => api.setAgencyStatus(cedar.id, "pending"), /rejection is final/);
+  await api.reviewAgency(cedar.id, "rejected", "Duplicate application");
+  // Rejected is terminal: no transition out.
+  await assert.rejects(() => api.reviewAgency(cedar.id, "active", "Changed my mind"), /rejection is final/);
   const listed = await api.listAgencies();
   assert.equal(listed.find((row) => row.id === cedar.id)?.status, "rejected");
   await api.signOut();
