@@ -44,15 +44,14 @@ begin
     new.reviewed_at := now();
   end if;
 
-  if new.resolution_status = 'resolved' then
-    if old.resolution_status is distinct from 'resolved' then
-      new.resolved_at := now();
-      new.resolved_by_user_id := auth.uid();
-    else
-      -- Editing a resolved follow-up must not replace the original closer.
-      new.resolved_at := old.resolved_at;
-      new.resolved_by_user_id := old.resolved_by_user_id;
-    end if;
+  if new.resolution_status = 'resolved' and old.resolution_status is distinct from 'resolved' then
+    new.resolved_at := now();
+    new.resolved_by_user_id := auth.uid();
+  else
+    -- Before a closure, and after reopening one, caller-supplied sign-off
+    -- fields cannot be planted or used to rewrite the previous closer.
+    new.resolved_at := old.resolved_at;
+    new.resolved_by_user_id := old.resolved_by_user_id;
   end if;
   return new;
 end;
