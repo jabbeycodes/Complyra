@@ -39,7 +39,7 @@ export function useOperatingRules(
     if (!session || !store || session.mustChangePassword) return;
     let cancelled = false;
     store
-      .effectiveRules(session.agencyId)
+      .agencyRules(session.agencyId)
       .then((rows) => {
         if (!cancelled) setRules(operatingRulesFrom(rows));
       })
@@ -75,7 +75,7 @@ export function useOvertimeLines(
     if (session.mustChangePassword) return;
     let cancelled = false;
     store
-      .effectiveRules(session.agencyId)
+      .agencyRules(session.agencyId)
       .then((rows) => {
         if (!cancelled) setLines(overtimeLinesFrom(rows));
       })

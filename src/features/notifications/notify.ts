@@ -398,18 +398,19 @@ export function eventReportNoticeId(row: {
 /** DB row as the client reads it. */
 export interface NotificationRow {
   id: string;
-  agency_id: string;
   user_id: string | null;
-  role_key: string | null;
   type: NotificationType;
   title: string;
   body: string;
   deep_link: string;
   entity_type: string | null;
   entity_id: string | null;
-  dedupe_key: string | null;
   read_at: string | null;
   created_at: string;
+  /** Stored with the row, but the hosted bell does not download these. */
+  agency_id?: string;
+  role_key?: string | null;
+  dedupe_key?: string | null;
 }
 
 export function isUnread(row: NotificationRow): boolean {

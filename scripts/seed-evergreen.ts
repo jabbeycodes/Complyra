@@ -16,6 +16,7 @@ import { seedEvergreenShowcase } from "./seed-evergreen-showcase.ts";
 import { repairEvergreenSiteLocality } from "./repair-site-addresses.ts";
 import { requirementStatusToDb } from "../src/data/status.ts";
 import { DEMO_PASSWORD } from "../src/data/types.ts";
+import { getsDemoPassword } from "../src/data/operatorLogin.ts";
 
 const url =
   process.env.SUPABASE_URL ??
@@ -85,12 +86,14 @@ async function setAuthPassword(userId: string, input: {
   fullName: string;
   jobTitle: string;
   homeAgencyId: string;
-}) {
-  // Always write the password + email identity. createUser with a fixed UUID
-  // can leave auth.identities empty, which makes signInWithPassword fail.
+}, password: string | undefined) {
+  // Demo accounts: always write the password + email identity. createUser with
+  // a fixed UUID can leave auth.identities empty, which makes
+  // signInWithPassword fail. The operator (password undefined) keeps the
+  // private password it already has.
   const { error } = await admin.auth.admin.updateUserById(userId, {
     email: input.email,
-    password: DEMO_PASSWORD,
+    ...(password ? { password } : {}),
     email_confirm: true,
     user_metadata: authMetadata(input),
   });
@@ -104,11 +107,15 @@ async function ensureAuthUser(input: {
   fullName: string;
   jobTitle: string;
   homeAgencyId: string;
+  demoLogin: boolean;
 }): Promise<string> {
+  // The operator is created without a password: Supabase Auth then makes a
+  // random one nobody sees. Set the real one with `npm run seed:repair-operator`.
+  const password = input.demoLogin ? DEMO_PASSWORD : undefined;
   const { data, error } = await admin.auth.admin.createUser({
     id: input.id,
     email: input.email,
-    password: DEMO_PASSWORD,
+    ...(password ? { password } : {}),
     email_confirm: true,
     user_metadata: authMetadata(input),
   });
@@ -122,7 +129,7 @@ async function ensureAuthUser(input: {
       throw new Error(`auth ${input.email}: already exists but could not be loaded`);
     }
   }
-  await setAuthPassword(userId, input);
+  await setAuthPassword(userId, input, password);
   return userId;
 }
 
@@ -148,6 +155,7 @@ async function main() {
       fullName: profile.fullName,
       jobTitle: profile.jobTitle,
       homeAgencyId: profile.homeAgencyId,
+      demoLogin: getsDemoPassword(profile),
     });
     authIdBySeedId.set(profile.id, authId);
   }
@@ -379,7 +387,7 @@ async function main() {
     `Seeded Evergreen Care (${AGENCY_ID}). Demo login: agency EVERGREEN-MO / sarah.mitchell / ${DEMO_PASSWORD}`,
   );
   console.log(
-    `Operator login: agency COMPLYRER-MO / platform.owner / ${DEMO_PASSWORD}`,
+    "Operator login (COMPLYRER-MO / platform.owner) keeps its private password. Set or change it with npm run seed:repair-operator.",
   );
   console.log("Demo roster repair:", JSON.stringify(roster));
 }
