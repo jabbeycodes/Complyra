@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 /**
  * notify-event — the server-side authority for the notification engine.
@@ -126,6 +127,7 @@ Deno.serve(async (req: Request) => {
     error: userError,
   } = await caller.auth.getUser();
   if (userError || !user) return fail("Not signed in", 401);
+  if (await demoWritesLocked(caller)) return fail(DEMO_READ_ONLY_MESSAGE, 403, "demo_read_only");
 
   let body: Record<string, unknown>;
   try {

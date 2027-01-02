@@ -74,6 +74,7 @@ function fakeClient(tables: Record<string, Row[]>, calls: string[]) {
             select: () => b,
             eq: (col: string, v: unknown) => { rows = rows.filter(r => r[col] === v); return b; },
             is: (col: string, v: unknown) => { rows = rows.filter(r => (r[col] ?? null) === v); calls.push(`${table}.is(${col})`); return b; },
+            lte: (col: string, v: string) => { rows = rows.filter(r => r[col] <= v); return b; },
             order: (col: string, o?: { ascending?: boolean }) => { sorts.push({ col, asc: o?.ascending !== false }); return b; },
             limit: (n: number) => { limit = n; calls.push(`${table}.limit(${n})`); return b; },
             range: (from: number, to: number) => { range = [from, to]; calls.push(`${table}.range(${from},${to})`); return b; },

@@ -47,6 +47,7 @@ import SiteCoverageBoard from "./features/coverage/SiteCoverageBoard";
 import FirstStepsCard from "./features/firstSteps/FirstStepsCard";
 import UnpublishedWeekAlert from "./features/overview/UnpublishedWeekAlert";
 import HouseComplianceDonuts from "./features/overview/HouseComplianceDonuts";
+import HouseComparePanel from "./features/overview/HouseComparePanel";
 import {
   CONSENT_SCORE_EXCLUDED,
   consentTalliesFromItems,
@@ -291,6 +292,7 @@ export default function Dashboard({
           onOpenPerson={onOpenPerson}
         />
       )}
+      {onOpenHouse && <HouseComparePanel sites={focusedSites} onOpenHouse={onOpenHouse} onOpenPerson={onOpenPerson} />}
       {agency.overdue > 0 && (
       <div className="readiness-banner">
         <div className="readiness-symbol">
