@@ -13,7 +13,7 @@ import {
   DRILL_LABELS, drillComplete, drillsForMonth, monthDueOn, monthKeyFrom, monthLabel, monthlyTone,
   SAFETY_LINE_DEFS, safetyComplete, type MonthlyDueSettings, type MonthlyWorkspace,
 } from "../../data/monthlyChecks";
-import { canReadAsAuditor, canSeeShiftNotes, canViewTrainingRoster, hasPermission } from "../../data/permissions";
+import { canReadStaffCertificates, canSeeShiftNotes, canViewTrainingRoster } from "../../data/permissions";
 import { QA_ITEM_BY_ID, type QaAuditItemState } from "../../data/qaAudit";
 import type { SiteShiftNoteView } from "../../data/shiftNotes";
 import { can, pageVisible } from "../../data/status";
@@ -73,7 +73,7 @@ export function visibleHouseChecks(session: SessionUser): HouseCheckKind[] {
     ["drills", canSeeSiteDrills(session)],
     ["safety", canSeeSiteChecklists(session)],
     ["training", trainingTab && (canViewTrainingRoster(session) || canOverseeTraining(session.roleKey))],
-    ["certificates", trainingTab && (hasPermission(session, "certificates.manage") || hasPermission(session, "hr.view_staff") || canReadAsAuditor(session))],
+    ["certificates", trainingTab && canReadStaffCertificates(session)],
     ["supply", pageVisible(session, "Supply forecast") && canSeeMeds(session.roleKey)],
     ["notes", pageVisible(session, "ShiftNotes") && canSeeShiftNotes(session.roleKey)],
     ["disputes", can(session, "audit.read") || can(session, "qa.audit") || can(session, "audit.export")],

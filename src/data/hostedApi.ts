@@ -375,6 +375,7 @@ import {
   canCloseHouseCardMonth,
   canViewPersonalSpending,
   canViewTrainingRoster,
+  canReadStaffCertificates,
   canWaiveTrainingHours,
   canManageTrainingCourses,
   canAssignTrainingCourses,
@@ -383,7 +384,6 @@ import {
   canClosePersonalSpendingMonth,
   canOfferPersonalSpendingEntryForm,
   canVoidPersonalSpendingEntry as sessionCanVoidPersonalSpendingEntry,
-  canReadAsAuditor,
   defaultPermissions,
   hasPermission,
   hasHubTeamPermission,
@@ -13471,13 +13471,8 @@ export class HostedApi implements ComplyraApi {
   }
 
   private requireCertificateRead(session: SessionUser) {
-    if (
-      !hasPermission(session, "certificates.manage") &&
-      !hasPermission(session, "hr.view_staff") &&
-      // AUDITOR-NAV (wave 7U): the auditor reads certificates read-only;
-      // writes stay behind the certificates.manage write gate.
-      !canReadAsAuditor(session)
-    ) {
+    // Read only; writes stay behind the certificates.manage write gate.
+    if (!canReadStaffCertificates(session)) {
       throw new Error("You do not have permission to do that.");
     }
   }
