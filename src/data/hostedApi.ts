@@ -555,7 +555,7 @@ import {
   type LatenessWriteup,
   type WriteupDecision,
 } from "./lateness";
-import { agencyClock, dueItemClock, medUnrecordedRowRetired, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
+import { agencyClock, dueItemClock, operatingReminderNotices, prnNoticeKeys, reminderRecipientIds, settleClearedDoseRows, siteHasOverdueMedDose, unmarkedDoseRefreshes, type ReminderMembership } from "./operatingReminders";
 import { canRetireStaleMissingNoteNotices, operatingNoticeBlockReason } from "./operatingNoticeGate";
 import { NOTIFICATION_RECENT_WINDOW, messageThreadDeepLink, windowNotifications } from "../features/notifications/notify";
 import {
@@ -2610,15 +2610,8 @@ export class HostedApi implements ComplyraApi {
       for (const person of people ?? [])
         await this.retireStaleConsentNotices(session, (person as { id: string }).id);
     }
-    const fetched = await this.fetchNotificationWindow(session);
-    const mapped = fetched
-      // Wave 7M: an "Unmarked medication" row retires once the sweep in
-      // this same call verified the site has no overdue unmarked dose.
-      .filter((row) => !medUnrecordedRowRetired(
-        { type: String(row.type ?? ""), entityId: row.entity_id ? String(row.entity_id) : null },
-        medClearSiteIds,
-      ));
-    return this.filterStaleConsentNotifications(session, mapped);
+    const settled = settleClearedDoseRows(await this.fetchNotificationWindow(session), medClearSiteIds);
+    return this.filterStaleConsentNotifications(session, settled);
   }
 
   /** Page size and page cap for the unread pass of the bell fetch. */
