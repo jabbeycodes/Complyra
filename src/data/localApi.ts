@@ -2990,6 +2990,7 @@ export interface WorkspaceView {
   }[];
   /** T664: people whose account is deactivated. Never in `staff`, so no picker or count offers them. */
   deactivatedStaff?: WorkspaceView["staff"];
+  /** For Roles & access and the access grants on Staff: the hosted app leaves it empty for anyone without roles.manage. */
   roles: AgencyRole[];
   requirements: Requirement[];
   plans: Plan[];

@@ -6,7 +6,7 @@ import { buildNotificationRow } from "../../../src/features/notifications/notify
  * drive it with a stub client. index.ts handles the request and auth.
  */
 import { zonedWallTimeMs } from "../../../src/data/dueItems.ts";
-import { AGENCY_TIME_ZONE, agencyClock, noticesForAgency, prnNoticeKeys, unmarkedDoseRefreshes } from "../../../src/data/operatingReminders.ts";
+import { AGENCY_TIME_ZONE, agencyClock, noticesForAgency, prnNoticeKeys, unmarkedDoseRefreshes, type OperatingNotice } from "../../../src/data/operatingReminders.ts";
 import { operatingRulesFrom, type EffectiveRule } from "../../../src/data/rules.ts";
 
 // Only the calls the sweep makes; supabase-js's client satisfies it.
@@ -293,22 +293,7 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
       createdAt: String(row.created_at),
     })),
   });
-  let queued = 0;
-  for (const notice of notices) {
-    if (!notice.userId) continue;
-    const { data, error } = await admin.rpc("queue_system_notice", {
-      p_agency_id: agencyId,
-      p_user_id: notice.userId,
-      p_role_key: null,
-      p_type: notice.type,
-      p_title: notice.title,
-      p_body: notice.body,
-      p_deep_link: notice.deepLink,
-      p_entity_id: notice.entityId,
-      p_dedupe_key: notice.dedupeKey,
-    });
-    if (!error) queued += Number(data ?? 0);
-  }
+  const queued = await queueCareNotices(admin, agencyId, notices.filter((notice) => notice.userId));
   const unmarkedRefreshes = unmarkedDoseRefreshes(notices);
   if (unmarkedRefreshes.length) {
     await admin.rpc("rearm_unmarked_dose_notices", {
@@ -343,6 +328,37 @@ export async function sweepAgency(admin: SupabaseClient, agencyId: string, now =
     });
   }
   return queued + await expiryDelivery();
+}
+
+/**
+ * Stores one agency's care notices and returns how many were new. An open
+ * notice is offered again on every run, so they go in one insert that skips
+ * the ones already stored, not one request each. If that insert is refused,
+ * each notice is sent on its own, so one bad row cannot hold back the rest.
+ */
+async function queueCareNotices(admin: SupabaseClient, agencyId: string, notices: OperatingNotice[]): Promise<number> {
+  if (!notices.length) return 0;
+  const batch = await admin.from("notifications").upsert(
+    notices.map((notice) => buildNotificationRow({ ...notice, agencyId })),
+    { onConflict: "agency_id,dedupe_key", ignoreDuplicates: true, count: "exact" },
+  );
+  if (!batch.error) return Number(batch.count ?? 0);
+  let queued = 0;
+  for (const notice of notices) {
+    const { data, error } = await admin.rpc("queue_system_notice", {
+      p_agency_id: agencyId,
+      p_user_id: notice.userId,
+      p_role_key: null,
+      p_type: notice.type,
+      p_title: notice.title,
+      p_body: notice.body,
+      p_deep_link: notice.deepLink,
+      p_entity_id: notice.entityId,
+      p_dedupe_key: notice.dedupeKey,
+    });
+    if (!error) queued += Number(data ?? 0);
+  }
+  return queued;
 }
 
 /**

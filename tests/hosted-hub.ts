@@ -1,8 +1,8 @@
-import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
-import { createServer, type Plugin } from "vite";
+import type { Plugin } from "vite";
 import { completedDoc } from "../src/features/coverSheet/coverSheet.fixtures";
 import type { CoverSheetDocument } from "../src/features/coverSheet/coverSheet";
+import { startDevServer } from "./dev-server";
 import type { Page } from "./fixtures";
 
 /**
@@ -33,11 +33,7 @@ const hostedPanels = (): Plugin => ({
 
 export async function serveHostedHub(port = 0) {
   Object.assign(process.env, { VITE_SUPABASE_URL: "", VITE_SUPABASE_ANON_KEY: "", VITE_DEMO_MODE: "1" });
-  const server = await createServer({
-    plugins: [hostedPanels()], server: { host: "127.0.0.1", port, hmr: false }, logLevel: "error",
-  });
-  await server.listen();
-  return { origin: `http://127.0.0.1:${(server.httpServer!.address() as AddressInfo).port}`, close: () => server.close() };
+  return startDevServer({ port, plugins: [hostedPanels()] });
 }
 
 /** Long, real-looking, made-up names: a short one hides a crushed column. */

@@ -1,5 +1,4 @@
-import type { AddressInfo } from "node:net";
-import { createServer, type ViteDevServer } from "vite";
+import { startDevServer } from "./dev-server";
 import { test, expect, type Page } from "./fixtures";
 
 /**
@@ -19,15 +18,12 @@ const TOKEN = "1a9f".repeat(16);
 const REPLACED = "0b7c".repeat(16); // an earlier link for the same request
 const PDF = { name: "card.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n") };
 
-let server: ViteDevServer;
-let origin: string;
+let server: Awaited<ReturnType<typeof startDevServer>>;
 
 test.beforeAll(async () => {
   process.env.VITE_SUPABASE_URL = BACKEND;
   process.env.VITE_SUPABASE_ANON_KEY = "stand-in-key";
-  server = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false }, logLevel: "error" });
-  await server.listen();
-  origin = `http://127.0.0.1:${(server.httpServer!.address() as AddressInfo).port}`;
+  server = await startDevServer();
 });
 test.afterAll(async () => { await server?.close(); });
 
@@ -70,7 +66,7 @@ test("the I-9 link takes the person's own choice of documents, once", async ({ p
   const form = page.locator("form");
 
   // A replaced, revoked or expired link says so and shows no form.
-  await page.goto(`${origin}/#/candidate-intake/${REPLACED}`);
+  await page.goto(`${server.origin}/#/candidate-intake/${REPLACED}`);
   await expect(closed(page)).toBeVisible({ timeout: 90_000 });
   await expect(form).toHaveCount(0);
 
@@ -120,7 +116,7 @@ test("a damaged link explains itself and never lands on staff sign-in (T13)", as
 
   // Cut off when it was copied: opened cold, then pasted into the open tab.
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto(`${origin}/#/candidate-intake/${TOKEN.slice(0, 51)}`);
+  await page.goto(`${server.origin}/#/candidate-intake/${TOKEN.slice(0, 51)}`);
   await expect(incomplete(page)).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText("Open the link from the original message again")).toBeVisible();
   for (const hash of ["#/candidate-intake", "#/candidate-intake/", `#/candidate-intake/${TOKEN}0`]) {
