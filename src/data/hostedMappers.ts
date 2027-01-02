@@ -74,6 +74,12 @@ function jsonLines<T>(value: unknown): T[] {
 }
 
 /** Db row -> ObligationItem. */
+/*
+ * The *_COLUMNS lists are what the workspace load downloads for the mapper
+ * below each of them. A mapper that starts to read a column needs it there.
+ */
+export const OBLIGATION_COLUMNS =
+  "id, agency_id, individual_id, kind, mode, title, detail, source_page, document_version_id, enabled, frequency, shift_periods, expires_on, created_from, inventory_state, proposed, delegating_rn_user_id, rn_signed_at, rn_signature_name, rn_signature_mark, discontinued_at, discontinue_file_id, discontinue_title, delegation_form";
 export function mapObligation(row: Row): ObligationItem {
   return {
     id: str(row.id),
@@ -183,6 +189,8 @@ export function obligationPatch(patch: Partial<
   return out;
 }
 
+export const OBLIGATION_SIGNATURE_COLUMNS =
+  "id, agency_id, obligation_id, user_id, staff_name, opened_at, signed_at, signature_name, signature_mark";
 export function mapObligationSignature(row: Row): ObligationSignature {
   return {
     id: str(row.id),
@@ -197,6 +205,8 @@ export function mapObligationSignature(row: Row): ObligationSignature {
   };
 }
 
+export const CLINICAL_RENEWAL_COLUMNS =
+  "id, agency_id, individual_id, kind, title, interval_months, last_uploaded_on, next_due_on, last_document_title, last_evidence_kind, file_id";
 export function mapClinicalRenewal(row: Row): ClinicalRenewal {
   return {
     id: str(row.id),
@@ -300,6 +310,8 @@ export function mapConsultationForm(
   };
 }
 
+export const MEDICATION_COLUMNS =
+  "id, agency_id, individual_id, name, strength, kind, controlled, controlled_since, pills_per_day, remaining_pills, last_delivery_on, last_countdown_on, count_unknown_at, count_unknown_by, count_unknown_reason, source_order_id, prescription_file_id, route, directions";
 export function mapMedication(row: Row): Medication {
   return {
     id: str(row.id),
@@ -423,6 +435,8 @@ export function mapMedicationDelivery(row: Row): MedicationDelivery {
   };
 }
 
+export const TRAINING_CHECKLIST_COLUMNS =
+  "id, agency_id, individual_id, staff_user_id, staff_name, document_version_id, items, staff_signed_at, staff_signature_name, hm_signed_at, hm_signature_name";
 export function mapTrainingChecklist(row: Row): TrainingChecklist {
   return {
     id: str(row.id),
@@ -454,6 +468,8 @@ export function mapAdaptiveEquipment(row: Row): AdaptiveEquipment {
   };
 }
 
+export const EQUIPMENT_MONTH_LOG_COLUMNS =
+  "id, equipment_id, month_key, checked_on, initials, checked_by_user_id, comments";
 export function mapEquipmentMonthLog(row: Row): EquipmentMonthLog {
   return {
     id: str(row.id),
@@ -466,6 +482,8 @@ export function mapEquipmentMonthLog(row: Row): EquipmentMonthLog {
   };
 }
 
+export const EMERGENCY_DRILL_COLUMNS =
+  "id, agency_id, site_id, month_key, drill_type, date, time, evac_time, leader_name, participants, awake_or_sleep";
 export function mapEmergencyDrill(row: Row): EmergencyDrill {
   return {
     id: str(row.id),
@@ -482,6 +500,7 @@ export function mapEmergencyDrill(row: Row): EmergencyDrill {
   };
 }
 
+export const HOME_SAFETY_REPORT_COLUMNS = "id, agency_id, site_id, month_key, lines";
 export function mapHomeSafetyReport(row: Row): HomeSafetyReport {
   return {
     id: str(row.id),
