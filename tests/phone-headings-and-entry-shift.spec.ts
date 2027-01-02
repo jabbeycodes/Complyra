@@ -29,6 +29,22 @@ async function signIn(page: Page, view: "mobile" | "desktop" = "mobile") {
   await expect(bar(page)).toBeVisible();
 }
 
+/**
+ * The agency's own setting. With it on, a clock moved hours ahead signs the
+ * person out within a second, and the open form goes with the session.
+ */
+async function turnOffIdleSignOut(page: Page) {
+  await open(page, "#/settings");
+  const security = page.getByRole("region", { name: "Session security" });
+  const heading = security.locator(".disclosure-trigger");
+  await expect(heading).toBeVisible();
+  // Sections start closed on a phone.
+  if ((await heading.getAttribute("aria-expanded")) === "false") await heading.click();
+  await security.getByLabel("Disable automatic sign-out").check();
+  await security.getByRole("button", { name: "Save idle timeout" }).click();
+  await expect(page.getByRole("region", { name: "Notifications" }).getByText("Idle timeout saved.")).toBeVisible();
+}
+
 /** Headings a jump leaves behind the header, or needlessly far below it. */
 const headings = (page: Page) =>
   page.evaluate(() => {
@@ -107,6 +123,7 @@ for (const { name, now, phone, desk } of TIMES) {
       await page.clock.setFixedTime(new Date(now));
       await page.setViewportSize({ width, height: 900 });
       await signIn(page);
+      if (phone[2] === "23:00") await turnOffIdleSignOut(page);
       await open(page, "#/isp-data");
       await page.getByRole("button", { name: /Ellis Hart/ }).click();
       await page.locator(".msh-list .msh-row").filter({ hasText: "task" }).first().click();
@@ -127,7 +144,7 @@ for (const { name, now, phone, desk } of TIMES) {
         await expect(form.getByLabel("Date (Central)")).toHaveValue("2026-09-11");
       }
       if (phone[2] === "23:00") {
-        // A long-open draft keeps the date it opened with. Last: a clock this far on also signs people out.
+        // A long-open draft keeps the date it opened with.
         await form.getByRole("button", { name: "Back", exact: true }).click();
         await page.getByRole("button", { name: "Create entry" }).click();
         await expect(form.getByLabel("Date (Central)")).toHaveValue("2026-09-12");
@@ -142,6 +159,7 @@ for (const { name, now, phone, desk } of TIMES) {
     await page.clock.setFixedTime(new Date(now));
     await page.setViewportSize({ width: 1440, height: 1050 });
     await signIn(page, "desktop");
+    if (desk[2] === "22:00") await turnOffIdleSignOut(page);
     await open(page, ELLIS);
     await page.getByRole("button", { name: "New shift note" }).click();
     await expect(page.getByLabel("Counts toward").locator("option:checked")).toHaveText(desk[1]);
@@ -159,7 +177,7 @@ for (const { name, now, phone, desk } of TIMES) {
       await expect(form.getByLabel("End time")).toHaveValue(end);
     }
     if (desk[2] === "22:00") {
-      // A long-open draft keeps the date it opened with. Last: a clock this far on also signs people out.
+      // A long-open draft keeps the date it opened with.
       await page.clock.setFixedTime(new Date("2026-09-13T23:10:00-05:00"));
       await form.getByLabel("Begin time").fill("22:01");
       await expect(form.getByLabel("Date", { exact: true })).toHaveValue("2026-09-12");
