@@ -1,11 +1,18 @@
+import { plainText } from "../../data/plainText";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNewestRead } from "../../data/newestRead";
+import { useOnSavedElsewhere } from "../../data/savedElsewhere";
 import { Printer, Wallet } from "lucide-react";
 import { Empty, formatDate } from "../../components";
+import PrintBrandHeader from "../../components/PrintBrandHeader";
+import { AppSelect } from "../../components/AppSelect";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
   canClosePersonalSpendingMonth,
+  canOfferPersonalSpendingEntryForm,
   canRecordPersonalSpending,
+  canVoidPersonalSpendingEntry,
 } from "../../data/permissions";
 import { centralTodayIso } from "../../data/menuRecords";
 import { monthLabel } from "../../data/mileage";
@@ -23,6 +30,7 @@ import {
 } from "../../data/personalSpending";
 import { parseAmountToCents } from "../houseCard/HouseCardPanel";
 import MoneyEntrySheet from "./MoneyEntrySheet";
+import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
 import {
   blankMoneyValues,
@@ -34,7 +42,9 @@ import {
   type MoneySheetValues,
 } from "./money";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 import "../personalSpending/personalSpending.css";
+import { personLabel } from "../../components/personLabel";
 
 export interface MobileSpendingStaffOption {
   id: string;
@@ -109,6 +119,7 @@ function signoffSummary(
 export default function MobilePersonalSpending({
   api,
   session,
+  logoDataUrl,
   person,
   siteName,
   staffOptions,
@@ -117,11 +128,13 @@ export default function MobilePersonalSpending({
 }: {
   api: ComplyraApi;
   session: SessionUser;
+  /** Agency logo (data URL) for the printed statement header, when one is set. */
+  logoDataUrl?: string | null;
   person: WorkspaceIndividual;
   siteName: string;
   staffOptions: MobileSpendingStaffOption[];
   onBack: () => void;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
 }) {
   const individualId = person.id;
   const individualName = person.name;
@@ -147,8 +160,10 @@ export default function MobilePersonalSpending({
   const [withReplacement, setWithReplacement] = useState(true);
   const [voidError, setVoidError] = useState("");
   const [signature, setSignature] = useState("");
+  // The Individual's sign-off starts UNCHOSEN (simulation batch 7): no
+  // option is pre-selected — the closer must pick deliberately.
   const [signoff, setSignoff] =
-    useState<PersonalSpendingSignoff>("individual_signed");
+    useState<PersonalSpendingSignoff | "">("");
   const [secondStaffId, setSecondStaffId] = useState("");
   const [secondSignature, setSecondSignature] = useState("");
   const [closing, setClosing] = useState(false);
@@ -156,16 +171,23 @@ export default function MobilePersonalSpending({
   const canRecord = canRecordPersonalSpending(session.roleKey);
   const canClose = canClosePersonalSpendingMonth(session.roleKey);
 
-  const reload = useCallback(async () => {
-    setLoadError("");
+  // Another tab's save reads quietly: a read that fails keeps the ledger and
+  // the forms on screen.
+  const reads = useNewestRead();
+  const reload = useCallback(async (quiet = false) => {
+    const newest = reads.start();
+    if (!quiet) setLoadError("");
     try {
       const [nextEntries, nextCloses] = await Promise.all([
         api.listPersonalSpendingEntries(individualId),
         api.listPersonalSpendingMonthCloses(individualId),
       ]);
+      if (!newest()) return;
       setEntries(nextEntries);
       setCloses(nextCloses);
+      setLoadError("");
     } catch (err) {
+      if (quiet || !newest()) return;
       setEntries(null);
       setLoadError(
         err instanceof Error
@@ -173,11 +195,15 @@ export default function MobilePersonalSpending({
           : "Could not load the personal spending ledger.",
       );
     }
-  }, [api, individualId]);
+  }, [api, individualId, reads]);
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return reads.drop;
+  }, [reload, reads]);
+  useOnSavedElsewhere((kind) => {
+    if (kind === "spending") void reload(true);
+  });
 
   const balance = useMemo(
     () => (entries ? computePersonalBalanceCents(entries) : 0),
@@ -197,6 +223,10 @@ export default function MobilePersonalSpending({
     [entries],
   );
   const close = closeForMonth(closes, month);
+  const canOfferForm = canOfferPersonalSpendingEntryForm(
+    session.roleKey,
+    Boolean(close),
+  );
   const postCloseCount = monthRows.filter(
     (row) => row.postCloseCorrection,
   ).length;
@@ -328,6 +358,12 @@ export default function MobilePersonalSpending({
   const submitClose = async () => {
     setPageError("");
     setNotice("");
+    if (!signoff) {
+      setPageError(
+        "Record how the Individual's sign-off was handled before closing the month.",
+      );
+      return;
+    }
     setClosing(true);
     try {
       await api.closePersonalSpendingMonth({
@@ -341,6 +377,7 @@ export default function MobilePersonalSpending({
           signoff === "unable_second_staff" ? secondSignature : null,
       });
       setSignature("");
+      setSignoff("");
       setSecondStaffId("");
       setSecondSignature("");
       setNotice(`${monthLabel(month)} is closed and signed.`);
@@ -437,7 +474,7 @@ export default function MobilePersonalSpending({
               </div>
             )}
 
-            {canRecord && (
+            {canOfferForm && (
               <button
                 type="button"
                 className="msh-button primary block"
@@ -504,7 +541,7 @@ export default function MobilePersonalSpending({
                         ? "—"
                         : formatCents(entry.runningBalanceCents)}
                     </small>
-                    {canRecord && !entry.voided && (
+                    {canOfferForm && !entry.voided && (
                       <button
                         type="button"
                         className="msh-chip-button mq-repeat"
@@ -544,7 +581,7 @@ export default function MobilePersonalSpending({
                 <p className="ps-close-note">
                   <strong>{monthLabel(month)} is closed and signed</strong>{" "}
                   by {close.printedName} on{" "}
-                  {formatDate(close.signedAt.slice(0, 10))}. Closing balance
+                  {formatDate(close.signedAt)}. Closing balance
                   at sign-off: {formatCents(close.closingBalanceCents)}.{" "}
                   {signoffSummary(close, individualName)}
                   {postCloseCount > 0 &&
@@ -673,20 +710,34 @@ export default function MobilePersonalSpending({
                             <td>
                               {canRecord && !entry.voided && (
                                 <>
-                                  <button
-                                    type="button"
-                                    className="ps-link-button"
-                                    onClick={() => openRepeat(entry)}
-                                  >
-                                    Repeat
-                                  </button>{" "}
-                                  <button
-                                    type="button"
-                                    className="ps-link-button"
-                                    onClick={() => openVoid(entry)}
-                                  >
-                                    Void
-                                  </button>
+                                  {canOfferForm && (
+                                    <button
+                                      type="button"
+                                      className="ps-link-button"
+                                      onClick={() => openRepeat(entry)}
+                                    >
+                                      Repeat
+                                    </button>
+                                  )}
+                                  {/* Wave 6 item 3: Void only for closers,
+                                      or on the recorder's own entry while
+                                      the month is open. */}
+                                  {canVoidPersonalSpendingEntry(
+                                    session,
+                                    entry,
+                                    Boolean(close),
+                                  ) && (
+                                    <>
+                                      {" "}
+                                      <button
+                                        type="button"
+                                        className="ps-link-button"
+                                        onClick={() => openVoid(entry)}
+                                      >
+                                        Void
+                                      </button>
+                                    </>
+                                  )}
                                 </>
                               )}
                             </td>
@@ -702,11 +753,11 @@ export default function MobilePersonalSpending({
                 <div className="ps-section">
                   <h3>Close {monthLabel(month)}</h3>
                   <p className="stack-help">
-                    Closing signs the month off as {session.fullName}, with{" "}
+                    Closing signs the month off as {plainText(session.fullName)}, with{" "}
                     {individualName}&rsquo;s sign-off recorded alongside.
-                    After closing, new entries cannot be back-dated into
-                    this month; corrections stay possible and are marked as
-                    post-close corrections.
+                    After closing, only managers can record or void entries
+                    in this month, and what they write is marked as a
+                    post-close correction.
                   </p>
                   <div className="ps-form-grid">
                     <label className="ps-field">
@@ -714,7 +765,7 @@ export default function MobilePersonalSpending({
                       <input
                         type="text"
                         value={signature}
-                        placeholder={session.fullName}
+                        placeholder={plainText(session.fullName)}
                         onChange={(e) => setSignature(e.target.value)}
                       />
                     </label>
@@ -746,17 +797,17 @@ export default function MobilePersonalSpending({
                       <>
                         <label className="ps-field">
                           <span>Second staff member</span>
-                          <select
+                          <AppSelect
                             value={secondStaffId}
-                            onChange={(e) => setSecondStaffId(e.target.value)}
-                          >
-                            <option value="">Choose one…</option>
-                            {secondStaffChoices.map((member) => (
-                              <option key={member.id} value={member.id}>
-                                {member.name}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(next) => setSecondStaffId(next)}
+                            options={[
+                              { value: "", label: "Choose one…" },
+                              ...secondStaffChoices.map((member) => ({
+                                value: member.id,
+                                label: personLabel(member, secondStaffChoices),
+                              })),
+                            ]}
+                          />
                         </label>
                         <label className="ps-field">
                           <span>
@@ -822,23 +873,18 @@ export default function MobilePersonalSpending({
             )}
 
             {voidTarget && (
-              <>
-                <button
-                  type="button"
-                  className="msh-sheet-backdrop"
-                  aria-label="Close void form"
-                  onClick={() => setVoidTarget(null)}
-                />
-                <div
-                  className="msh-sheet mq-sheet"
-                  role="dialog"
-                  aria-label="Void entry"
-                >
-                  <h3 className="msh-sheet-title">
+              <MobileSheet
+                title={
+                  <>
                     Void entry — {formatDate(voidTarget.entryDate)} ·{" "}
                     {personalEntryTitle(voidTarget)} ·{" "}
                     {formatCents(voidTarget.amountCents)}
-                  </h3>
+                  </>
+                }
+                backdropLabel="Close void form"
+                className="mq-sheet"
+                onClose={() => setVoidTarget(null)}
+              >
                   <p className="msh-section-note">
                     Voiding never deletes the entry: it stays on the record
                     with your reason and stops counting toward the balance
@@ -883,8 +929,7 @@ export default function MobilePersonalSpending({
                       {saving ? "Voiding…" : "Void entry"}
                     </button>
                   </div>
-                </div>
-              </>
+              </MobileSheet>
             )}
           </>
         )}
@@ -895,6 +940,7 @@ export default function MobilePersonalSpending({
           one Individual, never combined with the house statement. */}
       {entries && summary && (
         <div className="personal-spending-printout" aria-hidden="true">
+          <PrintBrandHeader agencyName={session.agencyName} logoDataUrl={logoDataUrl} />
           <h1>Personal spending statement</h1>
           <p>
             {individualName}
@@ -972,7 +1018,7 @@ export default function MobilePersonalSpending({
                 <br />
                 Signature: {close.signatureText}
                 <br />
-                Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                Date signed: {formatDate(close.signedAt)}
               </p>
               {close.individualSignoff === "individual_signed" ? (
                 <p>
@@ -980,7 +1026,7 @@ export default function MobilePersonalSpending({
                   <br />
                   Sign-off: the Individual signed this statement.
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               ) : (
                 <p>
@@ -991,7 +1037,7 @@ export default function MobilePersonalSpending({
                   <br />
                   Signature: {close.secondStaffSignatureText ?? ""}
                   <br />
-                  Date signed: {formatDate(close.signedAt.slice(0, 10))}
+                  Date signed: {formatDate(close.signedAt)}
                 </p>
               )}
             </>

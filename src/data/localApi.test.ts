@@ -10,6 +10,7 @@ import {
   DEMO_NURSE_USERNAME,
 } from "./seed";
 import { DEMO_PASSWORD, LOGIN_FAILED_MESSAGE, LOGIN_NO_MEMBERSHIP_MESSAGE } from "./types";
+import { SIGN_IN_LOCKED_MESSAGE } from "./signInLockout";
 import { defaultPermissions } from "./permissions";
 import { buildAcknowledgmentPdf } from "../pdf/acknowledgmentPdf";
 import { todayIso } from "./chart";
@@ -146,6 +147,80 @@ test("login uses agency code and username, and invited members must change the t
   assert.equal(again.fullName, "Jordan Blake");
 });
 
+test("inviting a DSP with a home site also creates a site assignment starting today", async () => {
+  const mem = store();
+  const api = new LocalApi(mem);
+  const admin = await api.signIn(adminLogin());
+  const workspace = await api.loadWorkspace(admin);
+  const cedar = workspace.sites.find((site) => site.name === "Cedar House")!;
+  const before = mem.db.assignments.length;
+  const invited = await api.inviteMember({
+    fullName: "Riley Newdsp",
+    username: "riley.newdsp",
+    tempPassword: "TempPass!1",
+    roleKey: "dsp",
+    jobTitle: "DSP",
+    siteId: cedar.id,
+  });
+  assert.equal(invited.username, "riley.newdsp");
+  const created = mem.db.assignments.slice(before);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].siteId, cedar.id);
+  assert.equal(created[0].individualId, null);
+  assert.equal(created[0].startsOn, todayIso());
+  assert.equal(created[0].endsOn, null);
+  const member = mem.db.memberships.find(
+    (row) => row.userId === created[0].userId && row.roleKey === "dsp",
+  );
+  assert.equal(member?.siteId, cedar.id);
+
+  // A nurse invited with a single site also gets a site assignment
+  // (corrected design: caseload coverage is an assignment record for
+  // DSP, nurse, and house manager alike).
+  const beforeNurse = mem.db.assignments.length;
+  await api.inviteMember({
+    fullName: "Nina Newnurse",
+    username: "nina.newnurse",
+    tempPassword: "TempPass!1",
+    roleKey: "nurse",
+    jobTitle: "Nurse",
+    siteId: cedar.id,
+  });
+  const nurseAssignments = mem.db.assignments.slice(beforeNurse);
+  assert.equal(nurseAssignments.length, 1);
+  assert.equal(nurseAssignments[0].siteId, cedar.id);
+
+  // An agency-wide nurse invite (no site picked) creates one site
+  // assignment per current site in the agency.
+  const beforeWide = mem.db.assignments.length;
+  await api.inviteMember({
+    fullName: "Wanda Widenurse",
+    username: "wanda.widenurse",
+    tempPassword: "TempPass!1",
+    roleKey: "nurse",
+    jobTitle: "Nurse",
+  });
+  const wideAssignments = mem.db.assignments.slice(beforeWide);
+  const agencySites = mem.db.sites.filter((row) => row.agencyId === admin.agencyId);
+  assert.equal(wideAssignments.length, agencySites.length);
+  assert.deepEqual(
+    wideAssignments.map((row) => row.siteId).sort(),
+    agencySites.map((row) => row.id).sort(),
+  );
+
+  // A role outside the site-scoped set creates no assignment.
+  const beforeHr = mem.db.assignments.length;
+  await api.inviteMember({
+    fullName: "Hank Newhr",
+    username: "hank.newhr",
+    tempPassword: "TempPass!1",
+    roleKey: "hr",
+    jobTitle: "Human Resources",
+    siteId: cedar.id,
+  });
+  assert.equal(mem.db.assignments.length, beforeHr);
+});
+
 test("a new agency uses a state code and cannot see another tenant’s records", async () => {
   const api = new LocalApi(store());
   const created = await api.createAgency({
@@ -200,7 +275,9 @@ test("HR does not receive individual care records", async () => {
   assert.ok(workspace.scorecard.total > 0);
 });
 
-test("an auditor cannot approve requirements", async () => {
+test("an auditor cannot approve requirements", async (t) => {
+  // Before the auditor's access ends on 2026-12-31.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T20:30:00Z") });
   const api = new LocalApi(store());
   const admin = await api.signIn(adminLogin());
   const ellis = (await api.loadWorkspace(admin)).individuals.find((p) =>
@@ -246,6 +323,11 @@ test("an administrator can edit template access and cannot demote the last admin
   const workspace = await api.loadWorkspace(admin);
   const dspRole = workspace.roles.find((row) => row.key === "dsp");
   assert.equal(dspRole?.permissions["members.invite"], true);
+  // The demo seed carries a second administrator (Omar Haddad, the former
+  // compliance_admin demo account). Demoting him first leaves Sarah as
+  // the last administrator — her own demotion must then be refused.
+  const omar = workspace.staff.find((row) => row.username === "omar.haddad")!;
+  await api.assignMemberRole(omar.id, "dsp");
   await assert.rejects(
     () => api.assignMemberRole(admin.userId, "dsp"),
     /at least one agency administrator/,
@@ -283,34 +365,148 @@ test("a house manager can upload but cannot approve", async () => {
   await assert.rejects(() => api.approveRequirement("outside-site-draft"), /permission/);
 });
 
-test("a PM can reset another staff member’s password", async () => {
+test("staff password reset requires Admin or HR, confirmation and a reason", async () => {
   const api = new LocalApi(store());
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  for (const roleKey of ["program_manager", "hr"]) {
+    await api.inviteMember({
+      fullName: roleKey === "hr" ? "HR user" : "PM user",
+      username: roleKey === "hr" ? "hr.user" : "programmanager",
+      tempPassword: "TempPass!1",
+      roleKey,
+    });
+  }
+  await assert.rejects(() => api.resetMemberPassword(dsp.id, "", true), /reason/);
+  await assert.rejects(() => api.resetMemberPassword(dsp.id, "Requested by staff", false), /Confirm/);
+  const first = await api.resetMemberPassword(dsp.id, "Requested by staff", true);
+  assert.deepEqual(Object.keys(first), ["link"]);
+  const staleToken = first.link.split("/").at(-1)!;
+  await api.signOut();
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  await assert.rejects(() => api.signIn(dspLogin));
+  await api.signIn({ ...dspLogin, username: "programmanager", password: "TempPass!1" });
+  await api.changePassword("TempPass!1", "ProgramOwn!2");
+  await assert.rejects(() => api.resetMemberPassword(dsp.id, "PM reason", true), /permission/);
+  await assert.rejects(() => api.resetMemberPassword(admin.userId, "PM reason", true), /permission/);
+  await api.signOut();
+  await api.signIn({ ...dspLogin, username: "hr.user", password: "TempPass!1" });
+  await api.changePassword("TempPass!1", "HumanResources!2");
+  await assert.rejects(() => api.resetMemberPassword(admin.userId, "HR reason", true), /cannot reset/);
+  const result = await api.resetMemberPassword(dsp.id, "HR reason", true);
+  assert.deepEqual(Object.keys(result), ["link"]);
+  assert.match(result.link, /#\/set-password\/[0-9a-f]{64}$/);
+  const history = await api.listStaffPasswordResets(dsp.id);
+  assert.match(history[0].detail, /HR user.*HR reason/);
+  assert.ok(history[0].detail.includes(dsp.name),
+    "the password-reset entry names the recipient, not just the requester");
+  assert.ok(history[0].createdAt);
+  await api.signOut();
+  const token = result.link.split("/").at(-1)!;
+  await assert.rejects(() => api.redeemPasswordRecovery(staleToken, "DSPChosen!3"), /invalid/);
+  assert.equal(await api.redeemPasswordRecovery(token, "DSPChosen!3"), "HR user");
+  await assert.rejects(() => api.redeemPasswordRecovery(token, "OtherChoice!4"), /already used/);
+  await assert.rejects(() => api.signIn(dspLogin));
+  const staff = await api.signIn({ ...dspLogin, password: "DSPChosen!3" });
+  assert.equal(staff.userId, dsp.id);
+  assert.equal(staff.mustChangePassword, false);
+});
+
+test("T495: reset links are checked on open without being used up; exact token completes signed out", async () => {
+  const api = new LocalApi(store());
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  const { link } = await api.resetMemberPassword(dsp.id, "Forgot password", true);
+  const token = link.split("/").at(-1)!;
+  assert.equal(token.length, 64, "machine-exact token");
+  await api.signOut();
+  assert.equal(await api.checkPasswordRecovery(token), "ready");
+  assert.equal(await api.checkPasswordRecovery(token), "ready", "checking does not use the link up");
+  assert.equal(await api.checkPasswordRecovery(token.slice(0, 56)), "unavailable");
+  assert.equal(await api.checkPasswordRecovery("0".repeat(64)), "unavailable");
+  assert.equal(await api.redeemPasswordRecovery(token, "FreshChoice!8"), admin.fullName);
+  assert.equal(await api.checkPasswordRecovery(token), "unavailable", "a used link is dead");
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  await assert.rejects(() => api.signIn(dspLogin), /not recognized/, "the old password stays invalid");
+  assert.equal((await api.signIn({ ...dspLogin, password: "FreshChoice!8" })).userId, dsp.id);
+});
+
+test("T495: an expired reset link is refused on open and on submit", async () => {
+  const api = new LocalApi(store());
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  const { link } = await api.resetMemberPassword(dsp.id, "Forgot password", true);
+  const token = link.split("/").at(-1)!;
+  await api.signOut();
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 61 * 60_000;
+    assert.equal(await api.checkPasswordRecovery(token), "unavailable");
+    await assert.rejects(() => api.redeemPasswordRecovery(token, "TooLate!9"), /expired/);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("T495: 5 failed sign-ins lock the account (kiosk standard); an administrator's unlock restores it, logged", async () => {
+  const api = new LocalApi(store());
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  const messages: string[] = [];
+  for (let n = 1; n <= 5; n += 1) {
+    await api.signIn({ ...dspLogin, password: `wrong-${n}` }).catch((err: Error) => messages.push(err.message));
+  }
+  assert.equal(messages.length, 5);
+  assert.equal(messages[0], LOGIN_FAILED_MESSAGE);
+  assert.equal(messages[1], LOGIN_FAILED_MESSAGE);
+  assert.match(messages[2], /2 more tries before sign-in is paused for 15 minutes/);
+  assert.match(messages[3], /1 more try before sign-in is paused/);
+  assert.equal(messages[4], SIGN_IN_LOCKED_MESSAGE);
+  await assert.rejects(() => api.signIn(dspLogin), (err: Error) => err.message === SIGN_IN_LOCKED_MESSAGE,
+    "even the right password is refused while locked");
+
+  // A Program Manager does not hold members.unlock_sign_in by default.
+  const admin = await api.signIn(adminLogin());
+  const dsp = (await api.loadWorkspace(admin)).staff.find((row) => row.username === DEMO_DSP_USERNAME)!;
+  const locked = await api.getStaffSignInLock(dsp.id);
+  assert.equal(locked.locked, true);
+  assert.equal(locked.recentFailures, 5);
+  assert.ok(locked.lockedUntil && Date.parse(locked.lockedUntil) > Date.now() + 14 * 60_000);
+  await api.inviteMember({ fullName: "PM user", username: "programmanager", tempPassword: "TempPass!1", roleKey: "program_manager" });
+  await api.signOut();
+  await api.signIn({ ...dspLogin, username: "programmanager", password: "TempPass!1" });
+  await api.changePassword("TempPass!1", "ProgramOwn!2");
+  await assert.rejects(() => api.unlockStaffSignIn(dsp.id), /permission/);
+  await assert.rejects(() => api.getStaffSignInLock(dsp.id), /permission/);
+  await api.signOut();
+
   await api.signIn(adminLogin());
-  await api.inviteMember({
-    fullName: "Dana Qidp",
-    username: "dana.qidp",
-    tempPassword: "TempPass!1",
-    roleKey: "program_manager",
-  });
+  await api.unlockStaffSignIn(dsp.id);
+  assert.deepEqual(await api.getStaffSignInLock(dsp.id), { locked: false, lockedUntil: null, recentFailures: 0 });
+  const entry = (await api.listActivity!(admin)).find((row) => row.text === "Member sign in unlocked");
+  assert.ok(entry, "the unlock is in the Activity log");
+  assert.equal(entry.detail, `${admin.fullName} unlocked sign-in for ${dsp.name}.`, "names the actor and the person");
   await api.signOut();
-  await api.signIn({
-    agencyCode: DEMO_AGENCY_CODE,
-    username: "dana.qidp",
-    password: "TempPass!1",
-  });
-  await api.changePassword("TempPass!1", "Dana!own2");
-  const dsp = (await api.loadWorkspace((await api.getSession())!)).staff.find(
-    (row) => row.username === DEMO_DSP_USERNAME,
-  )!;
-  const reset = await api.resetMemberPassword(dsp.id);
-  assert.match(reset.tempPassword, /^Reset!/);
+  assert.equal((await api.signIn(dspLogin)).userId, dsp.id, "the right password works again");
+});
+
+test("T495: the lock lifts on its own after 15 minutes, and a success clears the count", async () => {
+  const api = new LocalApi(store());
+  const dspLogin = { agencyCode: DEMO_AGENCY_CODE, username: DEMO_DSP_USERNAME, password: DEMO_PASSWORD };
+  for (let n = 1; n <= 5; n += 1) await api.signIn({ ...dspLogin, password: "nope" }).catch(() => {});
+  await assert.rejects(() => api.signIn(dspLogin), /Too many/);
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 15 * 60_000 + 1000;
+    assert.ok(await api.signIn(dspLogin));
+  } finally {
+    Date.now = realNow;
+  }
   await api.signOut();
-  const next = await api.signIn({
-    agencyCode: DEMO_AGENCY_CODE,
-    username: DEMO_DSP_USERNAME,
-    password: reset.tempPassword,
-  });
-  assert.equal(next.mustChangePassword, true);
+  for (let n = 1; n <= 4; n += 1) await api.signIn({ ...dspLogin, password: "nope" }).catch(() => {});
+  assert.ok(await api.signIn(dspLogin), "4 misses then the right password still signs in");
+  await api.signOut();
+  await assert.rejects(() => api.signIn({ ...dspLogin, password: "nope" }), (err: Error) => err.message === LOGIN_FAILED_MESSAGE,
+    "the success reset the count: no warning on the next miss");
 });
 
 test("a PM/admin can add a site and a person by hand or from a PCSP", async () => {
@@ -372,7 +568,8 @@ test("a DSP cannot add a site or an individual", async () => {
         dateOfBirth: "1990-01-01",
         siteId: workspace.sites[0].id,
       }),
-    /house manager/,
+    // D62: creating a live Individual is the intake.activate capability.
+    /permission to activate an Individual/,
   );
 });
 
@@ -479,7 +676,7 @@ test("production sites hard-cap at 3 Individuals", async () => {
   );
 });
 
-test("reassign onto a full demo house is blocked; empty house accepts the transfer", async () => {
+test("T455: a move onto a full demo house is refused plainly; an empty house accepts it", async () => {
   const api = new LocalApi(store());
   const session = await api.signIn(adminLogin());
   const workspace = await api.loadWorkspace(session);
@@ -487,15 +684,15 @@ test("reassign onto a full demo house is blocked; empty house accepts the transf
   const willow = workspace.sites.find((row) => row.name === "Willow House")!;
   const willowPerson = workspace.individuals.find((row) => row.siteId === willow.id)!;
   await assert.rejects(
-    () => api.reassignIndividualToSite(willowPerson.id, cedar.id),
-    /This site already has 2 Individuals \(max 2\)/,
+    () => api.transferIndividual({ individualId: willowPerson.id, toSiteId: cedar.id, reason: "Closer to family" }),
+    /Cedar House is full\. 2 of 2 places are taken\. Choose another house\./,
   );
   const empty = await api.createSite({
     name: "Birch House",
     address: "4 Birch Street",
     programName: "Residential services",
   });
-  await api.reassignIndividualToSite(willowPerson.id, empty.id);
+  await api.transferIndividual({ individualId: willowPerson.id, toSiteId: empty.id, reason: "Closer to family" });
   const after = await api.loadWorkspace(session);
   assert.equal(
     after.individuals.find((row) => row.id === willowPerson.id)?.siteId,
@@ -670,7 +867,13 @@ test("the platform owner can approve a pending agency", async () => {
   const pending = await api.listPendingAgencies();
   const cedar = pending.find((row) => row.agencyCode === "CEDARRIDGE-MO");
   assert.ok(cedar);
-  await api.setAgencyStatus(cedar.id, "active");
+  await assert.rejects(() => api.reviewAgency(cedar.id, "active", "  "), /Add a reason/);
+  await api.reviewAgency(cedar.id, "active", " License checked ");
+  // On record: who decided, and why.
+  const [entry] = await api.listActivity(owner, { text: "License checked" });
+  assert.equal(entry?.detail, "Cedar Ridge approved: License checked");
+  // A second open tab cannot undo it.
+  await assert.rejects(() => api.reviewAgency(cedar.id, "rejected", "Second tab"), /already been approved/);
   await api.signOut();
   const admin = await api.signIn({
     agencyCode: "CEDARRIDGE-MO",
@@ -678,6 +881,55 @@ test("the platform owner can approve a pending agency", async () => {
     password: "TempPass!1",
   });
   assert.equal(admin.agencyStatus, "active");
+});
+
+test("a rejected agency is terminal, and its code can be claimed again (F-2)", async () => {
+  const api = new LocalApi(store());
+  const first = await api.createAgency({
+    name: "Cedar Ridge",
+    stateCode: "MO",
+    slug: "cedarridge",
+    adminFullName: "Pat Admin",
+    adminUsername: "pat.admin",
+    adminTempPassword: "TempPass!1",
+    provisionedBy: "self",
+  });
+  assert.equal(first.status, "pending");
+  const owner = await api.signIn({
+    agencyCode: "COMPLYRER-MO",
+    username: "platform.owner",
+    password: DEMO_PASSWORD,
+  });
+  assert.equal(owner.platformAdmin, true);
+  const pending = await api.listPendingAgencies();
+  const cedar = pending.find((row) => row.agencyCode === "CEDARRIDGE-MO");
+  assert.ok(cedar);
+  await api.reviewAgency(cedar.id, "rejected", "Duplicate application");
+  // Rejected is terminal: no transition out.
+  await assert.rejects(() => api.reviewAgency(cedar.id, "active", "Changed my mind"), /rejection is final/);
+  const listed = await api.listAgencies();
+  assert.equal(listed.find((row) => row.id === cedar.id)?.status, "rejected");
+  await api.signOut();
+  // The freed code can be claimed by a new application, even with the
+  // same administrator username.
+  const second = await api.createAgency({
+    name: "Cedar Ridge",
+    stateCode: "MO",
+    slug: "cedarridge",
+    adminFullName: "Pat Admin Two",
+    adminUsername: "pat.admin",
+    adminTempPassword: "NewPass!2",
+    provisionedBy: "self",
+  });
+  assert.equal(second.status, "pending");
+  assert.equal(second.agencyCode, "CEDARRIDGE-MO");
+  const admin = await api.signIn({
+    agencyCode: "CEDARRIDGE-MO",
+    username: "pat.admin",
+    password: "NewPass!2",
+  });
+  assert.equal(admin.agencyStatus, "pending");
+  assert.equal(admin.fullName, "Pat Admin Two");
 });
 
 test("managers can correct a requirement and the fix is audit-logged", async () => {
@@ -700,16 +952,18 @@ test("managers can correct a requirement and the fix is audit-logged", async () 
     (r) => r.title === "Reveiw transport instructions",
   )!;
   await api.approveRequirement(draft.id);
+  // Far enough out to stay "Upcoming" whatever day the suite runs.
+  const correctedDue = isoPlus(120);
   await api.updateRequirement(draft.id, {
     title: "Review transport instructions",
-    dueOn: "2026-12-01",
+    dueOn: correctedDue,
     frequency: "Monthly",
   });
   const fixed = (await api.loadWorkspace(admin)).requirements.find(
     (r) => r.id === draft.id,
   )!;
   assert.equal(fixed.title, "Review transport instructions");
-  assert.equal(fixed.due, "2026-12-01");
+  assert.equal(fixed.due, correctedDue);
   assert.equal(fixed.frequency, "Monthly");
   assert.equal(fixed.status, "Upcoming");
   const entry = (await api.loadWorkspace(admin)).activity.find((a) =>
@@ -729,8 +983,10 @@ test("managers can correct a requirement and the fix is audit-logged", async () 
   );
 });
 
+/** A Central calendar day `days` from today (the app's agency day). */
 function isoPlus(days: number): string {
-  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const [y, m, d] = todayIso().split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
 function pdfFile(name = "cpr.pdf", size = 2048): File {
@@ -959,9 +1215,10 @@ test("HR-ROLES: HR can add staff and assign operational roles, but cannot escala
     () => api.assignMemberRole(target.id, "administrator"),
     /Only an administrator can grant that role/,
   );
+  // …and the retired compliance_admin role cannot be assigned at all…
   await assert.rejects(
     () => api.assignMemberRole(target.id, "compliance_admin"),
-    /Only an administrator can grant that role/,
+    /Choose a valid role/,
   );
   // …cannot invite an administrator…
   await assert.rejects(
@@ -1169,4 +1426,93 @@ password: DEMO_PASSWORD,
       /Only a house manager, PM, or administrator can edit contacts\./,
     );
   }
+});
+
+test("assigned DSP fills a consultation packet, signs it, and the signed form is final", async () => {
+  const api = new LocalApi(store());
+  const dsp = await api.signIn(dspLogin());
+  const ellis = (await api.loadWorkspace(dsp)).individuals.find((p) =>
+    p.name.includes("Ellis"),
+  )!;
+  const seedAppt = (await api.loadWorkspace(dsp)).planStacks.find(
+    (row) => row.individualId === ellis.id,
+  )!.appointments.find((row) => row.consultant === "Dr. Priya Shah")!;
+  assert.equal(await api.getConsultationForm(seedAppt.id), null);
+
+  const base = {
+    appointmentId: seedAppt.id,
+    reasonForVisit: "Seizure follow-up",
+    findings: "",
+    ordersAndChanges: "",
+    medicationChanges: "",
+    comments: "",
+    followUpRequired: null,
+    followUpDate: null,
+    followUpDetails: "",
+    providerName: "",
+    providerSignature: null,
+    signedOn: null,
+  };
+  const draft = await api.saveConsultationForm({ ...base, status: "draft", findings: "Stable." });
+  assert.equal(draft.status, "draft");
+  assert.equal(draft.filledByName, dsp.fullName);
+  await assert.rejects(
+    () => api.saveConsultationForm({ ...base, status: "signed" }),
+    /Before signing, add/,
+  );
+  const signed = await api.saveConsultationForm({
+    ...base,
+    status: "signed",
+    findings: "Stable. Continue current dose.",
+    medicationChanges: "Levetiracetam 500 mg — no change",
+    followUpRequired: true,
+    followUpDate: "2027-03-01",
+    providerName: "Dr. Priya Shah",
+    providerSignature: "data:image/png;base64,iVBORw0KGgo=",
+    signedOn: "2026-11-30",
+  });
+  assert.equal(signed.id, draft.id);
+  assert.equal(signed.status, "signed");
+  assert.equal(signed.signedByName, dsp.fullName);
+  assert.ok(signed.signedAt);
+  assert.equal((await api.getConsultationForm(seedAppt.id))?.findings, "Stable. Continue current dose.");
+  await assert.rejects(
+    () => api.saveConsultationForm({ ...base, status: "draft", findings: "Edited" }),
+    /signed and can no longer be changed/,
+  );
+});
+
+test("a removed appointment cannot take a consultation packet", async () => {
+  const api = new LocalApi(store());
+  const nurse = await api.signIn({
+    agencyCode: DEMO_AGENCY_CODE,
+    username: DEMO_NURSE_USERNAME,
+    password: DEMO_PASSWORD,
+  });
+  const ellis = (await api.loadWorkspace(nurse)).individuals.find((p) =>
+    p.name.includes("Ellis"),
+  )!;
+  const seedAppt = (await api.loadWorkspace(nurse)).planStacks.find(
+    (row) => row.individualId === ellis.id,
+  )!.appointments.find((row) => row.consultant === "Dr. Priya Shah")!;
+  await api.deleteAppointment(seedAppt.id);
+  await assert.rejects(
+    () =>
+      api.saveConsultationForm({
+        appointmentId: seedAppt.id,
+        status: "draft",
+        reasonForVisit: "",
+        findings: "x",
+        ordersAndChanges: "",
+        medicationChanges: "",
+        comments: "",
+        followUpRequired: null,
+        followUpDate: null,
+        followUpDetails: "",
+        providerName: "",
+        providerSignature: null,
+        signedOn: null,
+      }),
+    /appointment was removed/,
+  );
 });

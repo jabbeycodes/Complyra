@@ -45,7 +45,7 @@ test("health trackers section is distinct from the Health card and its tabs swit
   // The tracker section has its own heading and 4-tab list.
   const trackerTabs = chart.getByRole("tablist", { name: "Health trackers" });
   const tabs = trackerTabs.getByRole("tab");
-  await expect(tabs).toHaveCount(12);
+  await expect(tabs).toHaveCount(13);
   await expect(tabs.nth(0)).toHaveText("Immunizations");
   await expect(tabs.nth(1)).toHaveText("Lab results");
   await expect(tabs.nth(2)).toHaveText("Infection tracking");
@@ -53,7 +53,8 @@ test("health trackers section is distinct from the Health card and its tabs swit
   await expect(tabs.nth(4)).toHaveText("Intake — meals & fluids");
   await expect(tabs.nth(5)).toHaveText("Elimination");
   await expect(tabs.nth(6)).toHaveText("Vitals");
-  await expect(tabs.nth(11)).toHaveText("Respiratory");
+  await expect(tabs.nth(7)).toHaveText("Weight");
+  await expect(tabs.nth(12)).toHaveText("Respiratory");
 
   // Switching tabs swaps the panel's record form to that tracker.
   const panel = chart.getByRole("tabpanel");
@@ -68,17 +69,37 @@ test("health trackers section is distinct from the Health card and its tabs swit
   await expect(panel.getByLabel("Date given")).toBeVisible();
 });
 
+// Phone-width path into the chart: sign-in lands in the mobile shell
+// (PR #134), so the chart is reached through the shell — pick the
+// home, then People, then the person; the shell bridges into the
+// desktop chart.
+async function openEllisChartMobile(page: Page) {
+  const picker = page.getByText("Select your home");
+  if (await picker.isVisible()) {
+    await page.getByRole("button", { name: /Cedar House/ }).click();
+  }
+  await page.getByRole("button", { name: "People", exact: true }).click();
+  await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
+  const chart = page.locator(".individual-chart");
+  await expect(
+    chart.getByRole("heading", { name: "Trackers and logs" }),
+  ).toBeVisible();
+  return chart;
+}
+
 test("health trackers section renders at a mobile width", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
-  const chart = await openEllisChart(page);
+  const chart = await openEllisChartMobile(page);
 
   const trackerTabs = chart.getByRole("tablist", { name: "Health trackers" });
-  await expect(trackerTabs.getByRole("tab")).toHaveCount(12);
+  await expect(trackerTabs.getByRole("tab")).toHaveCount(13);
   await trackerTabs.getByRole("tab", { name: "Lab results" }).click();
   const panel = chart.getByRole("tabpanel");
   await expect(panel.getByLabel("Test")).toBeVisible();
   await expect(
-    panel.getByLabel("Flag this result abnormal (alerts the home's managers)"),
+    // The Lab results add-form flag reads "concerning"; "Flag this
+    // result abnormal" is the correction form's label.
+    panel.getByLabel("Flag this record as concerning (alerts the home's managers)"),
   ).toBeVisible();
 });

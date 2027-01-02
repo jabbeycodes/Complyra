@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * Monthly mileage sheet PDF (Complyrer's own vehicle mileage log).
  *
@@ -7,7 +8,7 @@
  */
 import { jsPDF } from "jspdf";
 import { monthLabel } from "../data/mileage";
-import { stampRecordMark } from "./brandHeader";
+import { TITLE_GAP, drawBrandHeader, stampRecordMark, type ReportBrand } from "./brandHeader";
 import type { MileageTripView } from "../data/types";
 import type { MileageYearlySummary } from "../data/mileage";
 import { siteLocationFields, type SiteAddressParts } from "../data/siteAddress";
@@ -19,6 +20,9 @@ export interface MileagePdfPerson {
 
 export interface MileageMonthPdfInput {
   agencyName: string;
+  /** Agency logo (data URL) when one is set; the header falls back to the agency name alone. */
+  logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteName: string;
   monthKey: string;
   people: MileagePdfPerson[];
@@ -49,9 +53,6 @@ const FOOTER_Y = 572;
 
 type RGB = [number, number, number];
 const INK: RGB = [36, 30, 24];
-const EVERGREEN: RGB = [47, 70, 48];
-const HEADER_FILL: RGB = [240, 240, 240];
-const GROUP_FILL: RGB = [233, 229, 221];
 
 function drawHomeHeader(
   doc: jsPDF,
@@ -81,25 +82,25 @@ function drawHomeHeader(
   return next;
 }
 
-function drawBrand(
+/**
+ * Shared sheet header for all three mileage PDFs: the platform brand header
+ * (agency logo when set, agency name always, via brandHeader's
+ * drawBrandHeader), then the sheet title and the home/period line.
+ */
+function drawSheetHeader(
   doc: jsPDF,
-  agencyName: string,
-  monthKey: string,
+  title: string,
+  brand: ReportBrand,
   siteName: string,
-  location?: SiteAddressParts,
+  location: SiteAddressParts | undefined,
+  periodLabel: string,
 ) {
-  let y = 48;
+  const titleY = drawBrandHeader(doc, brand, MARGIN, 48) + TITLE_GAP;
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(...EVERGREEN);
-  doc.text("COMPLYRER", MARGIN, y);
-  doc.setFontSize(10);
-  doc.setTextColor(...INK);
-  doc.text(agencyName, MARGIN, y + 14);
-  y += 34;
   doc.setFontSize(16);
-  doc.text("Mileage Log", MARGIN, y);
-  return drawHomeHeader(doc, y, siteName, location, `Month: ${monthLabel(monthKey)}`);
+  doc.setTextColor(...INK);
+  doc.text(title, MARGIN, titleY);
+  return drawHomeHeader(doc, titleY, siteName, location, periodLabel);
 }
 
 interface Column {
@@ -144,18 +145,25 @@ function fmtDate(iso: string) {
 
 export function buildMileageMonthPdf(input: MileageMonthPdfInput) {
   const doc = new jsPDF({ unit: "pt", format: "letter", orientation: "landscape" });
-  let y = drawBrand(doc, input.agencyName, input.monthKey, input.siteName, input.siteLocation);
+  let y = drawSheetHeader(
+    doc,
+    "Mileage Log",
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
+    input.siteName,
+    input.siteLocation,
+    `Month: ${monthLabel(input.monthKey)}`,
+  );
 
   const columns = buildColumns(input.people);
   const lineH = 11;
   const headerCells = Object.fromEntries(columns.map((c) => [c.key, c.label]));
-  const headerOpts = { bold: true, fill: HEADER_FILL as RGB, fontSize: 8 };
+  const headerOpts = { bold: true, fontSize: 8 };
 
   // Paint one row at the current y (no pagination). Font is reset every call so
   // a repeated header never leaks its bold weight into the following data row.
   function paintRow(
     cells: Record<string, string>,
-    opts: { bold?: boolean; fill?: RGB | null; fontSize?: number },
+    opts: { bold?: boolean; fontSize?: number },
   ) {
     const fontSize = opts.fontSize ?? 8;
     doc.setFont("helvetica", opts.bold ? "bold" : "normal");
@@ -168,10 +176,6 @@ export function buildMileageMonthPdf(input: MileageMonthPdfInput) {
     });
     let x = MARGIN;
     columns.forEach((col, i) => {
-      if (opts.fill) {
-        doc.setFillColor(...opts.fill);
-        doc.rect(x, y, col.width, rowH, "F");
-      }
       doc.setDrawColor(0, 0, 0);
       doc.rect(x, y, col.width, rowH);
       doc.setTextColor(...INK);
@@ -183,7 +187,7 @@ export function buildMileageMonthPdf(input: MileageMonthPdfInput) {
 
   function drawRow(
     cells: Record<string, string>,
-    opts: { bold?: boolean; fill?: RGB | null; fontSize?: number } = {},
+    opts: { bold?: boolean; fontSize?: number } = {},
   ) {
     const fontSize = opts.fontSize ?? 8;
     doc.setFont("helvetica", opts.bold ? "bold" : "normal");
@@ -241,7 +245,7 @@ export function buildMileageMonthPdf(input: MileageMonthPdfInput) {
   for (const person of input.people) {
     totals[`person:${person.id}`] = String(input.milesByIndividualId[person.id] ?? 0);
   }
-  drawRow(totals, { bold: true, fill: HEADER_FILL, fontSize: 8 });
+  drawRow(totals, { bold: true, fontSize: 8 });
 
   // sign-off lines: the driver and house manager attest the monthly log.
   // Names are left blank for pen entry — never pre-printed.
@@ -268,6 +272,7 @@ export function buildMileageMonthPdf(input: MileageMonthPdfInput) {
   }
 
   stampRecordMark(doc, {
+    running: `Mileage Log \u00b7 ${input.siteName} \u00b7 ${input.agencyName}`,
     documentId: `mileage-${slug(input.siteName)}-${input.monthKey}`,
     margin: MARGIN,
     footerY: FOOTER_Y,
@@ -277,6 +282,9 @@ export function buildMileageMonthPdf(input: MileageMonthPdfInput) {
 
 export interface MileageWeekPdfInput {
   agencyName: string;
+  /** Agency logo (data URL) when one is set; the header falls back to the agency name alone. */
+  logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteName: string;
   monthKey: string;
   people: MileagePdfPerson[];
@@ -293,20 +301,10 @@ const WEEK_SHORT = ["Week 1", "Week 2", "Week 3", "Week 4"] as const;
 /** Weekly mileage sheet: one row per individual, Week 1–4 + monthly total. */
 export function buildMileageWeekPdf(input: MileageWeekPdfInput) {
   const doc = new jsPDF({ unit: "pt", format: "letter", orientation: "landscape" });
-  let y = 48;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(...EVERGREEN);
-  doc.text("COMPLYRER", MARGIN, y);
-  doc.setFontSize(10);
-  doc.setTextColor(...INK);
-  doc.text(input.agencyName, MARGIN, y + 14);
-  y += 34;
-  doc.setFontSize(16);
-  doc.text("Weekly Mileage Sheet", MARGIN, y);
-  y = drawHomeHeader(
+  let y = drawSheetHeader(
     doc,
-    y,
+    "Weekly Mileage Sheet",
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
     input.siteName,
     input.siteLocation,
     `Month: ${monthLabel(input.monthKey)}`,
@@ -323,11 +321,11 @@ export function buildMileageWeekPdf(input: MileageWeekPdfInput) {
   const lineH = 12;
   const rowById = new Map(input.rows.map((row) => [row.individualId, row]));
   const headerCells = Object.fromEntries(columns.map((c) => [c.key, c.label]));
-  const headerOpts = { bold: true, fill: HEADER_FILL as RGB };
+  const headerOpts = { bold: true };
 
   function paintRow(
     cells: Record<string, string>,
-    opts: { bold?: boolean; fill?: RGB | null },
+    opts: { bold?: boolean },
   ) {
     const fontSize = 9;
     doc.setFont("helvetica", opts.bold ? "bold" : "normal");
@@ -340,10 +338,6 @@ export function buildMileageWeekPdf(input: MileageWeekPdfInput) {
     });
     let x = MARGIN;
     columns.forEach((col, i) => {
-      if (opts.fill) {
-        doc.setFillColor(...opts.fill);
-        doc.rect(x, y, col.width, rowH, "F");
-      }
       doc.setDrawColor(0, 0, 0);
       doc.rect(x, y, col.width, rowH);
       doc.setTextColor(...INK);
@@ -355,7 +349,7 @@ export function buildMileageWeekPdf(input: MileageWeekPdfInput) {
 
   function drawRow(
     cells: Record<string, string>,
-    opts: { bold?: boolean; fill?: RGB | null } = {},
+    opts: { bold?: boolean } = {},
   ) {
     let rowH = 9 + 10;
     for (const col of columns) {
@@ -399,9 +393,10 @@ export function buildMileageWeekPdf(input: MileageWeekPdfInput) {
   grandWeeks.forEach((miles, i) => {
     grand[`w${i}`] = String(miles);
   });
-  drawRow(grand, { bold: true, fill: HEADER_FILL });
+  drawRow(grand, { bold: true });
 
   stampRecordMark(doc, {
+    running: `Weekly Mileage Sheet \u00b7 ${input.siteName} \u00b7 ${input.agencyName}`,
     documentId: `mileage-weekly-${slug(input.siteName)}-${input.monthKey}`,
     margin: MARGIN,
     footerY: FOOTER_Y,
@@ -420,6 +415,9 @@ export function buildMileageWeekPdf(input: MileageWeekPdfInput) {
 
 export interface MileageYearPdfInput {
   agencyName: string;
+  /** Agency logo (data URL) when one is set; the header falls back to the agency name alone. */
+  logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   /** Per-site home name, or "All sites" for the agency-wide view. */
   siteName: string;
   year: number;
@@ -448,20 +446,10 @@ export function buildMileageYearPdf(input: MileageYearPdfInput) {
   const lineH = 11;
 
   // header
-  let y = 48;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(...EVERGREEN);
-  doc.text("COMPLYRER", MARGIN, y);
-  doc.setFontSize(10);
-  doc.setTextColor(...INK);
-  doc.text(input.agencyName, MARGIN, y + 14);
-  y += 34;
-  doc.setFontSize(16);
-  doc.text("Yearly Mileage Tracking", MARGIN, y);
-  y = drawHomeHeader(
+  let y = drawSheetHeader(
     doc,
-    y,
+    "Yearly Mileage Tracking",
+    { agencyName: input.agencyName, agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl },
     input.siteName,
     input.siteLocation,
     `Year: ${input.year}`,
@@ -477,11 +465,11 @@ export function buildMileageYearPdf(input: MileageYearPdfInput) {
   ];
 
   const headerCells = Object.fromEntries(columns.map((c) => [c.key, c.label]));
-  const headerOpts = { bold: true, fill: HEADER_FILL as RGB };
+  const headerOpts = { bold: true };
 
   function paintRow(
     cells: Record<string, string>,
-    opts: { bold?: boolean; fill?: RGB | null },
+    opts: { bold?: boolean },
   ) {
     const fontSize = 7;
     doc.setFont("helvetica", opts.bold ? "bold" : "normal");
@@ -494,10 +482,6 @@ export function buildMileageYearPdf(input: MileageYearPdfInput) {
     });
     let x = MARGIN;
     columns.forEach((col, i) => {
-      if (opts.fill) {
-        doc.setFillColor(...opts.fill);
-        doc.rect(x, y, col.width, rowH, "F");
-      }
       doc.setDrawColor(0, 0, 0);
       doc.rect(x, y, col.width, rowH);
       doc.setTextColor(...INK);
@@ -509,7 +493,7 @@ export function buildMileageYearPdf(input: MileageYearPdfInput) {
 
   function drawRow(
     cells: Record<string, string>,
-    opts: { bold?: boolean; fill?: RGB | null } = {},
+    opts: { bold?: boolean } = {},
   ) {
     let rowH = 7 + 7;
     for (const col of columns) {
@@ -542,8 +526,6 @@ export function buildMileageYearPdf(input: MileageYearPdfInput) {
       y = 52;
       paintRow(headerCells, headerOpts);
     }
-    doc.setFillColor(...GROUP_FILL);
-    doc.rect(MARGIN, y, CONTENT_W, rowH, "F");
     doc.setDrawColor(0, 0, 0);
     doc.rect(MARGIN, y, CONTENT_W, rowH);
     doc.setFont("helvetica", "bold");
@@ -575,9 +557,10 @@ export function buildMileageYearPdf(input: MileageYearPdfInput) {
 
   const grand: Record<string, string> = { name: "Grand Total", total: String(input.summary.grandTotal.yearlyTotal) };
   for (let m = 0; m < 12; m++) grand[`m${m}`] = String(input.summary.grandTotal.months[m] ?? 0);
-  drawRow(grand, { bold: true, fill: HEADER_FILL });
+  drawRow(grand, { bold: true });
 
   stampRecordMark(doc, {
+    running: `Yearly Mileage Tracking \u00b7 ${input.siteName} \u00b7 ${input.agencyName}`,
     documentId: `mileage-yearly-${slug(input.siteName)}-${input.year}`,
     margin: MARGIN,
     footerY: FOOTER_Y,

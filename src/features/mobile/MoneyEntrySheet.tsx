@@ -1,4 +1,10 @@
 import { useState } from "react";
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
 import {
   Fuel,
   HeartPulse,
@@ -10,7 +16,9 @@ import type {
   HouseCardCategory,
   HouseCardReceiptPhoto,
 } from "../../data/houseCard";
+import MobileSheet from "./MobileSheet";
 import type { MoneySheetValues } from "./money";
+import { personLabel } from "../../components/personLabel";
 
 /**
  * The shared quick-entry sheet for both mobile money views — one
@@ -42,6 +50,7 @@ export interface MoneySheetCategoryOption {
 export interface MoneySheetPersonOption {
   id: string;
   name: string;
+  dateOfBirth?: string;
 }
 
 /** Simple glyphs for the house-card category grid. */
@@ -125,37 +134,42 @@ export default function MoneyEntrySheet({
   };
 
   return (
-    <>
-      <button
-        type="button"
-        className="msh-sheet-backdrop"
-        aria-label="Close entry form"
-        onClick={onClose}
-      />
-      <div className="msh-sheet mq-sheet" role="dialog" aria-label={title}>
-        <h3 className="msh-sheet-title">{title}</h3>
+    <MobileSheet
+      title={title}
+      backdropLabel="Close entry form"
+      className="mq-sheet"
+      initialFocus=".mq-amount-box input"
+      onClose={onClose}
+    >
         <form
           onSubmit={(event) => {
             event.preventDefault();
             if (!busy) onSave(values);
           }}
         >
-          <div className="mq-kinds" role="group" aria-label="Entry type">
+          <ToggleGroup
+            className="mq-kinds"
+            aria-label="Entry type"
+            deselectable={false}
+            value={[values.kind]}
+            onValueChange={(next) => {
+              const v = next[0];
+              if (v) set({ kind: v });
+            }}
+          >
             {kinds.map((kind) => (
-              <button
+              <Toggle
                 key={kind.value}
-                type="button"
-                className={
-                  values.kind === kind.value ? "mq-kind on" : "mq-kind"
+                value={kind.value}
+                className={({ pressed }) =>
+                  pressed ? "mq-kind on" : "mq-kind"
                 }
-                aria-pressed={values.kind === kind.value}
-                onClick={() => set({ kind: kind.value })}
               >
                 {values.kind === kind.value ? "✓ " : ""}
                 {kind.label}
-              </button>
+              </Toggle>
             ))}
-          </div>
+          </ToggleGroup>
 
           <label className="mq-amount">
             <span className="mq-field-label">Amount</span>
@@ -177,27 +191,33 @@ export default function MoneyEntrySheet({
           {showDetail && categories && (
             <div className="mq-block">
               <span className="mq-field-label">What was it for?</span>
-              <div className="mq-cat-grid">
+              <ToggleGroup
+                className="mq-cat-grid"
+                deselectable={false}
+                value={[values.category]}
+                onValueChange={(next) => {
+                  const v = next[0];
+                  if (v) set({ category: v });
+                }}
+              >
                 {categories.map((category) => {
                   const Icon = category.icon;
                   const selected = values.category === category.value;
                   return (
-                    <button
+                    <Toggle
                       key={category.value}
-                      type="button"
+                      value={category.value}
                       className={selected ? "mq-cat on" : "mq-cat"}
-                      aria-pressed={selected}
-                      onClick={() => set({ category: category.value })}
                     >
                       <Icon size={24} aria-hidden="true" />
                       <span>
                         {selected ? "✓ " : ""}
                         {category.label}
                       </span>
-                    </button>
+                    </Toggle>
                   );
                 })}
-              </div>
+              </ToggleGroup>
             </div>
           )}
 
@@ -216,25 +236,31 @@ export default function MoneyEntrySheet({
           {showIndividual && people && (
             <div className="mq-block">
               <span className="mq-field-label">Individual</span>
-              <div className="mq-chips">
+              <ToggleGroup
+                className="mq-chips"
+                deselectable={false}
+                value={[values.individualId]}
+                onValueChange={(next) => {
+                  const v = next[0];
+                  if (v) set({ individualId: v });
+                }}
+              >
                 {people.map((person) => {
                   const selected = values.individualId === person.id;
                   return (
-                    <button
+                    <Toggle
                       key={person.id}
-                      type="button"
+                      value={person.id}
                       className={
                         selected ? "msh-chip-button mq-chip-on" : "msh-chip-button"
                       }
-                      aria-pressed={selected}
-                      onClick={() => set({ individualId: person.id })}
                     >
                       {selected ? "✓ " : ""}
-                      {person.name}
-                    </button>
+                      {personLabel(person, people)}
+                    </Toggle>
                   );
                 })}
-              </div>
+              </ToggleGroup>
             </div>
           )}
 
@@ -250,16 +276,14 @@ export default function MoneyEntrySheet({
             </label>
           </div>
 
-          <button
-            type="button"
-            className="mq-more-toggle"
-            aria-expanded={moreOpen}
-            onClick={() => setMoreOpen((open) => !open)}
+          <Collapsible
+            open={moreOpen}
+            onOpenChange={(next) => setMoreOpen(next)}
           >
+          <CollapsibleTrigger className="mq-more-toggle">
             More details {moreOpen ? "▴" : "▾"}
-          </button>
-          {moreOpen && (
-            <div className="mq-more">
+          </CollapsibleTrigger>
+          <CollapsiblePanel className="mq-more">
               <label className="msh-field">
                 <span>Date</span>
                 <input
@@ -299,8 +323,8 @@ export default function MoneyEntrySheet({
                   </span>
                 )}
               </label>
-            </div>
-          )}
+          </CollapsiblePanel>
+          </Collapsible>
 
           {error && (
             <p className="msh-alert" role="alert">
@@ -320,7 +344,6 @@ export default function MoneyEntrySheet({
             </button>
           </div>
         </form>
-      </div>
-    </>
+    </MobileSheet>
   );
 }

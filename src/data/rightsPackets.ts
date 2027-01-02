@@ -12,8 +12,17 @@ export type { PacketEvidence };
  * Rights publication, the agency's grievance process, and the agency
  * handbook) without copying any provider's form.
  */
-export const RIGHTS_PACKET_COPY_VERSION = 'complyrer-rights-2026-10-v1';
-export const RIGHTS_PACKET_ACKNOWLEDGEMENTS = [
+/** Packets started before Phase 8 keep their original wording. */
+export const RIGHTS_PACKET_COPY_VERSION_V1 = 'complyrer-rights-2026-10-v1';
+/**
+ * PHASE 8 (2026-12-06): adds the record-access receipt. Its wording states
+ * exactly what the family-access build does (migration
+ * 20261206220000_family_viewer_access.sql) — no more: read-only, ONE person,
+ * the four named sections, granted and ended only by an administrator or
+ * house manager, every change logged, ending signs the viewer out.
+ */
+export const RIGHTS_PACKET_COPY_VERSION = 'complyrer-rights-2026-12-v2';
+const RIGHTS_PACKET_V1_ACKNOWLEDGEMENTS = [
     {
         key: 'rights_publication',
         heading: 'Individual Rights publication',
@@ -30,6 +39,22 @@ export const RIGHTS_PACKET_ACKNOWLEDGEMENTS = [
         text: 'I received the agency handbook. It describes my rights as a participant in home and community based services, including being free from abuse, neglect, and exploitation, and reporting concerns without retaliation.',
     },
 ] as const;
+
+export const RIGHTS_PACKET_RECORD_ACCESS = {
+    key: 'record_access',
+    heading: 'Record access',
+    text: "The person may ask the agency to see their own record. The agency may also give a read-only online view to the person, or to a legal guardian, parent, or family member it records as related to them. The view shows only the person's profile, approved goals, upcoming appointments, and current medicines; it cannot be used to change anything, send messages, or upload files. Only an agency administrator or house manager can give or end it. Each change is logged, and ending it signs the viewer out right away.",
+} as const;
+
+export const RIGHTS_PACKET_ACKNOWLEDGEMENTS = [
+    ...RIGHTS_PACKET_V1_ACKNOWLEDGEMENTS,
+    RIGHTS_PACKET_RECORD_ACCESS,
+] as const;
+
+/** The acknowledgements a packet was started under (its copy version). */
+export function rightsPacketAcknowledgementsFor(copyVersion: string | null | undefined): readonly { key: string; heading: string; text: string }[] {
+    return copyVersion === RIGHTS_PACKET_COPY_VERSION_V1 ? RIGHTS_PACKET_V1_ACKNOWLEDGEMENTS : RIGHTS_PACKET_ACKNOWLEDGEMENTS;
+}
 
 export interface RightsPacketSigner {
     printedName: string;
@@ -135,15 +160,67 @@ export function rightsTrackingFor(packets: RightsPacket[], today = todayStamp())
         const packet = completed[0];
         return { kind: 'tracked', packet, renewal: rightsRenewalFor(packet.packetOn as string, today) };
     }
-    const awaiting = [...packets]
+    return { kind: 'not_signed', packet: openRightsPacket(packets) };
+}
+
+/** The newest packet still waiting for its signature, if one is open. */
+export function openRightsPacket(packets: readonly RightsPacket[]): RightsPacket | null {
+    return packets
         .filter(p => p.status === 'awaiting_signature')
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return { kind: 'not_signed', packet: awaiting[0] ?? null };
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
 }
 
 /** The one-line tracking summary both surfaces show. */
 export function rightsTrackingText(tracking: RightsTracking): string {
     return tracking.kind === 'tracked' ? tracking.renewal.text : 'Not yet signed';
+}
+
+export type RightsPacketStatus =
+    /** Packets have not loaded (or the load failed): NO surface may render a verdict. */
+    | { kind: 'unknown'; text: null; packet: null; renewal: null }
+    | { kind: 'signed_current'; text: string; packet: RightsPacket; renewal: RightsRenewal }
+    | { kind: 'signed_renewal_due'; text: string; packet: RightsPacket; renewal: RightsRenewal }
+    | { kind: 'signed_overdue'; text: string; packet: RightsPacket; renewal: RightsRenewal }
+    /** Loaded, and no completed packet exists. `packet` is the open awaiting packet, if one was started. */
+    | { kind: 'never_signed'; text: 'Not yet signed'; packet: RightsPacket | null; renewal: null };
+
+/**
+ * THE shared packet-status selector. Every surface that renders a
+ * Rights packet status — the Overview attention section, the Consents
+ * area (page and Individual chart), the mobile chart card, and the
+ * deadline timeline / attention feed facts — derives it here, from
+ * the packet rows themselves, so one packet state can never read two
+ * ways on two screens.
+ *
+ * The load state is part of the contract: callers pass `null` (or
+ * `undefined`) until their packet list has actually loaded, and the
+ * status is `unknown` — surfaces render nothing rather than a verdict.
+ * An EMPTY loaded list is different: it honestly means no packet was
+ * ever completed, which is the never-signed state. (Batch 41: the
+ * Overview attention section rendered "Not yet signed" for every
+ * Individual from a still-empty, pre-load packet list while the
+ * Consents area — read after its load finished — showed the same
+ * packets signed. The packets were signed all along; the empty list
+ * was.)
+ */
+export function rightsPacketStatusFor(packets: readonly RightsPacket[] | null | undefined, today = todayStamp()): RightsPacketStatus {
+    if (!packets)
+        return { kind: 'unknown', text: null, packet: null, renewal: null };
+    const tracking = rightsTrackingFor([...packets], today);
+    if (tracking.kind === 'tracked') {
+        const kind = tracking.renewal.state === 'current'
+            ? 'signed_current'
+            : tracking.renewal.state === 'overdue'
+                ? 'signed_overdue'
+                : 'signed_renewal_due';
+        return { kind, text: tracking.renewal.text, packet: tracking.packet, renewal: tracking.renewal };
+    }
+    return { kind: 'never_signed', text: 'Not yet signed', packet: tracking.packet, renewal: null };
+}
+
+/** Whether a packet status belongs in attention views (signed-and-current does not). */
+export function rightsPacketNeedsAttention(status: RightsPacketStatus): boolean {
+    return status.kind === 'never_signed' || status.kind === 'signed_renewal_due' || status.kind === 'signed_overdue';
 }
 
 export function validateRightsPacketStart(input: { signerName: string }) {

@@ -62,7 +62,9 @@ select throws_ok($$insert into message_threads(agency_id,subject,individual_id,c
 
 -- ── The recipient reads, replies, and manages only their own read state ──
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"d2800000-0000-0000-0000-000000000002"}',true);
-select is((select count(*)::int from message_threads),1,
+-- kind = 'direct': since D67 (20261217220000) this DSP also sees their
+-- home house's staff group, covered in messaging_site_groups.sql.
+select is((select count(*)::int from message_threads where kind = 'direct'),1,
   'A participant sees the thread');
 select lives_ok($$insert into messages(thread_id,agency_id,sender_id,kind,body)
   values ('f2800000-0000-0000-0000-000000000001','a2800000-0000-0000-0000-000000000001','d2800000-0000-0000-0000-000000000002','user','Thanks, giving them now.')$$,

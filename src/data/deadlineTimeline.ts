@@ -1,3 +1,4 @@
+import { centralTodayIso } from "./menuRecords";
 /**
  * Deadline timeline — every compliance deadline in one chronological list,
  * answering "What is due next?"
@@ -18,7 +19,9 @@ export type TimelineItemKind =
   | "medication"
   | "corrective-action"
   | "provider-recertification"
-  | "rights-renewal";
+  | "rights-renewal"
+  | "physician-letter"
+  | "appointment-follow-up";
 
 export type TimelineUrgency = "overdue" | "today" | "this-week" | "upcoming";
 
@@ -34,6 +37,8 @@ export const TIMELINE_KIND_META: Record<
   "corrective-action": { label: "Corrective action", icon: "🛠" },
   "provider-recertification": { label: "Provider recertification", icon: "🏛" },
   "rights-renewal": { label: "Rights renewal", icon: "📜" },
+  "physician-letter": { label: "Physician order letter", icon: "✍" },
+  "appointment-follow-up": { label: "Appointment follow-up", icon: "🩺" },
 };
 
 export const TIMELINE_URGENCY_META: Record<
@@ -113,6 +118,34 @@ export interface TimelineFacts {
    * started. detail carries the shared countdown text from the rights
    * tracker so every surface repeats the same words.
    */
+  /**
+   * Printed physician order letters whose signed copy has not come back.
+   * dueOn is the agency's follow-up date (printed date + the
+   * expirations.order_signature_followup_days setting).
+   */
+  physicianOrderLetters?: Array<{
+    id: string;
+    individualId: string;
+    individualName: string;
+    siteName?: string;
+    printedOn: string;
+    followUpOn: string;
+  }>;
+  /**
+   * Follow-ups a provider asked for on a recorded visit (the signed
+   * consultation form) that are not booked yet. dueOn is the follow-up
+   * date on the form.
+   */
+  appointmentFollowUps?: Array<{
+    id: string;
+    individualId: string;
+    individualName: string;
+    siteName?: string;
+    consultant: string;
+    visitOn: string;
+    followUpOn: string;
+    details: string;
+  }>;
   rightsRenewals?: Array<{
     id: string;
     individualName: string;
@@ -138,7 +171,7 @@ function urgencyFor(daysRemaining: number): TimelineUrgency {
 }
 
 export function buildTimeline(facts: TimelineFacts): TimelineItem[] {
-  const today = facts.now.toISOString().slice(0, 10);
+  const today = centralTodayIso(facts.now);
   const items: TimelineItem[] = [];
 
   for (const cert of facts.certificates) {
@@ -253,6 +286,40 @@ export function buildTimeline(facts: TimelineFacts): TimelineItem[] {
         : `File the recertification application (certificate expires ${expiresOn})`,
       dueOn: filingDeadline,
       deepLink: "/audit",
+    });
+  }
+
+  for (const letter of facts.physicianOrderLetters ?? []) {
+    const daysRemaining = daysFrom(today, letter.followUpOn);
+    items.push({
+      id: `physician-letter:${letter.id}`,
+      kind: "physician-letter",
+      urgency: urgencyFor(daysRemaining),
+      daysRemaining,
+      title: `Signed physician orders for ${letter.individualName} ${daysRemaining < 0 ? "overdue" : "awaited"}`,
+      detail: `Renewal letter printed ${letter.printedOn}; follow up with the physician by ${letter.followUpOn}`,
+      personName: letter.individualName,
+      siteName: letter.siteName,
+      dueOn: letter.followUpOn,
+      deepLink: `/plans/${letter.individualId}#annuals-heading`,
+    });
+  }
+
+  for (const followUp of facts.appointmentFollowUps ?? []) {
+    const daysRemaining = daysFrom(today, followUp.followUpOn);
+    items.push({
+      id: `appointment-follow-up:${followUp.id}`,
+      kind: "appointment-follow-up",
+      urgency: urgencyFor(daysRemaining),
+      daysRemaining,
+      title: `${followUp.individualName} — follow-up with ${followUp.consultant} ${daysRemaining < 0 ? "overdue" : "due"}`,
+      detail: followUp.details
+        ? `From the ${followUp.visitOn} visit: ${followUp.details}`
+        : `Follow-up from the ${followUp.visitOn} visit — not booked yet`,
+      personName: followUp.individualName,
+      siteName: followUp.siteName,
+      dueOn: followUp.followUpOn,
+      deepLink: `/plans/${followUp.individualId}#chart-appointments`,
     });
   }
 

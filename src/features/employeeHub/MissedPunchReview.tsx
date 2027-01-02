@@ -1,6 +1,10 @@
 /**
  * Missed-punch review — managers approve or deny pending
- * hr_missed_punch_reports with an optional note. Approving hands the
+ * hr_missed_punch_reports. A denial needs a note the employee can read (time
+ * exception system, 2026-12-18; the database refuses one without it); an
+ * approval's note is optional. The time exception queue (Exceptions tab) is
+ * where reports are decided in the hub; this card remains for its tests and
+ * any host that still renders it. Approving hands the
  * report to the store, which creates the punch rows and writes the
  * correction-ledger entry; denying closes the report with the manager's
  * note. Decided reports stay visible below as an audit trail.
@@ -15,6 +19,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
 import { Empty } from "../../components";
 import type { HrMissedPunchReport } from "../../data/hr";
+import { MISSED_PUNCH_DENY_NOTE_REQUIRED, missedPunchDenyNeedsNote } from "../../data/timeExceptions";
 import type { HrStore } from "../../data/hrStore";
 import type { SessionUser } from "../../data/types";
 import {
@@ -22,19 +27,15 @@ import {
   isKioskStoreAvailable,
 } from "./kioskContracts";
 import type { HubStaffEntry } from "./EmployeeHubPage";
+import { formatAgencyDate, formatAgencyTime } from "../../data/agencyTime";
 
+/** Claimed / filed times on the agency clock, whoever is reviewing. */
 function fmtDateTime(iso: string): string {
-  const d = new Date(iso.length <= 10 ? `${iso}T12:00:00` : iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : `${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `${formatAgencyDate(iso)} · ${formatAgencyTime(iso)}`;
 }
 
 function fmtDate(stamp: string): string {
-  const d = new Date(stamp.length <= 10 ? `${stamp}T12:00:00` : stamp);
-  return Number.isNaN(d.getTime())
-    ? stamp
-    : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return formatAgencyDate(stamp);
 }
 
 /** "Clock in → 8:05 AM" / "Clock out → 4:02 PM" from the claimed times. */
@@ -99,6 +100,10 @@ export function MissedPunchReview({
   const decided = reports.filter((r) => r.status !== "pending");
 
   const decide = async (report: HrMissedPunchReport, approve: boolean) => {
+    if (missedPunchDenyNeedsNote(approve, decisionNote)) {
+      setError(MISSED_PUNCH_DENY_NOTE_REQUIRED);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -130,8 +135,6 @@ export function MissedPunchReview({
     );
   }
 
-  void session;
-
   return (
     <section className="hub-card" aria-label="Missed-punch review" style={{ marginTop: 16 }}>
       <h2>Missed-punch review</h2>
@@ -158,7 +161,7 @@ export function MissedPunchReview({
                 {decidingId === r.id ? (
                   <div className="hub-inline-form" style={{ marginTop: 8 }}>
                     <label>
-                      Note (optional)
+                      Note — required to deny; the employee will see it
                       <input
                         value={decisionNote}
                         onChange={(e) => setDecisionNote(e.target.value)}
@@ -175,6 +178,8 @@ export function MissedPunchReview({
                       <button className="hub-btn" onClick={() => setDecidingId(null)}>Cancel</button>
                     </div>
                   </div>
+                ) : r.staffId === session.userId ? (
+                  <span className="hub-item-sub">Someone else must decide your own missed punch.</span>
                 ) : (
                   <div>
                     <button className="hub-btn" onClick={() => setDecidingId(r.id)}>

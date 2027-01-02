@@ -40,6 +40,16 @@ export function shiftTouchesDate(startsAt: string, endsAt: string, isoDate: stri
   return span.start < 1440 && span.end > 0;
 }
 
+/** The portion of a real shift displayed under one Central calendar day. */
+export function shiftTimeOnDate(startsAt: string, endsAt: string, date: string): string {
+  const start = chicagoWallClock(startsAt);
+  const end = chicagoWallClock(endsAt);
+  const from = start.date < date ? "00:00" : start.hhmm;
+  const to = end.date > date ? "24:00" : end.hhmm;
+  const continuation = start.date < date ? " · continued" : end.date > date && end.hhmm !== "00:00" ? " · continues next day" : "";
+  return `${from} to ${to}${continuation}`;
+}
+
 /** Store a Chicago wall-clock range. An end at or before the start finishes the next morning. */
 export function chicagoShiftInstants(isoDate: string, start: string, end: string): { startsAt: string; endsAt: string } {
   const startMin = hhmmToMinutes(start);

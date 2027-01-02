@@ -1,7 +1,38 @@
-.operator-console { color: var(--color-ink); }
-.operator-filters { display:flex; flex-wrap:wrap; gap:16px; align-items:end; margin-block:16px; }
-.operator-filters label { display:grid; gap:8px; flex:1 1 180px; }
-.operator-console button, .operator-console input, .operator-console select { min-height:44px; }
-.operator-console table { width:100%; }
-.operator-console th, .operator-console td { text-align:left; padding:12px; border-bottom:1px solid var(--color-rule); }
-.operator-console :focus-visible { outline:2px solid var(--color-accent); outline-offset:3px; }
+.operator { --muted: #5f5142; }
+.operator .muted { font-size: 0.875rem; color: var(--muted); }
+.operator .panel + .panel { margin-top: 20px; }
+.operator .op-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 20px; }
+.operator .op-stats > div { background: var(--white); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+.operator .op-stats dt { color: var(--muted); font-size: 0.875rem; }
+.operator .op-stats dd { margin: 2px 0 0; font-size: 1.5rem; font-weight: 700; }
+.operator .op-list { list-style: none; margin: 0; padding: 0; }
+.operator .op-list > li + li { border-top: 1px solid var(--sand); }
+.operator .op-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; min-height: 44px; width: 100%; }
+.operator .op-row-main { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; text-align: left; overflow-wrap: anywhere; }
+.operator .op-row-main small { color: var(--muted); }
+.operator .op-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.operator .op-row .button, .operator .op-filters .button { min-height: 48px; }
+.operator .op-link { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.operator .op-search { box-sizing: border-box; width: 100%; max-width: 420px; min-height: 44px; margin-bottom: 12px; padding: 0 14px; font: inherit; font-size: 1rem; color: var(--text); background: var(--white); border: 1px solid var(--border); border-radius: 10px; }
+.operator .op-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.operator .op-filters .button[aria-pressed="true"] { background: var(--purple); color: var(--white); }
+@media (max-width: 560px) {
+  .operator li.op-row:has(.op-row-actions) { flex-direction: column; align-items: stretch; }
+  .operator .op-row-actions { justify-content: flex-start; }
+}
+/* Save messages sit above the bar, so they never block it. */
+body:has(.op-bottomnav) .toast-region { bottom: calc(var(--nav-clear) + 2px); }
+.operator .op-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0 0 12px; }
+.operator .op-facts > div { min-width: 0; }
+.operator .op-facts dt { color: var(--muted); font-size: 0.875rem; }
+.operator .op-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.operator .op-facts dd small { display: block; color: var(--color-h-8a5340, #8a5340); }
+.operator .op-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.operator .op-inline-form .form-label { flex: 1 1 240px; min-width: 0; }
+.operator .op-inline-form .button { min-height: 44px; }
+.operator .op-limits { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.operator .op-ok { color: var(--moss); }
+.operator-ai .form-label, .operator-ai .form-check { margin-top: 12px; }
+.operator-ai :is(.op-filters, .op-inline-form) { margin-top: 12px; }
+.operator-ai .op-confirm { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-inline); }
+.op-review > p { margin: 0 0 16px; }

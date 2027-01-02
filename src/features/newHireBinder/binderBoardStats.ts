@@ -15,6 +15,7 @@
  * tracked-but-never-counted (build 2) and "records" items are
  * informational, so neither belongs in a completeness visual.
  */
+import { METER_COLORS } from "../../components/meterTones";
 import type {
   DerivedBinder,
   DerivedBinderItem,
@@ -101,19 +102,19 @@ export function binderDonutSegments(
       key: "satisfied",
       label: "Satisfied",
       count: counts.satisfied,
-      color: "#4d6b42",
+      color: METER_COLORS.good,
     },
     {
       key: "awaiting",
       label: "Awaiting verification",
       count: counts.awaitingVerification,
-      color: "#6f815c",
+      color: METER_COLORS.review,
     },
     {
       key: "outstanding",
       label: "Outstanding",
       count: counts.outstanding,
-      color: "#b56a4e",
+      color: METER_COLORS.missing,
     },
   ];
 }

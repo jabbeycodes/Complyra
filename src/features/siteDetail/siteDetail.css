@@ -38,6 +38,11 @@
   gap: 16px 28px;
   align-items: center;
 }
+/* The mobile view is a 760px column on any window, so the window's width must
+   not open the two-column hero inside it: the legend had 180px left. */
+.app-shell.mobile-context .site-hero-dash {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .site-hero .status-mix {
   padding: 0;
@@ -92,7 +97,7 @@
 
 .site-hero-score span,
 .site-hero-stat span {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-4a4036);
 }
 
@@ -109,7 +114,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  min-width: 76px;
+  min-width: 88px;
   padding: 0;
   color: inherit;
   background: none;
@@ -123,12 +128,26 @@
   box-shadow: 0 0 0 3px var(--color-h-f4efe4);
 }
 
-.site-hero-person span {
+.site-hero-person > span:not(.insight-chip) {
   font-size: 13px;
   max-width: 80px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.site-hero-person {
+  min-height: var(--tap-min);
+}
+
+.site-hero-person .insight-chip {
+  font-size: 13px;
+}
+
+.site-hero-people-summary {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--color-muted);
 }
 
 .site-hero-empty {
@@ -253,7 +272,7 @@
 }
 
 /* Panel children already use --panel-inline. Do not pad the card again. */
-.site-detail-panel .empty {
+.site-detail-panel .empty-state {
   padding: 20px var(--panel-inline) 24px;
 }
 
@@ -304,6 +323,9 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 0 var(--panel-inline) 16px;
+}
+.site-panel-actions .button {
+  min-height: var(--tap-min);
 }
 
 .site-qa-body {
@@ -366,10 +388,10 @@
 }
 
 .fact-list dt {
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--color-h-8a7f72);
+  color: var(--color-text-quiet);
 }
 
 .fact-list dd {
@@ -472,7 +494,7 @@
 .export-scope {
   margin: 2px 0 0;
   padding-inline: var(--panel-inline);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .site-detail-error {
@@ -613,7 +635,7 @@
 }
 
 .individual-highlight-open {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-h-3f5c3b);
   white-space: nowrap;
@@ -621,7 +643,7 @@
 
 .individual-highlight-more {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-h-3f5c3b);
 }
@@ -656,10 +678,10 @@
 }
 
 .individual-highlight-row dt {
-  font-size: 11px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--color-h-8a7f72);
+  color: var(--color-text-quiet);
 }
 
 .individual-highlight-row dd {
@@ -693,7 +715,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-h-6b5f52);
 }
 
@@ -712,4 +734,20 @@
   .drill-toolbar {
     width: 100%;
   }
+}
+
+/* Compliance scores (Agency / DMH / QA) under the hero. */
+.site-scores {
+  padding-bottom: 20px;
+}
+.site-scores .score-card-row {
+  padding: 0 var(--panel-inline);
+}
+
+/* T558: why Shift notes are (or are not) owed is said in plain, full-strength
+   text — it explains the list, so it is not greyed out as fine print. */
+.site-detail-note.due-items-no-shifts {
+  color: var(--color-ink);
+  font-size: 15px;
+  line-height: 1.5;
 }

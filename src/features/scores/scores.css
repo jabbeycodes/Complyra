@@ -1,0 +1,138 @@
+/* Agency / DMH / QA score cards — house style (Paper/Ink/Moss/Sage/Clay/Rule). */
+.score-card-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+.score-card {
+  background: var(--white);
+  border: 1px solid var(--color-h-e8dcc8, #e8dcc8);
+  border-radius: 16px;
+  padding: 18px 0 14px;
+  min-width: 0;
+}
+.score-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 0 20px;
+}
+.score-card-head h3 {
+  margin: 0;
+  font: 700 17px "Manrope Variable", sans-serif;
+  color: var(--text);
+}
+.score-card-status {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.score-card .status-mix {
+  padding: 8px 20px 12px;
+  /* Cards are ~300px wide: stack the legend under the ring so its rows never crush. */
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+.score-card .status-mix-chart {
+  align-self: center;
+  width: 160px;
+  height: 160px;
+}
+.score-card .status-mix-legend {
+  width: 100%;
+}
+.score-card-basis,
+.score-card-about {
+  margin: 0 20px 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.score-card-basis {
+  color: var(--text);
+}
+.score-icon.met { color: var(--green); }
+.score-icon.missing { color: var(--red); }
+.score-icon.open { color: var(--clay); }
+.score-icon.expiring { color: #8a6a2f; }
+.score-missing {
+  margin: 4px 12px 0;
+  border-top: 1px solid var(--color-h-e8dcc8, #e8dcc8);
+}
+.score-missing summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--moss);
+}
+.score-missing ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 8px;
+  display: grid;
+  gap: 10px;
+}
+.score-missing li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+}
+.score-missing li .score-icon { margin-top: 2px; }
+.score-missing li strong {
+  display: block;
+  color: var(--text);
+  font-weight: 650;
+}
+.score-missing-meta,
+.score-missing-detail {
+  display: block;
+  color: var(--muted);
+}
+.score-missing-more {
+  margin: 0 8px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+/* Compliance scores on the Dashboard page. The drill rows reuse the
+ * dashboard's own row grammar (.dash-house-bars / .dash-house-pick /
+ * .dash-icon-button in dashboards.css); only the section chrome is here. */
+.compliance-scores h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.compliance-scores-note {
+  color: var(--color-text-quiet);
+}
+.compliance-scores-back.text-button {
+  min-height: var(--tap-min, 48px);
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-link);
+}
+.compliance-scores-drill {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+.compliance-scores-drill h3 {
+  margin: 0;
+  font: 700 14px var(--font-display, "Manrope Variable", sans-serif);
+  color: var(--color-ink, var(--text));
+}
+.compliance-scores-team {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted, var(--muted));
+}

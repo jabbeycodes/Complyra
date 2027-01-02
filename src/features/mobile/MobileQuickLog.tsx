@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { personLabel } from "../../components/personLabel";
 import {
   Car,
   ClipboardList,
@@ -11,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { formatDate } from "../../components";
+import { AppSelect } from "../../components/AppSelect";
 import type { ComplyraApi } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import {
@@ -62,19 +64,22 @@ import {
   gerMonthStatus,
   healthTodayStatus,
   houseCardStatus,
+  houseCardTileStatus,
   menuTodayStatus,
   mileageMonthStatus,
   monthKeyOf,
   personDayEntries,
-  personalSpendingStatus,
+  personalSpendingTileStatus,
   shiftNotesTodayStatus,
   type FieldLogDomain,
 } from "./fieldLogs";
 import MobilePeopleList from "./MobilePeopleList";
+import MobileSheet from "./MobileSheet";
 import { PersonHeader } from "./MobileMar";
 import MobileGerLog from "./MobileGerLog";
 import MobileHealth from "./MobileHealth";
 import MobileIsp from "./MobileIsp";
+import { keepOpenRecord, openRecordOn } from "./openRecord";
 import MoneyEntrySheet, { HOUSE_CATEGORY_ICONS } from "./MoneyEntrySheet";
 import { houseSheetToDraft } from "./MobileHouseCard";
 import { personalSheetToDraft } from "./MobilePersonalSpending";
@@ -90,9 +95,13 @@ import {
   personalEntryTitle,
   personalRecentRows,
   personalSignedAmount,
+  spendingChooserBalanceCents,
+  spendingEntriesFor,
   type MoneySheetValues,
+  type SpendingEntriesByPerson,
 } from "./money";
 import type { WorkspaceIndividual } from "./types";
+import type { ChartPerson } from "../../navigation/routes";
 
 /**
  * Mobile Quick log — one door for the field logs that used to live only
@@ -168,6 +177,7 @@ export default function MobileQuickLog({
   session,
   siteId,
   siteName,
+  site,
   people,
   drills,
   onOpenChart,
@@ -179,10 +189,11 @@ export default function MobileQuickLog({
   session: SessionUser;
   siteId: string;
   siteName: string;
+  site?: ComponentProps<typeof MobileIsp>["site"];
   people: WorkspaceIndividual[];
   /** The current home's scheduled drill rows (workspace monthly data). */
   drills: EmergencyDrill[];
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson, sectionId?: string) => void;
   /** The Health flow's Medications row deep-links to the MAR. */
   onOpenMedications: () => void;
   /** The full mobile House Card view (Today / This month / print). */
@@ -196,7 +207,13 @@ export default function MobileQuickLog({
     () => fieldLogAccess(session.roleKey, session.permissions),
     [session],
   );
-  const [screen, setScreen] = useState<"chooser" | FieldLogDomain>("chooser");
+  const [screen, setScreen] = useState<"chooser" | FieldLogDomain>(() =>
+    openRecordOn("openEventReport", "quicklog")
+      ? "ger"
+      : openRecordOn("openShiftNote", "quicklog")
+        ? "shiftnotes"
+        : "chooser",
+  );
   const [refreshKey, setRefreshKey] = useState(0);
   const [ispPrograms, setIspPrograms] = useState<IspProgramView[]>([]);
   const [ispNotes, setIspNotes] = useState<ShiftNoteView[]>([]);
@@ -205,50 +222,85 @@ export default function MobileQuickLog({
   const [healthEntries, setHealthEntries] = useState<HealthTrackEntry[]>([]);
   const [trips, setTrips] = useState<MileageTripView[]>([]);
   const [reports, setReports] = useState<GerReport[]>([]);
-  const [houseEntries, setHouseEntries] = useState<HouseCardEntryView[]>([]);
+  // Money ledgers start as null = "not loaded yet", never as an empty
+  // ledger: an empty array is a factual $0.00 / "No Individuals" claim,
+  // and the tiles stated exactly that while the pages showed real
+  // figures (simulation batch 15).
+  const [houseEntries, setHouseEntries] = useState<HouseCardEntryView[] | null>(
+    null,
+  );
   const [spendingEntries, setSpendingEntries] = useState<
-    { personId: string; entries: PersonalSpendingEntryView[] }[]
-  >([]);
+    { personId: string; entries: PersonalSpendingEntryView[] }[] | null
+  >(null);
   const [drillRows, setDrillRows] = useState<EmergencyDrill[]>(drills);
   const [statusError, setStatusError] = useState("");
 
   // Chooser statuses, reloaded on entry and after every save (a save
   // bumps refreshKey via onLogged) — no polling.
+  // Each domain loads behind its own guard: one domain's failure must
+  // not starve the rest (the old single try/catch aborted every later
+  // domain, which is how the money tiles stayed stuck on fabricated
+  // figures for a whole session). Failures still surface in the banner.
   const loadStatuses = useCallback(async () => {
-    try {
-      if (access.notesView) {
+    let firstError = "";
+    const guard = async (load: () => Promise<void>) => {
+      try {
+        await load();
+      } catch (err) {
+        if (!firstError) {
+          firstError =
+            err instanceof Error
+              ? err.message
+              : "Could not load today's status.";
+        }
+      }
+    };
+    if (access.notesView) {
+      await guard(async () => {
         const perPerson = await Promise.all(
           people.map((person) => api.getIspData(person.id)),
         );
         setIspPrograms(perPerson.flatMap((data) => data.programs));
         setIspNotes(perPerson.flatMap((data) => data.notes));
-      }
-      if (access.menu) {
+      });
+    }
+    if (access.menu) {
+      await guard(async () => {
         const perPerson = await Promise.all(
           people.map((person) =>
             api.getMenuEntries(person.id, todayIso, todayIso),
           ),
         );
         setMenuEntries(perPerson.flat());
-      }
-      if (access.healthView) {
+      });
+    }
+    if (access.healthView) {
+      await guard(async () => {
         const perPerson = await Promise.all(
           people.map((person) =>
             api.listHealthTrackEntries({ individualId: person.id }),
           ),
         );
         setHealthEntries(perPerson.flat());
-      }
-      if (access.mileage) {
+      });
+    }
+    if (access.mileage) {
+      await guard(async () => {
         setTrips(await api.listMileageTrips(siteId, monthKey));
-      }
-      if (access.gerView) {
+      });
+    }
+    if (access.gerView) {
+      await guard(async () => {
         setReports(await api.listGerReports({ siteId }));
-      }
-      if (access.houseCardView) {
+      });
+    }
+    if (access.houseCardView) {
+      await guard(async () => {
         setHouseEntries(await api.listHouseCardEntries(siteId));
-      }
-      if (access.spendingView) {
+      });
+    }
+    if (access.spendingView) {
+      await guard(async () => {
         const perPerson = await Promise.all(
           people.map(async (person) => ({
             personId: person.id,
@@ -256,13 +308,9 @@ export default function MobileQuickLog({
           })),
         );
         setSpendingEntries(perPerson);
-      }
-      setStatusError("");
-    } catch (err) {
-      setStatusError(
-        err instanceof Error ? err.message : "Could not load today's status.",
-      );
+      });
     }
+    setStatusError(firstError);
   }, [api, access, people, siteId, todayIso, monthKey]);
 
   useEffect(() => {
@@ -289,10 +337,10 @@ export default function MobileQuickLog({
           ? gerMonthStatus(reports, monthKey).text
           : "File a new report";
       case "housecard":
-        return houseCardStatus(houseEntries).text;
+        return houseCardTileStatus(houseEntries).text;
       case "spending":
-        return personalSpendingStatus(
-          spendingEntries.map((row) => row.entries),
+        return personalSpendingTileStatus(
+          spendingEntries?.map((row) => row.entries) ?? null,
         ).text;
     }
   };
@@ -342,6 +390,7 @@ export default function MobileQuickLog({
           people={people}
           siteId={siteId}
           siteName={siteName}
+          site={site}
           onOpenChart={onOpenChart}
           onBack={() => setScreen("chooser")}
           backLabel="Quick log"
@@ -421,7 +470,10 @@ export default function MobileQuickLog({
         reports={reports}
         canCreate={access.gerCreate}
         canView={access.gerView}
-        onBack={() => setScreen("chooser")}
+        onBack={() => {
+          keepOpenRecord("openEventReport", null);
+          setScreen("chooser");
+        }}
         onLogged={onLogged}
       />
     );
@@ -515,7 +567,7 @@ function MenuLogScreen({
   people: WorkspaceIndividual[];
   entries: MenuEntryView[];
   todayIso: string;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onBack: () => void;
   onLogged: () => void;
 }) {
@@ -641,15 +693,11 @@ function MenuLogSheet({
   };
 
   return (
-    <>
-      <button
-        type="button"
-        className="msh-sheet-backdrop"
-        aria-label="Close menu form"
-        onClick={onClose}
-      />
-      <div className="msh-sheet" role="dialog" aria-label="Record a meal">
-        <h3 className="msh-sheet-title">Record a meal — {person.name}</h3>
+    <MobileSheet
+      title={<>Record a meal — {person.name}</>}
+      backdropLabel="Close menu form"
+      onClose={onClose}
+    >
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -667,16 +715,14 @@ function MenuLogSheet({
           </label>
           <label className="msh-field">
             <span>Meal</span>
-            <select
+            <AppSelect
               value={mealSlot}
-              onChange={(event) => setMealSlot(event.target.value as MealSlot)}
-            >
-              {MEAL_SLOTS.map((slot) => (
-                <option key={slot} value={slot}>
-                  {mealSlotLabel(slot)}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => setMealSlot(next as MealSlot)}
+              options={MEAL_SLOTS.map((slot) => ({
+                value: slot,
+                label: mealSlotLabel(slot),
+              }))}
+            />
           </label>
           <label className="msh-field">
             <span>Food eaten</span>
@@ -689,18 +735,16 @@ function MenuLogSheet({
           </label>
           <label className="msh-field">
             <span>Amount eaten</span>
-            <select
+            <AppSelect
               value={amountEaten}
-              onChange={(event) =>
-                setAmountEaten(event.target.value as AmountEaten)
+              onChange={(next) =>
+                setAmountEaten(next as AmountEaten)
               }
-            >
-              {AMOUNT_EATEN_OPTIONS.map((amount) => (
-                <option key={amount} value={amount}>
-                  {amountEatenLabel(amount)}
-                </option>
-              ))}
-            </select>
+              options={AMOUNT_EATEN_OPTIONS.map((amount) => ({
+                value: amount,
+                label: amountEatenLabel(amount),
+              }))}
+            />
           </label>
           <label className="msh-field">
             <span>Note (optional)</span>
@@ -728,8 +772,7 @@ function MenuLogSheet({
             </button>
           </div>
         </form>
-      </div>
-    </>
+    </MobileSheet>
   );
 }
 
@@ -885,15 +928,11 @@ function MileageLogSheet({
   };
 
   return (
-    <>
-      <button
-        type="button"
-        className="msh-sheet-backdrop"
-        aria-label="Close mileage form"
-        onClick={onClose}
-      />
-      <div className="msh-sheet" role="dialog" aria-label="Log a trip">
-        <h3 className="msh-sheet-title">Log a trip</h3>
+    <MobileSheet
+      title="Log a trip"
+      backdropLabel="Close mileage form"
+      onClose={onClose}
+    >
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -940,7 +979,7 @@ function MileageLogSheet({
                   checked={riderIds.includes(person.id)}
                   onChange={() => toggleRider(person.id)}
                 />
-                <span>{person.name}</span>
+                <span>{personLabel(person, people)}</span>
               </label>
             ))}
             {people.length === 0 && (
@@ -990,8 +1029,7 @@ function MileageLogSheet({
             </button>
           </div>
         </form>
-      </div>
-    </>
+    </MobileSheet>
   );
 }
 
@@ -1126,17 +1164,11 @@ function DrillLogSheet({
   };
 
   return (
-    <>
-      <button
-        type="button"
-        className="msh-sheet-backdrop"
-        aria-label="Close drill form"
-        onClick={onClose}
-      />
-      <div className="msh-sheet" role="dialog" aria-label="Record a drill">
-        <h3 className="msh-sheet-title">
-          {DRILL_LABELS[drill.drillType]} drill
-        </h3>
+    <MobileSheet
+      title={<>{DRILL_LABELS[drill.drillType]} drill</>}
+      backdropLabel="Close drill form"
+      onClose={onClose}
+    >
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -1192,16 +1224,17 @@ function DrillLogSheet({
           {needsSleep && (
             <label className="msh-field">
               <span>Awake / sleep</span>
-              <select
+              <AppSelect
                 value={awakeOrSleep}
-                onChange={(event) =>
-                  setAwakeOrSleep(event.target.value as "awake" | "sleep" | "")
+                onChange={(next) =>
+                  setAwakeOrSleep(next as "awake" | "sleep" | "")
                 }
-              >
-                <option value="">Select</option>
-                <option value="awake">Awake</option>
-                <option value="sleep">Sleep</option>
-              </select>
+                options={[
+                  { value: "", label: "Select" },
+                  { value: "awake", label: "Awake" },
+                  { value: "sleep", label: "Sleep" },
+                ]}
+              />
             </label>
           )}
           {error && (
@@ -1222,8 +1255,7 @@ function DrillLogSheet({
             </button>
           </div>
         </form>
-      </div>
-    </>
+    </MobileSheet>
   );
 }
 
@@ -1237,14 +1269,24 @@ function DrillLogSheet({
  * line reloads. The full view (month totals, close, print) is one row
  * away via "Open house card". Only recording roles reach this screen;
  * the chooser sends view-only roles straight to the full view.
+ *
+ * Load honesty: the chooser hands over its ledger only once it has
+ * actually loaded — null means "not loaded yet" (its load may still
+ * be running, or it failed behind the chooser's per-domain guard),
+ * never an empty ledger. An empty array is a factual claim ($0.00 in
+ * the pin, "Nothing recorded today yet"), so while no ledger is in
+ * hand this screen loads it itself and says so — "Loading…" first,
+ * and on failure the error with a Try again — the same nullable
+ * load state the full House Card view (MobileHouseCard) keeps.
+ * Exported for the load-state render tests.
  */
-function HouseCardLogScreen({
+export function HouseCardLogScreen({
   api,
   session,
   siteId,
   siteName,
   people,
-  entries,
+  entries: handedEntries,
   todayIso,
   onOpenHouseCard,
   onBack,
@@ -1255,17 +1297,46 @@ function HouseCardLogScreen({
   siteId: string;
   siteName: string;
   people: WorkspaceIndividual[];
-  entries: HouseCardEntryView[];
+  entries: HouseCardEntryView[] | null;
   todayIso: string;
   onOpenHouseCard: () => void;
   onBack: () => void;
   onLogged: () => void;
 }) {
+  const [entries, setEntries] = useState<HouseCardEntryView[] | null>(
+    handedEntries,
+  );
+  const [loadError, setLoadError] = useState("");
+  const loadAttempted = useRef(handedEntries !== null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetError, setSheetError] = useState("");
   const [saving, setSaving] = useState(false);
-  const status = houseCardStatus(entries);
-  const ledger = useMemo(() => buildHouseCardLedger(entries), [entries]);
+
+  const load = useCallback(async () => {
+    loadAttempted.current = true;
+    setLoadError("");
+    try {
+      setEntries(await api.listHouseCardEntries(siteId));
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "Could not load the house card ledger.",
+      );
+    }
+  }, [api, siteId]);
+
+  useEffect(() => {
+    if (entries === null && !loadAttempted.current) {
+      void load();
+    }
+  }, [entries, load]);
+
+  const status = entries ? houseCardStatus(entries) : null;
+  const ledger = useMemo(
+    () => (entries ? buildHouseCardLedger(entries) : []),
+    [entries],
+  );
   const todayRows = useMemo(
     () => houseTodayRows(ledger, todayIso),
     [ledger, todayIso],
@@ -1276,7 +1347,7 @@ function HouseCardLogScreen({
   );
   const categories = useMemo(
     () =>
-      orderCategoriesByUse(entries).map((category) => ({
+      orderCategoriesByUse(entries ?? []).map((category) => ({
         value: category,
         label: HOUSE_CARD_CATEGORY_LABELS[category],
         icon: HOUSE_CATEGORY_ICONS[category],
@@ -1306,6 +1377,37 @@ function HouseCardLogScreen({
       setSaving(false);
     }
   };
+
+  if (loadError) {
+    return (
+      <div>
+        <button type="button" className="msh-text-button" onClick={onBack}>
+          ‹ Quick log
+        </button>
+        <p className="msh-alert" role="alert">
+          The house card ledger could not be loaded. {loadError}
+        </p>
+        <button
+          type="button"
+          className="msh-button secondary block"
+          onClick={() => void load()}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  if (!entries || !status) {
+    return (
+      <div>
+        <button type="button" className="msh-text-button" onClick={onBack}>
+          ‹ Quick log
+        </button>
+        <p className="msh-empty">Loading the house card ledger…</p>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -1439,6 +1541,17 @@ function HouseCardLogScreen({
  * is one row away via "Open personal spending". View-only roles get
  * the same screens with no Record button — recording follows the
  * #152 role list, and the API enforces per-person assignment scope.
+ *
+ * Amounts are load-aware (simulation batch 49): the chooser carries
+ * each person's current balance, the way the Health door's row does,
+ * and "not loaded yet" is never collapsed into an empty ledger — the
+ * chooser says "Loading…" and the person view shows the ledger
+ * loading state instead of a factual $0.00 and "Nothing recorded
+ * yet". The entries normally arrive with the Quick log's status load
+ * (spending loads last there, so a fast user can beat it); when a
+ * person is opened before that load lands — or it failed behind the
+ * status guard — the person view loads that person's ledger itself,
+ * with the same error + retry the full Personal Spending view has.
  */
 function SpendingLogScreen({
   api,
@@ -1455,10 +1568,11 @@ function SpendingLogScreen({
   api: ComplyraApi;
   session: SessionUser;
   people: WorkspaceIndividual[];
-  entriesByPerson: { personId: string; entries: PersonalSpendingEntryView[] }[];
+  /** The home's loaded lists, or null while the status load has not landed. */
+  entriesByPerson: SpendingEntriesByPerson | null;
   canRecord: boolean;
   todayIso: string;
-  onOpenChart: (name: string) => void;
+  onOpenChart: (person: ChartPerson) => void;
   onOpenSpending: (person: WorkspaceIndividual) => void;
   onBack: () => void;
   onLogged: () => void;
@@ -1468,17 +1582,55 @@ function SpendingLogScreen({
   const [sheetError, setSheetError] = useState("");
   const [saving, setSaving] = useState(false);
   const person = people.find((row) => row.id === personId) ?? null;
-  const entries = useMemo(
-    () =>
-      entriesByPerson.find((row) => row.personId === personId)?.entries ??
-      [],
-    [entriesByPerson, personId],
-  );
+
+  // The opened person's entries: the status load's copy when it has
+  // landed, otherwise this view's own load of just that ledger (the
+  // fallback also surfaces a failed status load as a real error with
+  // a retry, instead of an endless factual $0.00).
+  const loadedEntries = person
+    ? spendingEntriesFor(entriesByPerson, person.id)
+    : null;
+  const [ownEntries, setOwnEntries] = useState<{
+    personId: string;
+    entries: PersonalSpendingEntryView[];
+  } | null>(null);
+  const [ownLoadError, setOwnLoadError] = useState("");
+  const [ownLoadRetry, setOwnLoadRetry] = useState(0);
+  useEffect(() => {
+    if (!personId || loadedEntries !== null) return;
+    let cancelled = false;
+    setOwnLoadError("");
+    api
+      .listPersonalSpendingEntries(personId)
+      .then((rows) => {
+        if (!cancelled) setOwnEntries({ personId, entries: rows });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setOwnLoadError(
+            err instanceof Error
+              ? err.message
+              : "Could not load the personal spending ledger.",
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, personId, loadedEntries, ownLoadRetry]);
+  const entries =
+    loadedEntries ??
+    (ownEntries && ownEntries.personId === personId
+      ? ownEntries.entries
+      : null);
   const balance = useMemo(
-    () => computePersonalBalanceCents(entries),
+    () => (entries ? computePersonalBalanceCents(entries) : 0),
     [entries],
   );
-  const recentRows = useMemo(() => personalRecentRows(entries), [entries]);
+  const recentRows = useMemo(
+    () => (entries ? personalRecentRows(entries) : []),
+    [entries],
+  );
 
   const saveSheet = async (values: MoneySheetValues) => {
     if (!person) return;
@@ -1520,6 +1672,21 @@ function SpendingLogScreen({
           <MobilePeopleList
             people={people}
             onPick={(row) => setPersonId(row.id)}
+            trailingFor={(row) => {
+              const balanceCents = spendingChooserBalanceCents(
+                entriesByPerson,
+                row.id,
+              );
+              return balanceCents === null ? (
+                <span className="msh-row-amount msh-row-amount-loading">
+                  Loading…
+                </span>
+              ) : (
+                <strong className="msh-row-amount">
+                  {formatCents(balanceCents)}
+                </strong>
+              );
+            }}
           />
         </>
       ) : (
@@ -1532,6 +1699,28 @@ function SpendingLogScreen({
             ‹ All Individuals
           </button>
           <PersonHeader person={person} onOpenChart={onOpenChart} />
+          {entries === null && ownLoadError && (
+            <>
+              <p className="msh-alert" role="alert">
+                The personal spending ledger could not be loaded.{" "}
+                {ownLoadError}
+              </p>
+              <button
+                type="button"
+                className="msh-button secondary block"
+                onClick={() => setOwnLoadRetry((key) => key + 1)}
+              >
+                Try again
+              </button>
+            </>
+          )}
+          {entries === null && !ownLoadError && (
+            <p className="msh-empty">
+              Loading the personal spending ledger…
+            </p>
+          )}
+          {entries !== null && (
+            <>
           <div className="mq-pin">
             <div className="mq-pin-top">
               <span className="mq-pin-label">
@@ -1648,6 +1837,8 @@ function SpendingLogScreen({
               onClose={() => setSheetOpen(false)}
               onSave={(values) => void saveSheet(values)}
             />
+          )}
+            </>
           )}
         </>
       )}

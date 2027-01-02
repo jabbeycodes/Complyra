@@ -1,3 +1,9 @@
+import { agencyDay } from "../data/agencyDay";
+import ReadinessDonut from "../features/personalCompliance/ReadinessDonut";
+import { complianceScoreSlices, dmhReadinessSlices } from "./scoreSlices";
+import { Modal } from "../components";
+import { auditSourceRecords, selectAuditSources } from "../data/auditSourceRecords";
+import { centralTodayIso } from "../data/menuRecords";
 /**
  * CommandCenter — the audit-readiness command center.
  *
@@ -11,14 +17,19 @@
  *     and the score trend.
  *
  * Every fact traces to an API call in the default `CommandCenter` wrapper.
- * Where Complyrer does not yet track the evidence (e.g. FCSR dates, training
- * completion dates), the UI shows "Unknown" — never a guessed status.
+ * Where Complyrer does not yet track the evidence (e.g. FCSR dates), or the
+ * viewer may not read it, the UI shows "Not evaluated" — never a guess.
  *
  * `CommandCenterView` is the pure presentational component: it takes loaded
  * data as props so UI/accessibility tests can render every section without
  * a live API.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
 import { useData } from "../data/DataProvider";
 import { hasPermission } from "../data/permissions";
 import {
@@ -28,6 +39,7 @@ import {
   type ScoreFacts,
 } from "../data/complianceScore";
 import { collectRisks, riskCounts, type RiskContext } from "../data/riskRegistry";
+import { medHasCountOnFile } from "../data/medInventory";
 import {
   buildTimeline,
   dueNext,
@@ -39,14 +51,21 @@ import {
   ATTENTION_KIND_META,
   buildAttentionFeed,
 } from "../data/attentionFeed";
-import { rightsTrackingFor } from "../data/rightsPackets";
+import { rightsPacketStatusFor } from "../data/rightsPackets";
 import {
   evaluateReadiness,
   readinessByCategory,
   readinessCounts,
-  readinessPercent,
+  readinessSummary,
   READINESS_STATUS_META,
+  UNCONNECTED_EVIDENCE,
 } from "../data/auditReadiness";
+import {
+  DEFAULT_READINESS_SETTINGS,
+  failedReadinessSources,
+  type ReadinessSettings,
+  type ReadinessSources,
+} from "../data/readinessEvidence";
 import {
   DMH_REGULATORY_BASIS_NOTE,
   DMH_SOURCE_CAVEAT,
@@ -69,6 +88,7 @@ import type {
 } from "../data/types";
 import type { WorkspaceSite, WorkspaceView } from "../data/localApi";
 import "./CommandCenter.css";
+import { personLabel } from "./personLabel";
 
 /** Everything the view needs, already loaded. */
 export interface CommandCenterData {
@@ -82,9 +102,18 @@ export interface CommandCenterData {
   requirements: WorkspaceView["requirements"];
   individuals: WorkspaceView["individuals"];
   unavailable?: string[];
+  /** Records behind the DMH staff checks; absent = not loaded. */
+  readinessSources?: ReadinessSources;
+  /** Missed shift notes as named facts for the attention feed (batch 9). */
+  missingShiftNotes?: import("../data/attentionFeed").MissingShiftNoteFact[];
+  controlledCounts?: import("../data/attentionFeed").AttentionInput["controlledCounts"];
   medications?: MedInventoryView[];
   planStacks?: WorkspaceView["planStacks"];
   rightsPackets?: import("../data/rightsPackets").RightsPacket[];
+  /** Printed physician order letters still awaiting signature. */
+  physicianOrderLetters?: import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[];
+  /** Follow-ups recorded on visits and not booked yet. */
+  appointmentFollowUps?: import("../data/consultationForms").AppointmentFollowUp[];
 }
 
 export interface AddActionInput {
@@ -145,8 +174,18 @@ export function buildScoreFactsForData(data: CommandCenterData): ScoreFacts[] {
   for (const row of data.clearance) {
     const site = staffSite.get(row.userId);
     const facts = get(site?.siteId ?? null, site?.siteName ?? "Unassigned");
+    // Wave 7S (batches 75/76 + 103): the verdict keys off
+    // clearedForInRatio — the canonical gate verdict — not the raw
+    // counts. A staffer with no training assigned has 0 pending /
+    // 0 overdue yet is NOT cleared, and the counts alone scored them
+    // "complete", which is how the Overview could read 100% over staff
+    // whose own Training pages said NOT CLEARED.
     facts.training.push(
-      row.overdueCount > 0 ? "overdue" : row.pendingCount > 0 ? "incomplete" : "complete",
+      row.clearedForInRatio
+        ? "complete"
+        : row.overdueCount > 0
+          ? "overdue"
+          : "incomplete",
     );
   }
 
@@ -170,7 +209,8 @@ export function buildScoreFactsForData(data: CommandCenterData): ScoreFacts[] {
 }
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  // The agency day (America/Chicago), never the UTC day.
+  return centralTodayIso();
 }
 
 function bandMeta(band: string): { icon: string; label: string; className: string } {
@@ -192,6 +232,8 @@ export interface CommandCenterViewProps {
   onResolveAction: (id: string) => Promise<void>;
   /** Days after hire that CPI and PBS are due. Omitted leaves those certificates off this list. */
   cpiPbsDueDays?: number;
+  /** Agency readiness settings; omitted uses the platform defaults. */
+  readinessSettings?: ReadinessSettings;
 }
 
 /** Pure presentational command center — every section renders from props. */
@@ -201,10 +243,19 @@ export function CommandCenterView({
   onAddAction,
   onResolveAction,
   cpiPbsDueDays,
+  readinessSettings = DEFAULT_READINESS_SETTINGS,
 }: CommandCenterViewProps) {
   const { actions, certs, clearance, checklists, snapshots } = data;
 
   // Corrective-action form state (UI only).
+  const [sourceIds, setSourceIds] = useState<string[] | null>(null);
+  const sourceRecords = useMemo(() => auditSourceRecords(data), [data]);
+  const inspectedRecords = sourceIds ? selectAuditSources(sourceRecords, sourceIds) : [];
+  const openSource = (id: string) => {
+    if (id === "escalation:critical-mass") { setSourceIds(risks.filter(row => row.severity === "critical").map(row => row.id)); return; }
+    if (id.startsWith("escalation:misses:")) { const name = id.slice("escalation:misses:".length); setSourceIds(data.checklists.filter(row => siteNameById.get(row.siteId) === name && (row.late || row.status === "overdue")).map(row => `checklists:${row.id}`)); return; }
+    setSourceIds([id]);
+  };
   const [formTitle, setFormTitle] = useState("");
   const [formAssignee, setFormAssignee] = useState("");
   const [formDue, setFormDue] = useState("");
@@ -260,7 +311,7 @@ export function CommandCenterView({
         late: list.late ?? list.status === "overdue",
       })),
       training: clearance
-        .filter((row) => row.overdueCount > 0 || row.pendingCount > 0)
+        .filter((row) => !row.clearedForInRatio)
         .map((row) => ({
           id: row.userId,
           staffName: row.fullName,
@@ -270,11 +321,21 @@ export function CommandCenterView({
             | "incomplete",
           dueOn: null,
         })),
+      // A med with no count on file (lastCountedOn === null) has no
+      // stock state: the projection behind `status` is a fabricated
+      // zero, so calling it "out of stock" contradicts the chart and
+      // the forecast, which both report "No count recorded yet"
+      // (batch 86: Audit Me declared a never-counted med out of stock
+      // at a home where the same-named counted med read 28 pills).
+      // Only counted meds make stock claims — the same rule the
+      // supply tallies use; the rest are listed as needing a count. Rows name the Individual: med names repeat
+      // across people, so a site-only label is not identifiable.
       medications: (data.medications ?? []).filter((med) => med.status !== "ok").map((med) => {
         const person = data.individuals.find((row) => row.id === med.individualId);
         return { id: med.medicationId, medName: med.medicationName,
+          personName: person?.name,
           siteId: person?.siteId ?? "", siteName: person?.site ?? "Unknown site",
-          daysRemaining: med.daysRemaining, status: med.status as "low" | "critical" | "out" };
+          daysRemaining: med.daysRemaining, status: medHasCountOnFile(med) ? (med.status as "low" | "critical" | "out" | "unknown") : "unknown" };
       }),
       requirements: data.requirements
         .filter((req) => req.status === "Overdue" || req.status === "Expired")
@@ -322,8 +383,12 @@ export function CommandCenterView({
           dueOn: (list.dueAt as string).slice(0, 10),
           submitted: false,
         })),
-      medications: (data.medications ?? []).filter((med) => med.daysRemaining !== null).map((med) => {
-        const end = new Date();
+      // Never-counted meds are excluded for the same reason as the
+      // risk rows above: their projected daysRemaining is 0 from a
+      // fabricated zero, which would invent a run-out date today.
+      medications: (data.medications ?? []).filter((med) => med.daysRemaining !== null && medHasCountOnFile(med)).map((med) => {
+        // Project the run-out date from the agency (Central) day.
+        const end = new Date(`${centralTodayIso()}T12:00:00Z`);
         end.setUTCDate(end.getUTCDate() + (med.daysRemaining ?? 0));
         return { id: med.medicationId, medName: med.medicationName,
           siteName: data.individuals.find((row) => row.id === med.individualId)?.site ?? "Unknown site",
@@ -337,28 +402,42 @@ export function CommandCenterView({
         status: deriveCorrectiveActionStatus(action, new Date()),
       })),
       providerRecertification: null,
+      physicianOrderLetters: (data.physicianOrderLetters ?? []).flatMap((letter) => {
+        const person = (data.individuals ?? []).find((row) => row.id === letter.individualId);
+        return person
+          ? [{ ...letter, individualName: person.name, siteName: person.site }]
+          : [];
+      }),
+      appointmentFollowUps: (data.appointmentFollowUps ?? []).flatMap((followUp) => {
+        const person = (data.individuals ?? []).find((row) => row.id === followUp.individualId);
+        return person
+          ? [{ ...followUp, individualName: person.name, siteName: person.site }]
+          : [];
+      }),
       rightsRenewals: (data.individuals ?? []).flatMap((person): NonNullable<TimelineFacts["rightsRenewals"]> => {
         const mine = (data.rightsPackets ?? []).filter((packet) => packet.individualId === person.id);
-        if (mine.length === 0) return [];
-        const tracking = rightsTrackingFor(mine);
-        if (tracking.kind === "tracked") {
+        // The shared selector, fed null when the packet load failed:
+        // an unknown status contributes no timeline row, so this
+        // surface can never state a verdict the data does not support.
+        const status = rightsPacketStatusFor((data.unavailable ?? []).includes("Rights packets") ? null : mine);
+        if (status.kind === "signed_current" || status.kind === "signed_renewal_due" || status.kind === "signed_overdue") {
           return [{
-            id: tracking.packet.id,
+            id: status.packet.id,
             individualName: person.name,
             siteName: person.site,
-            dueOn: tracking.renewal.renewalOn,
+            dueOn: status.renewal.renewalOn,
             unsigned: false,
-            detail: tracking.renewal.text,
+            detail: status.text,
           }];
         }
-        if (!tracking.packet) return [];
+        if (status.kind !== "never_signed" || !status.packet) return [];
         return [{
-          id: tracking.packet.id,
+          id: status.packet.id,
           individualName: person.name,
           siteName: person.site,
-          dueOn: tracking.packet.createdAt.slice(0, 10),
+          dueOn: agencyDay(status.packet.createdAt),
           unsigned: true,
-          detail: `Not yet signed — awaiting signature since ${tracking.packet.createdAt.slice(0, 10)}`,
+          detail: `Not yet signed — awaiting signature since ${agencyDay(status.packet.createdAt)}`,
         }];
       }),
     }),
@@ -368,29 +447,37 @@ export function CommandCenterView({
   const timeline = useMemo(() => buildTimeline(timelineFacts), [timelineFacts]);
   const nextUp = useMemo(() => dueNext(timelineFacts, 5), [timelineFacts]);
   const attention = useMemo(
-    () => buildAttentionFeed({ riskContext, timelineFacts }),
-    [riskContext, timelineFacts],
+    () =>
+      buildAttentionFeed({
+        riskContext,
+        timelineFacts,
+        missingShiftNotes: data.missingShiftNotes ?? [],
+        controlledCounts: data.controlledCounts,
+      }),
+    [riskContext, timelineFacts, data.missingShiftNotes, data.controlledCounts],
   );
 
   /* ---------------- DMH readiness (honest evidence) ---------------- */
 
   const readiness = useMemo(
     () =>
-      evaluateReadiness({
-        providerCertificate: null,
-        administrator: null,
-        staffTraining: [],
-        medAides: [],
-        incidents: [],
-        correctiveActions: actions,
-        pocSurveyExitOn: null,
-        pocSubmittedOn: null,
-        pocFinalCorrectionOn: null,
-      }),
-    [actions],
+      evaluateReadiness(
+        {
+          ...UNCONNECTED_EVIDENCE,
+          staffSources: data.readinessSources ?? failedReadinessSources(),
+          correctiveActions: actions,
+        },
+        undefined,
+        undefined,
+        readinessSettings,
+      ),
+    [actions, data.readinessSources, readinessSettings],
   );
   const readinessTotal = useMemo(() => readinessCounts(readiness), [readiness]);
-  const readinessScore = useMemo(() => readinessPercent(readiness), [readiness]);
+  const readinessScore = useMemo(
+    () => readinessSummary(readiness, readinessSettings.coveragePercent),
+    [readiness, readinessSettings.coveragePercent],
+  );
   const readinessByCat = useMemo(() => readinessByCategory(readiness), [readiness]);
 
   /* ---------------- missing requirements ---------------- */
@@ -425,7 +512,7 @@ export function CommandCenterView({
       checklists: checklists.map((list) => ({
         siteName: siteNameById.get(list.siteId) ?? "Unknown site",
         checklistTitle: "Weekly checklist",
-        dueOn: list.dueAt ? list.dueAt.slice(0, 10) : todayIso(),
+        dueOn: list.dueAt ? agencyDay(list.dueAt) : todayIso(),
         submitted: list.status === "submitted",
       })),
     });
@@ -499,7 +586,14 @@ export function CommandCenterView({
           <span className="cc-score-label">Agency score</span>
           {agencyScore && scoreBand ? (
             <>
-              <span className="cc-score-number">{agencyScore.score}</span>
+              <ReadinessDonut
+                segments={complianceScoreSlices(agencyScore)}
+                total={agencyScore.factCount}
+                center={{ value: String(agencyScore.score), label: "of 100" }}
+                label={`Agency score ${agencyScore.score} of 100`}
+                size={160}
+                showPercent={false}
+              />
               <span className={`cc-badge ${scoreBand.className}`}>
                 <span aria-hidden="true">{scoreBand.icon}</span>
                 <span>{scoreBand.label}</span>
@@ -508,6 +602,9 @@ export function CommandCenterView({
                 {agencyScore.factCount} facts checked · {riskTally.critical} critical ·{" "}
                 {riskTally.warning} warnings
               </span>
+              <span className="cc-score-facts">
+                Requirements and certificates count most. Items due or in progress count half.
+              </span>
             </>
           ) : (
             <span className="cc-score-facts">Not enough connected data to score yet.</span>
@@ -515,6 +612,16 @@ export function CommandCenterView({
         </div>
       </header>
 
+      <button type="button" className="cc-button" onClick={() => setSourceIds(sourceRecords.filter(row => row.scoreFact).map(row => row.key))}>View score source records</button>
+      {sourceIds !== null && <Modal title="Source records" onClose={() => setSourceIds(null)} wide>
+        {inspectedRecords.length === 0 ? <p role="alert">This source is unavailable in your current records or access. Reload Audit Me to refresh. No substitute record has been opened.</p> : <>
+          <p>{inspectedRecords.length} source record{inspectedRecords.length === 1 ? "" : "s"}. Read-only evidence from the current authorized workspace.</p>
+          {inspectedRecords.map(record => <section className="panel" key={record.key}>
+            <h3>{record.title}</h3><p>{record.kind} · Record {record.recordId}</p>
+            <dl>{record.fields.map(([label,value]) => <div key={label}><dt>{label}</dt><dd className="audit-source-value">{value}</dd></div>)}</dl>
+          </section>)}
+        </>}
+      </Modal>}
       {/* Management attention feed */}
       <section className="cc-section" aria-labelledby="cc-attention">
         <h2 id="cc-attention" className="cc-section-title">
@@ -534,7 +641,7 @@ export function CommandCenterView({
                     {sev.icon}
                   </span>
                   <div className="cc-item-body">
-                    <a className="cc-item-title" href={`#${encodeURIComponent(item.deepLink)}`}>{item.title}</a>
+                    <button type="button" className="text-button cc-item-title" onClick={() => openSource((item as { sourceId?: string }).sourceId ?? item.id)}>{item.title}</button>
                     <span className="cc-item-detail">
                       {item.detail} · {meta.label}
                       {item.personName ? ` · ${item.personName}` : ""}
@@ -564,7 +671,7 @@ export function CommandCenterView({
                     {urgencyMeta.icon}
                   </span>
                   <div className="cc-item-body">
-                    <a className="cc-item-title" href={`#${encodeURIComponent(item.deepLink)}`}>{item.title}</a>
+                    <button type="button" className="text-button cc-item-title" onClick={() => openSource((item as { sourceId?: string }).sourceId ?? item.id)}>{item.title}</button>
                     <span className="cc-item-detail">
                       {item.detail} · {kindMeta.label} ·{" "}
                       <strong className={`cc-urgency-text cc-urgency-${item.urgency}`}>
@@ -591,13 +698,19 @@ export function CommandCenterView({
               return (
                 <article key={site.siteId ?? site.siteName} className="cc-card">
                   <h3 className="cc-card-title">{site.siteName ?? "Unknown site"}</h3>
-                  <p className="cc-card-score">
-                    <span className="cc-score-number cc-score-number-sm">{site.score}</span>
-                    <span className={`cc-badge ${meta.className}`}>
-                      <span aria-hidden="true">{meta.icon}</span>
-                      <span>{meta.label}</span>
-                    </span>
-                  </p>
+                  <button type="button" className="text-button" onClick={() => setSourceIds(sourceRecords.filter(row => row.scoreFact && row.siteId === site.siteId).map(row => row.key))}>View source records for {site.siteName ?? "Unassigned"}</button>
+                  <ReadinessDonut
+                    segments={complianceScoreSlices(site)}
+                    total={site.factCount}
+                    center={{ value: String(site.score), label: "of 100" }}
+                    label={`${site.siteName ?? "Site"} score ${site.score} of 100`}
+                    size={112}
+                    showPercent={false}
+                  />
+                  <span className={`cc-badge ${meta.className}`}>
+                    <span aria-hidden="true">{meta.icon}</span>
+                    <span>{meta.label}</span>
+                  </span>
                   <p className="cc-card-facts">{site.factCount} facts checked</p>
                 </article>
               );
@@ -627,10 +740,10 @@ export function CommandCenterView({
                     {sev.icon}
                   </span>
                   <div className="cc-item-body">
-                    <a className="cc-item-title" href={`#${encodeURIComponent(risk.deepLink)}`}>
+                    <button type="button" className="text-button cc-item-title" onClick={() => openSource(risk.id)}>
                       {risk.title}
                       <span className={`cc-sev-label ${sev.className}`}>{risk.severity}</span>
-                    </a>
+                    </button>
                     <span className="cc-item-detail">
                       {risk.detail}
                       {risk.personName ? ` · ${risk.personName}` : ""}
@@ -669,7 +782,7 @@ export function CommandCenterView({
                 <option value="">Unassigned</option>
                 {data.staff.map((person) => (
                   <option key={person.id} value={person.id}>
-                    {person.name} — {person.site}
+                    {personLabel(person, data.staff, ["site"])} — {person.site}
                   </option>
                 ))}
               </select>
@@ -710,7 +823,7 @@ export function CommandCenterView({
                     <span>{meta.label}</span>
                   </span>
                   <div className="cc-item-body">
-                    <span className="cc-item-title">{action.title}</span>
+                    <button type="button" className="text-button cc-item-title" onClick={() => openSource(`corrective-actions:${action.id}`)}>{action.title}</button>
                     <span className="cc-item-detail">
                       {action.assignedToName ? `Owner: ${action.assignedToName}` : "Unassigned"}
                       {action.dueOn ? ` · Due ${action.dueOn}` : " · No due date"}
@@ -737,31 +850,45 @@ export function CommandCenterView({
         <h2 id="cc-readiness" className="cc-section-title">DMH review readiness</h2>
         <p className="cc-section-note">{DMH_REGULATORY_BASIS_NOTE}</p>
         <p className="cc-section-note cc-caveat">{DMH_SOURCE_CAVEAT}</p>
+        {readinessScore.percent !== null && (
+          <ReadinessDonut
+            segments={dmhReadinessSlices(readinessTotal)}
+            total={readinessScore.evaluated}
+            center={{ value: `${readinessScore.percent}%`, label: "met" }}
+            label={`DMH review readiness ${readinessScore.percent}% of evaluated checks met`}
+            size={160}
+          />
+        )}
         <p className="cc-section-note" aria-live="polite">
-          {readinessScore === null ? (
-            <>Not enough evidence connected yet to compute readiness.</>
-          ) : (
+          {readinessScore.percent === null ? (
             <>
-              <strong>{readinessScore}%</strong> ready · {readinessTotal.met} met ·{" "}
-              {readinessTotal["at-risk"]} at risk · {readinessTotal.unmet} unmet ·{" "}
-              {readinessTotal.unknown} unknown
+              <strong>Not enough evidence</strong> for a readiness percentage. It shows once{" "}
+              {readinessSettings.coveragePercent}% of checks are evaluated.
             </>
+          ) : (
+            <><strong>{readinessScore.percent}%</strong> of evaluated checks met.</>
           )}
         </p>
+        <p className="cc-section-note">
+          {`${readinessScore.evaluated} of ${readinessScore.total} checks evaluated`} ·{" "}
+          {readinessTotal.met} met · {readinessTotal["at-risk"]} at risk ·{" "}
+          {readinessTotal.unmet} unmet · {readinessTotal.unknown} not evaluated
+        </p>
         {readinessByCat.map((group) => (
-          <details key={group.key} className="cc-details">
-            <summary className="cc-details-summary">
+          <Collapsible key={group.key} className="cc-details">
+            <CollapsibleTrigger className="cc-details-summary">
               {group.label}
               <span className="cc-count">
                 {group.items.filter((item) => item.status === "met").length}/{group.items.length}{" "}
                 met
               </span>
-            </summary>
+            </CollapsibleTrigger>
+            <CollapsiblePanel keepMounted>
             <ul className="cc-list">
               {group.items.map((item) => {
                 const meta = READINESS_STATUS_META[item.status];
                 return (
-                  <li key={item.requirement.id} className="cc-item">
+                  <li key={item.requirement.id} className="cc-item cc-item-readiness">
                     <span className={`cc-badge cc-status-${item.status}`}>
                       <span aria-hidden="true">{meta.icon}</span>
                       <span>{meta.label}</span>
@@ -776,7 +903,8 @@ export function CommandCenterView({
                 );
               })}
             </ul>
-          </details>
+            </CollapsiblePanel>
+          </Collapsible>
         ))}
       </section>
 
@@ -827,8 +955,9 @@ export function CommandCenterView({
       </section>
 
       {/* Workflow library */}
-      <details className="cc-section" aria-labelledby="cc-workflows">
-        <summary id="cc-workflows" className="cc-details-summary">Workflow library</summary>
+      <Collapsible className="cc-section" aria-labelledby="cc-workflows">
+        <CollapsibleTrigger id="cc-workflows" className="cc-details-summary">Workflow library</CollapsibleTrigger>
+        <CollapsiblePanel keepMounted>
         <p className="cc-section-note">
           Reference templates for notices and reminders. Delivery depends on the agency’s configured automation services.
         </p>
@@ -843,7 +972,8 @@ export function CommandCenterView({
             </article>
           ))}
         </div>
-      </details>
+        </CollapsiblePanel>
+      </Collapsible>
 
       {/* Score trend */}
       <section className="cc-section" aria-labelledby="cc-trend">
@@ -872,12 +1002,12 @@ export function CommandCenterView({
                   r={4}
                   className="cc-chart-dot"
                 >
-                  <title>{`${snap.computedAt.slice(0, 10)}: ${snap.score}`}</title>
+                  <title>{`${agencyDay(snap.computedAt)}: ${snap.score}`}</title>
                 </circle>
               ))}
             </svg>
             <figcaption className="cc-chart-caption">
-              Daily agency score snapshots. Dashed line marks 90 (compliant).
+              Daily agency score snapshots. Dashed line marks 90 (compliant). Historical snapshots retain the score breakdown, not the original source-record versions; current records cannot reconstruct a past snapshot.
             </figcaption>
           </figure>
         ) : (
@@ -905,7 +1035,7 @@ export function CommandCenterView({
                 <li key={item.id} className="cc-item">
                   <span className="cc-item-date">{item.dueOn}</span>
                   <div className="cc-item-body">
-                    <a className="cc-item-title" href={`#${encodeURIComponent(item.deepLink)}`}>{item.title}</a>
+                    <button type="button" className="text-button cc-item-title" onClick={() => openSource((item as { sourceId?: string }).sourceId ?? item.id)}>{item.title}</button>
                     <span className="cc-item-detail">
                       {item.detail} · {kindMeta.label} ·{" "}
                       {item.daysRemaining < 0
@@ -954,7 +1084,7 @@ export default function CommandCenter() {
       const optional = async <T,>(label: string, request: Promise<T>, fallback: T): Promise<T> => {
         try { return await request; } catch { unavailable.push(label); return fallback; }
       };
-      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets] = await Promise.all([
+      const [actions, certs, clearance, checklists, snapshots, medicationGroups, rightsPackets, dueItemGroups, physicianOrderLetters, appointmentFollowUps, readinessSources] = await Promise.all([
         api.listCorrectiveActions(),
         optional("Certificates", api.certificatesExpiringSoon(36500), []),
         optional("Staff training", api.listStaffNeedingClearance(), [] as StaffClearanceRow[]),
@@ -962,7 +1092,34 @@ export default function CommandCenter() {
         optional("Score history", api.listComplianceSnapshots(null, 30), [] as ScoreSnapshot[]),
         optional("Medication supply", Promise.all((workspace?.individuals ?? []).map((person) => api.getMedInventory(person.id))), [] as MedInventoryView[][]),
         optional("Rights packets", api.listRightsPackets(), [] as import("../data/rightsPackets").RightsPacket[]),
+        // Missed shift notes (batch 9): the due-items engine already
+        // knows them by name per site — surface them in the feed.
+        optional("Missing shift notes", Promise.all((workspace?.sites ?? []).map((site) => api.getSiteDueItems(site.id))), [] as import("../data/dueItems").SiteDueItemsResult[]),
+        optional("Physician order letters", api.listOpenPhysicianOrderLetters(), [] as import("../data/physicianOrderLetter").OpenPhysicianOrderLetter[]),
+        optional("Appointment follow-ups", api.listAppointmentFollowUps(), [] as import("../data/consultationForms").AppointmentFollowUp[]),
+        // Not in `unavailable`: each readiness check reports its own failed read.
+        api.getReadinessSources().catch(failedReadinessSources),
       ]);
+      const missingShiftNotes: import("../data/attentionFeed").MissingShiftNoteFact[] =
+        dueItemGroups.flatMap((group, index) =>
+          group.items
+            .filter(
+              (item) =>
+                item.kind === "shift_note" &&
+                item.severity === "overdue" &&
+                item.shift,
+            )
+            .map((item) => ({
+              id: item.id,
+              individualId: item.individualId,
+              individualName: item.individualName,
+              siteName: workspace?.sites[index]?.name ?? "",
+              serviceDate: item.shift!.serviceDate,
+              blockLabel: item.shift!.blockLabel,
+              staffName: item.shift!.staffName,
+            })),
+        );
+      if (dueItemGroups.some((group) => group.controlledCountUnavailable)) unavailable.push("Controlled counts");
       if (request !== loadSequence.current) return;
       setData({
         actions: sortCorrectiveActions(actions, new Date()),
@@ -978,6 +1135,17 @@ export default function CommandCenter() {
         medications: medicationGroups.flat(),
         planStacks: workspace?.planStacks ?? [],
         rightsPackets,
+        missingShiftNotes,
+        controlledCounts: dueItemGroups.flatMap((group, index) =>
+          group.items
+            .filter((item) => item.kind === "controlled_count" && item.severity === "overdue")
+            .map((item) => ({
+              item, siteId: workspace?.sites[index]?.id ?? "", siteName: workspace?.sites[index]?.name ?? "",
+            })),
+        ),
+        physicianOrderLetters,
+        appointmentFollowUps,
+        readinessSources,
       });
     } catch (err) {
       if (request === loadSequence.current) setError(err instanceof Error ? err.message : "Could not load the command center.");
@@ -994,7 +1162,7 @@ export default function CommandCenter() {
 
   // Record today's agency snapshot once data is loaded (managers only).
   useEffect(() => {
-    if (!data || !canManage || data.unavailable?.length || data.snapshots.some((row) => row.computedAt.slice(0, 10) === todayIso())) return;
+    if (!data || !canManage || data.unavailable?.length || data.snapshots.some((row) => centralTodayIso(new Date(row.computedAt)) === todayIso())) return;
     let cancelled = false;
     (async () => {
       try {
@@ -1076,6 +1244,7 @@ export default function CommandCenter() {
         onAddAction={handleAddAction}
         onResolveAction={handleResolveAction}
         cpiPbsDueDays={operating.cpiPbsDueDays}
+        readinessSettings={operating.readiness}
       />
     </>
   );

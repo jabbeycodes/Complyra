@@ -1,0 +1,246 @@
+/* AppSelect (UI SDK slice 11 pilot). The trigger reproduces the global
+   native-select declarations (.tabs select / .list-controls select /
+   .filter-right select in styles.css) declaration-for-declaration; the
+   global rules are not edited. The popup follows the app's existing
+   popup language (.search-results / SuggestionInput). */
+
+.app-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--color-h-eceae6);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  background: white;
+  color: var(--color-h-4a4036);
+  /* Native selects compute cursor: default; the global button rule would
+     give pointer. The 44px floor matches the native selects' touch target. */
+  cursor: default;
+  min-height: 44px;
+  text-align: left;
+}
+
+/* The native control sizes to its widest option; the stack keeps the
+   trigger that wide whichever option is selected. The sizer is
+   visibility:hidden, so it never paints or enters innerText. */
+.app-select-value-stack {
+  display: grid;
+}
+
+.app-select-value-stack > * {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+
+.app-select-sizer {
+  visibility: hidden;
+}
+
+/* The FilterBar override: .filter-right select computes 12px. */
+.filter-right .app-select-trigger {
+  font-size: 13px;
+}
+
+/* Native select:focus ring, replacing the global button focus ring. */
+.app-select-trigger:focus {
+  outline: 2px solid var(--color-h-c5cfb6);
+  outline-offset: 2px;
+}
+
+/* Buttons get a global hover brightness; native selects do not. */
+.app-select-trigger:hover {
+  filter: none;
+}
+
+.app-select-popup {
+  z-index: 60;
+  min-width: var(--anchor-width);
+  max-width: min(440px, var(--available-width));
+  max-height: min(264px, var(--available-height));
+  overflow-y: auto;
+  /* A long list stops mid-row; a shade at that edge says it goes on. The two
+     covers scroll with the rows and hide the shade at either end. Plain
+     backgrounds, so it needs no script and works in every browser. */
+  --app-select-surface: var(--color-h-ffffff);
+  background:
+    linear-gradient(var(--app-select-surface) 40%, transparent) top / 100% 40px no-repeat local,
+    linear-gradient(transparent, var(--app-select-surface) 60%) bottom / 100% 40px no-repeat local,
+    linear-gradient(var(--color-h-39513320), transparent) top / 100% 16px no-repeat,
+    linear-gradient(transparent, var(--color-h-39513320)) bottom / 100% 16px no-repeat,
+    var(--app-select-surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 14px 45px var(--color-h-39513320);
+  padding: 6px;
+}
+
+.app-select-option {
+  padding: 9px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+/* See-through, here and in the hub: a solid row lying across the list's edge
+   covered the shade that says the list goes on. */
+.app-select-option[data-highlighted] {
+  background: var(--color-h-60514309);
+}
+
+.app-select-option[data-disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Employee Hub (slice 11b) — additive scoped rules; the native rules they
+   mirror in styles.css are untouched. A trigger inside a .hub-form label
+   field reproduces .hub-form select declaration-for-declaration: 12px
+   padding, 8px radius, 16px text, white field, --border edge. */
+.hub-form .app-select-trigger {
+  padding: 12px;
+  border: 1px solid var(--border, var(--color-h-b59a74));
+  border-radius: 8px;
+  background: var(--color-h-fff);
+  font-size: 16px;
+  /* The native select inherits the label's text colour; the global button
+     rule would otherwise paint the trigger a lighter brown. */
+  color: var(--text);
+  /* Native hub selects measure 49px tall (12px padding + the 16px line +
+     border); the trigger's line box runs 2px shorter, so pin the floor
+     the same way .binder-subject select does below. */
+  min-height: 49px;
+}
+
+/* Performance subject picker: .binder-subject select carries only
+   min-height/font-size in styles.css and otherwise paints the browser's
+   native control chrome — reproduce that chrome (38px floor, 15px text,
+   UA border/background, square corners) so the trigger measures the same. */
+.binder-subject .app-select-trigger {
+  min-height: 38px;
+  padding: 0;
+  border: 1px solid #767676;
+  border-radius: 0;
+  background: #efefef;
+  font-size: 15px;
+  color: var(--text);
+}
+
+/* A disabled native hub select keeps its solid box (the browser only
+   greys the text painting); the global button:disabled rule would fade
+   the whole trigger and switch the cursor. Restore both, scoped to the
+   hub contexts. */
+.hub-form .app-select-trigger:disabled,
+.binder-subject .app-select-trigger:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+/* Mirrors the .hub-page select shrink escape in styles.css (@media 860px):
+   a long selected label must not stretch a phone-width hub panel. */
+@media (max-width: 860px) {
+  .hub-page .app-select-trigger {
+    max-width: 100%;
+    min-width: 0;
+  }
+  /* The cap alone leaves the trigger's inner content full-width: the
+     value stack is a flex item whose default min-width:auto pins it to
+     its min-content (the widest label), so it spilled past the capped
+     trigger and pushed the chevron off a 390px viewport (Payroll
+     "Rounding applies to", 328px sizer; PR #298 CI,
+     mobile-responsive.spec.ts:96). The native control has no inner
+     elements — the cap shrinks the box and the UA clips its text.
+     Mirror that here, scoped to exactly the cap's own context so
+     desktop trigger boxes (which overflow their form column to the
+     widest label, exactly like the native control) are untouched. */
+  .hub-page .app-select-value-stack {
+    min-width: 0;
+  }
+  .hub-page .app-select-value-stack > * {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hub-page .app-select-trigger > svg {
+    flex: none;
+  }
+}
+
+/* Group headings in the popup (slice 11c): the SDK rendering of a
+   native <optgroup> label — a non-selectable bold heading row in the
+   popup's own type scale. There is no in-page native equivalent to
+   measure against (the OS popup cannot be captured), so the heading
+   follows the popup's option rows: same inset, one step bolder. */
+.app-select-group-label {
+  padding: 9px 10px 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* Mobile shell (slice 11c) — additive scoped rules; the native rules
+   they mirror in mobile.css / personalSpending.css are untouched. A
+   trigger inside an .msh-field label field reproduces .msh-field
+   select declaration-for-declaration: full width, 50px floor, 10px
+   12px padding, 12px radius, --border edge, white field, 16px/400
+   text in the label's colour. */
+.msh-field .app-select-trigger {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 50px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--white);
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--text);
+}
+
+/* The health and shared-entry sheets run their fields a touch taller
+   (.msh-health-sheet / .mq-sheet .msh-field select: min-height 54px). */
+.msh-health-sheet .msh-field .app-select-trigger,
+.mq-sheet .msh-field .app-select-trigger {
+  min-height: 54px;
+}
+
+/* Personal Spending's close-month form: .personal-spending .ps-field
+   select — 40px floor, 8px 10px padding, 6px radius, inherited size
+   at weight 400. */
+.personal-spending .ps-field .app-select-trigger {
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--white);
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--text);
+}
+
+/* Width-capped contexts (the PR #298 CI lesson, applied by design):
+   in .msh-field and .ps-field the native control is capped at every
+   viewport width (width:100% / flex stretch) and the UA clips its
+   text internally. A capped trigger must clip the same way — the
+   value stack shrinks below its widest-label min-content and the
+   chevron holds its size — scoped to exactly these capped contexts
+   so uncapped triggers (FilterBar, desktop hub) keep sizing to
+   their widest label. */
+.msh-field .app-select-value-stack,
+.personal-spending .ps-field .app-select-value-stack {
+  min-width: 0;
+}
+.msh-field .app-select-value-stack > *,
+.personal-spending .ps-field .app-select-value-stack > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msh-field .app-select-trigger > svg,
+.personal-spending .ps-field .app-select-trigger > svg {
+  flex: none;
+}

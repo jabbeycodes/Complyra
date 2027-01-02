@@ -5,15 +5,17 @@
  * mobile views render these rows and call the same API methods, so the
  * phone can never disagree with the chart about what a record says.
  */
+import { agencyDay } from "../../data/agencyDay";
 import {
   canAcknowledgeCare,
   type CarePlan,
   type CareScreeningData,
 } from "../../data/careScreening";
 import {
-  consentOnFile,
+  consentDisplayText,
   consentOutcomeLabel,
   consentStatus,
+  consentStatusFor,
   type ConsentRecord,
   type ConsentRegister,
   type ConsentType,
@@ -21,11 +23,12 @@ import {
 import type { LifeEventView } from "../../data/lifeEvents";
 import {
   isCompletedRightsPacket,
-  rightsTrackingFor,
-  rightsTrackingText,
+  openRightsPacket,
+  rightsPacketStatusFor,
   type RightsPacket,
 } from "../../data/rightsPackets";
 import { todayStamp } from "../../data/status";
+import { openRightsView, type OpenRightsView } from "../consents/consentsView";
 
 /* ------------------------------ Care plans ------------------------------ */
 
@@ -84,17 +87,24 @@ export interface ConsentTypeRow {
 
 /**
  * One row per consent type for one Individual, mirroring the desktop
- * register cell for cell — including the DSP masking rule: a DSP never
- * sees the word "Missing" (it reads "No active consent available") and
- * their history disclosure is titled "Active consent details".
+ * register cell for cell. The status comes from the shared
+ * consentStatusFor selector and the shared consentDisplayText rule —
+ * including the DSP masking rule: a DSP never sees the word "Missing"
+ * (it reads "No active consent available") and their history
+ * disclosure is titled "Active consent details". The register here is
+ * always loaded (the caller renders a loading state without one), so
+ * the status text is never the selector's unknown null.
  */
 export function consentTypeRows(
   register: ConsentRegister,
   individualId: string,
   roleKey: string,
+  /** The Central day to judge on; defaults to consentStatusFor's own today. */
+  today?: string,
 ): ConsentTypeRow[] {
   return register.types.map((type) => {
-    const { row, status } = consentOnFile(register, individualId, type.id);
+    const status = consentStatusFor(register, individualId, type.id, today);
+    const row = status.row;
     const history = register.records
       .filter(
         (record) => record.individualId === individualId && record.typeId === type.id,
@@ -102,12 +112,14 @@ export function consentTypeRows(
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return {
       type,
-      status: roleKey === "dsp" && status === "Missing" ? "No active consent available" : status,
+      status: consentDisplayText(status, roleKey)!,
       decision: row ? consentOutcomeLabel(row.outcome) : "No active permission on file",
       reviewOn: row?.reviewOn ?? null,
       history,
       historyLabel:
-        roleKey === "dsp" ? "Active consent details" : `Version history (${history.length})`,
+        roleKey === "dsp"
+          ? status.kind === "declined" ? "Consent details" : "Active consent details"
+          : `Version history (${history.length})`,
     };
   });
 }
@@ -122,8 +134,11 @@ export function consentRecordStatus(
 /* ---------------------------- Rights packet ---------------------------- */
 
 export interface RightsPacketSummary {
-  /** The shared tracking line: a countdown or "Not yet signed". */
-  trackingText: string;
+  /**
+   * The shared tracking line: a countdown or "Not yet signed".
+   * Null while the packet list has not loaded — no verdict exists yet.
+   */
+  trackingText: string | null;
   state: string;
   packetOn: string | null;
   renewalOn: string | null;
@@ -131,37 +146,47 @@ export interface RightsPacketSummary {
   latest: RightsPacket | null;
   /** The open packet awaiting signature, if any. */
   awaiting: RightsPacket | null;
+  /** How that open packet reads beside a signed one (T834). */
+  beside: OpenRightsView | null;
   /** Everything else, newest first — prior years stay in history. */
   history: RightsPacket[];
 }
 
 /**
- * The mobile Rights packet card, projected from the same derivation
- * the desktop chart uses (rightsTrackingFor) — the countdown figure
- * is identical on both surfaces because it is computed in one place.
+ * The mobile Rights packet card, projected from the same shared
+ * selector the desktop chart and the Overview use
+ * (rightsPacketStatusFor) — the status is identical on every surface
+ * because it is computed in one place. Pass null until the packet
+ * list has loaded: the summary is then 'unknown' and carries no
+ * tracking line, so the card can never present an unloaded list as
+ * "Not yet signed".
  */
 export function rightsPacketSummary(
-  packets: RightsPacket[],
+  packets: RightsPacket[] | null,
   today = todayStamp(),
 ): RightsPacketSummary {
-  const tracking = rightsTrackingFor(packets, today);
-  const latest = tracking.kind === "tracked" ? tracking.packet : null;
-  const awaiting =
-    [...packets]
-      .filter((packet) => packet.status === "awaiting_signature")
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
-  const history = packets
+  const status = rightsPacketStatusFor(packets, today);
+  const list = packets ?? [];
+  const latest =
+    status.kind === "signed_current" ||
+    status.kind === "signed_renewal_due" ||
+    status.kind === "signed_overdue"
+      ? status.packet
+      : null;
+  const awaiting = openRightsPacket(list);
+  const history = list
     .filter((packet) => packet.id !== latest?.id && packet.id !== awaiting?.id)
     .sort((a, b) =>
       (b.packetOn ?? b.createdAt).localeCompare(a.packetOn ?? a.createdAt),
     );
   return {
-    trackingText: rightsTrackingText(tracking),
-    state: tracking.kind === "tracked" ? tracking.renewal.state : "not_signed",
+    trackingText: status.text,
+    state: status.renewal ? status.renewal.state : status.kind === "never_signed" ? "not_signed" : "unknown",
     packetOn: latest?.packetOn ?? null,
-    renewalOn: tracking.kind === "tracked" ? tracking.renewal.renewalOn : null,
+    renewalOn: status.renewal?.renewalOn ?? null,
     latest,
     awaiting,
+    beside: openRightsView(packets, status),
     history,
   };
 }
@@ -169,7 +194,7 @@ export function rightsPacketSummary(
 export function rightsHistoryLine(packet: RightsPacket): string {
   return isCompletedRightsPacket(packet)
     ? `Packet date ${packet.packetOn} · signed by ${packet.signer?.printedName} (${packet.signer?.authority}) · ${packet.status}`
-    : `Started ${packet.createdAt.slice(0, 10)} · awaiting signature · expected signer ${packet.signerName}`;
+    : `Started ${agencyDay(packet.createdAt)} · awaiting signature · expected signer ${packet.signerName}`;
 }
 
 /* ------------------------------ Life events ----------------------------- */

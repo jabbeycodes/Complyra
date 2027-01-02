@@ -1,9 +1,16 @@
+import { plainText } from "../../data/plainText";
+import { everyStaff } from "../../data/staffDeactivation";
+import { isAgencyWideViewer, sitesVisibleTo, staffVisibleTo } from "../../data/dashboard";
+import { staffAtHouse } from "../../data/individualTransfer";
 import type { ComplyraApi, WorkspaceView } from "../../data/localApi";
 import type { SessionUser } from "../../data/types";
 import { metrics } from "../../domain";
-import { pcspTaskSummary, todayIso } from "../../data/chart";
+import { pcspTaskSummary } from "../../data/chart";
+import { centralTodayIso } from "../../data/menuRecords";
+import { planScaleNames } from "../../data/ispConfiguration";
 import { clinicianScheduleLabel, progressNoteName } from "../../data/shiftNotes";
 import { agencyStateCode, siteLocationFrom } from "../../data/siteAddress";
+import { imageDataUrlForPdf } from "../../data/pdfImage";
 import { summarizeWeeklyMileage } from "../../data/mileage";
 import { qaFileName } from "../../data/qaAudit";
 import { isDemoSession } from "../../demo/tourSteps";
@@ -19,6 +26,7 @@ import {
   buildConsultationPacketPdf,
   consultationPacketFileName,
 } from "../../pdf/consultationPacketPdf";
+import { buildEventReportsPdf, eventReportsFileName } from "../../pdf/eventReportsPdf";
 import {
   buildIndividualProfilePdf,
   individualProfileFileName,
@@ -40,6 +48,9 @@ import {
   buildStaffTrainingChecklistPdf,
   staffTrainingFileName,
 } from "../../pdf/trainingChecklistPdf";
+import { loadEmergencySheet } from "../emergencySheet/loadEmergencySheet";
+import { loadMonthlyPacket } from "../monthlyPacket/loadMonthlyPacket";
+import { buildMedicationOrdersReportPdf, medicationOrdersReportFileName } from "../../pdf/medicationOrdersReportPdf";
 import type { ReportDefinition } from "./reportLibrary";
 
 /**
@@ -95,12 +106,38 @@ function need<T>(value: T | null | undefined, message: string): T {
   return value;
 }
 
+/**
+ * T820: the staff a report may be about. The staff directory is agency-wide
+ * for every member, so each list narrows it: this one is the Staff page's rule
+ * (staffVisibleTo) plus the people assigned to work at the viewer's homes,
+ * who are on a house manager's Training roster too.
+ */
+export function reportStaff({ session, workspace }: Pick<ReportRunContext, "session" | "workspace">): WorkspaceView["staff"] {
+  const all = everyStaff(workspace);
+  if (isAgencyWideViewer(session)) return all;
+  const ids = new Set([
+    ...staffVisibleTo(session, all, workspace.assignmentSiteIds),
+    ...sitesVisibleTo(session, workspace.sites, all, workspace.assignmentSiteIds)
+      .flatMap((site) => staffAtHouse(all, site.id, workspace.houseStaffIds)),
+  ].map((row) => row.id));
+  return all.filter((row) => ids.has(row.id));
+}
+
+function staffIdOf(ctx: ReportRunContext, scope: ReportScopeSelection) {
+  const userId = need(scope.staffUserId, "Choose a staff member first.");
+  if (!reportStaff(ctx).some((row) => row.id === userId)) throw new Error("That staff member is not in your scope.");
+  return userId;
+}
+
 function siteOf(ctx: ReportRunContext, scope: ReportScopeSelection) {
   const siteId = need(scope.siteId, "Choose a home first.");
   const site = ctx.workspace.sites.find((row) => row.id === siteId);
   if (!site) throw new Error("That home is not in your scope.");
   return site;
 }
+
+/** The logo as something a PDF can hold. Hosted agencies store it as a link, which jsPDF cannot draw. */
+const logoOf = (ctx: ReportRunContext) => imageDataUrlForPdf(ctx.workspace.branding.logoUrl);
 
 function personOf(ctx: ReportRunContext, scope: ReportScopeSelection) {
   const individualId = need(scope.individualId, "Choose an Individual first.");
@@ -129,7 +166,7 @@ export async function listReportRecordOptions(
     case "packet":
       return ctx.workspace.packets.map((detail) => ({
         id: detail.packet.id,
-        label: `${detail.individual.fullName} · ${detail.site.name} · ${detail.packet.status}`,
+        label: `${plainText(detail.individual.fullName)} · ${detail.site.name} · ${detail.packet.status}`,
       }));
     case "weeklyChecklist": {
       if (!scope.siteId) return [];
@@ -187,7 +224,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       siteFilter = site.name;
       items = all.filter((row) => row.site === site.name);
     }
-    const asOf = todayIso();
+    const asOf = centralTodayIso();
     const card = metrics(items);
     const doc = buildComplianceReportPdf({
       agencyName: ctx.session.agencyName,
@@ -206,7 +243,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       review: card.review,
       requirements: items,
       demoMode: isDemoSession(ctx.session),
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
     });
     return docFile(doc, complianceReportPdfName(ctx.session.agencyName, asOf));
   },
@@ -221,6 +259,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       detail,
       ctx.workspace.branding.logoUrl,
       siteLocationFrom(liveSite ?? detail.site, agencyStateCode(null, ctx.session.agencyCode)),
+      ctx.session.agencyIdentity,
     );
     return docFile(doc, packetFileName(detail));
   },
@@ -285,8 +324,10 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const profile = stack.profile ?? person.profile;
     if (!profile) throw new Error("That Individual has no profile on file yet.");
     const generatedAt = new Date().toISOString();
-    const summary = pcspTaskSummary([...stack.required, ...stack.checked]);
-    const today = todayIso();
+    // T697: the same task list the chart prints. Without ISP access it prints the rest.
+    const isp = await ctx.api.getIspData(person.id).catch(() => null);
+    const summary = pcspTaskSummary([...stack.required, ...stack.checked], isp?.programs);
+    const today = centralTodayIso();
     const siteManagers = ctx.workspace.staff.filter(
       (member) =>
         ["house_manager", "program_manager"].includes(member.roleKey) &&
@@ -323,9 +364,30 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       providers: profile.providerContacts,
       generatedByName: ctx.session.fullName,
       generatedAt,
-      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
+      photoDataUrl: await imageDataUrlForPdf(person.photoUrl),
     });
     return docFile(doc, individualProfileFileName(person.name, generatedAt));
+  },
+
+  "emergency-sheet": (ctx, scope) => loadEmergencySheet({ ...ctx, individualId: personOf(ctx, scope).id }),
+
+  "clinician-packet": (ctx, scope) =>
+    loadMonthlyPacket({ ...ctx, individualId: personOf(ctx, scope).id, month: need(scope.monthKey, "Choose a month first.") }),
+
+  "expiring-orders": async (ctx) => {
+    const orders = (await ctx.api.listMedicationOrderWorklist()).filter((order) => order.status === "active" && order.expiry !== "ok");
+    const generatedAt = new Date().toISOString();
+    const doc = buildMedicationOrdersReportPdf({
+      agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
+      orders,
+      generatedByName: ctx.session.fullName,
+      generatedAt,
+    });
+    return docFile(doc, medicationOrdersReportFileName(generatedAt));
   },
 
   "shift-notes-report": async (ctx, scope) => {
@@ -334,15 +396,14 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const profile = stack.profile ?? person.profile;
     const from = need(scope.from, "Choose a start date first.");
     const to = need(scope.to, "Choose an end date first.");
-    const isp = await ctx.api.getIspData(person.id);
+    const isp = await ctx.api.getIspData(person.id, { from, to });
     const notes = isp.notes
-      .filter((note) => note.noteDate >= from && note.noteDate <= to)
       .map((note) => ({
         ...note,
         location: note.location?.trim() || person.site,
         staffTitle:
           note.staffTitle?.trim() ||
-          ctx.workspace.staff.find((member) => member.id === note.staffUserId)?.role ||
+          everyStaff(ctx.workspace).find((member) => member.id === note.staffUserId)?.role ||
           "",
       }));
     const program =
@@ -376,15 +437,41 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
         : "",
       scheduleLabel: program ? clinicianScheduleLabel(program.schedule) : "",
       frequency: program?.maxEntriesPerDay ?? null,
-      scoringMethodName: program?.scoringMethod?.name ?? notes[0]?.scoringMethodName ?? "",
+      scoringMethodName: (program ? planScaleNames(program, isp.scoringMethods) : "") || (notes[0]?.scoringMethodName ?? ""),
       goalService: program?.goalService,
       completionCriteria: program?.completionCriteria,
       scheduleComment: program?.scheduleComment,
       generatedByName: ctx.session.fullName,
       generatedAt,
-      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
     });
     return docFile(doc, shiftNotesFileName(person.name, from, to));
+  },
+
+  "event-reports": async (ctx, scope) => {
+    const site = siteOf(ctx, scope);
+    const from = need(scope.from, "Choose a start date first.");
+    const to = need(scope.to, "Choose an end date first.");
+    const people = [...ctx.workspace.individuals, ...(ctx.workspace.dischargedIndividuals ?? [])];
+    // A draft is still its author's working copy, not a filed report.
+    const reports = (await ctx.api.listGerReports({ siteId: site.id }))
+      .filter((row) => row.status !== "draft" && row.eventDate >= from && row.eventDate <= to)
+      .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+    const generatedAt = new Date().toISOString();
+    const doc = buildEventReportsPdf({
+      agencyName: ctx.session.agencyName,
+      siteName: site.name,
+      from,
+      to,
+      reports,
+      nameOf: (id) => people.find((row) => row.id === id)?.name ?? "An Individual",
+      generatedByName: ctx.session.fullName,
+      generatedAt,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+    });
+    return docFile(doc, eventReportsFileName(site.name, from, to));
   },
 
   "equipment-check": async (ctx, scope) => {
@@ -414,7 +501,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       medications: stack.medications,
       generatedByName: ctx.session.fullName,
       generatedAt: new Date().toISOString(),
-      logoDataUrl: ctx.workspace.branding.logoUrl ?? null,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
     });
     return docFile(doc, consultationPacketFileName(person.name, appointment.startsOn));
   },
@@ -453,7 +541,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
       siteName: site.name,
       audit,
       items,
-      logoDataUrl: ctx.workspace.branding.logoUrl,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
       siteLocation: siteLocationFrom(siteRow, agencyStateCode(null, ctx.session.agencyCode)),
     });
     return docFile(doc, qaFileName(site.name, audit.year, audit.quarter));
@@ -468,6 +557,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const summary = await ctx.api.getMileageMonthlySummary(site.id, monthKey, ids);
     const doc = buildMileageMonthPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
       siteName: site.name,
       monthKey,
       people: people.map((row) => ({ id: row.id, name: row.name })),
@@ -490,6 +581,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const weekly = summarizeWeeklyMileage(trips, ids);
     const doc = buildMileageWeekPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
       siteName: site.name,
       monthKey,
       people: people.map((row) => ({ id: row.id, name: row.name })),
@@ -507,6 +600,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
     const summary = await ctx.api.getMileageYearlySummary(site.id, year, ids);
     const doc = buildMileageYearPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
       siteName: site.name,
       year,
       people: people.map((row) => ({ id: row.id, name: row.name })),
@@ -517,10 +612,12 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   },
 
   "staff-training-checklist": async (ctx, scope) => {
-    const userId = need(scope.staffUserId, "Choose a staff member first.");
+    const userId = staffIdOf(ctx, scope);
     const profile = await ctx.api.getStaffTrainingProfile(userId);
     const doc = buildStaffTrainingChecklistPdf({
       agencyName: ctx.session.agencyName,
+      agencyIdentity: ctx.session.agencyIdentity,
+      logoDataUrl: await logoOf(ctx),
       staffName: profile.fullName,
       siteNames: profile.siteNames,
       hoursTotal: profile.hoursTotal,

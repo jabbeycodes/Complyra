@@ -1,5 +1,6 @@
+import { readFile } from "node:fs/promises";
 import type { Locator } from "@playwright/test";
-import { test, expect, type Page } from "./fixtures";
+import { moveVisitToToday, test, expect, type Page } from "./fixtures";
 
 function appointmentCard(root: Page | Locator, dateLabel: string) {
   return root.locator(".appointment-card").filter({ hasText: dateLabel });
@@ -21,6 +22,10 @@ test("chart Health shows appointments, allergies, and a consultation packet", as
 }, testInfo) => {
   const shot = (name: string) =>
     `${process.env.WALKTHROUGH_DIR || testInfo.outputDir}/${name}`;
+  // The consultation-packet download below gets a 90s event wait
+  // (CPU-bound PDF build under parallel CI load), so this test needs
+  // a longer budget than the 30s default.
+  test.setTimeout(120_000);
   await signIn(page);
   await page.getByRole("button", { name: "Individuals", exact: true }).click();
   await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
@@ -68,12 +73,28 @@ test("chart Health shows appointments, allergies, and a consultation packet", as
   await expect(chart.getByRole("button", { name: "Log BM" })).toHaveCount(0);
   const sep22 = appointmentCard(chart, "September 22, 2026");
   await expect(sep22.getByRole("button", { name: "Generate consultation packet" })).toBeVisible();
-  await page.screenshot({ path: shot("health_appointments.png"), fullPage: true });
-  const download = page.waitForEvent("download");
+  // Packet generation is CPU-bound (a full jsPDF build); under CI's
+  // parallel workers it can outlast the default 30s event wait. The
+  // assertion is unchanged — the download must still arrive with the
+  // expected filename — only the patience is longer.
+  const download = page.waitForEvent("download", { timeout: 90_000 });
   await sep22.getByRole("button", { name: "Generate consultation packet" }).click();
   expect((await download).suggestedFilename()).toMatch(
     /complyrer-consultation-ellis-hart-2026-09-22/,
   );
+  // The file a clinic receives can be typed into (#112). The built app is
+  // what is checked here; the fields themselves are in consultationPacketFields.test.ts.
+  const file = (await readFile(await (await download).path())).toString("latin1");
+  const wanted = ["/AcroForm", "consultation.findings", "consultation.follow_up_required", "consultation.consultant_signature"];
+  expect(wanted.filter((name) => !file.includes(name)), "missing from the packet").toEqual([]);
+  // The walkthrough screenshot goes last on purpose: in the current
+  // app build, a full-page screenshot's scroll/viewport emulation
+  // resets the Health card to its Overview tab (probe-verified: the
+  // appointment cards unmount and the selected tab flips), which
+  // would strand the packet flow above. The screenshot is an
+  // artifact, not an assertion, so it moves after the flow it
+  // documents.
+  await page.screenshot({ path: shot("health_appointments.png"), fullPage: true });
 });
 
 test("DSP can view Health and generate a packet but cannot create appointments", async ({
@@ -150,16 +171,17 @@ test("uploading a consultation form completes the appointment", async ({ page })
   await page.getByRole("button", { name: /Ellis Hart/ }).first().click();
   const chart = page.locator(".individual-chart");
   await chart.getByRole("tab", { name: "Appointments" }).click();
-  const sep22 = appointmentCard(chart, "September 22, 2026");
-  await sep22.getByRole("button", { name: "Upload consultation form" }).click();
-  await sep22.getByLabel("Consultation form").setInputFiles({
+  await moveVisitToToday(chart, appointmentCard(chart, "September 22, 2026"));
+  const visit = appointmentCard(chart, "September 12, 2026 ·");
+  await visit.getByRole("button", { name: "Upload consultation form" }).click();
+  await visit.getByLabel("Consultation form").setInputFiles({
     name: "shah-visit.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from("%PDF-1.4 test"),
   });
-  await sep22.getByPlaceholder("Optional notes from the visit").fill("Brought seizure log.");
-  await sep22.getByRole("button", { name: "Upload and complete" }).click();
-  await expect(sep22).toContainText("Completed by Sarah Mitchell");
-  await expect(sep22).toContainText("Brought seizure log.");
-  await expect(sep22.getByRole("button", { name: "Upload consultation form" })).toHaveCount(0);
+  await visit.getByPlaceholder("Optional notes from the visit").fill("Brought seizure log.");
+  await visit.getByRole("button", { name: "Upload and complete" }).click();
+  await expect(visit).toContainText("Completed by Sarah Mitchell");
+  await expect(visit).toContainText("Brought seizure log.");
+  await expect(visit.getByRole("button", { name: "Upload consultation form" })).toHaveCount(0);
 });

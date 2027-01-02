@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 /**
  * Clinician report. The printed packet follows the Therap table: a program
  * header, then one bordered block per Shift note with begin, end, duration,
@@ -12,7 +13,7 @@ import {
   noteBeginMinutes,
   type ShiftNoteView,
 } from "../data/shiftNotes";
-import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { stampRecordMark, startBrandedDoc, PDF_IMAGE_COMPRESSION } from "./brandHeader";
 
 const PAGE_BOTTOM = 750;
 
@@ -56,10 +57,6 @@ function paintRow(
   }
   let cursor = x;
   cells.forEach((cell, index) => {
-    if (cell.header) {
-      doc.setFillColor(236, 236, 236);
-      doc.rect(cursor, top, cell.width, measured.height, "F");
-    }
     doc.setDrawColor(60, 60, 60);
     doc.setLineWidth(0.4);
     doc.rect(cursor, top, cell.width, measured.height);
@@ -88,10 +85,8 @@ function paintSignature(
     top = margin;
   }
   const labelWidth = 148;
-  doc.setFillColor(236, 236, 236);
   doc.setDrawColor(60, 60, 60);
   doc.setLineWidth(0.4);
-  doc.rect(x, top, labelWidth, height, "F");
   doc.rect(x, top, labelWidth, height);
   doc.rect(x + labelWidth, top, width - labelWidth, height);
   doc.setFont("helvetica", "bold");
@@ -103,7 +98,7 @@ function paintSignature(
   if (signed && note.signatureDataUrl) {
     doc.text(provider, x + labelWidth + 4, top + 12);
     try {
-      doc.addImage(note.signatureDataUrl, "PNG", x + labelWidth + 4, top + 16, 90, 28);
+      doc.addImage(note.signatureDataUrl, "PNG", x + labelWidth + 4, top + 16, 90, 28, undefined, PDF_IMAGE_COMPRESSION);
     } catch {
       doc.text("Signature not on this note", x + labelWidth + 4, top + 28);
     }
@@ -119,9 +114,8 @@ function titleBar(doc: jsPDF, text: string, x: number, y: number, width: number,
     doc.addPage();
     top = margin;
   }
-  doc.setFillColor(232, 232, 232);
   doc.setDrawColor(60, 60, 60);
-  doc.rect(x, top, width, 18, "FD");
+  doc.rect(x, top, width, 18);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
   doc.setTextColor(20, 20, 20);
@@ -142,6 +136,7 @@ export function buildShiftNotesPdf(input: {
   generatedByName: string;
   generatedAt: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   reportDescription?: string;
   timeZone?: string;
   programId?: string;
@@ -158,7 +153,7 @@ export function buildShiftNotesPdf(input: {
   const margin = 36;
   const { doc, y: startY } = startBrandedDoc("Clinician Report", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   }, margin);
   const width = 612 - margin * 2;
   const labelWidth = 148;
@@ -207,6 +202,11 @@ export function buildShiftNotesPdf(input: {
     const times = clinicianTimes(note);
     const place = note.location?.trim() || input.siteName;
     y += 8;
+    // A note's heading rows stay with its first scored task.
+    if (y + 96 > PAGE_BOTTOM) {
+      doc.addPage();
+      y = margin;
+    }
     y = paintRow(doc, margin, y, [
       { text: `Date:  ${formatTherapDate(note.noteDate)}`, width: quarter },
       { text: `Begin Time:  ${times.beginLabel || "—"}`, width: quarter },

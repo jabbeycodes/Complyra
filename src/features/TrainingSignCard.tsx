@@ -1,5 +1,7 @@
+import { plainText } from "../data/plainText";
 import { Check, Download, Printer } from "lucide-react";
 import { Badge, formatDate } from "../components";
+import { useData } from "../data/DataProvider";
 import {
   allLinesInitialed,
   trainingProgress,
@@ -10,6 +12,17 @@ import {
   legacyTrainingDocId,
   legacyTrainingPayload,
 } from "./signatures/documentPayloads";
+
+function formatTrainingSignError(message: string): string {
+  if (message === "Unknown document.") {
+    return "The signing service did not recognize this training checklist. Refresh the page and reopen the checklist.";
+  }
+  if (message && message !== "The signature service returned an unexpected response." &&
+    message !== "Edge Function returned a non-2xx status code") {
+    return message;
+  }
+  return "This training checklist could not be signed. Refresh the page and reopen the checklist. If the problem continues, contact your agency administrator.";
+}
 
 export default function TrainingSignCard({
   row,
@@ -30,6 +43,11 @@ export default function TrainingSignCard({
 }) {
   const { done, total } = trainingProgress(row.checklist);
   const readyToSign = allLinesInitialed(row.checklist);
+  const { session } = useData();
+  // A countersignature is a second person's attestation: the checklist
+  // owner never countersigns their own checklist (batch 24) — the APIs
+  // refuse it too; here the field simply never offers it.
+  const ownChecklist = session?.userId === row.checklist.staffUserId;
   const documentId = legacyTrainingDocId(row.checklist.id);
   const buildPayload = () =>
     legacyTrainingPayload({
@@ -61,7 +79,7 @@ export default function TrainingSignCard({
         House manager countersigns after you.
       </p>
       <p>
-        {row.checklist.staffName} · {done}/{total} items checked
+        {plainText(row.checklist.staffName)} · {done}/{total} items checked
         {row.checklist.staffSignedAt
           ? ` · Staff signed ${formatDate(row.checklist.staffSignedAt)}`
           : ""}
@@ -102,7 +120,9 @@ export default function TrainingSignCard({
         documentId={documentId}
         fieldName="staff_sign"
         label="Staff signature"
+        documentTitle={`Training checklist — ${plainText(row.checklist.staffName)}`}
         getDocumentPayload={buildPayload}
+        formatSignError={formatTrainingSignError}
         canAct={canSignStaff && readyToSign}
         cantActReason={
           !readyToSign
@@ -126,8 +146,15 @@ export default function TrainingSignCard({
         label="House manager signature"
         actionLabel="Countersign as {name}"
         getDocumentPayload={buildPayload}
-        canAct={canSignHm}
-        cantActReason="Not countersigned yet."
+        formatSignError={formatTrainingSignError}
+        canAct={canSignHm && !ownChecklist && Boolean(row.checklist.staffSignedAt)}
+        cantActReason={
+          ownChecklist
+            ? "You can't countersign your own checklist."
+            : canSignHm && !row.checklist.staffSignedAt
+              ? "The staff member must sign before the house manager can countersign."
+              : "Not countersigned yet."
+        }
         legacySigned={
           row.checklist.hmSignedAt
             ? {

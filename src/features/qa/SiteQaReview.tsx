@@ -17,9 +17,11 @@ import QaAuditDetail from "./QaAuditDetail";
 export default function SiteQaReview({
   siteId,
   siteName,
+  onReviewUpdated,
 }: {
   siteId: string;
   siteName: string;
+  onReviewUpdated: () => void;
 }) {
   const { api, session } = useData();
   const [audits, setAudits] = useState<QaAudit[] | null>(null);
@@ -28,7 +30,10 @@ export default function SiteQaReview({
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const canAudit = !!session && can(session, "qa.audit");
+  // Start-review follows qa.schedule (Program Manager / administrator),
+  // matching QaAuditsPage and both APIs — not qa.audit, which is the
+  // scoring permission held by the read-only auditor role.
+  const canStartReview = !!session && can(session, "qa.schedule");
   const canView =
     !!session &&
     (can(session, "qa.audit") ||
@@ -66,6 +71,7 @@ export default function SiteQaReview({
         audit={openAudit}
         siteName={siteName}
         onBack={() => setOpenAudit(null)}
+        onReviewUpdated={onReviewUpdated}
         onChanged={(updated) => {
           setOpenAudit(updated);
           void load();
@@ -85,6 +91,7 @@ export default function SiteQaReview({
         (Math.min(4, Math.floor(now.getUTCMonth() / 3) + 1) as 1 | 2 | 3 | 4),
       );
       setOpenAudit(audit);
+      onReviewUpdated();
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -110,7 +117,7 @@ export default function SiteQaReview({
           from its own records are pre-filled and locked; the auditor scores
           the rest.
         </p>
-        {canAudit && (
+        {canStartReview && (
           <button
             type="button"
             className="button primary"
@@ -123,12 +130,16 @@ export default function SiteQaReview({
       </div>
       {error && <p className="form-error">{error}</p>}
       {loading ? (
-        <Empty title="Loading QA reviews…" text="Fetching this site's reviews." />
+        <Empty loading title="Loading QA reviews…" text="Fetching this site's reviews." />
       ) : !audits || audits.length === 0 ? (
         <Empty
           mark="none"
           title="No QA reviews yet"
-          text="No QA reviews have been recorded for this home."
+          text={
+            canStartReview
+              ? "No QA reviews have been recorded for this home. Start review above opens the first one."
+              : "No QA reviews have been recorded for this home."
+          }
         />
       ) : (
         <div className="qa-list">
@@ -145,7 +156,7 @@ export default function SiteQaReview({
                   <strong>{qaPeriodLabel(a.year, a.quarter)}</strong>
                   <span className="qa-row-sub">
                     {a.auditorName ?? "Unassigned"}
-                    {a.signedAt ? ` · signed ${formatDate(a.signedAt.slice(0, 10))}` : ""}
+                    {a.signedAt ? ` · signed ${formatDate(a.signedAt)}` : ""}
                   </span>
                 </span>
               </span>

@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   DRILL_LABELS,
   SAFETY_LINE_DEFS,
@@ -8,6 +9,7 @@ import {
   type HomeSafetyReport,
 } from "../data/monthlyChecks";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { drawSiteLocationFields } from "./siteLocation";
 import type { SiteAddressParts } from "../data/siteAddress";
 import {
@@ -17,6 +19,7 @@ import {
   drawSectionHeader,
   drawSignatureRow,
   reserve,
+  SIGNATURE_ROW_HEIGHT,
 } from "./layout";
 
 type Doc = import("jspdf").jsPDF;
@@ -28,8 +31,10 @@ function line(doc: Doc, label: string, value: string, x: number, y: number) {
   doc.setFontSize(10);
   doc.setTextColor(36, 30, 24);
   doc.text(`${label}:`, x, y);
+  // T701: a label wider than its column pushes the answer over instead of printing under it.
+  const offset = Math.max(110, doc.getTextWidth(`${label}:`) + 10);
   doc.setFont("helvetica", "normal");
-  doc.text(value || "—", x + 110, y, { maxWidth: VALUE_WIDTH });
+  doc.text(plainDates(value) || "—", x + offset, y, { maxWidth: VALUE_WIDTH + 110 - offset });
 }
 
 /** Italic caption block, wrapped to the content width. Returns the y after it. */
@@ -67,10 +72,11 @@ export function buildEquipmentMonthPdf(input: {
   monthKey: string;
   items: Array<AdaptiveEquipment & { log?: EquipmentMonthLog }>;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Adaptive Equipment Log", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -120,11 +126,12 @@ export function buildDrillsMonthPdf(input: {
   monthKey: string;
   drills: EmergencyDrill[];
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Emergency Drills", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -162,7 +169,7 @@ export function buildDrillsMonthPdf(input: {
 
   // Completion sign-off: the person who reviewed the month's drills.
   y += 8;
-  y = drawSectionHeader(doc, y, "Monthly review", { margin });
+  y = drawSectionHeader(doc, y, "Monthly review", { margin, keepWith: SIGNATURE_ROW_HEIGHT });
   y = drawSignatureRow(
     doc,
     y,
@@ -183,11 +190,12 @@ export function buildSafetyMonthPdf(input: {
   monthKey: string;
   report: HomeSafetyReport;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Monthly Home Safety Report", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);
@@ -228,7 +236,7 @@ export function buildSafetyMonthPdf(input: {
 
   // Completion sign-off for the whole monthly report.
   y += 6;
-  y = drawSectionHeader(doc, y, "Monthly review", { margin });
+  y = drawSectionHeader(doc, y, "Monthly review", { margin, keepWith: SIGNATURE_ROW_HEIGHT });
   y = drawSignatureRow(
     doc,
     y,

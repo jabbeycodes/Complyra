@@ -1,0 +1,26 @@
+/* The branded ring and its legend marks (MeterRing.tsx). */
+.meter-ring-track,
+.meter-ring-arc {
+  fill: none;
+}
+.meter-ring-track {
+  stroke: var(--meter-track);
+}
+.meter-ring-arc {
+  stroke-linecap: round;
+}
+.meter-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 8px;
+  color: var(--color-paper-3);
+}
+.meter-mark.is-good { background: var(--meter-good); }
+.meter-mark.is-review { background: var(--meter-review); }
+.meter-mark.is-missing { background: var(--meter-missing); }
+.meter-mark.is-due { background: var(--meter-due); color: var(--color-ink); }
+.meter-mark.is-later { background: var(--meter-later); color: var(--color-ink); }

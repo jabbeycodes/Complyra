@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildSchedulerChecklistItems } from "./items.ts";
+import { DEMO_READ_ONLY_MESSAGE, demoWritesLocked } from "../_shared/demo-lock.ts";
 
 /**
  * schedule-hm-checklists — the Sunday HM-checklist scheduler.
@@ -25,7 +26,7 @@ import { buildSchedulerChecklistItems } from "./items.ts";
  * Authorization: the platform verifies the JWT (verify_jwt = true in
  * supabase/config.toml). Inside, the caller must EITHER present the
  * service_role key (external cron) OR be an active admin member
- * (administrator / compliance_admin).
+ * (administrator).
  *
  * Returns { created, already_existed, newly_late, notifications_queued,
  *           week_start, warnings }.
@@ -37,9 +38,21 @@ const cors = {
     "authorization, x-client-info, apikey, content-type",
 };
 
+/** Today's date in America/Chicago (the agency day), as YYYY-MM-DD. */
+function centralTodayIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${read("year")}-${read("month")}-${read("day")}`;
+}
+
 const SCHEDULER_UNIQUE_CONSTRAINT = "hm_weekly_checklists_site_week_uniq";
 const HM_ROLE_KEY = "house_manager";
-const ADMIN_ROLE_KEYS = ["administrator", "compliance_admin"];
+const ADMIN_ROLE_KEYS = ["administrator"];
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -127,7 +140,8 @@ Deno.serve(async (req) => {
       data: { user },
     } = await caller.auth.getUser();
     if (user) {
-      const today = toIsoDate(new Date());
+      if (await demoWritesLocked(caller)) return fail(DEMO_READ_ONLY_MESSAGE, 403);
+      const today = centralTodayIso();
       const { data: membership } = await admin
         .from("memberships")
         .select("id")
@@ -146,7 +160,7 @@ Deno.serve(async (req) => {
   }
 
   const warnings: string[] = [];
-  const today = toIsoDate(new Date());
+  const today = centralTodayIso();
   const weekStart = nextMondayIso(today); // upcoming week, Monday-based
   const weekOf = addDaysIso(weekStart, -1); // Sunday opening the same week
   const dueAt = dueAtIsoForWeekStart(weekStart);

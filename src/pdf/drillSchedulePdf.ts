@@ -1,3 +1,4 @@
+import type { AgencyIdentity } from "../data/agencyIdentity";
 import {
   DRILL_DUE_DAY,
   DRILL_QUARTER_RESPONSIBILITIES,
@@ -6,6 +7,7 @@ import {
   type ScheduleMonthSummary,
 } from "../data/drillSchedule";
 import { stampRecordMark, startBrandedDoc } from "./brandHeader";
+import { plainDates } from "./printText";
 import { drawSiteLocationFields } from "./siteLocation";
 import type { SiteAddressParts } from "../data/siteAddress";
 import { reserve } from "./layout";
@@ -28,7 +30,7 @@ function line(doc: import("jspdf").jsPDF, label: string, value: string, x: numbe
   doc.setFontSize(10);
   doc.text(`${label}:`, x, y);
   doc.setFont("helvetica", "normal");
-  doc.text(value || "—", x + 110, y, { maxWidth: 430 });
+  doc.text(plainDates(value) || "—", x + 110, y, { maxWidth: 394 });
 }
 
 function statusLabel(status: "complete" | "late" | "not_logged"): string {
@@ -51,11 +53,12 @@ export function buildDrillSchedulePdf(input: {
   /** "Full year 2026" or "September 2026" — printed on the cover line. */
   scopeLabel?: string;
   logoDataUrl?: string | null;
+  agencyIdentity?: AgencyIdentity;
   siteLocation?: SiteAddressParts;
 }) {
   const { doc, margin, y: startY } = startBrandedDoc("Emergency Drills Schedule", {
     agencyName: input.agencyName,
-    logoDataUrl: input.logoDataUrl,
+    agencyIdentity: input.agencyIdentity, logoDataUrl: input.logoDataUrl,
   });
   let y = startY;
   line(doc, "Agency", input.agencyName, margin, y);

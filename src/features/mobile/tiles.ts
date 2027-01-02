@@ -4,7 +4,7 @@
  * A tile renders ONLY when the signed-in role can actually use the surface
  * behind it; gates reuse the same helpers the desktop app uses, so the grid
  * can never offer a door the API would refuse. Tiles whose module does not
- * exist on main (Event Reports, Time Off) are deliberately absent rather
+ * exist on main (Time Off) are deliberately absent rather
  * than dead links.
  *
  * There is deliberately no separate "Shift Notes" tile: in ComplyRer's
@@ -12,30 +12,37 @@
  * saveShiftNote), so ISP Data is the single door for both reading and
  * writing a home's shift notes on mobile.
  *
- * There is likewise no separate "Med Count" tile: the count belongs
- * under Medications — every medication row in the MAR carries its own
- * supply countdown, and managers reset it there when a refill comes in.
+ * There is likewise no separate "Medications" or "Med Count" tile
+ * (founder directive, 2026-10-31: medications live UNDER Health on
+ * mobile). The Health tile is the single door: the Health surface
+ * carries a first-class Medications section (shown only to roles
+ * passing canSeeMeds) that opens the MAR — passes, med orders, and
+ * the per-medication supply countdowns managers reset on a refill.
  */
-import { canSeeMeds } from "../../data/chart";
 import { canSeeShiftNotes } from "../../data/permissions";
 import { fieldLogAccess } from "./fieldLogs";
 
 export type MobileTileId =
-  | "medications"
   | "ispData"
   | "health"
   | "quickLog"
+  | "eventReports"
   | "messages"
   | "scheduling"
   | "timeClock"
   | "myHub"
   | "myTasks"
   | "individuals"
+  | "staff"
   | "appointments"
   | "checklists"
   | "houseCard"
   | "reports"
-  | "qaReview";
+  | "documents"
+  | "binderBoard"
+  | "qaReview"
+  | "pcspReviews"
+  | "signatureSheets";
 
 export interface MobileTile {
   id: MobileTileId;
@@ -57,27 +64,24 @@ const TILE_DEFS: {
   visible: (ctx: MobileTileContext) => boolean;
 }[] = [
   {
-    id: "medications",
-    label: "Medications",
-    hint: "Pass meds and record doses",
-    visible: (ctx) => canSeeMeds(ctx.roleKey),
-  },
-  {
     id: "ispData",
     label: "ISP Data",
     hint: "Collect data on plan tasks",
     visible: (ctx) => canSeeShiftNotes(ctx.roleKey),
   },
   {
-    // HEALTH: the seven day-to-day trackers (intake, elimination, vitals,
-    // glucose, skin, seizures, menses) as a phone view over the chart's
-    // health-entry store. The gate mirrors canViewHealthTrack in
-    // data/healthTrack (chart read access: individuals.view, and never
-    // HR); recording inside follows the chart's health.record permission,
-    // so view-only roles such as auditors see statuses with no log actions.
+    // HEALTH: the day-to-day trackers (intake, elimination, vitals,
+    // weight, glucose, skin, seizures, menses) as a phone view over the chart's
+    // health-entry store — and, under the same door, the Medications
+    // section that opens the MAR (that section follows its own gate,
+    // canSeeMeds, inside the Health surface). The tile gate mirrors
+    // canViewHealthTrack in data/healthTrack (chart read access:
+    // individuals.view, and never HR); recording inside follows the
+    // chart's health.record permission, so view-only roles such as
+    // auditors see statuses with no log actions.
     id: "health",
     label: "Health",
-    hint: "Vitals, intake, seizures & more",
+    hint: "Medications, vitals, intake & more",
     visible: (ctx) =>
       ctx.permissions["individuals.view"] === true && ctx.roleKey !== "hr",
   },
@@ -96,6 +100,14 @@ const TILE_DEFS: {
     label: "Quick log",
     hint: "Menu, mileage, drills & incidents",
     visible: (ctx) => fieldLogAccess(ctx.roleKey, ctx.permissions).any,
+  },
+  {
+    // T789: event reports were only inside Quick log. Same gate as the
+    // desktop's Event reports tab and page (canViewGerReports).
+    id: "eventReports",
+    label: "Event Reports",
+    hint: "Incident reports for this home",
+    visible: (ctx) => ctx.canPage("Event report"),
   },
   {
     // MESSAGES: staff-to-staff conversations. The gate restates
@@ -158,16 +170,28 @@ const TILE_DEFS: {
     visible: (ctx) => ctx.permissions["individuals.view"] === true,
   },
   {
+    // T718: the Staff page was only in the side menu on a phone. Same page
+    // gate as the desktop; what a person can change there is decided on it.
+    id: "staff",
+    label: "Staff",
+    hint: "Team list and account status",
+    visible: (ctx) => ctx.canPage("Staff"),
+  },
+  {
     id: "appointments",
     label: "Appointments",
     hint: "Visits and follow-ups",
     visible: (ctx) => ctx.canPage("Appointments"),
   },
   {
+    // T551: a PM (who oversees checklists rather than filling one in)
+    // gets the same door — it opens Checklist assignments, the status
+    // board with answered/total and the in-app answers viewer.
     id: "checklists",
     label: "Checklists",
     hint: "Weekly house checklist",
-    visible: (ctx) => ctx.canPage("Weekly checklist"),
+    visible: (ctx) =>
+      ctx.canPage("Weekly checklist") || ctx.canPage("Checklist assignments"),
   },
   {
     // HOUSE CARD: daily recording is phone-first, so the home's petty
@@ -183,13 +207,33 @@ const TILE_DEFS: {
     // REPORT LIBRARY (Phase 4b): the manager read/run surface. The
     // gate is the desktop page gate itself (pageVisible "Report
     // Library" — the REPORT_LIBRARY_ROLES list: administrator,
-    // compliance_admin, PM, HM, nurse, auditor; DSP and HR never see
+    // PM, HM, nurse, auditor; DSP and HR never see
     // it). Inside, each entry keeps its own per-report role list via
     // reportsForRole, exactly as the desktop page filters.
     id: "reports",
     label: "Report Library",
     hint: "Run and print reports",
     visible: (ctx) => ctx.canPage("Report Library"),
+  },
+  {
+    // T692: the agency's document records (PCSPs, orders, versions, with
+    // Preview, Print and Download). My Hub's Documents is a different
+    // thing, the HR policies, so the hint says which this one is.
+    id: "documents",
+    label: "Documents",
+    hint: "PCSPs, orders and records on file",
+    visible: (ctx) => ctx.canPage("Documents"),
+  },
+  {
+    // T692: the staff file board. Same gate as the Employee Hub's Binder
+    // Board tab, which this opens.
+    id: "binderBoard",
+    label: "Binder Board",
+    hint: "Staff files: what is in and missing",
+    visible: (ctx) =>
+      ctx.permissions["hub.access"] === true &&
+      (ctx.permissions["hub.view_team"] === true ||
+        ["hr", "administrator", "auditor"].includes(ctx.roleKey)),
   },
   {
     // QA REVIEW (Phase 4b): read-first audits for the picked home. The
@@ -202,6 +246,20 @@ const TILE_DEFS: {
     hint: "Quarterly audits for this home",
     visible: (ctx) => ctx.canPage("QA Review"),
   },
+  {
+    // F-541-1: the two PCSP pages had no door on a phone. Each follows its
+    // own desktop page gate (documents.review; sign_own / manage / audit).
+    id: "pcspReviews",
+    label: "PCSP reviews",
+    hint: "Check what was read from an uploaded plan",
+    visible: (ctx) => ctx.canPage("Extraction review"),
+  },
+  {
+    id: "signatureSheets",
+    label: "Signature sheets",
+    hint: "Read a PCSP, sign it, see who has signed",
+    visible: (ctx) => ctx.canPage("Acknowledgments"),
+  },
 ];
 
 /** Tiles for this user, in daily-driver order (DSP/HM first). */
@@ -209,4 +267,13 @@ export function mobileTiles(ctx: MobileTileContext): MobileTile[] {
   return TILE_DEFS.filter((tile) => tile.visible(ctx)).map(
     ({ id, label, hint }) => ({ id, label, hint }),
   );
+}
+
+/**
+ * The page the Checklists tile opens: the house manager's own Weekly
+ * checklist when the person can fill one in, otherwise the PM's
+ * Checklist assignments board (T551).
+ */
+export function checklistsTilePage(canPage: (page: string) => boolean): string {
+  return canPage("Weekly checklist") ? "Weekly checklist" : "Checklist assignments";
 }
