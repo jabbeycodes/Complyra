@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clearedLine, siteReadyLine } from "./rosterState";
+import { clearedLine, ownReadyLine, siteReadyLine } from "./rosterState";
 
 test("T773: the house's sentence accounts for every staff member", () => {
   assert.equal(
@@ -17,4 +17,13 @@ test("T773: the house's sentence accounts for every staff member", () => {
 test("T773: the Training page's sentence", () => {
   assert.equal(clearedLine(1, 12), "1 of 12 staff is cleared to work in-ratio.");
   assert.equal(clearedLine(0, 12), "0 of 12 staff are cleared to work in-ratio.");
+});
+
+test("a seat that reads only its own training gets a sentence about itself", () => {
+  const line = (over: object) => ownReadyLine({ onStaffList: true, read: true, hasChecklist: true, ready: false, ...over }, "Cedar House");
+  assert.equal(line({ ready: true }), "You are ready to work in-ratio at Cedar House.");
+  assert.equal(line({}), "You are not ready to work in-ratio at Cedar House yet.");
+  assert.equal(line({ hasChecklist: false }), "You have no in-home checklist at Cedar House yet.");
+  assert.equal(line({ read: false }), "Your training record could not be read.");
+  assert.equal(line({ onStaffList: false }), "You are not on the staff list for Cedar House.");
 });

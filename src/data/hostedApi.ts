@@ -512,6 +512,7 @@ import {
   canRequestTrainingCorrection,
   canSeeMeds,
   canOverseeTraining,
+  canReadStaffTraining,
   canSignTrainingAsHm,
   canReviewTrainingSheet,
   toMedicationView,
@@ -10890,12 +10891,7 @@ export class HostedApi implements ComplyraApi {
     // the roster rule: canViewTrainingRoster (hr.view_staff, the PM, the
     // auditor read path) or a training-oversight role (batch 25).
     // D41: an RN (training.waive_hours) must reach a shortfall to waive it.
-    if (
-      session.userId !== userId &&
-      !canViewTrainingRoster(session) &&
-      !canOverseeTraining(session.roleKey) &&
-      !canWaiveTrainingHours(session)
-    ) {
+    if (session.userId !== userId && !canReadStaffTraining(session)) {
       this.requirePermission(session, "hr.view_staff");
     }
     return this.sharedTrainingProfile(session, userId);
@@ -11078,11 +11074,7 @@ export class HostedApi implements ComplyraApi {
     // Roster read: canViewTrainingRoster (hr.view_staff, the PM, the auditor
     // read path) or a training-oversight role (batch 25). Rows come from
     // staff memberships, scoped by trainingRosterEntries (batches 195-197).
-    if (
-      !canViewTrainingRoster(session) &&
-      !canOverseeTraining(session.roleKey) &&
-      !canWaiveTrainingHours(session)
-    )
+    if (!canReadStaffTraining(session))
       this.requirePermission(session, "hr.view_staff");
     const { data: memberRows, error: memberError } = await this.client
       .from("memberships")

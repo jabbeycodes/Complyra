@@ -19,7 +19,7 @@ import {
   type PipelineBucket,
 } from "./inHomeSheet";
 import { formatHours } from "./inHomeTemplate";
-import { siteReadyLine } from "./rosterState";
+import { ownReadyLine, siteReadyLine } from "./rosterState";
 import { planSignatureLine, type PlanSignatureCount } from "../../data/planSignatures";
 
 export interface SiteTrainingStaffRow {
@@ -52,6 +52,7 @@ export default function SiteTrainingReadiness({
   siteId,
   siteName,
   rows,
+  ownOnly = false,
   individualIds,
   plans = [],
   canAssign,
@@ -61,6 +62,8 @@ export default function SiteTrainingReadiness({
   siteId: string;
   siteName: string;
   rows: SiteTrainingStaffRow[];
+  /** The viewer may read only their own training, so `rows` holds them alone. */
+  ownOnly?: boolean;
   /** Individuals living at this site (each gets an individualized section). */
   individualIds: string[];
   /** The PCSP of each Individual here, with its one signature count (T742). */
@@ -103,16 +106,32 @@ export default function SiteTrainingReadiness({
     <div className="panel" aria-label="Staff training and readiness">
       <h2>Staff Training &amp; Readiness</h2>
       <p className="muted">
-        {siteReadyLine(
-          {
-            ready: readyCount,
-            withChecklist: assigned.length,
-            unread: rows.filter((row) => !row.profile).length,
-            total: rows.length,
-          },
-          siteName,
-        )}
+        {ownOnly
+          ? ownReadyLine(
+              {
+                onStaffList: rows.length > 0,
+                read: rows.some((row) => row.profile),
+                hasChecklist: assigned.length > 0,
+                ready: readyCount > 0,
+              },
+              siteName,
+            )
+          : siteReadyLine(
+              {
+                ready: readyCount,
+                withChecklist: assigned.length,
+                unread: rows.filter((row) => !row.profile).length,
+                total: rows.length,
+              },
+              siteName,
+            )}
       </p>
+      {ownOnly && (
+        <p className="muted">
+          You can see your own training record and certificates here. Other staff's training records and certificates are
+          not part of your access.
+        </p>
+      )}
       {plans.length > 0 && (
         <div className="inhome-plan-counts">
           <p className="muted">PCSP signatures are counted on their own, apart from this training:</p>
@@ -127,15 +146,18 @@ export default function SiteTrainingReadiness({
         </div>
       )}
       {error && <p className="form-error">{error}</p>}
-      <div className="inhome-pipeline">
-        {TILE_ORDER.map((bucket) => (
-          <div key={bucket}>
-            <strong>{counts[bucket]}</strong>
-            <span className="muted">{PIPELINE_LABEL[bucket]}</span>
-          </div>
-        ))}
-      </div>
-      {rows.length === 0 ? (
+      {/* House-wide counts: not shown to someone who can only be counted alone. */}
+      {!ownOnly && (
+        <div className="inhome-pipeline">
+          {TILE_ORDER.map((bucket) => (
+            <div key={bucket}>
+              <strong>{counts[bucket]}</strong>
+              <span className="muted">{PIPELINE_LABEL[bucket]}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {rows.length === 0 ? ownOnly ? null : (
         <Empty mark="none" title="No staff" text="No staff are assigned to this home." />
       ) : (
         <div className="table-scroll">
@@ -182,7 +204,9 @@ export default function SiteTrainingReadiness({
                         : "—"}
                     </td>
                     <td>
-                      {sheet?.ready ? (
+                      {!sheet ? (
+                        "—"
+                      ) : sheet.ready ? (
                         <StatusBadge status="compliant" label="Ready" />
                       ) : (
                         <StatusBadge status="attention" label="Not ready" />
