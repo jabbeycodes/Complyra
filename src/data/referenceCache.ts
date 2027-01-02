@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { PhotoLinks } from "./photoLinks";
 
 /**
  * Keeps reference data (roles, requirements, agency rules and settings) in
@@ -50,6 +51,7 @@ export class ReferenceCache {
   private readonly kept = new Map<ReferenceKind, Kept>();
   private readonly asking = new Map<ReferenceKind, Promise<Answer>>();
   private readonly listeners = new Set<() => void>();
+  private readonly photoLinks = new PhotoLinks();
 
   /** Called with each look-up of the signed-in person. */
   belongTo(owner: Owner) {
@@ -64,12 +66,19 @@ export class ReferenceCache {
     if (!userId || userId !== this.owner?.userId) this.clear();
   }
 
-  /** Sign-out, another person, or another tab's save. */
+  /** Sign-out, or another person. */
   clear() {
     this.owner = null;
+    this.photoLinks.clear();
     this.forgetAll();
   }
 
+  /** Nobody is known to be signed in, or it is another agency's: links that are not kept. */
+  photoLinksFor(agencyId: string): PhotoLinks {
+    return this.owner?.agencyId === agencyId ? this.photoLinks : new PhotoLinks();
+  }
+
+  /** Another tab's save. Photo links stay: no save changes the file behind one. */
   forgetAll() {
     this.kept.clear();
     this.asking.clear();

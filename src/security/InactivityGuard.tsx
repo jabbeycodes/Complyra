@@ -69,7 +69,9 @@ export default function InactivityGuard({
       registerActivity();
     }
 
-    const events = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel", "click"] as const;
+    // "input" is text with no key press behind it: dictation, or a phone's own
+    // date and time picker. Someone writing a note that way is not idle.
+    const events = ["pointerdown", "pointermove", "keydown", "input", "touchstart", "wheel", "click"] as const;
     for (const event of events) window.addEventListener(event, interact, { capture: true, passive: false });
     const checkOnResume = () => { checkDeadline(); };
     document.addEventListener("visibilitychange", checkOnResume);

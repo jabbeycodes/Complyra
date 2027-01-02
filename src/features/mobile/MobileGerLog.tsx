@@ -243,7 +243,7 @@ function GerReportDetail({
           <h4>What happened</h4>
           <p>{report.description}</p>
         </div>
-        {gerDetailRows(report.eventType, report.typeDetails).map(([label, value]) => (
+        {gerDetailRows(report.eventType, report.typeDetails, report.status).map(([label, value]) => (
           <div key={label}>
             <h4>{label}</h4>
             <p>{value}</p>

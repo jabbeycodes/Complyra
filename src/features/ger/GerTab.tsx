@@ -137,7 +137,7 @@ function gerPrintHtml(report: GerReport, individualName: string, brand: PrintHtm
 <tr><th>Event date / time</th><td>${esc(`${formatDateLong(report.eventDate)}${report.eventTime ? ` at ${gerEventTime(report.eventTime)}` : ""}`)}</td></tr>
 <tr><th>Location</th><td>${esc(report.location)}</td></tr>
 <tr><th>What happened</th><td>${esc(report.description)}</td></tr>
-${gerDetailRows(report.eventType, report.typeDetails).map(([label, value]) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`).join("\n")}
+${gerDetailRows(report.eventType, report.typeDetails, report.status).map(([label, value]) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`).join("\n")}
 <tr><th>Immediate actions</th><td>${esc(report.immediateActions)}</td></tr>
 <tr><th>Notifications made</th><td>${notifications}</td></tr>
 <tr><th>Witnesses</th><td>${esc(report.witnesses)}</td></tr>
@@ -790,7 +790,7 @@ export default function GerTab({
             </dd>
             <dt>What happened</dt>
             <dd>{selected.description}</dd>
-            {gerDetailRows(selected.eventType, selected.typeDetails).map(([label, value]) => (
+            {gerDetailRows(selected.eventType, selected.typeDetails, selected.status).map(([label, value]) => (
               <Fragment key={label}>
                 <dt>{label}</dt>
                 <dd>{value}</dd>
