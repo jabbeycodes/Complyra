@@ -8,6 +8,7 @@
  */
 import type { IndividualProfile } from "../../data/planStack";
 import type { AdaptiveEquipment } from "../../data/monthlyChecks";
+import { isNoKnownAllergy } from "../../data/emergencySheet";
 
 export type IndividualHighlightTone = "alert" | "neutral";
 
@@ -35,6 +36,12 @@ function isBlank(value: string | undefined | null): boolean {
   return s === "" || BLANK_VALUES.has(s.toLowerCase());
 }
 
+/** "None", "NKDA" or "-" is not an allergy. "Unknown" stays: it may be an unidentified one. */
+function isAllergy(allergen: string): boolean {
+  const name = allergen.trim();
+  return name.toLowerCase() === "unknown" || !(isBlank(name) || isNoKnownAllergy(name));
+}
+
 /**
  * Build the staff highlight list for one individual, in display order:
  * safety-critical first (allergies), then diagnosis, diet, medical,
@@ -48,14 +55,14 @@ export function individualHighlights(
   const highlights: IndividualHighlight[] = [];
 
   const activeAllergies = (profile?.allergies ?? []).filter(
-    (a) => a.status === "active" && a.allergen.trim() !== "",
+    (a) => a.status === "active" && isAllergy(a.allergen),
   );
   if (activeAllergies.length > 0) {
     highlights.push({
       label: "Allergies",
       value: activeAllergies
         .map((a) =>
-          a.reaction.trim()
+          !isBlank(a.reaction)
             ? `${a.allergen.trim()} (${a.reaction.trim()})`
             : a.allergen.trim(),
         )
@@ -82,7 +89,7 @@ export function individualHighlights(
   const activeEquipment = equipment
     .filter(
       (e) =>
-        e.individualId === individualId && e.active && e.name.trim() !== "",
+        e.individualId === individualId && e.active && !isBlank(e.name),
     )
     .map((e) => e.name.trim());
   if (activeEquipment.length > 0) {

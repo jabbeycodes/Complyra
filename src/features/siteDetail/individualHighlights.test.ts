@@ -106,6 +106,33 @@ describe("individualHighlights (issue #78)", () => {
     assert.deepEqual(highlights, []);
   });
 
+  it("does not show a 'no allergies' or 'n/a' entry as an allergy or equipment", () => {
+    for (const allergen of ["None", "n/a", "-", "NKDA", "No known allergies"]) {
+      const highlights = individualHighlights(
+        "ind-1",
+        profile({ allergies: [{ allergen, reaction: "n/a", status: "active" }] }),
+        [equipment({ name: "n/a" }), equipment({ id: "eq-dash", name: "-" })],
+      );
+      assert.deepEqual(highlights, [], allergen);
+    }
+  });
+
+  it("keeps an unidentified allergen, and drops only the placeholder reaction", () => {
+    const highlights = individualHighlights(
+      "ind-1",
+      profile({
+        allergies: [
+          { allergen: "Unknown", reaction: "throat swelling", status: "active" },
+          { allergen: "Penicillin", reaction: "n/a", status: "active" },
+          { allergen: "None", reaction: "", status: "active" },
+        ],
+      }),
+    );
+    assert.deepEqual(highlights, [
+      { label: "Allergies", value: "Unknown (throat swelling); Penicillin", tone: "alert" },
+    ]);
+  });
+
   it("ignores resolved allergies and inactive/other-individual equipment", () => {
     const highlights = individualHighlights(
       "ind-1",

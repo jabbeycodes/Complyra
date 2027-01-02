@@ -200,32 +200,45 @@ export default function SiteMonthlyChecks({
         </div>
       </div>
 
-      {people.some((person) =>
-        workspace.monthly.equipment.some((item) => item.individualId === person.id && item.active),
-      ) && (
-        <div className="monthly-people-summary">
-          <h3>Adaptive equipment this month</h3>
-          <ul>
-            {people.map((person) => {
-              const view = equipmentViewForPerson(
-                collections,
-                person.id,
-                monthKey,
-                today,
-                workspace.monthlyDue.equipmentDay,
-              );
-              if (!view.items.length) return null;
-              return (
-                <li key={person.id}>
-                  {person.name}: {view.items.filter((item) => item.complete).length}/
-                  {view.items.length} checked
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
+      <EquipmentSummary
+        rows={people.flatMap((person) => {
+          const { items } = equipmentViewForPerson(
+            collections,
+            person.id,
+            monthKey,
+            today,
+            workspace.monthlyDue.equipmentDay,
+          );
+          return items.length
+            ? [{ id: person.id, name: person.name, checked: items.filter((item) => item.complete).length, total: items.length }]
+            : [];
+        })}
+      />
     </section>
+  );
+}
+
+/** Always shown: a home with no equipment says so, so a missing list never reads as a fault. */
+export function EquipmentSummary({
+  rows,
+}: {
+  rows: { id: string; name: string; checked: number; total: number }[];
+}) {
+  return (
+    <div className="monthly-people-summary">
+      <h3>Adaptive equipment this month</h3>
+      {rows.length ? (
+        <ul>
+          {rows.map((row) => (
+            <li key={row.id}>
+              {row.name}: {row.checked}/{row.total} checked
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">No adaptive equipment on file.</p>
+      )}
+    </div>
   );
 }
 
