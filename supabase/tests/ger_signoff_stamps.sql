@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(20);
+select plan(36);
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 insert into agencies (id, name, agency_code, state_code, status) values
@@ -34,6 +34,22 @@ select pg_temp.act_as('d1030000-0000-0000-0000-000000000002');
 set local role authenticated;
 insert into ger_reports(id,agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id) values
  ('f1030000-0000-0000-0000-000000000001','a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low','d1030000-0000-0000-0000-000000000002');
+
+-- 0. A new report arrives as an untouched draft --------------------------
+select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,description,reporter_name,reporter_signature,reporter_date,status) values ('a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low',auth.uid(),'Scraped a knee.','Test Staff','Test Staff','2026-12-20','submitted')$$,
+  '42501', null, 'a report cannot arrive already submitted, even complete');
+select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,description,reporter_name,reporter_signature,reporter_date,status,reviewed_by_user_id,reviewed_at) values ('a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low',auth.uid(),'Scraped a knee.','Test Staff','Test Staff','2026-12-20','approved','d1030000-0000-0000-0000-000000000001','2020-01-01')$$,
+  '42501', null, 'or already approved');
+select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,description,reporter_name,reporter_signature,reporter_date,reviewed_by_user_id,reviewed_at) values ('a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low',auth.uid(),'Scraped a knee.','Test Staff','Test Staff','2026-12-20','d1030000-0000-0000-0000-000000000001','2020-01-01')$$,
+  '42501', null, 'or with a reviewer and time');
+select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,description,reporter_name,reporter_signature,reporter_date,review_note) values ('a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low',auth.uid(),'Scraped a knee.','Test Staff','Test Staff','2026-12-20','Looks fine.')$$,
+  '42501', null, 'or with a review note nobody wrote');
+select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,description,reporter_name,reporter_signature,reporter_date,resolution_status,closure_note) values ('a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low',auth.uid(),'Scraped a knee.','Test Staff','Test Staff','2026-12-20','resolved','Healed.')$$,
+  '42501', null, 'or already closed by the person reporting it');
+select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,description,reporter_name,reporter_signature,reporter_date,resolution_status) values ('a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low',auth.uid(),'Scraped a knee.','Test Staff','Test Staff','2026-12-20','in_progress')$$,
+  '42501', null, 'or with its follow-up already started');
+select throws_ok($$insert into ger_reports(agency_id,site_id,individual_id,event_date,event_type,severity,created_by_user_id,description,reporter_name,reporter_signature,reporter_date,closure_note) values ('a1030000-0000-0000-0000-000000000001','c1030000-0000-0000-0000-000000000001','e1030000-0000-0000-0000-000000000001','2026-12-20','Injury','Low',auth.uid(),'Scraped a knee.','Test Staff','Test Staff','2026-12-20','Healed.')$$,
+  '42501', null, 'or with a closure note');
 
 -- 1. Blanks --------------------------------------------------------------
 select throws_ok($$update ger_reports set status='submitted' where id='f1030000-0000-0000-0000-000000000001'$$,
@@ -78,6 +94,28 @@ select is((select status from ger_reports where id='f1030000-0000-0000-0000-0000
 select pg_temp.act_as('d1030000-0000-0000-0000-000000000001');
 update ger_reports set status='approved', review_note='ok', reviewed_by_user_id='d1030000-0000-0000-0000-000000000001', reviewed_at=null where id='f1030000-0000-0000-0000-000000000001';
 select is((select reviewed_at from ger_reports where id='f1030000-0000-0000-0000-000000000001'), now(), 'an approval with no time sent is stamped too');
+
+-- The review cannot be rewritten once it is approved. The workflow guard
+-- (20261027120000) refuses the whole save, so nothing is left to restore.
+select throws_ok($$update ger_reports set reviewed_at='2020-01-01' where id='f1030000-0000-0000-0000-000000000001'$$,
+  '23514', 'Review fields may only change through a review decision.', 'the approver cannot backdate the approval');
+select throws_ok($$update ger_reports set reviewed_at='2020-01-01', investigation_notes='Called the family.' where id='f1030000-0000-0000-0000-000000000001'$$,
+  '23514', 'Review fields may only change through a review decision.', 'or hide the new time in a follow-up edit');
+select throws_ok($$update ger_reports set status='approved', reviewed_at='2020-01-01' where id='f1030000-0000-0000-0000-000000000001'$$,
+  '23514', 'Review fields may only change through a review decision.', 'or send the approval again with an old time');
+select pg_temp.act_as('d1030000-0000-0000-0000-000000000003');
+select throws_ok($$update ger_reports set reviewed_by_user_id='d1030000-0000-0000-0000-000000000003' where id='f1030000-0000-0000-0000-000000000001'$$,
+  '23514', 'Review fields may only change through a review decision.', 'a second manager cannot take over the review');
+select throws_ok($$update ger_reports set status='approved', reviewed_by_user_id='d1030000-0000-0000-0000-000000000003', reviewed_at=now() where id='f1030000-0000-0000-0000-000000000001'$$,
+  '23514', 'Review fields may only change through a review decision.', 'or approve it again as themselves');
+select throws_ok($$update ger_reports set reviewed_by_user_id=null, reviewed_at=null where id='f1030000-0000-0000-0000-000000000001'$$,
+  '23514', 'Review fields may only change through a review decision.', 'or clear who reviewed it');
+select throws_ok($$update ger_reports set review_note='Changed.' where id='f1030000-0000-0000-0000-000000000001'$$,
+  '23514', 'Review fields may only change through a review decision.', 'or reword the review note');
+select lives_ok($$update ger_reports set investigation_notes='Called the family.' where id='f1030000-0000-0000-0000-000000000001'$$, 'a second manager can still work the follow-up');
+select is((select concat_ws(' ', status, reviewed_by_user_id, reviewed_at = now(), review_note) from ger_reports where id='f1030000-0000-0000-0000-000000000001'),
+  'approved d1030000-0000-0000-0000-000000000001 t ok', 'the approval is as the approver left it');
+select pg_temp.act_as('d1030000-0000-0000-0000-000000000001');
 
 -- 3. Closing time and who ------------------------------------------------
 update ger_reports set resolved_by_user_id='d1030000-0000-0000-0000-000000000003', resolved_at='2020-01-01'

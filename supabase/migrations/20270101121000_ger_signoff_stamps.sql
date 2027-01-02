@@ -6,6 +6,13 @@
 --      with now() and their own id.
 --   2. "Describe what happened", the reporter's name, signature and date were
 --      checked in the app only. Moving a report to 'submitted' now needs them.
+--   3. A new report could arrive with its follow-up already 'resolved', a
+--      closure note or a review note, so a reporter could close their own
+--      report by creating it closed. It now has to arrive untouched.
+--
+-- After approval the review itself (note, reviewer, time) is already locked:
+-- private.ger_reports_workflow_guard (20261027120000) refuses any save that
+-- changes it without a review decision, so the stamp below need not restore it.
 --
 -- The checks T836 left to the app (each event type's own questions) stay there.
 -- No stored report is changed: the trigger acts on new saves. Drafts may still
@@ -64,5 +71,22 @@ drop trigger if exists ger_reports_zy_stamp_signoff on public.ger_reports;
 create trigger ger_reports_zy_stamp_signoff
 before update on public.ger_reports
 for each row execute function private.ger_reports_stamp_signoff();
+
+-- The insert policy of 20261027120000, which promised this but did not check
+-- review_note, resolution_status or closure_note. The app sends none of them.
+alter policy ger_reports_insert on public.ger_reports
+with check (
+  created_by_user_id = (select auth.uid())
+  and status = 'draft'
+  and review_note = ''
+  and reviewed_by_user_id is null
+  and reviewed_at is null
+  and resolution_status = 'unaddressed'
+  and closure_note = ''
+  and resolved_by_user_id is null
+  and resolved_at is null
+  and (select private.has_permission(agency_id, 'ger.create'))
+  and (select private.role_key_in(agency_id, '{administrator,compliance_admin,house_manager,program_manager,nurse,dsp}'))
+);
 
 commit;
