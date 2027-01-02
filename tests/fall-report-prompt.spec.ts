@@ -75,6 +75,7 @@ test("desktop: the fall asks for a report, and submitting it closes the reminder
   await page.screenshot({ path: testInfo.outputPath("form-desktop.png") });
   await form.getByLabel("What happened").fill("Slipped on a wet floor.");
   const answer = (question: string, option: string) => form.getByRole("group", { name: question }).getByRole("radio", { name: option, exact: true }).check();
+  await answer("Did anyone see the fall?", "No, they were found");
   await answer("Were they hurt?", "Yes");
   await form.getByLabel("What is the injury?").fill("Bruise");
   await form.getByLabel("Where on the body?").fill("Knee");

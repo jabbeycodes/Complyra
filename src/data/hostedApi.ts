@@ -916,7 +916,7 @@ const BUCKET = "agency-documents";
 const CHART_BUCKET = "care-plan-docs";
 const ASSETS_BUCKET = "agency-assets";
 const PHOTOS_BUCKET = "individual-photos";
-/** Long enough for a shift; a reload signs new links. */
+/** Long enough for a shift. PhotoLinks reuses one for its first hour. */
 const PHOTO_LINK_SECONDS = 8 * 60 * 60;
 
 /** T455: public.preview_individual_transfer → TransferPreview. */
@@ -8508,10 +8508,13 @@ export class HostedApi implements ComplyraApi {
       .eq("agency_id", agencyId)
       .is("ended_at", null);
     if (error || !rows?.length) return found;
-    const { data: links } = await this.client.storage
-      .from(PHOTOS_BUCKET)
-      .createSignedUrls(rows.map((row) => row.storage_path as string), PHOTO_LINK_SECONDS);
-    const urlByPath = new Map((links ?? []).map((link) => [link.path, link.signedUrl]));
+    const urlByPath = await this.reference.photoLinksFor(agencyId).read(
+      rows.map((row) => row.storage_path as string),
+      async (paths) => {
+        const { data: links } = await this.client.storage.from(PHOTOS_BUCKET).createSignedUrls(paths, PHOTO_LINK_SECONDS);
+        return new Map((links ?? []).flatMap((link) => (link.path && link.signedUrl ? [[link.path, link.signedUrl]] : [])));
+      },
+    );
     for (const row of rows) {
       const url = urlByPath.get(row.storage_path as string);
       if (url) found.set(row.individual_id as string, { url, takenOn: row.taken_on as string });
